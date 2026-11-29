@@ -119,14 +119,7 @@ jobs:
 
           # 若有設定 TRIPS_D1_DATABASE_ID，動態附加 [[d1_databases]] 綁定區塊（啟用 Hybrid D1+KV 模式）
           if [ -n "$D1_ID" ]; then
-            cat >> cloudflare-worker/wrangler.toml <<EOF
-
-[[d1_databases]]
-binding = "TRIPS_DB"
-database_name = "light-trip-plan-db"
-database_id = "${D1_ID}"
-migrations_dir = "migrations"
-EOF
+            printf '\n[[d1_databases]]\nbinding = "TRIPS_DB"\ndatabase_name = "light-trip-plan-db"\ndatabase_id = "%s"\nmigrations_dir = "migrations"\n' "$D1_ID" >> cloudflare-worker/wrangler.toml
           fi
 
       - name: Apply Cloudflare D1 Migrations (Remote)
