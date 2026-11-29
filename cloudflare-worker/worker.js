@@ -29,6 +29,22 @@ function uuid() {
   return crypto.randomUUID();
 }
 
+// 同毫秒內單調遞增序號，避免快速連續 POST -> PATCH -> DELETE 落於同一 ms 時因隨機 UUID 排序顛倒
+let _lastInboxTs = 0;
+let _inboxSeqInMs = 0;
+function nextMonotonicInboxKey(channel, eventId) {
+  const now = Date.now();
+  if (now === _lastInboxTs) {
+    _inboxSeqInMs += 1;
+  } else {
+    _lastInboxTs = now;
+    _inboxSeqInMs = 0;
+  }
+  const paddedTs = String(now).padStart(15, "0");
+  const paddedSeq = String(_inboxSeqInMs).padStart(4, "0");
+  return `api_inbox:${channel}:${paddedTs}_${paddedSeq}_${eventId}`;
+}
+
 const MAX_PAYLOAD_BYTES = 512 * 1024; // 512 KB 上限防護
 const API_KV_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 天有效期
 const SUBKEYS_REGISTRY_KV_KEY = "api_keys:registry";
@@ -1641,7 +1657,6 @@ export default {
 
         const eventId = uuid();
         const updatedAt = new Date().toISOString();
-        const paddedTs = String(Date.now()).padStart(15, "0");
         const snapshotId = shouldCreateSnapshot ? uuid() : null;
         const rawIdemKey = (request.headers.get("X-Idempotency-Key") || "").trim();
         const idempotencyKey = rawIdemKey && /^[a-zA-Z0-9._:-]{1,64}$/.test(rawIdemKey) ? rawIdemKey : null;
@@ -1692,8 +1707,8 @@ export default {
           return json(d1Res.responseObj);
         }
 
-        // KV 回退模式：每個寫入事件寫入獨立 KV Key，完全避免併發 Read-Modify-Write 覆蓋
-        const inboxEventKey = `api_inbox:${channel}:${paddedTs}_${eventId}`;
+        // KV 回退模式：每個寫入事件寫入獨立 KV Key（含同毫秒單調序號），完全避免併發覆蓋與排序顛倒
+        const inboxEventKey = nextMonotonicInboxKey(channel, eventId);
         const eventRecord = {
           id: eventId,
           channel,
@@ -1777,8 +1792,7 @@ export default {
           }
 
           const eventId = uuid();
-          const paddedTs = String(Date.now()).padStart(15, "0");
-          const inboxEventKey = `api_inbox:${channel}:${paddedTs}_${eventId}`;
+          const inboxEventKey = nextMonotonicInboxKey(channel, eventId);
           await env.SHARED_TRIPS.put(inboxEventKey, JSON.stringify({
             id: eventId,
             channel,
