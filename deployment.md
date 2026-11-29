@@ -13,7 +13,7 @@
 ```
 ┌────────────────────────────────────────────────────────┐
 │                   使用者瀏覽器 / PWA                    │
-│   (IndexedDB 11 個 Stores 本地儲存 + MapLibre 向量引擎) │
+│   (IndexedDB v4 / 19 個 Stores 本地儲存 + MapLibre)     │
 └──────┬────────────────────┬────────────────────┬───────┘
        │                    │                    │
        │ (1) OAuth 直連     │ (2) 靜態託管       │ (3) 帶鑑權轉發 / 分享快照
@@ -162,9 +162,9 @@
 
 當代碼推送到 `main` 分支時，`.github/workflows/deploy.yml` 將自動執行嚴格防線：
 
-1. **依賴鎖定**：`npm install` 依賴鎖定與結構驗證。
+1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
 2. **語法與代碼風格門禁**：`npm run lint`（強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **24 個測試檔案、66 個單元與整合測試** 100% 通過，涵蓋 9-Store 完整級聯物理刪除驗證）。
+3. **單元測試全數門禁**：`npm test`（強制 **28 個測試套件** 100% 通過，涵蓋 IndexedDB v4 / 19 Stores 級聯刪除、Worker API v2.1 與同步引擎驗證）。
 4. **生產環境打包**：`npm run build`（注入環境變數、生成 PWA Service Worker 與預載入資產）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布。
 6. **(選用) Cloudflare Worker 乾跑防線**：自動執行 `wrangler deploy --dry-run` 靜態檢驗邊緣腳本語法與環境綁定。
@@ -239,4 +239,4 @@
 ### 4. 系統除錯診斷包與徹底自癒重設
 * **崩潰自癒**：當介面遭遇未預期的渲染崩潰時，Error Boundary 提供「📥 下載除錯診斷包 (Diagnostic Dump)」保全錯誤堆疊與環境數據。
 * **徹底重設**：點擊「⚠️ 強制清除資料並重設」將完整抹除 IndexedDB (`treklite_db`)、`localStorage` 與 `sessionStorage`，根除毀損數據引發的死循環白屏。
-* **平時匯出**：亦可於導航列「匯入匯出 & 手冊」➔「資料匯出」中下載，包含 IndexedDB 11 個 Stores 的健康狀態與環境指標，不含個人機密。
+* **平時匯出**：亦可於導航列「匯入匯出 & 手冊」➔「資料匯出」中下載，包含 IndexedDB v4 (19 個 Stores) 的健康狀態與環境指標，不含個人機密。

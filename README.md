@@ -33,8 +33,8 @@
 
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
 * **MapLibre GL JS + OpenFreeMap 3D 向量圖資**：免商業 Token、支援 **3D DEM 地形起伏**、地標聚類、實拍照片標記（Photo Markers），以及點擊地圖 POI 一鍵加入指定日程。
-* **原生拖曳排序與 Undo / Redo**：支援同日拖曳重排與**跨日拖曳移動**，並結合 IndexedDB 持久化復原/重做堆疊。
-* **Per-Leg OSRM 逐段實際路徑 & 2-opt TSP 最佳化**：逐段計算步行 / 單車 / 開車實際道路距離與時間（逾時自動降級 Haversine），並可一鍵以 2-opt TSP 演算法最佳化當日動線。
+* **原生拖曳排序、時間防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**，並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
+* **Per-Leg OSRM 逐段實際路徑 & 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 2-opt TSP 演算法最佳化當日動線。
 * **Transitous 多段大眾運輸轉乘 & 7 大導航跳轉**：自動查詢每段連續點對點之大眾運輸轉乘路線，並支援 Google Maps、Apple Maps、Naver Maps、KakaoMap、高德、OsmAnd、Maps.me 一鍵外部導航。
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
 * **景點評分、照片與行程複用**：支援 1–5★ 評分、壓縮實拍照片留存、Road Trip 公路模式、一鍵複製行程 (`duplicateTrip`)，以及單一或跨全部行程匯出 RFC 5545 `.ics` 行事曆。
@@ -45,13 +45,14 @@
 * **多付款人分帳 & 最大餘數法 (Largest Remainder Method)**：支援多人同時墊付、自訂分攤對象，精準計算至最小貨幣單位不留尾差。
 * **個人花費統計 & Settle-up 結算日誌**：即時檢視各成員「已墊付 / 應負擔 / 淨差額」，並提供最小轉帳次數撮合演算法與歷史結算紀錄 (`settlementLogs`)。
 * **BYOK AI 收據掃描**：支援使用者自備金鑰（Gemini / OpenAI，金鑰僅存本機）拍照辨識收據金額、幣別與品項。
+* **預算水位條與行內編輯**：旅程橫幅與財務頁卡片皆內建預算使用率進度條（綠／琥珀／紅警示）與**行內一鍵設定／修改總預算**。
 * **UTF-8 BOM CSV 匯出**：相容繁體中文 Excel 一鍵匯出開銷明細。
 
 ### 3. 🎒 整備中心、離線同步與非同步協作 (Preparation & Collab)
 * **智慧分袋行李清單**：內建氣候範本、三層能見度過濾與**分袋重量滾動統計**。
 * **行前待辦任務 (Todos)**：支援負責人指派、優先級分類與**每次工作階段到期自動提醒**。
 * **非同步旅伴協作看板 (`CollabPanel`)**：支援留言討論、投票提案與狀態追蹤，並可透過 Worker API 同步。
-* **離線優先同步與衝突解決**：內建離線寫入佇列 (`syncOutbox`)、**手動離線模式**、CORS 安全圖磚快取，以及同步衝突時之 **`Keep-Mine / Keep-Theirs`** 視覺化決策視窗。
+* **離線優先同步、頂部 KV 狀態膠囊與衝突解決**：頂部導覽列提供 **☁️ KV 同步安心狀態膠囊**（一鍵拉取／推送）；內建離線寫入佇列 (`syncOutbox`)、**手動離線模式**、CORS 安全圖磚快取，以及同步衝突時之 **`Keep-Mine / Keep-Theirs`** 視覺化決策視窗。
 * **細粒度唯讀分享 (`shareScopes`)**：分享連結時可自訂暴露範圍（行程、住宿、票券、費用等），唯讀檢視者畫面會自動隱藏未授權分頁。
 * **500MB 大檔直傳 Google Drive + 軟刪除垃圾桶 (`fileTrash`)**：採用 Google Drive Resumable API 斷點續傳與一鍵還原。
 
@@ -66,19 +67,19 @@
 
 ```mermaid
 graph TD
-    UI[Light Trip Plan SPA / PWA - 3-Lang & Theme] --> Context[React Context / Undo-Redo / Outbox]
-    Context --> DB[(IndexedDB v4 - 19 Stores 本地優先)]
-    Context --> OfflineAirport[(7,917+ 全球機場離線庫 - Lazy IANA)]
+    UI["Light Trip Plan SPA / PWA (3-Lang & Theme)"] --> Context["React Context / Undo-Redo / Outbox"]
+    Context --> DB[("IndexedDB v4 - 19 Stores 本地優先")]
+    Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
-    UI --> MapEngine[MapLibre 3D + OSRM + Transitous + 2-opt TSP]
-    UI --> Ingestion[PKPass / PDF / GPX / KML / BYOK AI Receipt]
+    UI --> MapEngine["MapLibre 3D + OSRM + Transitous + 2-opt TSP"]
+    UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK AI Receipt"]
 
-    Context -. 選擇性邊緣代理 & 雙向同步 .-> CFWorker[Cloudflare Worker API v2.1]
-    CFWorker -. KV Append-Only Inbox / Sub-Keys / Export .-> ExtClients[cURL / AI Agents / LINE Bot]
-    CFWorker -. 512KB限制 / CORS白名單 / SSRF防禦 .-> ExtAPI[Aviation / AirLabs / Unshorten]
+    Context -.->|"選擇性邊緣代理 & 雙向同步"| CFWorker["Cloudflare Worker API v2.1"]
+    CFWorker -.->|"KV Append-Only Inbox / Sub-Keys / Export"| ExtClients["cURL / AI Agents / LINE Bot"]
+    CFWorker -.->|"512KB限制 / CORS白名單 / SSRF防禦"| ExtAPI["Aviation / AirLabs / Unshorten"]
 
-    Context -. OAuth 2.0 直連 .-> GDrive[(Google Drive 加密備份 / 500MB 續傳)]
-    Context -. 匯出 .-> ExportEngine[A4 PDF 手冊 / .ics / GPX 1.1 / CSV]
+    Context -.->|"OAuth 2.0 直連"| GDrive[("Google Drive 加密備份 / 500MB 續傳")]
+    Context -.->|"匯出"| ExportEngine["A4 PDF 手冊 / .ics / GPX 1.1 / CSV"]
 ```
 
 ### 資料儲存核心 (`treklite_db` — IndexedDB v4 / 19 Stores)

@@ -178,7 +178,7 @@ curl -sS "$WORKER_URL/share/$SHARE_ID"
 | **`500` KV namespace `SHARED_TRIPS` 未綁定** | `wrangler.toml` 綁定名稱錯誤或 Dashboard 未綁定 KV | 確認 Binding Variable name 嚴格為 `SHARED_TRIPS`（全大寫），且 `/api/v1/health` 回傳 `"kvBound": true`。 |
 | **`401 Unauthorized`** | 未帶金鑰、金鑰拼錯，或 `API_SECRET_TOKEN` 設在 GitHub Secrets 而未設在 Cloudflare Worker Secrets | 至 Cloudflare Dashboard → Worker → **Settings → Variables and Secrets** 設定 `API_SECRET_TOKEN`。 |
 | **`403 Forbidden`** | 使用了子金鑰 (Sub-Key) 但缺少對應 `permissions`（如 `write`/`delete`/`admin`）或頻道不在 `allowedChannels` 白名單 | 呼叫 `/api/v1/whoami` 確認目前金鑰的 `role`、`permissions` 與 `allowedChannels`。 |
-| **`429 Too Many Requests`** | 同 IP 認證失敗次數過多（防暴力破解保護：60 秒內觸發過多 `401`） | 確認金鑰正確，並依回應 Header `Retry-After: 60` 等待冷卻後重試。 |
+| **`429 Too Many Requests`** | 同來源 IP 60 秒內認證失敗達 20 次（防暴力破解保護） | 確認金鑰正確，並依回應 Header `Retry-After: 60` 等待冷卻後重試。 |
 | **瀏覽器前端 CORS 錯誤** | 前端網域不在 `ALLOWED_ORIGINS` 白名單內 | 至 Cloudflare Worker 環境變數新增 `ALLOWED_ORIGINS`，加入您的前端來源（不含結尾斜線，例如 `https://yourname.github.io`）。 |
 | **前端分享按鈕顯示 🔒 或無法同步** | 前端未設定 `VITE_FLIGHT_PROXY_URL` | 在 GitHub Actions Variables 填入 `VITE_FLIGHT_PROXY_URL` 並重新觸發建置。 |
 

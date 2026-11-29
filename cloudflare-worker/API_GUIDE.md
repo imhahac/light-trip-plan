@@ -44,7 +44,7 @@ npx wrangler secret put API_SECRET_TOKEN
 ### 步驟二：於網頁端啟用自動拉取與互動測試
 1. 開啟網頁右上角 **「📤 匯入匯出 & 手冊」** ➔ 切換至 **「🔌 API 寫入接口」** 分頁。
 2. 填入 **Worker API 端點網址**、**同步 Token（推薦使用限權子金鑰 `ltp_sk_...`）** 與 **雲端通道名稱 (`channel`)**。
-3. 點擊 **「測試連線 & 檢查金鑰 (whoami)」** 確認連線與權限，預設拉取策略為安全的「合併同步 (`merge`)」。
+3. 點擊 **「測試連線 & 檢查金鑰 (whoami)」** 確認連線與權限，預設拉取策略為安全的「合併同步 (`merge`)」；設定完成後，頂部導覽列會顯示 **☁️ KV 同步狀態膠囊**，可隨時一鍵拉取或推送。
 
 ---
 
@@ -128,7 +128,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `"activity": { ... }` | `"activities": [ ... ]` | 活動／交通／景點（`title`, `startDate`, `time`, `lat`, `lng`, `notes`） |
 | `"place": { ... }` | `"places": [ ... ]` | 每日排程景點（`name`, `dayIndex`, `lat`, `lng`, `rating`, `travelModeToNext`） |
 | `"day": { ... }` | `"days": [ ... ]` | 每日主題與景點清單 |
-| `"reservation": { ... }` | `"reservations": [ ... ]` | 18 種通用預訂憑證 |
+| `"reservation": { ... }` | `"reservations": [ ... ]` | 16 種通用預訂憑證 |
 | `"expense": { ... }` | `"expenses": [ ... ]` | 多幣別記帳支出（支援 `paidBy` 或多人 `payers`） |
 | `"packingItem": { ... }` | `"packingItems": [ ... ]` | 行李清單項目（含 `bagName`, `weightGrams`, `isPacked`） |
 | `"todo": { ... }` | `"todos": [ ... ]` | 行前待辦事項（含 `priority`, `dueDate`, `isDone`） |
