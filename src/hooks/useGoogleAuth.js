@@ -2,13 +2,12 @@
  * useGoogleAuth.js ── Google OAuth 認證 Hook
  *
  * 封裝所有與 Google 登入/登出相關的邏輯：
+ *   - 跨分頁持久化儲存於 localStorage（關閉/另開分頁不會立即登出）
  *   - login()：觸發 OAuth 彈窗
- *   - logout()：清除 token
- *   - trySilentRefresh()：嘗試靜默更新 token（Promise<boolean>）
- *   - 背景 interval：token 快過期時自動觸發 silentRefresh
- *
- * 向上 export：{ accessToken, accessTokenState, login, logout, trySilentRefresh }
- * isSyncing 由 useGoogleSync 自己管理，不在此 hook 中。
+ *   - logout()：清除 token（同步清除 localStorage / sessionStorage）
+ *   - trySilentRefresh()：按需靜默更新 token（Promise<boolean>）
+ *   - getLatestAccessToken()：透過 ref 同步讀取最新 token（避免 refresh 後閉包拿到舊值）
+ *   - 不再於背景 interval 強制登出，僅於使用者實際操作且 token 過期時按需續登
  */
 import { useRef, useEffect, useState, useCallback } from 'react';
 import { toast } from 'sonner';
@@ -19,58 +18,90 @@ import { STORAGE_KEYS } from '../constants/storageKeys';
 
 const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events';
 
-function readSessionToken(key) {
+function readPersistedToken(key) {
     if (typeof window === 'undefined') return null;
     try {
-        // 安全性遷移：若舊版 localStorage 仍殘留 Google Token，自動遷移至 sessionStorage 並清除 localStorage
-        const legacy = window.localStorage?.getItem(key);
-        if (legacy) {
-            window.sessionStorage?.setItem(key, legacy);
-            window.localStorage?.removeItem(key);
+        const fromLocal = window.localStorage?.getItem(key);
+        if (fromLocal) {
+            return JSON.parse(fromLocal);
         }
-        const raw = window.sessionStorage?.getItem(key);
-        if (!raw) return null;
-        return JSON.parse(raw);
+        // 相容先前存於 sessionStorage 的 Token，自動遷移回 localStorage 讓跨分頁保持登入
+        const fromSession = window.sessionStorage?.getItem(key);
+        if (fromSession) {
+            window.localStorage?.setItem(key, fromSession);
+            window.sessionStorage?.removeItem(key);
+            return JSON.parse(fromSession);
+        }
+        return null;
     } catch {
         return null;
     }
 }
 
+function extractTokenValue(state) {
+    if (!state) return null;
+    return typeof state === 'string' ? state : state?.token || null;
+}
+
 export function useGoogleAuth() {
-    // ── 改以 sessionStorage 保存 OAuth Token（關閉分頁即清除，降低跨 Session 竊取面）──
     const [accessTokenState, setAccessTokenStateRaw] = useState(() =>
-        readSessionToken(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN)
+        readPersistedToken(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN)
     );
+    const latestTokenRef = useRef(extractTokenValue(accessTokenState));
+
     const setAccessTokenState = useCallback((value) => {
         setAccessTokenStateRaw((prev) => {
             const next = typeof value === 'function' ? value(prev) : value;
-            if (typeof window !== 'undefined' && window.sessionStorage) {
+            latestTokenRef.current = extractTokenValue(next);
+            if (typeof window !== 'undefined') {
                 if (next === null || next === undefined) {
-                    window.sessionStorage.removeItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN);
+                    window.localStorage?.removeItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN);
+                    window.sessionStorage?.removeItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN);
                 } else {
-                    window.sessionStorage.setItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN, JSON.stringify(next));
+                    window.localStorage?.setItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN, JSON.stringify(next));
+                    window.sessionStorage?.removeItem(STORAGE_KEYS.GOOGLE_ACCESS_TOKEN);
                 }
             }
             return next;
         });
     }, []);
+
+    // 多分頁同步 Google 登入／登出狀態
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onStorage = (e) => {
+            if (e.key !== STORAGE_KEYS.GOOGLE_ACCESS_TOKEN) return;
+            try {
+                const next = e.newValue ? JSON.parse(e.newValue) : null;
+                latestTokenRef.current = extractTokenValue(next);
+                setAccessTokenStateRaw(next);
+            } catch {
+                latestTokenRef.current = null;
+                setAccessTokenStateRaw(null);
+            }
+        };
+        window.addEventListener('storage', onStorage);
+        return () => window.removeEventListener('storage', onStorage);
+    }, []);
+
     // 舊版存純 string，新版存 { token, expiresAt }
-    const accessToken = typeof accessTokenState === 'string'
-        ? accessTokenState
-        : accessTokenState?.token || null;
+    const accessToken = extractTokenValue(accessTokenState);
     const accessTokenExpiresAt = typeof accessTokenState === 'object'
         ? accessTokenState?.expiresAt || null
         : null;
 
     // 用 ref 儲存 silentRefresh 的 resolve callback，避免閉包問題
     const refreshResolverRef = useRef(null);
+    const lastSilentRefreshFailRef = useRef(0);
 
-    const parseTokenResponse = (codeResponse) => {
+    const parseTokenResponse = useCallback((codeResponse) => {
         const expiresAt = Date.now() + Number(codeResponse.expires_in || TIMING.AUTH_DEFAULT_EXPIRES_IN_S) * 1000;
-        setAccessTokenState({ token: codeResponse.access_token, expiresAt });
-    };
+        const nextState = { token: codeResponse.access_token, expiresAt };
+        latestTokenRef.current = codeResponse.access_token || null;
+        setAccessTokenState(nextState);
+    }, [setAccessTokenState]);
 
-    // ── silentLogin：瀏覽器背景靜默更新（不彈窗，best-effort）─────────────
+    // ── silentLogin：按需靜默更新（不彈窗，best-effort）────────────────────
     const silentLogin = useGoogleLogin({
         prompt: 'none',
         scope: GOOGLE_SCOPE,
@@ -108,34 +139,32 @@ export function useGoogleAuth() {
     });
 
     // ── logout ────────────────────────────────────────────────────────────
-    const logout = () => {
+    const logout = useCallback(() => {
         googleLogout();
         setAccessTokenState(null);
-    };
+    }, [setAccessTokenState]);
+
+    const getLatestAccessToken = useCallback(() => latestTokenRef.current, []);
 
     /**
-     * isTokenExpired：檢查目前 token 是否已過期或缺少 expiresAt。
+     * isTokenExpired：檢查目前 token 是否已過期。
      * 回傳 true 表示 token 不可用，應先 refresh 再操作。
      */
-    const isTokenExpired = () => {
-        if (!accessToken) return true;
-        if (!accessTokenExpiresAt || isNaN(accessTokenExpiresAt)) return false; // 舊格式 token，不強制判斷
+    const isTokenExpired = useCallback(() => {
+        if (!latestTokenRef.current) return true;
+        if (!accessTokenExpiresAt || isNaN(accessTokenExpiresAt)) return false;
         return Date.now() >= accessTokenExpiresAt;
-    };
+    }, [accessTokenExpiresAt]);
 
     /**
      * trySilentRefresh：嘗試靜默更新，回傳 Promise<boolean>。
      * 超過 8 秒視為失敗，避免永久 hang。
      */
-    const lastSilentRefreshFailRef = useRef(0);
-
-    const trySilentRefresh = () => {
-        // 1. 競態 guard
+    const trySilentRefresh = useCallback(() => {
         if (refreshResolverRef.current) {
             return Promise.resolve(false);
         }
 
-        // 2. 冷卻 guard：若 1 分鐘內才剛失敗過，則不再嘗試背景刷新，避免控制台噴錯迴圈
         const now = Date.now();
         if (now - lastSilentRefreshFailRef.current < 60000) {
             logger.info('Silent refresh in cooldown, skipping...');
@@ -144,7 +173,7 @@ export function useGoogleAuth() {
 
         return new Promise((resolve) => {
             refreshResolverRef.current = resolve;
-            
+
             try {
                 silentLogin();
             } catch (e) {
@@ -164,35 +193,15 @@ export function useGoogleAuth() {
                 }
             }, TIMING.SILENT_REFRESH_TIMEOUT_MS);
         });
+    }, [silentLogin]);
+
+    return {
+        accessToken,
+        accessTokenState,
+        getLatestAccessToken,
+        login,
+        logout,
+        isTokenExpired,
+        trySilentRefresh,
     };
-
-    // ── 背景 interval：僅背景靜默維護，不主動彈窗打擾使用者 ─────────────
-    useEffect(() => {
-        if (!accessToken) return;
-
-        const checkExpiration = () => {
-            if (!accessTokenState || !accessTokenState.expiresAt) return;
-
-            const now = Date.now();
-            const timeRemaining = accessTokenState.expiresAt - now;
-
-            // 情況 1：token 已徹底過期 -> 清理狀態即可，不主動彈出報錯打擾排程
-            if (timeRemaining < -60000) {
-                logger.info('Token severely expired, clearing state quietly.');
-                logout();
-                return;
-            }
-
-            // 情況 2：token 快到期了 -> 嘗試靜默更新
-            if (timeRemaining < TIMING.TOKEN_EXPIRY_THRESHOLD) {
-                logger.info('Token near expiry, attempting silent refresh...');
-                trySilentRefresh();
-            }
-        };
-
-        const interval = setInterval(checkExpiration, TIMING.AUTH_CHECK_INTERVAL);
-        return () => clearInterval(interval);
-    }, [accessToken, accessTokenState]);
-
-    return { accessToken, accessTokenState, login, logout, isTokenExpired, trySilentRefresh };
 }

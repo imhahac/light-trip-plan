@@ -29,8 +29,10 @@ import { createRefreshTokenManager, runSyncActionSafely } from '../utils/googleS
 export function useGoogleSync({
     accessToken,
     accessTokenState,
+    getLatestAccessToken,
     trySilentRefresh,
     isTokenExpired,
+    login,
     logout,
     tickets,
     tripLabels,
@@ -55,24 +57,36 @@ export function useGoogleSync({
         [trySilentRefresh]
     );
 
-    // 取得當前最新 token（相容舊版 string 格式）
+    // 取得當前最新 token（優先讀取 ref 最新值，避免 silentRefresh 後閉包讀到過期舊值）
     const getCurrentToken = () =>
-        typeof accessTokenState === 'string'
+        getLatestAccessToken?.() ||
+        (typeof accessTokenState === 'string'
             ? accessTokenState
-            : accessTokenState?.token || accessToken;
+            : accessTokenState?.token || accessToken);
+
+    const notifyExpiredAndPromptRelogin = (toastId) => {
+        toast.error('Google 授權已過期（1 小時效期）', {
+            id: toastId,
+            description: '點擊右側按鈕即可一鍵續登 Google；日常行程同步建議使用 Cloudflare Worker 頻道免重複登入。',
+            duration: 8000,
+            ...(login ? { action: { label: '立即重新登入', onClick: () => login() } } : {}),
+        });
+        logout();
+    };
 
     // ── 高階函式：封裝 Token 檢查與 Refresh 重試邏輯 ───────────────────
     const withAuthGuard = async (actionFn, loadMsg) => {
-        if (!accessToken) {
-            toast.error('請先登入 Google');
+        if (!getCurrentToken()) {
+            toast.error('請先登入 Google', {
+                ...(login ? { action: { label: '立即登入', onClick: () => login() } } : {}),
+            });
             return null;
         }
 
         if (isTokenExpired?.()) {
             const ok = await refreshTokenOnce();
             if (!ok) {
-                toast.error('登入已過期，請重新登入 Google');
-                logout();
+                notifyExpiredAndPromptRelogin();
                 return null;
             }
         }
@@ -89,8 +103,7 @@ export function useGoogleSync({
                 res = await runSyncActionSafely(actionFn, getCurrentToken());
                 setIsSyncing(false);
             } else {
-                toast.error('登入已過期，請重新登入 Google', { id: toastId });
-                logout();
+                notifyExpiredAndPromptRelogin(toastId);
                 return null;
             }
         }

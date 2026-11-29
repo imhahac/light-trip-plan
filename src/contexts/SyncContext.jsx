@@ -6,7 +6,7 @@ import { useActivityDataContext, useHotelDataContext, useTicketDataContext, useO
 export const SyncContext = createContext();
 
 export function SyncProvider({ children }) {
-    const { accessToken, accessTokenState, login, logout, isTokenExpired, trySilentRefresh } = useGoogleAuth();
+    const { accessToken, accessTokenState, getLatestAccessToken, login, logout, isTokenExpired, trySilentRefresh } = useGoogleAuth();
     
     // 從 DataContext 取得同步所需之狀態與 setters
     const { tickets, tripLabels, setTickets, setTripLabels, tripBudgets, setTripBudgets, segments } = useTicketDataContext();
@@ -15,7 +15,7 @@ export function SyncProvider({ children }) {
     const { tripOverrides, setOverrides: setTripOverrides } = useOverrideDataContext();
 
     const { isSyncing, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar } = useGoogleSync({
-        accessToken, accessTokenState, trySilentRefresh, isTokenExpired, logout,
+        accessToken, accessTokenState, getLatestAccessToken, trySilentRefresh, isTokenExpired, login, logout,
         tickets, tripLabels, setTickets, setTripLabels,
         tripBudgets, setTripBudgets,
         hotels, rawHotels,
