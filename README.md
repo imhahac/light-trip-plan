@@ -7,7 +7,7 @@
 [![Tests](https://img.shields.io/badge/Tests-28%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v4%20(19%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
-[![Worker API](https://img.shields.io/badge/Worker%20API-v2.1%20OpenAPI%203.1-cyan)](./cloudflare-worker/API_GUIDE.md)
+[![Worker API](https://img.shields.io/badge/Worker%20API-v2.2%20Hybrid%20D1%2BKV-cyan)](./cloudflare-worker/API_GUIDE.md)
 
 > **Light Trip Plan** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
 > 全系統無中心資料庫依賴，隱私 100% 本地留存，支援 **繁體中文 / English / 日本語** 三語介面，並提供選配之 **Cloudflare Worker API v2.1** 供外部 cURL / AI Agent / 自動化腳本雙向同步。
@@ -74,8 +74,8 @@ graph TD
     UI --> MapEngine["MapLibre 3D + OSRM + Transitous + 2-opt TSP"]
     UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK AI Receipt"]
 
-    Context -.->|"選擇性邊緣代理 & 雙向同步"| CFWorker["Cloudflare Worker API v2.1"]
-    CFWorker -.->|"KV Append-Only Inbox / Sub-Keys / Export"| ExtClients["cURL / AI Agents / LINE Bot"]
+    Context -.->|"選擇性邊緣代理 & 雙向同步"| CFWorker["Cloudflare Worker API v2.2 (D1 + KV)"]
+    CFWorker -.->|"D1 強一致同步 / Sub-Keys / Export"| ExtClients["cURL / AI Agents / LINE Bot"]
     CFWorker -.->|"512KB限制 / CORS白名單 / SSRF防禦"| ExtAPI["Aviation / AirLabs / Unshorten"]
 
     Context -.->|"OAuth 2.0 直連"| GDrive[("Google Drive 加密備份 / 500MB 續傳")]

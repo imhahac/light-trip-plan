@@ -154,7 +154,8 @@
 | Variable 名稱 | 必填 | 說明 | 範例值 |
 | :--- | :---: | :--- | :--- |
 | `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址 | `https://flight-api-proxy.xxx.workers.dev` |
-| `SHARED_TRIPS_KV_ID` | 🟢 推薦 | Cloudflare KV 命名空間 ID (自動部署 Worker 用) | `a1b2c3d4e5f6...` |
+| `SHARED_TRIPS_KV_ID` | 🟢 推薦 | Cloudflare KV 命名空間 ID (唯讀分享快照與回退用) | `a1b2c3d4e5f6...` |
+| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致模式) | `xxxxxxxx-xxxx-...` |
 
 ---
 

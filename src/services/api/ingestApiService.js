@@ -73,8 +73,14 @@ export function setLastSyncedRevision(channel = 'default', revision = 0) {
     try {
         const raw = window.localStorage.getItem(STORAGE_KEYS.API_SYNC_LAST_REVISION);
         const map = raw ? JSON.parse(raw) : {};
-        const next = { ...(map && typeof map === 'object' ? map : {}), [channel]: Number(revision) || 0 };
+        const rev = Number(revision) || 0;
+        const next = { ...(map && typeof map === 'object' ? map : {}), [channel]: rev };
         window.localStorage.setItem(STORAGE_KEYS.API_SYNC_LAST_REVISION, JSON.stringify(next));
+        if (typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('treklite:sync-revision-updated', {
+                detail: { channel, revision: rev },
+            }));
+        }
     } catch {
         // ignore storage errors
     }
@@ -368,7 +374,7 @@ curl -X PATCH "${base}/api/v1/ingest?channel=${ch}" \\
   -H "Content-Type: application/json" \\
   -d '{ "todo": { "id": "todo-jr-pass", "isDone": true } }'
 
-# 2. 寫入試跑驗證 (?dryRun=true，零 KV 寫入消耗)
+# 2. 寫入試跑驗證 (?dryRun=true，零雲端寫入消耗)
 curl -X POST "${base}/api/v1/ingest?channel=${ch}&dryRun=true" \\
   -H "Authorization: Bearer ${tokenDisplay}" \\
   -H "Content-Type: application/json" \\

@@ -4,7 +4,7 @@
  * 雙欄佈局視角切換器、以及 Google Drive 雲端同步狀態
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Compass, 
@@ -37,7 +37,7 @@ import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useSyncContext } from '../../contexts/SyncContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
-import { isManualOfflineMode, setManualOfflineMode, subscribeOfflineMode } from '../../services/sync/offlineModeService';
+import { isManualOfflineMode, setManualOfflineMode, subscribeOfflineMode, isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { flushOfflineOutbox, resolveOutboxConflict } from '../../services/sync/offlineOutboxService';
 import {
     getStoredApiSyncConfig,
@@ -112,9 +112,11 @@ export default function TrekHeader() {
         const cfg = getStoredApiSyncConfig();
         return {
             configured: Boolean(cfg.endpointUrl && cfg.apiToken),
+            endpointUrl: cfg.endpointUrl || '',
             channel: cfg.channel || 'default',
             importMode: cfg.importMode || 'merge',
             revision: getLastSyncedRevision(cfg.channel || 'default'),
+            storageEngine: null,
             lastSyncTime: null,
         };
     });
@@ -129,6 +131,7 @@ export default function TrekHeader() {
         setKvSyncMeta((prev) => ({
             ...prev,
             configured: Boolean(cfg.endpointUrl && cfg.apiToken),
+            endpointUrl: cfg.endpointUrl || '',
             channel: cfg.channel || 'default',
             importMode: cfg.importMode || 'merge',
             revision: getLastSyncedRevision(cfg.channel || 'default'),
@@ -138,6 +141,51 @@ export default function TrekHeader() {
     useEffect(() => {
         if (!isExportModalOpen) refreshKvMeta();
     }, [isExportModalOpen]);
+
+    const kvMenuRef = useRef(null);
+
+    // 偵測線上 Worker 實際儲存引擎 (d1-hybrid / kv)，離線時不發送請求並具備 AbortController
+    useEffect(() => {
+        if (!kvSyncMeta.configured || !kvSyncMeta.endpointUrl || isEffectivelyOffline()) return undefined;
+        const controller = new AbortController();
+        const base = kvSyncMeta.endpointUrl.replace(/\/+$/, '');
+        fetch(`${base}/api/v1/health`, { signal: controller.signal })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                if (!data) return;
+                const engine = data.d1Bound ? 'd1-hybrid' : (data.storageEngine || 'kv');
+                setKvSyncMeta((prev) => (prev.storageEngine === engine ? prev : { ...prev, storageEngine: engine }));
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [kvSyncMeta.configured, kvSyncMeta.endpointUrl, isKvMenuOpen, manualOffline]);
+
+    // 即時監聽全站同步版本更新事件（App 自動拉取或 ExportImportModal 推拉後立即同步頂部 vN 徽章）
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onSyncUpdated = () => refreshKvMeta();
+        window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
+        return () => window.removeEventListener('treklite:sync-revision-updated', onSyncUpdated);
+    }, []);
+
+    // 點擊氣泡選單外部或按 Esc 自動收合雲端同步選單
+    useEffect(() => {
+        if (!isKvMenuOpen) return undefined;
+        const onPointerDown = (e) => {
+            if (kvMenuRef.current && !kvMenuRef.current.contains(e.target)) {
+                setIsKvMenuOpen(false);
+            }
+        };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') setIsKvMenuOpen(false);
+        };
+        document.addEventListener('mousedown', onPointerDown);
+        window.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', onPointerDown);
+            window.removeEventListener('keydown', onKeyDown);
+        };
+    }, [isKvMenuOpen]);
 
     const handleQuickKvPull = async () => {
         const cfg = getStoredApiSyncConfig();
@@ -619,14 +667,14 @@ export default function TrekHeader() {
                         <HelpCircle className="w-3.5 h-3.5" />
                     </button>
 
-                    {/* Cloudflare Worker KV 同步安心狀態膠囊 (僅在已設定 API 頻道且非唯讀模式時顯示) */}
+                    {/* Cloudflare 雲端同步安心狀態膠囊 (自動偵測 D1 Hybrid / KV，僅在已設定 API 頻道且非唯讀模式時顯示) */}
                     {kvSyncMeta.configured && !isSharedView && (
-                        <div className="relative">
+                        <div className="relative" ref={kvMenuRef}>
                             <button
                                 type="button"
                                 onClick={() => setIsKvMenuOpen((v) => !v)}
                                 disabled={isKvSyncing}
-                                title={`Cloudflare KV 同步頻道：${kvSyncMeta.channel}（點擊展開拉取 / 推送選單）`}
+                                title={`雲端同步頻道：${kvSyncMeta.channel}（${kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'} · 點擊展開拉取 / 推送選單）`}
                                 className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700/90 border border-emerald-500/40 rounded-lg text-xs font-bold text-emerald-300 transition shadow-xs disabled:opacity-60"
                             >
                                 {isKvSyncing ? (
@@ -645,19 +693,30 @@ export default function TrekHeader() {
                             {isKvMenuOpen && (
                                 <div className="absolute right-0 mt-2 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                                     <div className="px-3.5 py-2 border-b border-slate-700/80">
-                                        <div className="flex items-center justify-between text-xs font-bold text-white">
+                                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-white">
                                             <span className="flex items-center gap-1.5 truncate">
-                                                <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                                                KV 頻道：{kvSyncMeta.channel}
+                                                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                                                <span className="truncate">雲端頻道：{kvSyncMeta.channel}</span>
                                             </span>
-                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300">
+                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300 shrink-0">
                                                 v{kvSyncMeta.revision || 0}
                                             </span>
                                         </div>
-                                        <p className="text-[11px] text-slate-400 mt-1">
-                                            拉取模式：{kvSyncMeta.importMode === 'replace' ? '覆寫 (replace)' : '合併 (merge)'}
-                                            {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
-                                        </p>
+                                        <div className="flex items-center justify-between gap-2 mt-1.5">
+                                            <span className="text-[11px] text-slate-400">
+                                                拉取模式：{kvSyncMeta.importMode === 'replace' ? '覆寫 (replace)' : '合併 (merge)'}
+                                                {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
+                                            </span>
+                                            {kvSyncMeta.storageEngine && (
+                                                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
+                                                    kvSyncMeta.storageEngine === 'd1-hybrid'
+                                                        ? 'bg-sky-500/20 text-sky-300 border border-sky-400/30'
+                                                        : 'bg-slate-700 text-slate-300'
+                                                }`}>
+                                                    {kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'}
+                                                </span>
+                                            )}
+                                        </div>
                                     </div>
                                     <div className="py-1 px-1.5 space-y-1">
                                         <button

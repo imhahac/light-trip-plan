@@ -156,12 +156,19 @@ export default function ExportImportModal({ isOpen, onClose }) {
         }
         setIsCheckingWhoami(true);
         try {
-            const info = await checkApiWhoAmI({
-                endpointUrl: apiConfig.endpointUrl,
-                apiToken: apiConfig.apiToken,
-            });
-            setWhoamiInfo(info);
-            toast.success(`✅ 連線成功：${info.label || info.role} (${(info.permissions || []).join(', ')})`);
+            const base = (apiConfig.endpointUrl || '').replace(/\/+$/, '');
+            const [info, healthRes] = await Promise.all([
+                checkApiWhoAmI({
+                    endpointUrl: apiConfig.endpointUrl,
+                    apiToken: apiConfig.apiToken,
+                }),
+                base ? fetch(`${base}/api/v1/health`).then((r) => (r.ok ? r.json() : null)).catch(() => null) : Promise.resolve(null),
+            ]);
+            const storageEngine = healthRes?.d1Bound ? 'd1-hybrid' : (healthRes?.storageEngine || null);
+            const enriched = { ...info, storageEngine, workerVersion: healthRes?.version || null };
+            setWhoamiInfo(enriched);
+            const engineLabel = storageEngine === 'd1-hybrid' ? ' · D1 強一致' : storageEngine === 'kv' ? ' · KV' : '';
+            toast.success(`✅ 連線成功：${info.label || info.role} (${(info.permissions || []).join(', ')})${engineLabel}`);
         } catch (err) {
             setWhoamiInfo(null);
             toast.error(`金鑰檢驗失敗：${err.message}`);
@@ -1010,9 +1017,21 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         <span>
                                             🔑 <strong>{whoamiInfo.label || whoamiInfo.role}</strong> · 角色：<code>{whoamiInfo.role}</code> · 權限：<code>{(whoamiInfo.permissions || []).join(', ')}</code> · 通道：<code>{(whoamiInfo.allowedChannels || ['*']).join(', ')}</code>
                                         </span>
-                                        {whoamiInfo.expiresAt && (
-                                            <span className="text-[10px] text-emerald-700">到期：{whoamiInfo.expiresAt.slice(0, 10)}</span>
-                                        )}
+                                        <div className="flex items-center gap-1.5">
+                                            {whoamiInfo.storageEngine && (
+                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
+                                                    whoamiInfo.storageEngine === 'd1-hybrid'
+                                                        ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                                                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                }`}>
+                                                    {whoamiInfo.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'}
+                                                    {whoamiInfo.workerVersion ? ` v${whoamiInfo.workerVersion}` : ''}
+                                                </span>
+                                            )}
+                                            {whoamiInfo.expiresAt && (
+                                                <span className="text-[10px] text-emerald-700">到期：{whoamiInfo.expiresAt.slice(0, 10)}</span>
+                                            )}
+                                        </div>
                                     </div>
                                 )}
 
