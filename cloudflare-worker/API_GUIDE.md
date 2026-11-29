@@ -1,6 +1,6 @@
-# 🔌 外部寫入與雲端自動同步 API 使用指南 (`API_GUIDE.md` · v2.1)
+# 🔌 外部寫入與雲端自動同步 API 使用指南 (`API_GUIDE.md` · v2.2 Hybrid D1+KV)
 
-本系統透過 **Cloudflare Worker + KV** 提供具備認證機制的 RESTful 寫入、局部更新、單筆刪除、篩選查詢與標準格式匯出接口。
+本系統透過 **Cloudflare Worker + D1 (SQLite) + KV (Hybrid 架構)** 提供強一致性認證 RESTful 寫入、局部更新、單筆刪除、篩選查詢與標準格式匯出接口（未綁定 D1 時自動回退至 KV Append-Only Inbox，既有 KV 頻道於首次存取會自動零停機懶遷移至 D1）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程或 AI Agent（支援 OpenAPI 3.1）直接操作**機票、飯店、活動、景點、預訂、記帳、待辦與旅伴共筆**；當開啟或重新整理網頁時，前端會自動比對版本號（`revision`）並拉取最新資料同步至本地資料庫。
 
 ---

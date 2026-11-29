@@ -307,7 +307,7 @@ function buildIcsExport(payload = {}, channel = "default") {
 function buildOpenApiSpec(origin) {
   return {
     openapi: "3.1.0",
-    info: { title: "Light Trip Plan Worker API", version: "2.1.0" },
+    info: { title: "Light Trip Plan Worker API", version: "2.2.0" },
     servers: [{ url: origin }],
     components: {
       securitySchemes: {
@@ -550,6 +550,352 @@ async function saveSubKeysRegistry(kv, list) {
   await kv.put(SUBKEYS_REGISTRY_KV_KEY, JSON.stringify(list));
 }
 
+// ── D1 Hybrid 儲存層 (env.TRIPS_DB 綁定時優先啟用，未綁定時自動回退 KV) ──────
+const IDEM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+function hasApiStorage(env) {
+  return Boolean(env?.TRIPS_DB || env?.SHARED_TRIPS);
+}
+
+function parseJsonSafe(raw, fallback) {
+  if (!raw) return fallback;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return fallback;
+  }
+}
+
+async function d1EnsureSubKeysMigrated(env) {
+  if (!env.TRIPS_DB || !env.SHARED_TRIPS) return;
+  const countRow = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM sub_keys").first();
+  if ((countRow?.cnt || 0) > 0) return;
+  const kvKeys = await loadSubKeysRegistry(env.SHARED_TRIPS);
+  if (!kvKeys.length) return;
+  const stmts = kvKeys
+    .filter((k) => k && k.id && k.tokenHash)
+    .map((k) =>
+      env.TRIPS_DB.prepare(
+        `INSERT OR IGNORE INTO sub_keys
+         (id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at, revoked)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
+      ).bind(
+        k.id,
+        k.tokenHash,
+        k.tokenMask || "",
+        k.label || k.id,
+        JSON.stringify(Array.isArray(k.permissions) ? k.permissions : ["read", "write"]),
+        JSON.stringify(Array.isArray(k.allowedChannels) && k.allowedChannels.length ? k.allowedChannels : ["*"]),
+        k.createdAt || new Date().toISOString(),
+        k.expiresAt || null
+      )
+    );
+  if (stmts.length > 0) {
+    await env.TRIPS_DB.batch(stmts);
+    auditLog("d1_lazy_migrated_subkeys", { count: stmts.length });
+  }
+}
+
+async function d1FindSubKeyByHash(env, tokenHash) {
+  await d1EnsureSubKeysMigrated(env);
+  const row = await env.TRIPS_DB.prepare(
+    `SELECT id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at
+     FROM sub_keys WHERE token_hash = ? AND revoked = 0`
+  ).bind(tokenHash).first();
+  if (!row) return null;
+  return {
+    id: row.id,
+    tokenHash: row.token_hash,
+    tokenMask: row.token_preview,
+    label: row.label,
+    permissions: parseJsonSafe(row.permissions_json, ["read", "write"]),
+    allowedChannels: parseJsonSafe(row.allowed_channels_json, ["*"]),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at || null,
+  };
+}
+
+async function d1ListSubKeys(env) {
+  await d1EnsureSubKeysMigrated(env);
+  const res = await env.TRIPS_DB.prepare(
+    `SELECT id, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at
+     FROM sub_keys WHERE revoked = 0 ORDER BY created_at ASC`
+  ).all();
+  return (res?.results || []).map((row) => ({
+    id: row.id,
+    tokenMask: row.token_preview,
+    label: row.label,
+    permissions: parseJsonSafe(row.permissions_json, ["read", "write"]),
+    allowedChannels: parseJsonSafe(row.allowed_channels_json, ["*"]),
+    createdAt: row.created_at,
+    expiresAt: row.expires_at || null,
+  }));
+}
+
+async function d1CreateSubKey(env, entry) {
+  await d1EnsureSubKeysMigrated(env);
+  await env.TRIPS_DB.prepare(
+    `INSERT INTO sub_keys
+     (id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at, revoked)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
+  ).bind(
+    entry.id,
+    entry.tokenHash,
+    entry.tokenMask,
+    entry.label,
+    JSON.stringify(entry.permissions),
+    JSON.stringify(entry.allowedChannels),
+    entry.createdAt,
+    entry.expiresAt || null
+  ).run();
+}
+
+async function d1RevokeSubKey(env, keyId) {
+  await d1EnsureSubKeysMigrated(env);
+  const res = await env.TRIPS_DB.prepare(
+    "UPDATE sub_keys SET revoked = 1 WHERE id = ? AND revoked = 0"
+  ).bind(keyId).run();
+  const changed = res?.meta?.changes || 0;
+  if (changed === 0) return { found: false, remainingCount: 0 };
+  const cntRow = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM sub_keys WHERE revoked = 0").first();
+  return { found: true, remainingCount: cntRow?.cnt || 0 };
+}
+
+async function d1EnsureChannelMigrated(env, channel) {
+  const existing = await env.TRIPS_DB.prepare(
+    "SELECT channel, revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
+  ).bind(channel).first();
+  if (existing) return existing;
+
+  // 若 D1 尚無此頻道且 KV 有舊資料，自動執行零停機懶遷移 (Lazy Migration)
+  if (env.SHARED_TRIPS) {
+    const kvState = await replayChannelInbox(env.SHARED_TRIPS, channel);
+    if (kvState && kvState.revision > 0 && kvState.payload) {
+      const updatedAt = kvState.updatedAt || new Date().toISOString();
+      const stmts = [
+        env.TRIPS_DB.prepare(
+          `INSERT OR IGNORE INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
+           VALUES (?, ?, ?, ?, ?)`
+        ).bind(channel, kvState.revision, JSON.stringify(kvState.payload), updatedAt, kvState.snapshotId || null),
+      ];
+      for (const t of kvState.tombstones || []) {
+        if (t?.type && t?.id) {
+          stmts.push(
+            env.TRIPS_DB.prepare(
+              `INSERT OR IGNORE INTO tombstones (channel, item_type, item_id, deleted_at)
+               VALUES (?, ?, ?, ?)`
+            ).bind(channel, t.type, t.id, t.deletedAt || updatedAt)
+          );
+        }
+      }
+      await env.TRIPS_DB.batch(stmts);
+      auditLog("d1_lazy_migrated_channel", { channel, revision: kvState.revision });
+      return env.TRIPS_DB.prepare(
+        "SELECT channel, revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
+      ).bind(channel).first();
+    }
+  }
+  return null;
+}
+
+async function d1ReadChannel(env, channel) {
+  const row = await d1EnsureChannelMigrated(env, channel);
+  if (!row) {
+    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
+  }
+  const tombRes = await env.TRIPS_DB.prepare(
+    "SELECT item_type AS type, item_id AS id, deleted_at AS deletedAt FROM tombstones WHERE channel = ? ORDER BY deleted_at ASC"
+  ).bind(channel).all();
+  return {
+    payload: parseJsonSafe(row.payload_json, {}),
+    revision: Number(row.revision) || 0,
+    updatedAt: row.updated_at || null,
+    snapshotId: row.last_snapshot_id || null,
+    tombstones: tombRes?.results || [],
+  };
+}
+
+async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null }) {
+  if (idempotencyKey) {
+    const idemRow = await env.TRIPS_DB.prepare(
+      "SELECT response_json FROM idempotency_keys WHERE channel = ? AND idem_key = ?"
+    ).bind(channel, idempotencyKey).first();
+    if (idemRow?.response_json) {
+      const cached = parseJsonSafe(idemRow.response_json, null);
+      if (cached) {
+        return { deduplicated: true, cachedResponse: { ...cached, deduplicated: true } };
+      }
+    }
+  }
+
+  const row = await d1EnsureChannelMigrated(env, channel);
+  const currentRevision = row ? (Number(row.revision) || 0) : 0;
+  const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
+
+  if (baseRevision !== null && Number.isFinite(baseRevision) && currentRevision !== baseRevision) {
+    return { conflict: true, currentRevision };
+  }
+
+  const mergedPayload = mergeIngestPayload(currentPayload, normalizedInput, mode);
+  const nextRevision = currentRevision + 1;
+  const payloadJson = JSON.stringify(mergedPayload);
+
+  const responseObj = {
+    success: true,
+    channel,
+    mode,
+    revision: nextRevision,
+    updatedAt,
+    ...(snapshotId
+      ? {
+          snapshotId,
+          magicImportQuery: `?magic=${snapshotId}`,
+          shareViewQuery: `?view=${snapshotId}`,
+        }
+      : {}),
+    summary: summarizeIngestPayload(mergedPayload),
+  };
+
+  const stmts = [];
+  if (!row) {
+    stmts.push(
+      env.TRIPS_DB.prepare(
+        `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
+         VALUES (?, ?, ?, ?, ?)`
+      ).bind(channel, nextRevision, payloadJson, updatedAt, snapshotId || null)
+    );
+  } else {
+    stmts.push(
+      env.TRIPS_DB.prepare(
+        `UPDATE channels
+         SET revision = ?, payload_json = ?, updated_at = ?, last_snapshot_id = COALESCE(?, last_snapshot_id)
+         WHERE channel = ? AND revision = ?`
+      ).bind(nextRevision, payloadJson, updatedAt, snapshotId || null, channel, currentRevision)
+    );
+  }
+
+  if (mode === "replace") {
+    stmts.push(env.TRIPS_DB.prepare("DELETE FROM tombstones WHERE channel = ?").bind(channel));
+  }
+  if (idempotencyKey) {
+    stmts.push(
+      env.TRIPS_DB.prepare(
+        `INSERT OR REPLACE INTO idempotency_keys (channel, idem_key, revision, response_json, created_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).bind(channel, idempotencyKey, nextRevision, JSON.stringify(responseObj), Date.now())
+    );
+  }
+
+  const batchResults = await env.TRIPS_DB.batch(stmts);
+  if (row && (batchResults?.[0]?.meta?.changes || 0) === 0) {
+    return { conflict: true, currentRevision };
+  }
+
+  return {
+    conflict: false,
+    deduplicated: false,
+    mergedPayload,
+    nextRevision,
+    responseObj,
+  };
+}
+
+async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt }) {
+  const row = await d1EnsureChannelMigrated(env, channel);
+  const currentRevision = row ? (Number(row.revision) || 0) : 0;
+  const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
+
+  const nextPayload = { ...currentPayload };
+  if (Array.isArray(nextPayload[targetType])) {
+    nextPayload[targetType] = nextPayload[targetType].filter((item) => item && item.id !== targetId);
+  }
+  const nextRevision = currentRevision + 1;
+  const payloadJson = JSON.stringify(nextPayload);
+
+  const stmts = [
+    !row
+      ? env.TRIPS_DB.prepare(
+          `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
+           VALUES (?, ?, ?, ?, NULL)`
+        ).bind(channel, nextRevision, payloadJson, deletedAt)
+      : env.TRIPS_DB.prepare(
+          `UPDATE channels SET revision = ?, payload_json = ?, updated_at = ? WHERE channel = ?`
+        ).bind(nextRevision, payloadJson, deletedAt, channel),
+    env.TRIPS_DB.prepare(
+      `INSERT OR REPLACE INTO tombstones (channel, item_type, item_id, deleted_at)
+       VALUES (?, ?, ?, ?)`
+    ).bind(channel, targetType, targetId, deletedAt),
+  ];
+
+  await env.TRIPS_DB.batch(stmts);
+  return { payload: nextPayload, revision: nextRevision };
+}
+
+async function d1ClearChannel(env, channel) {
+  await env.TRIPS_DB.batch([
+    env.TRIPS_DB.prepare("DELETE FROM channels WHERE channel = ?").bind(channel),
+    env.TRIPS_DB.prepare("DELETE FROM tombstones WHERE channel = ?").bind(channel),
+    env.TRIPS_DB.prepare("DELETE FROM idempotency_keys WHERE channel = ?").bind(channel),
+  ]);
+  // 若 KV 仍有同頻道舊鍵一併清除，避免後續懶遷移復活已刪除頻道
+  if (env.SHARED_TRIPS) {
+    const keysToDelete = [`api_sync:${channel}`];
+    if (typeof env.SHARED_TRIPS.list === "function") {
+      const inboxPrefix = `api_inbox:${channel}:`;
+      let cursor;
+      do {
+        const page = await env.SHARED_TRIPS.list({ prefix: inboxPrefix, cursor });
+        if (Array.isArray(page?.keys)) {
+          keysToDelete.push(...page.keys.map((k) => k.name));
+        }
+        cursor = page?.list_complete ? undefined : page?.cursor;
+      } while (cursor);
+    }
+    await Promise.all(keysToDelete.map((k) => env.SHARED_TRIPS.delete(k)));
+  }
+}
+
+async function d1ListChannels(env) {
+  const channels = new Set();
+  const res = await env.TRIPS_DB.prepare("SELECT channel FROM channels ORDER BY channel ASC").all();
+  for (const row of res?.results || []) {
+    if (row?.channel) channels.add(row.channel);
+  }
+  // 合併尚未懶遷移的 KV 頻道名稱，確保清單完整
+  if (env.SHARED_TRIPS && typeof env.SHARED_TRIPS.list === "function") {
+    for (const prefix of ["api_sync:", "api_inbox:"]) {
+      let cursor;
+      do {
+        const page = await env.SHARED_TRIPS.list({ prefix, cursor });
+        for (const k of page?.keys || []) {
+          const name = k.name || "";
+          if (name.startsWith("api_sync:")) {
+            const ch = name.slice("api_sync:".length);
+            if (ch) channels.add(ch);
+          } else if (name.startsWith("api_inbox:")) {
+            const ch = name.slice("api_inbox:".length).split(":")[0];
+            if (ch) channels.add(ch);
+          }
+        }
+        cursor = page?.list_complete ? undefined : page?.cursor;
+      } while (cursor);
+    }
+  }
+  return Array.from(channels).sort();
+}
+
+async function d1CompactCleanup(env, channel) {
+  const cutoff = Date.now() - IDEM_TTL_MS;
+  const delRes = await env.TRIPS_DB.prepare(
+    "DELETE FROM idempotency_keys WHERE created_at < ?"
+  ).bind(cutoff).run();
+  const state = await d1ReadChannel(env, channel);
+  return {
+    revision: state.revision,
+    cleanedIdemKeys: delRes?.meta?.changes || 0,
+  };
+}
+
 /**
  * 解析環境變數中的 Master Token 清單（支援以逗號分隔多組靜態 Master Token）
  */
@@ -597,11 +943,16 @@ async function authenticateApiRequest(request, env) {
     }
   }
 
-  // 2. 再比對 KV 子金鑰註冊表 (以 SHA-256 雜湊比對)
-  if (env.SHARED_TRIPS) {
+  // 2. 再比對子金鑰註冊表（D1 優先，未綁定 D1 時回退 KV；皆以 SHA-256 雜湊比對）
+  if (hasApiStorage(env)) {
     const tokenHash = await sha256Hex(providedToken);
-    const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
-    const matched = registry.find((k) => k && k.tokenHash && timingSafeEqualStr(k.tokenHash, tokenHash));
+    let matched = null;
+    if (env.TRIPS_DB) {
+      matched = await d1FindSubKeyByHash(env, tokenHash);
+    } else if (env.SHARED_TRIPS) {
+      const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
+      matched = registry.find((k) => k && k.tokenHash && timingSafeEqualStr(k.tokenHash, tokenHash)) || null;
+    }
 
     if (matched) {
       if (matched.expiresAt && new Date(matched.expiresAt).getTime() < Date.now()) {
@@ -620,6 +971,7 @@ async function authenticateApiRequest(request, env) {
         allowedChannels: Array.isArray(matched.allowedChannels) && matched.allowedChannels.length > 0
           ? matched.allowedChannels
           : ["*"],
+        expiresAt: matched.expiresAt || null,
       };
     }
   }
@@ -831,7 +1183,9 @@ export default {
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "2.1.0",
+        version: "2.2.0",
+        storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
+        d1Bound: Boolean(env.TRIPS_DB),
         kvBound: Boolean(env.SHARED_TRIPS),
         ts: new Date().toISOString(),
       });
@@ -872,7 +1226,7 @@ export default {
 
     // ── 路由 /api/v1/channels — 列出活躍同步通道 (僅 Master Token，嚴格排除系統鍵) ──
     if (url.pathname === "/api/v1/channels" && request.method === "GET") {
-      if (!env.SHARED_TRIPS) return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
+      if (!hasApiStorage(env)) return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) {
         if (auth.status === 401) recordAuthFailure(request);
@@ -880,6 +1234,10 @@ export default {
       }
       if (auth.role !== "admin") {
         return json({ error: "權限不足 (403 Forbidden)：僅限 Master Admin Token 可查詢通道清單" }, 403);
+      }
+      if (env.TRIPS_DB) {
+        const list = await d1ListChannels(env);
+        return json({ success: true, storageEngine: "d1-hybrid", channels: list });
       }
       const channels = new Set();
       if (typeof env.SHARED_TRIPS.list === "function") {
@@ -902,12 +1260,12 @@ export default {
           } while (cursor);
         }
       }
-      return json({ success: true, channels: Array.from(channels).sort() });
+      return json({ success: true, storageEngine: "kv", channels: Array.from(channels).sort() });
     }
 
-    // ── 路由 /api/v1/ingest/compact — 手動壓縮指定通道 Inbox ─────────────────
+    // ── 路由 /api/v1/ingest/compact — 手動壓縮指定通道 Inbox（D1 模式下清理過期冪等鍵） ──
     if (url.pathname === "/api/v1/ingest/compact" && request.method === "POST") {
-      if (!env.SHARED_TRIPS) return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
+      if (!hasApiStorage(env)) return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) {
         if (auth.status === 401) recordAuthFailure(request);
@@ -916,9 +1274,20 @@ export default {
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const access = checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) return json({ error: access.error }, access.status);
+      if (env.TRIPS_DB) {
+        const cleaned = await d1CompactCleanup(env, channel);
+        return json({
+          success: true,
+          storageEngine: "d1-hybrid",
+          channel,
+          revision: cleaned.revision,
+          compactedEvents: cleaned.cleanedIdemKeys,
+        });
+      }
       const replayed = await replayChannelInbox(env.SHARED_TRIPS, channel, { forceCompact: true });
       return json({
         success: true,
+        storageEngine: "kv",
         channel,
         revision: replayed.revision,
         compactedEvents: replayed.compactedCount || 0,
@@ -927,7 +1296,7 @@ export default {
 
     // ── 路由 /api/v1/export — 直接匯出 ics / gpx / csv / json ─────────────────
     if (url.pathname === "/api/v1/export" && request.method === "GET") {
-      if (!env.SHARED_TRIPS) return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
+      if (!hasApiStorage(env)) return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) {
         if (auth.status === 401) recordAuthFailure(request);
@@ -938,7 +1307,9 @@ export default {
       if (!access.allowed) return json({ error: access.error }, access.status);
 
       const format = (url.searchParams.get("format") || "json").toLowerCase();
-      const replayed = await replayChannelInbox(env.SHARED_TRIPS, channel);
+      const replayed = env.TRIPS_DB
+        ? await d1ReadChannel(env, channel)
+        : await replayChannelInbox(env.SHARED_TRIPS, channel);
       const payload = replayed.payload || {};
 
       if (format === "csv") {
@@ -983,8 +1354,8 @@ export default {
 
     // ── 路由 /api/v1/keys — 子金鑰簽發、清單查詢與撤銷管理接口 (僅限 Master Token) ──
     if (url.pathname === "/api/v1/keys") {
-      if (!env.SHARED_TRIPS) {
-        return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
+      if (!hasApiStorage(env)) {
+        return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       }
 
       const auth = await authenticateApiRequest(request, env);
@@ -999,7 +1370,9 @@ export default {
 
       // 1. GET /api/v1/keys — 列出所有已簽發的子金鑰 (僅回傳遮罩與權限設定，不回傳雜湊或明文)
       if (request.method === "GET") {
-        const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
+        const registry = env.TRIPS_DB
+          ? await d1ListSubKeys(env)
+          : await loadSubKeysRegistry(env.SHARED_TRIPS);
         const now = Date.now();
         const safeKeys = registry.map((k) => ({
           id: k.id,
@@ -1050,7 +1423,6 @@ export default {
         const id = `key_${uuid().slice(0, 12)}`;
         const createdAt = new Date().toISOString();
 
-        const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
         const newEntry = {
           id,
           label,
@@ -1061,8 +1433,13 @@ export default {
           createdAt,
           expiresAt,
         };
-        registry.push(newEntry);
-        await saveSubKeysRegistry(env.SHARED_TRIPS, registry);
+        if (env.TRIPS_DB) {
+          await d1CreateSubKey(env, newEntry);
+        } else {
+          const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
+          registry.push(newEntry);
+          await saveSubKeysRegistry(env.SHARED_TRIPS, registry);
+        }
         auditLog("subkey_created", { keyId: id, label, permissions, allowedChannels, expiresAt });
 
         return json({
@@ -1096,6 +1473,15 @@ export default {
           return json({ error: "請提供欲撤銷的子金鑰 id (?id=key_...)" }, 400);
         }
 
+        if (env.TRIPS_DB) {
+          const res = await d1RevokeSubKey(env, keyId);
+          if (!res.found) {
+            return json({ error: `找不到指定的子金鑰 (${keyId})` }, 404);
+          }
+          auditLog("subkey_revoked", { revokedId: keyId, remainingCount: res.remainingCount });
+          return json({ success: true, revokedId: keyId, remainingCount: res.remainingCount });
+        }
+
         const registry = await loadSubKeysRegistry(env.SHARED_TRIPS);
         const nextRegistry = registry.filter((k) => k && k.id !== keyId);
         if (nextRegistry.length === registry.length) {
@@ -1111,8 +1497,8 @@ export default {
 
     // ── 路由 /api/v1/ingest (或 /api/v1/sync) — 帶認證的外部寫入與前端同步接口 ──
     if (url.pathname === "/api/v1/ingest" || url.pathname === "/api/v1/sync") {
-      if (!env.SHARED_TRIPS) {
-        return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
+      if (!hasApiStorage(env)) {
+        return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       }
 
       const auth = await authenticateApiRequest(request, env);
@@ -1124,7 +1510,7 @@ export default {
 
       const queryChannel = url.searchParams.get("channel");
 
-      // 1. GET /api/v1/ingest — 讀取並重播雲端 Append-Only Inbox 通道最新資料（支援 summaryOnly / type / date 篩選）
+      // 1. GET /api/v1/ingest — 讀取通道最新資料（D1 強一致讀取 / KV 重播，支援 summaryOnly / type / date 篩選）
       if (request.method === "GET") {
         const channel = sanitizeChannel(queryChannel);
         const access = checkKeyAuthorization(auth, "read", channel);
@@ -1133,7 +1519,9 @@ export default {
           return json({ error: access.error }, access.status);
         }
 
-        const replayed = await replayChannelInbox(env.SHARED_TRIPS, channel);
+        const replayed = env.TRIPS_DB
+          ? await d1ReadChannel(env, channel)
+          : await replayChannelInbox(env.SHARED_TRIPS, channel);
         if (!replayed.payload || replayed.revision === 0) {
           return json({
             success: true,
@@ -1237,7 +1625,9 @@ export default {
           !isDryRun && (url.searchParams.get("createSnapshot") === "true" || normalizedInput.createSnapshot === true);
 
         if (isDryRun) {
-          const current = await replayChannelInbox(env.SHARED_TRIPS, channel);
+          const current = env.TRIPS_DB
+            ? await d1ReadChannel(env, channel)
+            : await replayChannelInbox(env.SHARED_TRIPS, channel);
           const simulated = mergeIngestPayload(current.payload || {}, normalizedInput, mode);
           return json({
             success: true,
@@ -1256,7 +1646,53 @@ export default {
         const rawIdemKey = (request.headers.get("X-Idempotency-Key") || "").trim();
         const idempotencyKey = rawIdemKey && /^[a-zA-Z0-9._:-]{1,64}$/.test(rawIdemKey) ? rawIdemKey : null;
 
-        // 每個寫入事件寫入獨立 KV Key，完全避免併發 Read-Modify-Write 覆蓋
+        // 樂觀併發控制：支援 If-Match Header 或 Query/Body baseRevision
+        const rawIfMatch = (request.headers.get("If-Match") || "").replace(/"/g, "").trim();
+        const rawBaseRev = rawIfMatch || url.searchParams.get("baseRevision") || (normalizedInput.baseRevision ?? "");
+        const baseRevision = rawBaseRev !== "" && Number.isFinite(Number(rawBaseRev)) ? Number(rawBaseRev) : null;
+
+        if (env.TRIPS_DB) {
+          const d1Res = await d1WriteChannel(env, {
+            channel,
+            normalizedInput,
+            mode,
+            idempotencyKey,
+            snapshotId,
+            updatedAt,
+            baseRevision,
+          });
+          if (d1Res.deduplicated) {
+            return json(d1Res.cachedResponse);
+          }
+          if (d1Res.conflict) {
+            return json({
+              error: `版本衝突 (409 Conflict)：雲端最新版本為 revision ${d1Res.currentRevision}，請先拉取最新版本再重試`,
+              channel,
+              currentRevision: d1Res.currentRevision,
+            }, 409);
+          }
+
+          if (shouldCreateSnapshot && snapshotId && env.SHARED_TRIPS) {
+            await env.SHARED_TRIPS.put(snapshotId, JSON.stringify(d1Res.mergedPayload), {
+              expirationTtl: 60 * 60 * 24 * 30,
+            });
+          }
+
+          auditLog("ingest_write", {
+            storageEngine: "d1-hybrid",
+            channel,
+            method: request.method,
+            mode,
+            revision: d1Res.nextRevision,
+            keyId: auth.keyId,
+            author: auth.label,
+            createdSnapshot: Boolean(snapshotId && env.SHARED_TRIPS),
+          });
+
+          return json(d1Res.responseObj);
+        }
+
+        // KV 回退模式：每個寫入事件寫入獨立 KV Key，完全避免併發 Read-Modify-Write 覆蓋
         const inboxEventKey = `api_inbox:${channel}:${paddedTs}_${eventId}`;
         const eventRecord = {
           id: eventId,
@@ -1327,8 +1763,20 @@ export default {
           if (!ALLOWED_ITEM_TYPES.has(targetType) || !targetId) {
             return json({ error: "單筆刪除必須同時提供合法的 type（如 activities / expenses / todos）與 id" }, 400);
           }
-          const eventId = uuid();
           const deletedAt = new Date().toISOString();
+          if (env.TRIPS_DB) {
+            const d1Del = await d1DeleteItem(env, { channel, targetType, targetId, deletedAt });
+            auditLog("ingest_item_deleted", { storageEngine: "d1-hybrid", channel, targetType, targetId, revision: d1Del.revision, keyId: auth.keyId });
+            return json({
+              success: true,
+              channel,
+              deleted: { type: targetType, id: targetId, deletedAt },
+              revision: d1Del.revision,
+              summary: summarizeIngestPayload(d1Del.payload || {}),
+            });
+          }
+
+          const eventId = uuid();
           const paddedTs = String(Date.now()).padStart(15, "0");
           const inboxEventKey = `api_inbox:${channel}:${paddedTs}_${eventId}`;
           await env.SHARED_TRIPS.put(inboxEventKey, JSON.stringify({
@@ -1342,13 +1790,24 @@ export default {
           }), { expirationTtl: API_KV_TTL_SECONDS });
 
           const replayed = await replayChannelInbox(env.SHARED_TRIPS, channel);
-          auditLog("ingest_item_deleted", { channel, targetType, targetId, revision: replayed.revision, keyId: auth.keyId });
+          auditLog("ingest_item_deleted", { storageEngine: "kv", channel, targetType, targetId, revision: replayed.revision, keyId: auth.keyId });
           return json({
             success: true,
             channel,
             deleted: { type: targetType, id: targetId, deletedAt },
             revision: replayed.revision,
             summary: summarizeIngestPayload(replayed.payload || {}),
+          });
+        }
+
+        if (env.TRIPS_DB) {
+          await d1ClearChannel(env, channel);
+          auditLog("ingest_cleared", { storageEngine: "d1-hybrid", channel, keyId: auth.keyId });
+          return json({
+            success: true,
+            channel,
+            cleared: true,
+            deletedEventsCount: 0,
           });
         }
 

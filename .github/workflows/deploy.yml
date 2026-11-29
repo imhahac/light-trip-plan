@@ -90,6 +90,7 @@ jobs:
         env:
           CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           KV_ID: ${{ vars.SHARED_TRIPS_KV_ID }}
+          D1_ID: ${{ vars.TRIPS_D1_DATABASE_ID }}
         run: |
           if [ -n "$CF_TOKEN" ] && [ -n "$KV_ID" ]; then
             echo "configured=true" >> "$GITHUB_OUTPUT"
@@ -98,14 +99,43 @@ jobs:
             echo "configured=false" >> "$GITHUB_OUTPUT"
             echo "::notice ::Cloudflare API Token (Secret) 或 SHARED_TRIPS_KV_ID (Variable) 未設定，跳過 Worker 自動發布。"
           fi
+          if [ -n "$CF_TOKEN" ] && [ -n "$D1_ID" ]; then
+            echo "d1_configured=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare D1 Database ID detected. Enabling D1 Hybrid mode + migrations."
+          else
+            echo "d1_configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice ::TRIPS_D1_DATABASE_ID 未設定，Worker 將維持 KV 模式運行（不影響部署）。"
+          fi
 
-      - name: Inject KV ID from GitHub Vars
+      - name: Inject KV ID (and optional D1 Database ID) from GitHub Vars
         if: steps.check-config.outputs.configured == 'true'
         shell: bash
+        env:
+          KV_ID: ${{ vars.SHARED_TRIPS_KV_ID }}
+          D1_ID: ${{ vars.TRIPS_D1_DATABASE_ID }}
         run: |
           # 將 wrangler.toml 中的 __KV_ID__ 替換為 GitHub Variables 中的值
-          # 本機路徑為 cloudflare-worker/wrangler.toml
-          sed -i "s/__KV_ID__/${{ vars.SHARED_TRIPS_KV_ID }}/g" cloudflare-worker/wrangler.toml
+          sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
+
+          # 若有設定 TRIPS_D1_DATABASE_ID，動態附加 [[d1_databases]] 綁定區塊（啟用 Hybrid D1+KV 模式）
+          if [ -n "$D1_ID" ]; then
+            cat >> cloudflare-worker/wrangler.toml <<EOF
+
+[[d1_databases]]
+binding = "TRIPS_DB"
+database_name = "light-trip-plan-db"
+database_id = "${D1_ID}"
+migrations_dir = "migrations"
+EOF
+          fi
+
+      - name: Apply Cloudflare D1 Migrations (Remote)
+        if: steps.check-config.outputs.configured == 'true' && steps.check-config.outputs.d1_configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare-worker'
+          command: d1 migrations apply light-trip-plan-db --remote
 
       - name: Validate Cloudflare Worker (Dry Run)
         if: steps.check-config.outputs.configured == 'true'

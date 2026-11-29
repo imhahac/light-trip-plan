@@ -1,6 +1,10 @@
-# Cloudflare Worker KV 唯讀分享與 API v2.1 同步功能 — 部署與驗證手冊
+# Cloudflare Worker Hybrid (D1 + KV) 唯讀分享與 API v2.2 同步功能 — 部署與驗證手冊
 
 > 📖 若您已完成部署，欲查詢 `/api/v1/ingest` 批次寫入、局部修改 (`PATCH`)、精準刪除 (`DELETE`)、多頻道查詢、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入與雲端自動同步 API 使用指南 (API_GUIDE.md)](./API_GUIDE.md)**。
+
+### 架構分工（v2.2 Hybrid 模式）
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、冪等鍵、Tombstone 與子金鑰（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時會自動無縫回退 KV，既有 KV 頻道（如 `tokyo-2026`）亦會於首次存取自動懶遷移至 D1。
+- **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
 
 本手冊提供兩條部署路徑：
 - **路徑 A：GitHub Actions 自動化部署 (推薦)** — 透過 `.github/workflows/deploy.yml` 通過 CI 門禁後自動注入 KV ID、執行 `--dry-run` 驗證並發布。
@@ -15,6 +19,15 @@
 3. 點擊 **Create a namespace**。
 4. **Name**：輸入 `SHARED_TRIPS`（或自訂易辨識名稱）。
 5. **複製 Namespace ID**（32 位十六進位字串，例如 `a1b2c3d4e5f67890123456789abcdef0`）。
+
+---
+
+## 共通步驟 1.5：建立 D1 資料庫（推薦，啟用 Hybrid 強一致模式）
+
+1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com)。
+2. 左側選單選擇 **Workers & Pages** → **D1 SQL Database** → 點擊 **Create**。
+3. **Database name**：輸入 `light-trip-plan-db`；**Location**：建議選擇 **Asia-Pacific (APAC)**。
+4. 建立完成後複製 **Database ID**（UUID 格式），稍後填入 GitHub Variable `TRIPS_D1_DATABASE_ID`。
 
 ---
 
@@ -49,16 +62,17 @@ npx wrangler secret put AIRLABS_API_KEY
 
 - **Variables (公開變數)**：
   - `SHARED_TRIPS_KV_ID`：填入共通步驟 1 取得的 **KV Namespace ID**。
+  - `TRIPS_D1_DATABASE_ID`（推薦）：填入共通步驟 1.5 取得的 **D1 Database ID**（設定後 CI 會自動附加 `[[d1_databases]]` 並執行 `wrangler d1 migrations apply --remote`）。
   - `VITE_FLIGHT_PROXY_URL`：填入您的 Worker 網址（例如 `https://flight-api-proxy.<your-subdomain>.workers.dev`，供前端 Vite 建置時注入）。
 
 - **Secrets (機密)**：
-  - `CLOUDFLARE_API_TOKEN`：具備 Workers 編輯權限的 Cloudflare API Token。
+  - `CLOUDFLARE_API_TOKEN`：具備 `Workers Scripts: Edit` 與 **`D1: Edit`** 權限的 Cloudflare API Token。
 
 #### 🔑 如何取得 `CLOUDFLARE_API_TOKEN`？
 1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com)。
 2. 點擊右上角人像圖示 → **My Profile** → 左側 **API Tokens**。
 3. 點擊 **Create Token** → 找到 **Edit Cloudflare Workers** 模板並點擊 **Use template**。
-4. 確認 Permissions 具備 `Workers Scripts: Edit`（預設已帶入）。
+4. 在 Permissions 區塊確認具備 `Workers Scripts: Edit`，若要啟用 D1 自動遷移，**請按 `+ Add more` 補加 `Account` → `D1` → `Edit`**。
 5. **Account Resources** 選擇您的帳號；**Zone Resources** 選擇 **All zones**（或指定網域）。
 6. 點擊 **Continue to summary** → **Create Token**，複製 Token 並填入 GitHub Secret `CLOUDFLARE_API_TOKEN`。
 
@@ -103,11 +117,11 @@ export WORKER_URL="https://flight-api-proxy.<your-subdomain>.workers.dev"
 export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
 ```
 
-### 1. 健康檢查與 KV 綁定確認（免認證）
+### 1. 健康檢查與 D1 / KV 綁定確認（免認證）
 ```bash
 curl -sS "$WORKER_URL/api/v1/health"
 ```
-預期回傳包含 `"ok": true`、`"version": "2.1.0"` 與 `"kvBound": true`。若 `"kvBound": false`，代表 `SHARED_TRIPS` 尚未綁定。
+預期回傳包含 `"ok": true`、`"version": "2.2.0"`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true` 與 `"kvBound": true`。（若尚未設定 `TRIPS_D1_DATABASE_ID`，則 `"storageEngine": "kv"`, `"d1Bound": false` 仍可正常運作）。
 
 ### 2. OpenAPI 3.1 規格書確認（免認證）
 ```bash

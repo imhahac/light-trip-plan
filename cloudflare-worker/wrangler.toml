@@ -2,14 +2,24 @@ name = "flight-api-proxy"
 main = "worker.js"
 compatibility_date = "2024-01-01"
 
-# ── KV Namespace 綁定 ──────────────────────────────────────────────────────────
+# ── KV Namespace 綁定（專責 /share/:uuid 30 天 TTL 唯讀分享快照；未綁定 D1 時亦作 API 回退） ──
 # 步驟：
 # 1. 執行 `npx wrangler kv:namespace create SHARED_TRIPS` (線上)
-# 2. 將產生的 id 填入下方 `id = "你的KV命名空間ID"`
-# 3. 若要在本地測試執行 `npx wrangler kv:namespace create SHARED_TRIPS --preview`，
-#    並將 preview_id 填入下方。
+# 2. 將產生的 id 填入 GitHub Variable `SHARED_TRIPS_KV_ID`（CI 會自動替換下方 __KV_ID__）
 
 [[kv_namespaces]]
 binding = "SHARED_TRIPS"
 id = "__KV_ID__"
 # preview_id = "your_preview_kv_id"  # 本地開發用（可選）
+
+# ── D1 SQLite 綁定（選配 Hybrid 強一致同步與子金鑰儲存層） ─────────────────────────
+# 若已於 Cloudflare 建立 D1 資料庫 `light-trip-plan-db`（建議選 APAC 區域），
+# 請將 Database ID 填入 GitHub Variable `TRIPS_D1_DATABASE_ID`：
+# GitHub Actions 會在部署時自動附加下方區塊並執行 `wrangler d1 migrations apply --remote`。
+# 本機手動部署時可取消註解並填入真實 database_id（勿 commit 真實 ID）：
+#
+# [[d1_databases]]
+# binding = "TRIPS_DB"
+# database_name = "light-trip-plan-db"
+# database_id = "__D1_DATABASE_ID__"
+# migrations_dir = "migrations"
