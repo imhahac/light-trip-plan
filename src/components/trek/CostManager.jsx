@@ -22,7 +22,8 @@ import {
     PieChart as PieIcon,
     Wallet,
     CreditCard,
-    LayoutDashboard,
+    Edit2,
+    X,
     Calendar,
     Plane,
     Hotel,
@@ -89,7 +90,7 @@ const CustomTooltip = ({ active, payload }) => {
 
 export default function CostManager() {
     const { lang } = useI18n();
-    const { activeTrip, trips = [], reservations = [], dataVersion = 0 } = useTrek();
+    const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip } = useTrek();
     const { activeTab } = useUIContext();
     const {
         safeTickets = [],
@@ -102,11 +103,18 @@ export default function CostManager() {
     // 範圍模式：'trip' (預設：僅當前選定行程) | 'all' (全域：所有行程整合總匯)
     const [scope, setScope] = useLocalStorage(STORAGE_KEYS.COST_SCOPE, 'trip');
 
-    // 視圖模式：'split' (多幣別拆帳) | 'analytics' (成本與CP值分析) | 'all' (全景整合)
+    // 視圖模式：'split' (多幣別拆帳與結算) | 'analytics' (成本與CP值分析)
     const [subView, setSubView] = useLocalStorage(
         STORAGE_KEYS.COST_SUB_VIEW,
         activeTab === 'analytics' ? 'analytics' : 'split'
     );
+
+    // 兼容舊版儲存的 'all' 狀態：自動收斂回 'split'，避免與 analytics 畫面重複
+    useEffect(() => {
+        if (subView === 'all') {
+            setSubView('split');
+        }
+    }, [subView, setSubView]);
 
     // 當外部切換至舊版 analytics 頁籤時同步內部視圖（一般 costs 頁籤保留使用者上次選定的 subView）
     useEffect(() => {
@@ -114,6 +122,42 @@ export default function CostManager() {
             setSubView('analytics');
         }
     }, [activeTab, setSubView]);
+
+    // 當前旅程總預算行內編輯狀態
+    const [isEditingBudget, setIsEditingBudget] = useState(false);
+    const [budgetDraft, setBudgetDraft] = useState('');
+    const [isSavingBudget, setIsSavingBudget] = useState(false);
+
+    // 切換旅程或檢視範圍時自動關閉行內預算編輯，避免誤存至另一趟旅程
+    useEffect(() => {
+        setIsEditingBudget(false);
+    }, [activeTrip?.id, scope]);
+
+    const handleStartEditBudget = () => {
+        if (!activeTrip) return;
+        setBudgetDraft(activeTrip.budget ? String(activeTrip.budget) : '');
+        setIsEditingBudget(true);
+    };
+
+    const handleSaveInlineBudget = async () => {
+        if (!activeTrip || !updateTrip) return;
+        const parsed = Number(budgetDraft);
+        if (budgetDraft !== '' && (!Number.isFinite(parsed) || parsed < 0)) {
+            toast.error('請輸入有效的非負預算金額');
+            return;
+        }
+        const nextBudget = budgetDraft === '' ? 0 : Math.round(parsed);
+        setIsSavingBudget(true);
+        try {
+            await updateTrip(activeTrip.id, { budget: nextBudget });
+            toast.success(nextBudget > 0 ? `已更新旅程總預算為 ${nextBudget.toLocaleString()} ${activeTrip.baseCurrency || 'TWD'}` : '已清除旅程總預算');
+            setIsEditingBudget(false);
+        } catch (err) {
+            toast.error(`更新預算失敗：${err?.message || '請稍後再試'}`);
+        } finally {
+            setIsSavingBudget(false);
+        }
+    };
 
     const [customExpenses, setCustomExpenses] = useState([]);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -850,18 +894,6 @@ export default function CostManager() {
                         <PieIcon className="w-3.5 h-3.5" />
                         <span>成本與 CP 值分析</span>
                     </button>
-
-                    <button
-                        onClick={() => handleSwitchSubView('all')}
-                        className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                            subView === 'all' 
-                                ? 'bg-white text-indigo-700 shadow-sm' 
-                                : 'text-slate-600 hover:text-slate-900'
-                        }`}
-                    >
-                        <LayoutDashboard className="w-3.5 h-3.5" />
-                        <span>財務全景視圖</span>
-                    </button>
                 </div>
 
                 {/* 範圍切換 (Scope Switcher) + 動作按鈕 */}
@@ -912,8 +944,8 @@ export default function CostManager() {
                 </div>
             </div>
 
-            {/* ── 模組 A：成本與 CP 值分析儀表板 (在 analytics 或 all 模式顯示) ── */}
-            {(subView === 'analytics' || subView === 'all') && (
+            {/* ── 模組 A：成本與 CP 值分析儀表板 ── */}
+            {subView === 'analytics' && (
                 <div className="space-y-6">
                     {/* 5 大核心指標卡 */}
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
@@ -1093,8 +1125,8 @@ export default function CostManager() {
                 </div>
             )}
 
-            {/* ── 模組 B：多幣別拆帳與結算 (在 split 或 all 模式顯示) ── */}
-            {(subView === 'split' || subView === 'all') && (
+            {/* ── 模組 B：多幣別拆帳與結算 ── */}
+            {subView !== 'analytics' && (
                 <div className="space-y-6">
                     {/* Phase 5C.1: 每人花費明細總覽表 (Per-Person Summary) */}
                     {perPersonSummary.length > 0 && (
@@ -1141,19 +1173,88 @@ export default function CostManager() {
                             <p className="text-xs text-slate-400 mt-2">共整合 {unifiedExpenses.length} 筆消費明細</p>
                         </div>
 
-                        <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm">
-                            <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">
-                                {scope === 'trip' ? '當前旅程總預算' : '全站旅程總預算'}
-                            </span>
-                            <div className="text-2xl font-black text-slate-800 mt-1 font-mono">
-                                {totalBudget > 0 ? `$${totalBudget.toLocaleString()}` : '未設定'}
-                                {totalBudget > 0 && <span className="text-sm font-normal text-slate-400 ml-1.5">{baseCurrency}</span>}
+                        <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
+                            <div>
+                                <div className="flex items-center justify-between gap-2">
+                                    <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">
+                                        {scope === 'trip' ? '當前旅程總預算' : '全站旅程總預算'}
+                                    </span>
+                                    {scope === 'trip' && activeTrip && !isEditingBudget && (
+                                        <button
+                                            type="button"
+                                            onClick={handleStartEditBudget}
+                                            className="px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 text-[11px] font-bold flex items-center gap-1 transition"
+                                            title="直接修改當前旅程總預算"
+                                        >
+                                            <Edit2 className="w-3 h-3" />
+                                            <span>{totalBudget > 0 ? '修改' : '設定預算'}</span>
+                                        </button>
+                                    )}
+                                </div>
+
+                                {isEditingBudget && scope === 'trip' ? (
+                                    <div className="mt-2 space-y-2">
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="number"
+                                                min="0"
+                                                step="1000"
+                                                autoFocus
+                                                value={budgetDraft}
+                                                onChange={(e) => setBudgetDraft(e.target.value)}
+                                                onKeyDown={(e) => {
+                                                    if (e.key === 'Enter') handleSaveInlineBudget();
+                                                    if (e.key === 'Escape') setIsEditingBudget(false);
+                                                }}
+                                                placeholder="輸入總預算金額..."
+                                                className="w-full px-2.5 py-1.5 text-sm font-mono font-bold bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-indigo-300 dark:border-indigo-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                                            />
+                                            <span className="text-xs font-bold text-slate-400 shrink-0">{baseCurrency}</span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={handleSaveInlineBudget}
+                                                disabled={isSavingBudget}
+                                                className="flex-1 py-1 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-lg transition flex items-center justify-center gap-1 disabled:opacity-50"
+                                            >
+                                                <Check className="w-3.5 h-3.5" />
+                                                <span>儲存</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsEditingBudget(false)}
+                                                className="px-2.5 py-1 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 text-xs font-bold rounded-lg transition flex items-center justify-center"
+                                                title="取消"
+                                            >
+                                                <X className="w-3.5 h-3.5" />
+                                            </button>
+                                        </div>
+                                    </div>
+                                ) : (
+                                    <>
+                                        <div className="text-2xl font-black text-slate-800 dark:text-slate-100 mt-1 font-mono">
+                                            {totalBudget > 0 ? `$${totalBudget.toLocaleString()}` : '未設定'}
+                                            {totalBudget > 0 && <span className="text-sm font-normal text-slate-400 ml-1.5">{baseCurrency}</span>}
+                                        </div>
+                                        {budgetRemaining != null && (() => {
+                                            const pct = Math.min(100, Math.round((totalSpentTWD / totalBudget) * 100));
+                                            const barColor = pct >= 100 ? 'bg-rose-500' : pct >= 80 ? 'bg-amber-500' : 'bg-emerald-500';
+                                            return (
+                                                <div className="mt-2 space-y-1.5">
+                                                    <div className="h-1.5 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                                        <div className={`h-full rounded-full transition-all duration-300 ${barColor}`} style={{ width: `${pct}%` }} />
+                                                    </div>
+                                                    <p className={`text-xs font-bold flex items-center justify-between ${budgetRemaining >= 0 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
+                                                        <span>{budgetRemaining >= 0 ? `剩餘額度: $${Math.round(budgetRemaining).toLocaleString()}` : `超出預算: $${Math.round(Math.abs(budgetRemaining)).toLocaleString()}`}</span>
+                                                        <span className="font-mono text-[11px] opacity-80">{pct}%</span>
+                                                    </p>
+                                                </div>
+                                            );
+                                        })()}
+                                    </>
+                                )}
                             </div>
-                            {budgetRemaining != null && (
-                                <p className={`text-xs mt-2 font-bold ${budgetRemaining >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
-                                    {budgetRemaining >= 0 ? `剩餘額度: $${budgetRemaining.toLocaleString()}` : `超出預算: $${Math.abs(budgetRemaining).toLocaleString()}`}
-                                </p>
-                            )}
                         </div>
 
                         <div className="bg-white rounded-2xl p-5 border border-slate-200/80 shadow-sm flex flex-col justify-between">
