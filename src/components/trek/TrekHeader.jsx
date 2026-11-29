@@ -39,7 +39,26 @@ import { useSyncContext } from '../../contexts/SyncContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { isManualOfflineMode, setManualOfflineMode, subscribeOfflineMode } from '../../services/sync/offlineModeService';
 import { flushOfflineOutbox, resolveOutboxConflict } from '../../services/sync/offlineOutboxService';
-import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
+import {
+    getStoredApiSyncConfig,
+    getLastSyncedRevision,
+    setLastSyncedRevision,
+    pullFromIngestApi,
+    pushToIngestApi,
+} from '../../services/api/ingestApiService';
+import {
+    parseUnifiedJsonInput,
+    executeUnifiedJsonImport,
+    buildFullJsonExport,
+} from '../../services/import/jsonTripImportService';
+import { placeItemRepo, packingRepo, expenseRepo, todoRepo } from '../../services/db';
+import {
+    useTicketDataContext,
+    useHotelDataContext,
+    useActivityDataContext,
+    useOverrideDataContext,
+} from '../../contexts/DataContext';
+import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { CONFIG } from '../../constants/config';
 import ExportImportModal from './ExportImportModal';
 import ConflictResolutionModal from './ConflictResolutionModal';
@@ -48,16 +67,19 @@ import QuickHelpModal from './QuickHelpModal';
 import { useI18n } from '../../i18n';
 
 export default function TrekHeader() {
-    const { t } = useI18n();
+    const { t, lang } = useI18n();
     const { 
         trips, 
         activeTrip, 
         activeTripId, 
+        dayPlans = [],
+        reservations = [],
         selectTrip, 
         createTrip, 
         updateTrip,
         deleteTrip,
         toggleArchiveTrip,
+        refreshTrips,
         isSharedView,
         isLoading
     } = useTrek();
@@ -84,6 +106,137 @@ export default function TrekHeader() {
     const [isResolvingConflict, setIsResolvingConflict] = useState(false);
     const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
+    const [isKvMenuOpen, setIsKvMenuOpen] = useState(false);
+    const [isKvSyncing, setIsKvSyncing] = useState(false);
+    const [kvSyncMeta, setKvSyncMeta] = useState(() => {
+        const cfg = getStoredApiSyncConfig();
+        return {
+            configured: Boolean(cfg.endpointUrl && cfg.apiToken),
+            channel: cfg.channel || 'default',
+            importMode: cfg.importMode || 'merge',
+            revision: getLastSyncedRevision(cfg.channel || 'default'),
+            lastSyncTime: null,
+        };
+    });
+
+    const ticketContext = useTicketDataContext();
+    const hotelContext = useHotelDataContext();
+    const activityContext = useActivityDataContext();
+    const overrideContext = useOverrideDataContext();
+
+    const refreshKvMeta = () => {
+        const cfg = getStoredApiSyncConfig();
+        setKvSyncMeta((prev) => ({
+            ...prev,
+            configured: Boolean(cfg.endpointUrl && cfg.apiToken),
+            channel: cfg.channel || 'default',
+            importMode: cfg.importMode || 'merge',
+            revision: getLastSyncedRevision(cfg.channel || 'default'),
+        }));
+    };
+
+    useEffect(() => {
+        if (!isExportModalOpen) refreshKvMeta();
+    }, [isExportModalOpen]);
+
+    const handleQuickKvPull = async () => {
+        const cfg = getStoredApiSyncConfig();
+        if (!cfg.endpointUrl || !cfg.apiToken) {
+            setIsKvMenuOpen(false);
+            setIsExportModalOpen(true);
+            return;
+        }
+        setIsKvSyncing(true);
+        try {
+            const res = await pullFromIngestApi({
+                endpointUrl: cfg.endpointUrl,
+                apiToken: cfg.apiToken,
+                channel: cfg.channel,
+                sinceRevision: -1,
+            });
+            if (!res?.data) {
+                toast.info(`雲端頻道 (${cfg.channel}) 目前尚無資料`);
+                return;
+            }
+            const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
+            const importRes = await executeUnifiedJsonImport({
+                parsed,
+                activeTrip,
+                mode: cfg.importMode || 'replace',
+                tripTarget: activeTrip ? 'current' : 'new',
+                dataSetters: {
+                    setTickets: ticketContext.setTickets,
+                    setTripLabels: ticketContext.setTripLabels,
+                    setTripBudgets: ticketContext.setTripBudgets,
+                    setHotels: hotelContext.setHotels,
+                    setActivities: activityContext.setActivities,
+                    setOverrides: overrideContext.setOverrides,
+                },
+            });
+            const rev = res.revision || 1;
+            setLastSyncedRevision(cfg.channel, rev);
+            await refreshTrips?.(importRes.targetTripId || activeTrip?.id || null);
+            setKvSyncMeta((prev) => ({ ...prev, revision: rev, lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }));
+            toast.success(`已從雲端 (${cfg.channel}) 拉取同步完成 (v${rev})`);
+            setIsKvMenuOpen(false);
+        } catch (err) {
+            toast.error(`雲端拉取失敗：${err.message}`);
+        } finally {
+            setIsKvSyncing(false);
+        }
+    };
+
+    const handleQuickKvPush = async () => {
+        const cfg = getStoredApiSyncConfig();
+        if (!cfg.endpointUrl || !cfg.apiToken) {
+            setIsKvMenuOpen(false);
+            setIsExportModalOpen(true);
+            return;
+        }
+        setIsKvSyncing(true);
+        try {
+            const [places, pItems, expItems, todos] = activeTrip
+                ? await Promise.all([
+                    placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    packingRepo.getByTrip(activeTrip.id).catch(() => []),
+                    expenseRepo.getByTrip(activeTrip.id).catch(() => []),
+                    todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                ])
+                : [[], [], [], []];
+
+            const payload = buildFullJsonExport({
+                trip: activeTrip,
+                dayPlans,
+                places,
+                reservations,
+                expenses: expItems,
+                packingItems: pItems,
+                todos,
+                tickets: ticketContext.tickets,
+                hotels: hotelContext.rawHotels,
+                activities: activityContext.activities,
+                tripLabels: ticketContext.tripLabels,
+                tripBudgets: ticketContext.tripBudgets,
+                tripOverrides: overrideContext.tripOverrides,
+            });
+            const res = await pushToIngestApi({
+                endpointUrl: cfg.endpointUrl,
+                apiToken: cfg.apiToken,
+                channel: cfg.channel,
+                payload,
+                mode: 'replace',
+            });
+            const rev = res.revision || 1;
+            setLastSyncedRevision(cfg.channel, rev);
+            setKvSyncMeta((prev) => ({ ...prev, revision: rev, lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }));
+            toast.success(`☁️ 已推送至雲端 (${cfg.channel})！版本 v${rev}`);
+            setIsKvMenuOpen(false);
+        } catch (err) {
+            toast.error(`雲端推送失敗：${err.message}`);
+        } finally {
+            setIsKvSyncing(false);
+        }
+    };
 
     useEffect(() => {
         return subscribeOfflineMode((effectiveOffline, isManual) => {
@@ -239,7 +392,7 @@ export default function TrekHeader() {
                         </span>
                         {activeTrip && (
                             <span className="text-xs text-slate-400 hidden lg:inline">
-                                ({activeTrip.startDate} ~ {activeTrip.endDate?.slice(5)})
+                                ({formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang, true)})
                             </span>
                         )}
                         {activeTrip && (() => {
@@ -299,7 +452,7 @@ export default function TrekHeader() {
                                                                 </span>
                                                             )}
                                                         </div>
-                                                        <div className="text-[11px] text-slate-400 mt-0.5">{trip.startDate} ~ {trip.endDate}</div>
+                                                        <div className="text-[11px] text-slate-400 mt-0.5">{formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang)}</div>
                                                     </div>
                                                     <div className="flex items-center gap-1 shrink-0">
                                                         <button
@@ -384,7 +537,7 @@ export default function TrekHeader() {
                                                                         </span>
                                                                     )}
                                                                 </div>
-                                                                <div className="text-[11px] text-slate-500 mt-0.5">{trip.startDate} ~ {trip.endDate}</div>
+                                                                <div className="text-[11px] text-slate-500 mt-0.5">{formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang)}</div>
                                                             </div>
                                                             <div className="flex items-center gap-1 shrink-0">
                                                                 <button
@@ -465,6 +618,80 @@ export default function TrekHeader() {
                     >
                         <HelpCircle className="w-3.5 h-3.5" />
                     </button>
+
+                    {/* Cloudflare Worker KV 同步安心狀態膠囊 (僅在已設定 API 頻道且非唯讀模式時顯示) */}
+                    {kvSyncMeta.configured && !isSharedView && (
+                        <div className="relative">
+                            <button
+                                type="button"
+                                onClick={() => setIsKvMenuOpen((v) => !v)}
+                                disabled={isKvSyncing}
+                                title={`Cloudflare KV 同步頻道：${kvSyncMeta.channel}（點擊展開拉取 / 推送選單）`}
+                                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700/90 border border-emerald-500/40 rounded-lg text-xs font-bold text-emerald-300 transition shadow-xs disabled:opacity-60"
+                            >
+                                {isKvSyncing ? (
+                                    <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-400" />
+                                ) : (
+                                    <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                                )}
+                                <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                <span className="hidden md:inline max-w-[96px] truncate">{kvSyncMeta.channel}</span>
+                                {kvSyncMeta.revision > 0 && (
+                                    <span className="hidden xl:inline font-mono text-[10px] text-emerald-200/80">v{kvSyncMeta.revision}</span>
+                                )}
+                                <ChevronDown className="w-3 h-3 text-slate-400" />
+                            </button>
+
+                            {isKvMenuOpen && (
+                                <div className="absolute right-0 mt-2 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+                                    <div className="px-3.5 py-2 border-b border-slate-700/80">
+                                        <div className="flex items-center justify-between text-xs font-bold text-white">
+                                            <span className="flex items-center gap-1.5 truncate">
+                                                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                                                KV 頻道：{kvSyncMeta.channel}
+                                            </span>
+                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300">
+                                                v{kvSyncMeta.revision || 0}
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] text-slate-400 mt-1">
+                                            拉取模式：{kvSyncMeta.importMode === 'replace' ? '覆寫 (replace)' : '合併 (merge)'}
+                                            {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
+                                        </p>
+                                    </div>
+                                    <div className="py-1 px-1.5 space-y-1">
+                                        <button
+                                            type="button"
+                                            onClick={handleQuickKvPull}
+                                            disabled={isKvSyncing}
+                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-200 hover:bg-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50"
+                                        >
+                                            <CloudDownload className="w-4 h-4 text-indigo-400 shrink-0" />
+                                            <span>立即從雲端拉取同步</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleQuickKvPush}
+                                            disabled={isKvSyncing}
+                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-200 hover:bg-emerald-600/30 flex items-center gap-2 transition disabled:opacity-50"
+                                        >
+                                            <CloudUpload className="w-4 h-4 text-emerald-400 shrink-0" />
+                                            <span>將目前行程推送至雲端</span>
+                                        </button>
+                                    </div>
+                                    <div className="pt-1 mt-1 border-t border-slate-700/80 px-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => { setIsKvMenuOpen(false); setIsExportModalOpen(true); }}
+                                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-slate-300 hover:bg-slate-700/70 transition"
+                                        >
+                                            ⚙️ 開啟完整 API 同步設定
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
+                        </div>
+                    )}
 
                     {/* 匯入匯出與手冊按鈕 */}
                     <button

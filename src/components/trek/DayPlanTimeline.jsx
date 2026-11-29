@@ -36,7 +36,10 @@ import {
     Redo2,
     Train,
     Car,
-    Compass
+    Compass,
+    Copy,
+    GripVertical,
+    AlertTriangle
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -51,13 +54,16 @@ import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES } from '../../utils/geoUtils';
+import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
+import { copyToClipboard } from '../../utils/clipboard';
+import { TaxiCardModal } from './TaxiCardModal';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useI18n } from '../../i18n';
 import { logger } from '../../utils/logger';
 
 export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, unifiedReservations = null }) {
-    const { t } = useI18n();
+    const { t, lang } = useI18n();
     const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips } = useTrek();
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
@@ -142,6 +148,17 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     const [draggedPlaceId, setDraggedPlaceId] = useState(null);
     const [dragOverDayIdx, setDragOverDayIdx] = useState(null);
     const [legStatsMap, setLegStatsMap] = useState({});
+    const [openLegPickerId, setOpenLegPickerId] = useState(null);
+    const [taxiCardTarget, setTaxiCardTarget] = useState(null);
+    const dayTabRefs = useRef({});
+
+    // 切換天數時自動平滑捲動至視窗中央
+    useEffect(() => {
+        const el = dayTabRefs.current[selectedDayIndex];
+        if (el && typeof el.scrollIntoView === 'function') {
+            el.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+        }
+    }, [selectedDayIndex]);
 
     const handleOpenEditPlace = (place) => {
         setEditingPlace(place);
@@ -634,17 +651,44 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         await handleQuickMoveDay(place, targetDayIndex);
     };
 
-    // Phase 5A.2: 單段交通模式切換 ('driving' | 'walking' | 'cycling')
-    const handleCycleLegMode = async (place) => {
-        const modes = ['driving', 'transit', 'walking', 'cycling'];
-        const curIdx = modes.indexOf(place.travelModeToNext || 'driving');
-        const nextMode = modes[(curIdx + 1) % modes.length];
+    // 單段交通模式直選 ('driving' | 'transit' | 'walking' | 'cycling')
+    const handleSetLegMode = async (place, nextMode) => {
+        setOpenLegPickerId(null);
+        if ((place.travelModeToNext || 'driving') === nextMode) return;
         const updated = { ...place, travelModeToNext: nextMode };
         await placeItemRepo.save(updated);
         const nextList = activeDayPlaces.map((p) => (p.id === place.id ? updated : p));
         setDayPlacesMap((prev) => ({ ...prev, [selectedDayIndex]: nextList }));
         handleCalculateOSRM(nextList);
     };
+
+    // 當晚住宿與換宿自動偵測（貼心管家提示）
+    const hotelSwitchInfo = useMemo(() => {
+        const dateStr = activeDayInfo?.date;
+        if (!dateStr || !Array.isArray(dayReservations) || dayReservations.length === 0) return null;
+        const hotels = dayReservations.filter((r) => r.type === 'hotel' || r.type === 'accommodation');
+        if (hotels.length === 0) return null;
+        const getCheckIn = (r) => r.accommodationDetails?.checkInDate?.slice(0, 10) || r.startDate?.slice(0, 10) || '';
+        const getCheckOut = (r) => r.accommodationDetails?.checkOutDate?.slice(0, 10) || r.endDate?.slice(0, 10) || '';
+        const checkoutHotel = hotels.find((r) => getCheckOut(r) === dateStr) || null;
+        const checkinHotel = hotels.find((r) => getCheckIn(r) === dateStr) || null;
+        const stayingHotel = hotels.find((r) => {
+            const ci = getCheckIn(r);
+            const co = getCheckOut(r);
+            return ci && co && dateStr >= ci && dateStr < co;
+        }) || checkinHotel;
+
+        if (checkoutHotel && checkinHotel && checkoutHotel.id !== checkinHotel.id) {
+            return { type: 'switch', checkoutHotel, checkinHotel };
+        }
+        if (stayingHotel) {
+            return { type: checkinHotel && checkinHotel.id === stayingHotel.id ? 'checkin' : 'stay', hotel: stayingHotel };
+        }
+        if (checkoutHotel) {
+            return { type: 'checkout', hotel: checkoutHotel };
+        }
+        return null;
+    }, [activeDayInfo?.date, dayReservations]);
 
     // ── OSRM 多段交通模式實際道路計算 ──────────────────────────────────────
 
@@ -713,88 +757,132 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         }));
 
         const targetDayInfo = tripDays[targetDay];
-        const dayLabel = targetDayInfo ? `Day ${targetDayInfo.dayIndex} (${targetDayInfo.date})` : `Day ${targetDay + 1}`;
+        const dayLabel = targetDayInfo
+            ? `Day ${targetDayInfo.dayIndex} (${formatDateWithWeekday(targetDayInfo.date, lang)})`
+            : `Day ${targetDay + 1}`;
         toast.success(`已將「${newPlace.name}」排入 ${dayLabel}`);
         setIsAddModalOpen(false);
         setSearchQuery('');
         setSearchResults([]);
     };
 
+    const activeDayMeta = getWeekdayMeta(activeDayInfo?.date, lang);
+
     return (
         <div className="space-y-4">
-            {/* 1. 每日標籤橫向滑動列 (支援拖曳景點卡片直接放上 Day 標籤換日) */}
+            {/* 1. 每日標籤橫向滑動列 (支援拖曳景點卡片直接放上 Day 標籤換日 + 星期週末色標 + 自動置中) */}
             <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-                {tripDays.map((day, idx) => (
-                    <button
-                        key={day.date}
-                        onClick={() => { setSelectedDayIndex(idx); setRouteStats(null); setLegStatsMap({}); }}
-                        onDragOver={(e) => { e.preventDefault(); setDragOverDayIdx(idx); }}
-                        onDragLeave={() => setDragOverDayIdx(null)}
-                        onDrop={(e) => { e.preventDefault(); handleDropOnDayTab(idx); }}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
-                            dragOverDayIdx === idx
-                                ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 scale-105'
-                                : selectedDayIndex === idx
-                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                                    : 'bg-white text-slate-600 hover:bg-slate-100 border border-gray-200'
-                        }`}
-                    >
-                        <span>Day {day.dayIndex}</span>
-                        <span className="text-[10px] opacity-70">({day.date.slice(5)})</span>
-                    </button>
-                ))}
+                {tripDays.map((day, idx) => {
+                    const meta = getWeekdayMeta(day.date, lang);
+                    const isSelected = selectedDayIndex === idx;
+                    const count = (dayPlacesMap[idx] || []).length;
+                    const weekdayColorClass = isSelected
+                        ? (meta?.isSunday ? 'text-rose-200' : meta?.isSaturday ? 'text-sky-200' : 'text-indigo-100')
+                        : (meta?.isSunday ? 'text-rose-500 dark:text-rose-400' : meta?.isSaturday ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400');
+
+                    return (
+                        <button
+                            key={day.date}
+                            ref={(el) => { dayTabRefs.current[idx] = el; }}
+                            onClick={() => { setSelectedDayIndex(idx); setRouteStats(null); setLegStatsMap({}); setOpenLegPickerId(null); }}
+                            onDragOver={(e) => { e.preventDefault(); setDragOverDayIdx(idx); }}
+                            onDragLeave={() => setDragOverDayIdx(null)}
+                            onDrop={(e) => { e.preventDefault(); handleDropOnDayTab(idx); }}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
+                                dragOverDayIdx === idx
+                                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 scale-105'
+                                    : isSelected
+                                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700'
+                            }`}
+                        >
+                            <span>Day {day.dayIndex}</span>
+                            <span className={`text-[11px] font-semibold ${isSelected ? 'opacity-90' : 'text-slate-500 dark:text-slate-400'}`}>
+                                · {meta ? meta.shortDate : day.date.slice(5)}
+                            </span>
+                            {meta && (
+                                <span className={`text-[11px] font-bold ${weekdayColorClass}`}>
+                                    {meta.label}
+                                </span>
+                            )}
+                            {count > 0 && (
+                                <span className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                                    isSelected
+                                        ? 'bg-white/20 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                                }`}>
+                                    {count}
+                                </span>
+                            )}
+                        </button>
+                    );
+                })}
             </div>
 
-            {/* 2. 當日頂部卡片：日期與天氣預報 */}
-            <div className="bg-white rounded-xl p-4 border border-gray-200 shadow-sm flex flex-wrap items-center justify-between gap-3">
-                <div>
-                    <h3 className="text-base font-black text-slate-800 flex items-center gap-2">
-                        <span>Day {activeDayInfo.dayIndex} 行程</span>
-                        <span className="text-xs font-normal text-slate-400">({activeDayInfo.date})</span>
-                    </h3>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                        共 {activeDayPlaces.length} 個行程停靠點
-                        {routeStats && (
-                            <span className="ml-2 font-bold text-indigo-600">
-                                · 🚗 全程約 {routeStats.distanceKm} km (車程約 {routeStats.durationMinutes} 分鐘)
+            {/* 2. 當日頂部卡片：日期含星期與天氣預報 */}
+            <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-gray-200 dark:border-slate-700/80 shadow-sm space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                        <h3 className="text-base font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 flex-wrap">
+                            <span>Day {activeDayInfo.dayIndex} 行程</span>
+                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                {activeDayInfo.date}
                             </span>
-                        )}
-                    </p>
-                </div>
+                            {activeDayMeta && (
+                                <span className={`text-xs font-extrabold px-1.5 py-0.5 rounded-md ${
+                                    activeDayMeta.isSunday
+                                        ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300'
+                                        : activeDayMeta.isSaturday
+                                            ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-300'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                                }`}>
+                                    {activeDayMeta.label}
+                                </span>
+                            )}
+                        </h3>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                            共 {activeDayPlaces.length} 個行程停靠點
+                            {routeStats && (
+                                <span className="ml-2 font-bold text-indigo-600 dark:text-indigo-400">
+                                    · 全程約 {routeStats.distanceKm} km (約 {routeStats.durationMinutes} 分鐘)
+                                </span>
+                            )}
+                        </p>
+                    </div>
 
-                {/* 天氣預報 Badge (優化視覺階層與標籤呈現) */}
-                {currentWeather ? (() => {
-                    const cleanDesc = (currentWeather.condition || currentWeather.desc || '晴朗').replace(/\s*\(歷年氣候預估\)/, '');
-                    return (
-                        <div className="flex items-center gap-3 bg-gradient-to-br from-sky-50/90 via-sky-50/50 to-blue-50/30 border border-sky-100/90 px-3.5 py-2 rounded-2xl shadow-2xs">
-                            <span className="text-2xl shrink-0 select-none filter drop-shadow-xs">{currentWeather.icon}</span>
-                            <div className="min-w-0">
+                    {/* 天氣預報 Badge (優化視覺階層與標籤呈現) */}
+                    {currentWeather ? (() => {
+                        const cleanDesc = (currentWeather.condition || currentWeather.desc || '晴朗').replace(/\s*\(歷年氣候預估\)/, '');
+                        return (
+                            <div className="flex items-center gap-3 bg-gradient-to-br from-sky-50/90 via-sky-50/50 to-blue-50/30 dark:from-sky-950/50 dark:via-slate-800/80 dark:to-slate-900 border border-sky-100/90 dark:border-sky-800/60 px-3.5 py-2 rounded-2xl shadow-2xs">
+                                <span className="text-2xl shrink-0 select-none filter drop-shadow-xs">{currentWeather.icon}</span>
+                                <div className="min-w-0">
                                 <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-                                    <span className="text-xs font-black text-slate-800 tracking-tight">
+                                    <span className="text-xs font-black text-slate-800 dark:text-slate-100 tracking-tight">
                                         {cleanDesc}
                                     </span>
                                     {currentWeather.isHistoricalEstimate ? (
-                                        <span className="text-[10px] font-semibold bg-amber-100/80 text-amber-700 px-1.5 py-0.2 rounded border border-amber-200/50 shrink-0">
+                                        <span className="text-[10px] font-semibold bg-amber-100/80 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 px-1.5 py-0.2 rounded border border-amber-200/50 dark:border-amber-700/50 shrink-0">
                                             歷年預估
                                         </span>
                                     ) : (
-                                        <span className="text-[10px] font-semibold bg-emerald-100/80 text-emerald-700 px-1.5 py-0.2 rounded border border-emerald-200/50 shrink-0">
+                                        <span className="text-[10px] font-semibold bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.2 rounded border border-emerald-200/50 dark:border-emerald-700/50 shrink-0">
                                             即時預報
                                         </span>
                                     )}
                                     {currentDayLocation.label && (
-                                        <span className="text-[10px] font-bold bg-white text-sky-700 px-1.5 py-0.2 rounded border border-sky-200/60 shadow-2xs flex items-center gap-0.5 shrink-0">
+                                        <span className="text-[10px] font-bold bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 px-1.5 py-0.2 rounded border border-sky-200/60 dark:border-sky-800 shadow-2xs flex items-center gap-0.5 shrink-0">
                                             <MapPin className="w-2.5 h-2.5 shrink-0 text-sky-500" />
                                             <span>{currentDayLocation.label}</span>
                                         </span>
                                     )}
                                 </div>
-                                <div className="text-[11px] text-slate-500 mt-1 flex items-center gap-2 font-mono">
-                                    <span className="font-semibold text-slate-700">
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2 font-mono">
+                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
                                         {currentWeather.tempMin}°C ~ {currentWeather.tempMax}°C
                                     </span>
-                                    <span className="text-slate-300">·</span>
-                                    <span className={currentWeather.rainProb >= 40 ? 'text-blue-600 font-bold' : 'text-slate-500'}>
+                                    <span className="text-slate-300 dark:text-slate-600">·</span>
+                                    <span className={currentWeather.rainProb >= 40 ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 dark:text-slate-400'}>
                                         💧 降雨 {currentWeather.rainProb}%
                                     </span>
                                 </div>
@@ -802,10 +890,81 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                         </div>
                     );
                 })() : (
-                    <div className="text-xs text-slate-400 bg-slate-50 px-3 py-2 rounded-xl border border-dashed border-slate-200">
+                    <div className="text-xs text-slate-400 bg-slate-50 dark:bg-slate-800 px-3 py-2 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
                         載入天氣中...
                     </div>
                 )}
+                </div>
+
+                {/* 當晚住宿 & 換宿日貼心提示條 */}
+                {hotelSwitchInfo && (() => {
+                    const targetHotel = hotelSwitchInfo.type === 'switch' ? hotelSwitchInfo.checkinHotel : hotelSwitchInfo.hotel;
+                    const hotelAddr = targetHotel?.accommodationDetails?.address || targetHotel?.address || '';
+                    const hotelConf = targetHotel?.confirmationCode || targetHotel?.confirmationNo || '';
+                    return (
+                        <div className={`rounded-xl px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                            hotelSwitchInfo.type === 'switch'
+                                ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
+                                : hotelSwitchInfo.type === 'checkout'
+                                    ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                                    : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/50 text-emerald-900 dark:text-emerald-200'
+                        }`}>
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                                <span className="shrink-0 font-black">
+                                    {hotelSwitchInfo.type === 'switch'
+                                        ? '🧳 今日換宿'
+                                        : hotelSwitchInfo.type === 'checkout'
+                                            ? '🧳 今日退房'
+                                            : hotelSwitchInfo.type === 'checkin'
+                                                ? '🏨 今日入住'
+                                                : '🏨 今晚入住'}
+                                </span>
+                                <span className="truncate font-semibold">
+                                    {hotelSwitchInfo.type === 'switch'
+                                        ? `退房 ${hotelSwitchInfo.checkoutHotel.title} ➔ 入住 ${hotelSwitchInfo.checkinHotel.title}`
+                                        : targetHotel?.title}
+                                </span>
+                                {hotelConf && (
+                                    <button
+                                        type="button"
+                                        onClick={() => copyToClipboard(hotelConf, '訂房確認號')}
+                                        className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-800 border border-current/20 font-mono text-[10px] font-bold hover:opacity-80 transition"
+                                        title="一鍵複製訂房確認號"
+                                    >
+                                        <span>#{hotelConf}</span>
+                                        <Copy className="w-2.5 h-2.5" />
+                                    </button>
+                                )}
+                            </div>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                {hotelAddr && (
+                                    <button
+                                        type="button"
+                                        onClick={() => copyToClipboard(hotelAddr, '飯店地址')}
+                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white border border-current/15 text-[11px] font-bold flex items-center gap-1 transition"
+                                        title="複製飯店地址"
+                                    >
+                                        <Copy className="w-3 h-3" />
+                                        <span className="hidden sm:inline">複製地址</span>
+                                    </button>
+                                )}
+                                <button
+                                    type="button"
+                                    onClick={() => setTaxiCardTarget({
+                                        title: targetHotel?.title,
+                                        address: hotelAddr,
+                                        confirmationNo: hotelConf,
+                                        subtitle: hotelSwitchInfo.type === 'switch' ? '今日入住飯店' : undefined,
+                                    })}
+                                    className="px-2 py-0.5 rounded-lg bg-amber-400/90 hover:bg-amber-400 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-2xs transition"
+                                    title="開啟大字地址卡，方便直接出示給計程車司機或飯店櫃檯"
+                                >
+                                    <span>🚕 大字卡</span>
+                                </button>
+                            </div>
+                        </div>
+                    );
+                })()}
             </div>
 
             {/* 2.5 當日交通、住宿與活動整合時序卡片 */}
@@ -1109,6 +1268,11 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                         const legMode = place.travelModeToNext || 'driving';
                         const legStat = legStatsMap[place.id];
                         const nextPlace = activeDayPlaces[idx + 1] || null;
+                        const curMin = parseTimeToMinutes(place.time);
+                        const nextMin = nextPlace ? parseTimeToMinutes(nextPlace.time) : null;
+                        const timeGapMin = curMin !== null && nextMin !== null ? nextMin - curMin : null;
+                        const isTimeInverted = timeGapMin !== null && timeGapMin < 0;
+                        const isTransferTight = !isTimeInverted && timeGapMin !== null && legStat?.durationMinutes > 0 && timeGapMin < legStat.durationMinutes;
                         const transitNavUrl = legMode === 'transit' && nextPlace
                             ? (legStat?.transitUrl || getGoogleMapsTransitUrl(place, nextPlace))
                             : null;
@@ -1128,20 +1292,23 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                             onDragEnd={() => { setDraggedPlaceId(null); setDragOverDayIdx(null); }}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => { e.preventDefault(); handleDropOnPlace(idx); }}
-                            className={`bg-white rounded-xl p-3.5 border transition-all shadow-sm flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing ${
+                            className={`bg-white dark:bg-slate-900 rounded-xl p-3.5 border transition-all shadow-sm flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing ${
                                 draggedPlaceId === place.id
                                     ? 'opacity-50 ring-2 ring-indigo-400'
                                     : rtStop?.exceedsWindow
-                                        ? 'border-rose-300 bg-rose-50/30'
+                                        ? 'border-rose-300 dark:border-rose-700 bg-rose-50/30 dark:bg-rose-950/20'
                                         : place.isLocked
-                                            ? 'border-amber-200 bg-amber-50/20'
-                                            : 'border-gray-200'
+                                            ? 'border-amber-200 dark:border-amber-700/70 bg-amber-50/20 dark:bg-amber-950/20'
+                                            : 'border-gray-200 dark:border-slate-700/80'
                             }`}
                         >
-                            <div className="flex items-start gap-3 flex-1 min-w-0">
-                                {/* 景點序號 */}
-                                <div className="w-6 h-6 rounded-full bg-indigo-100 text-indigo-700 flex items-center justify-center text-xs font-black shrink-0 mt-0.5">
-                                    {idx + 1}
+                            <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                                {/* 拖曳把手 + 景點序號 */}
+                                <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                                    <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+                                    <div className="w-6 h-6 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center text-xs font-black">
+                                        {idx + 1}
+                                    </div>
                                 </div>
                                 <div className="flex-1 min-w-0">
                                     <div className="flex items-center gap-2 flex-wrap">
@@ -1155,14 +1322,14 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                                 <button
                                                     type="button"
                                                     onClick={() => setOpenNavPlaceId((prev) => (prev === place.id ? null : place.id))}
-                                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 hover:bg-indigo-100 text-slate-600 hover:text-indigo-700 flex items-center gap-0.5"
+                                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5"
                                                     title="開啟 7 款導航 App"
                                                 >
                                                     <Compass className="w-3 h-3" />
                                                     <span>{t('map.openInNav', '導航')}</span>
                                                 </button>
                                                 {openNavPlaceId === place.id && (
-                                                    <div className="absolute left-0 top-6 z-30 bg-white border border-slate-200 rounded-lg shadow-xl p-1.5 w-36 space-y-0.5">
+                                                    <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-1.5 w-36 space-y-0.5">
                                                         {navLinks.map((lnk) => (
                                                             <a
                                                                 key={lnk.id}
@@ -1170,7 +1337,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                                                 target="_blank"
                                                                 rel="noopener noreferrer"
                                                                 onClick={() => setOpenNavPlaceId(null)}
-                                                                className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-700"
+                                                                className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 hover:text-indigo-700 dark:hover:text-indigo-300"
                                                             >
                                                                 {lnk.label}
                                                             </a>
@@ -1180,29 +1347,47 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                             </div>
                                         )}
                                         {place.time && (
-                                            <span className="text-[11px] font-mono font-bold bg-indigo-50 text-indigo-700 border border-indigo-200/80 px-1.5 py-0.5 rounded shrink-0">
+                                            <span className="text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded shrink-0">
                                                 {place.time}
                                             </span>
                                         )}
-                                        <span className="font-bold text-sm text-slate-800 truncate">{place.name}</span>
+                                        <span className="font-bold text-sm text-slate-800 dark:text-slate-100 truncate">{place.name}</span>
                                         {place.isLocked && (
-                                            <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
+                                            <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
                                                 <Lock className="w-2.5 h-2.5" /> 鎖定
                                             </span>
                                         )}
                                     </div>
                                     {place.address && (
-                                        <p className="text-xs text-slate-500 truncate mt-0.5">📍 {place.address}</p>
+                                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">📍 {place.address}</p>
+                                            <button
+                                                type="button"
+                                                onClick={() => copyToClipboard(place.address, '地點地址')}
+                                                className="shrink-0 p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
+                                                title="複製地址"
+                                            >
+                                                <Copy className="w-3 h-3" />
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setTaxiCardTarget({ title: place.name, address: place.address })}
+                                                className="shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
+                                                title="放大顯示給計程車司機看"
+                                            >
+                                                🚕
+                                            </button>
+                                        </div>
                                     )}
                                     {place.notes && (
-                                        <p className="text-xs text-slate-500 mt-1.5 bg-slate-50 p-2 rounded-lg border border-slate-100 leading-relaxed">
+                                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 leading-relaxed">
                                             {place.notes}
                                         </p>
                                     )}
 
                                     {/* 維基百科富化簡介 */}
                                     {place.enrichment?.description && (
-                                        <div className="mt-2 text-xs text-slate-600 bg-slate-50 p-2 rounded-lg border border-slate-100 flex items-start gap-2">
+                                        <div className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 flex items-start gap-2">
                                             {place.enrichment.thumbnailUrl && (
                                                 <img 
                                                     src={place.enrichment.thumbnailUrl} 
@@ -1210,7 +1395,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                                     className="w-12 h-12 object-cover rounded shrink-0" 
                                                 />
                                             )}
-                                            <p className="line-clamp-2 leading-relaxed text-[11px] text-slate-500">
+                                            <p className="line-clamp-2 leading-relaxed text-[11px] text-slate-500 dark:text-slate-400">
                                                 {place.enrichment.description}
                                             </p>
                                         </div>
@@ -1220,20 +1405,23 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
 
                             {/* 景點右側操作按鈕 */}
                             <div className="flex items-center gap-1.5 shrink-0">
-                                {/* 快速更換所屬日程 */}
+                                {/* 快速更換所屬日程 (含星期) */}
                                 {tripDays.length > 1 && (
                                     <div className="relative flex items-center">
                                         <select
                                             value={place.dayIndex ?? selectedDayIndex}
                                             onChange={(e) => handleQuickMoveDay(place, Number(e.target.value))}
-                                            className="text-[11px] bg-slate-50 hover:bg-indigo-50/70 hover:text-indigo-600 text-slate-600 font-bold border border-gray-200 rounded-lg px-2 py-1.5 cursor-pointer transition focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                            className="text-[11px] bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50/70 dark:hover:bg-indigo-900/40 hover:text-indigo-600 dark:hover:text-indigo-300 text-slate-600 dark:text-slate-300 font-bold border border-gray-200 dark:border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer transition focus:outline-none focus:ring-1 focus:ring-indigo-500"
                                             title="更換日程（快速移動至其他天）"
                                         >
-                                            {tripDays.map((d, dIdx) => (
-                                                <option key={d.date} value={dIdx}>
-                                                    移至 Day {d.dayIndex} ({d.date.slice(5)})
-                                                </option>
-                                            ))}
+                                            {tripDays.map((d, dIdx) => {
+                                                const m = getWeekdayMeta(d.date, lang);
+                                                return (
+                                                    <option key={d.date} value={dIdx}>
+                                                        移至 Day {d.dayIndex} ({m ? `${m.shortDate} ${m.label}` : d.date.slice(5)})
+                                                    </option>
+                                                );
+                                            })}
                                         </select>
                                     </div>
                                 )}
@@ -1242,7 +1430,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                     onClick={() => handleToggleLock(place)}
                                     title={place.isLocked ? '解鎖排序' : '鎖定此位置 (最佳化時不調動)'}
                                     className={`p-1.5 rounded-lg border transition ${
-                                        place.isLocked ? 'bg-amber-100 text-amber-700 border-amber-300' : 'text-slate-400 hover:bg-slate-100 border-gray-200'
+                                        place.isLocked ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
                                     }`}
                                 >
                                     {place.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -1250,63 +1438,101 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                 <button
                                     onClick={() => handleMoveOrder(idx, -1)}
                                     disabled={idx === 0}
-                                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-gray-200 rounded-lg disabled:opacity-30"
+                                    className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
                                 >
                                     <ArrowUp className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                     onClick={() => handleMoveOrder(idx, 1)}
                                     disabled={idx === activeDayPlaces.length - 1}
-                                    className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 border border-gray-200 rounded-lg disabled:opacity-30"
+                                    className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
                                 >
                                     <ArrowDown className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                     onClick={() => handleOpenEditPlace(place)}
                                     title="修改景點資訊與更換日程"
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 border border-gray-200 rounded-lg transition"
+                                    className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-gray-200 dark:border-slate-700 rounded-lg transition"
                                 >
                                     <Edit2 className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                     onClick={() => handleDeletePlace(place.id)}
-                                    className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 border border-gray-200 rounded-lg"
+                                    className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 border border-gray-200 dark:border-slate-700 rounded-lg"
                                 >
                                     <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                             </div>
                         </div>
                         {idx < activeDayPlaces.length - 1 && (
-                            <div className="flex items-center justify-center gap-1.5 py-0.5 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={() => handleCycleLegMode(place)}
-                                    className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold transition flex items-center gap-1.5 ${
-                                        legMode === 'transit'
-                                            ? 'bg-sky-50 hover:bg-sky-100 border-sky-200 text-sky-700'
-                                            : 'bg-slate-100 hover:bg-indigo-50 border-slate-200 hover:border-indigo-200 text-slate-600 hover:text-indigo-700'
-                                    }`}
-                                    title="點擊切換此段交通模式（開車 / 大眾運輸 / 步行 / 單車）"
-                                >
-                                    <span>{modeBadge}</span>
-                                    {legStat && (
-                                        <span className={`font-mono ${legMode === 'transit' ? 'text-sky-700' : 'text-indigo-600'}`}>
-                                            · {legStat.distanceKm} km / {legStat.durationMinutes} 分
-                                            {legStat.transitSummary ? ` (${legStat.transitSummary})` : ''}
-                                            {legStat.estimated ? ' (估)' : ''}
+                            <div className="flex flex-col items-center justify-center gap-1 py-0.5">
+                                <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                                    <button
+                                        type="button"
+                                        onClick={() => setOpenLegPickerId((prev) => (prev === place.id ? null : place.id))}
+                                        className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold transition flex items-center gap-1.5 ${
+                                            legMode === 'transit'
+                                                ? 'bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
+                                                : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border-slate-200 dark:border-slate-700 hover:border-indigo-200 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300'
+                                        }`}
+                                        title="點擊直接選擇此段交通模式（開車 / 大眾運輸 / 步行 / 單車）"
+                                    >
+                                        <span>{modeBadge}</span>
+                                        {legStat && (
+                                            <span className={`font-mono ${legMode === 'transit' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-600 dark:text-indigo-400'}`}>
+                                                · {legStat.distanceKm} km / {legStat.durationMinutes} 分
+                                                {legStat.transitSummary ? ` (${legStat.transitSummary})` : ''}
+                                                {legStat.estimated ? ' (估)' : ''}
+                                            </span>
+                                        )}
+                                    </button>
+                                    {transitNavUrl && (
+                                        <a
+                                            href={transitNavUrl}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-900/40 border border-sky-200 dark:border-sky-800 text-[10px] font-bold text-sky-600 dark:text-sky-300 hover:text-sky-800 transition"
+                                            title="於 Google Maps 開啟此段大眾運輸即時轉乘路線"
+                                        >
+                                            轉乘詳情 ↗
+                                        </a>
+                                    )}
+                                    {isTimeInverted && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-600 dark:text-rose-300">
+                                            <AlertTriangle className="w-3 h-3" />
+                                            時間順序倒掛 ({place.time} → {nextPlace.time})
                                         </span>
                                     )}
-                                </button>
-                                {transitNavUrl && (
-                                    <a
-                                        href={transitNavUrl}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="px-2 py-0.5 rounded-full bg-white hover:bg-sky-50 border border-sky-200 text-[10px] font-bold text-sky-600 hover:text-sky-800 transition"
-                                        title="於 Google Maps 開啟此段大眾運輸即時轉乘路線"
-                                    >
-                                        轉乘詳情 ↗
-                                    </a>
+                                    {isTransferTight && (
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                            <AlertTriangle className="w-3 h-3" />
+                                            時間緊湊：間隔 {timeGapMin} 分 &lt; 交通 {legStat.durationMinutes} 分
+                                        </span>
+                                    )}
+                                </div>
+                                {/* 展開 4 選 1 直選交通模式氣泡 */}
+                                {openLegPickerId === place.id && (
+                                    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-md animate-in fade-in zoom-in-95 duration-100">
+                                        {[
+                                            { id: 'driving', label: '🚗 開車' },
+                                            { id: 'transit', label: '🚇 大眾運輸' },
+                                            { id: 'walking', label: '🚶 步行' },
+                                            { id: 'cycling', label: '🚲 單車' },
+                                        ].map((opt) => (
+                                            <button
+                                                key={opt.id}
+                                                type="button"
+                                                onClick={() => handleSetLegMode(place, opt.id)}
+                                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition ${
+                                                    legMode === opt.id
+                                                        ? 'bg-indigo-600 text-white shadow-xs'
+                                                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                                }`}
+                                            >
+                                                {opt.label}
+                                            </button>
+                                        ))}
+                                    </div>
                                 )}
                             </div>
                         )}
@@ -1494,6 +1720,15 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                     </div>
                 </div>
             )}
+            {/* 7. 給計程車司機看大字地址卡 */}
+            <TaxiCardModal
+                isOpen={Boolean(taxiCardTarget)}
+                onClose={() => setTaxiCardTarget(null)}
+                title={taxiCardTarget?.title}
+                address={taxiCardTarget?.address}
+                confirmationNo={taxiCardTarget?.confirmationNo}
+                subtitle={taxiCardTarget?.subtitle}
+            />
         </div>
     );
 }

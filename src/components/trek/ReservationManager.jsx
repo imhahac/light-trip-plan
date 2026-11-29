@@ -33,12 +33,15 @@ import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { reservationRepo, expenseRepo, fileTrashRepo } from '../../services/db';
 import { freezeExchangeRate } from '../../services/costs/currencyService';
+import { formatDateRangeWithWeekday, calculateTripDays } from '../../utils/dateHelpers';
+import { useI18n } from '../../i18n';
 import { RESERVATION_TYPES, RESERVATION_TYPE_CONFIG, RESERVATION_STATUS } from '../../constants/reservationTypes';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { importBookingFile } from '../../services/import';
 
 export default function ReservationManager({ unifiedReservations = null }) {
+    const { lang } = useI18n();
     const { activeTrip, reservations, refreshTrips } = useTrek();
     const { setActiveTab } = useUIContext();
     const [selectedCategory, setSelectedCategory] = useLocalStorage(STORAGE_KEYS.RESERVATION_CATEGORY, 'all');
@@ -438,12 +441,22 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                                 </span>
                                             )}
 
-                                            {res.accommodationDetails?.checkInDate && (
-                                                <span className="flex items-center gap-1 text-slate-500">
-                                                    <Calendar className="w-3 h-3" />
-                                                    入住: {res.accommodationDetails.checkInDate} ~ {res.accommodationDetails.checkOutDate}
-                                                </span>
-                                            )}
+                                            {res.accommodationDetails?.checkInDate && (() => {
+                                                const ci = res.accommodationDetails.checkInDate;
+                                                const co = res.accommodationDetails.checkOutDate;
+                                                const nights = ci && co ? Math.max(1, (calculateTripDays(ci, co) || 2) - 1) : null;
+                                                return (
+                                                    <span className="flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
+                                                        <Calendar className="w-3 h-3 text-indigo-500" />
+                                                        <span>入住: {formatDateRangeWithWeekday(ci, co, lang)}</span>
+                                                        {nights && (
+                                                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
+                                                                {nights} 晚
+                                                            </span>
+                                                        )}
+                                                    </span>
+                                                );
+                                            })()}
 
                                             {res.notes && (
                                                 <span className="text-slate-400 truncate max-w-[240px]">

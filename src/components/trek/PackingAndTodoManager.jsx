@@ -33,11 +33,14 @@ import { useTrek } from '../../contexts/TrekContext';
 import { packingRepo, todoRepo, fileRepo } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
 import { uploadLargeFileToDrive } from '../../services/files/gdriveUploadService';
+import { formatDateWithWeekday } from '../../utils/dateHelpers';
+import { useI18n } from '../../i18n';
 import { useSyncContext } from '../../contexts/SyncContext';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 
 export default function PackingAndTodoManager() {
+    const { lang } = useI18n();
     const { activeTrip, trips = [], dataVersion = 0 } = useTrek();
     const { accessToken } = useSyncContext();
 
@@ -405,6 +408,31 @@ export default function PackingAndTodoManager() {
                         </div>
                     </div>
 
+                    {/* 行李打包完成度進度條 */}
+                    {packingItems.length > 0 && (() => {
+                        const packedCount = packingItems.filter((i) => i.packed).length;
+                        const totalCount = packingItems.length;
+                        const pct = Math.round((packedCount / totalCount) * 100);
+                        return (
+                            <div className="bg-white dark:bg-slate-900 rounded-xl px-4 py-3 border border-gray-200 dark:border-slate-700/80 shadow-2xs">
+                                <div className="flex items-center justify-between text-xs font-bold mb-1.5">
+                                    <span className="text-slate-700 dark:text-slate-200">
+                                        行李打包進度：{packedCount} / {totalCount} 項
+                                    </span>
+                                    <span className={pct === 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'}>
+                                        {pct === 100 ? '🎉 全部打包完成！' : `${pct}%`}
+                                    </span>
+                                </div>
+                                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                                    <div
+                                        className={`h-full rounded-full transition-all duration-300 ${pct === 100 ? 'bg-emerald-500' : 'bg-indigo-500'}`}
+                                        style={{ width: `${pct}%` }}
+                                    />
+                                </div>
+                            </div>
+                        );
+                    })()}
+
                     {/* 快速套用範本與分類篩選 */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
@@ -691,7 +719,7 @@ export default function PackingAndTodoManager() {
                                                 <div className="text-[10px] text-slate-400 mt-1 flex flex-wrap items-center gap-2">
                                                     {todo.dueDate && (
                                                         <span className="flex items-center gap-1">
-                                                            <Calendar className="w-3 h-3" /> 截止: {todo.dueDate}
+                                                            <Calendar className="w-3 h-3" /> 截止: {formatDateWithWeekday(todo.dueDate, lang)}
                                                         </span>
                                                     )}
                                                     {dueStatus && !todo.completed && (

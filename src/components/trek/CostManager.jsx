@@ -44,6 +44,8 @@ import {
 } from 'recharts';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
+import { useI18n } from '../../i18n';
 import { useFilterContext } from '../../contexts/FilterContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
@@ -86,6 +88,7 @@ const CustomTooltip = ({ active, payload }) => {
 };
 
 export default function CostManager() {
+    const { lang } = useI18n();
     const { activeTrip, trips = [], reservations = [], dataVersion = 0 } = useTrek();
     const { activeTab } = useUIContext();
     const {
@@ -1194,7 +1197,7 @@ export default function CostManager() {
                             </h3>
                             <p className="text-xs text-slate-400 mt-0.5">
                                 {scope === 'trip' 
-                                    ? `已過濾為『${activeTrip?.title || '當前行程'}』期間 (${activeTrip?.startDate || ''} ~ ${activeTrip?.endDate || ''}) 之機票、飯店住宿、活動票券與日常雜支` 
+                                    ? `已過濾為『${activeTrip?.title || '當前行程'}』期間 (${formatDateRangeWithWeekday(activeTrip?.startDate, activeTrip?.endDate, lang)}) 之機票、飯店住宿、活動票券與日常雜支` 
                                     : `已自動匯總全站所有 ${trips.length || 0} 個行程之機票、飯店住宿、活動票券與日常雜支`}
                             </p>
                         </div>

@@ -24,6 +24,8 @@ import {
 import { toast } from 'sonner';
 import { placeItemRepo, dayPlanRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
+import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
+import { useI18n } from '../../i18n';
 
 export default function TripBrochureModal({ 
     isOpen, 
@@ -35,6 +37,7 @@ export default function TripBrochureModal({
     packingItems = [], 
     expenses = [] 
 }) {
+    const { lang } = useI18n();
     const [internalDays, setInternalDays] = useState(null);
     // Phase 2: PDF 手冊客製化開關（封面 / 景點照片 / 每日自動分頁 / 費用總表）
     const [includeCover, setIncludeCover] = useState(true);
@@ -108,7 +111,7 @@ export default function TripBrochureModal({
 
     const handleCopyMarkdown = () => {
         let md = `# 📖 ${trip.title}\n\n`;
-        md += `**日期**：${trip.startDate || '未定'} ~ ${trip.endDate || '未定'}\n`;
+        md += `**日期**：${formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang) || '未定'}\n`;
         md += `**天數**：共 ${effectiveDayPlans.length} 天 | **幣別**：${trip.baseCurrency || 'TWD'} | **總費用**：約 $${totalExpense.toLocaleString()}\n\n`;
 
         if (flights.length > 0) {
@@ -125,7 +128,7 @@ export default function TripBrochureModal({
         if (hotels.length > 0) {
             md += `## 🏨 住宿安排\n`;
             hotels.forEach(h => {
-                md += `- **${h.title || h.hotelName}** (${h.checkInDate || '-'} ~ ${h.checkOutDate || '-'})\n`;
+                md += `- **${h.title || h.hotelName}** (${formatDateRangeWithWeekday(h.checkInDate, h.checkOutDate, lang) || '-'})\n`;
                 if (h.address) md += `  地址: ${h.address}\n`;
                 if (h.confirmationCode) md += `  確認代碼: \`${h.confirmationCode}\`\n`;
             });
@@ -144,7 +147,7 @@ export default function TripBrochureModal({
 
         md += `## 📍 每日行程\n`;
         effectiveDayPlans.forEach((plan, idx) => {
-            md += `### Day ${idx + 1} (${plan.date || '未定日期'})${plan.theme ? ` - ${plan.theme}` : ''}\n`;
+            md += `### Day ${idx + 1} (${plan.date ? formatDateWithWeekday(plan.date, lang) : '未定日期'})${plan.theme ? ` - ${plan.theme}` : ''}\n`;
             if (plan.notes) md += `> 💡 ${plan.notes}\n\n`;
             const planPlaces = plan.places || [];
             if (planPlaces.length === 0) {
@@ -243,7 +246,7 @@ export default function TripBrochureModal({
                         <div className="flex flex-wrap items-center gap-4 text-sm text-slate-600 font-medium">
                             <span className="flex items-center gap-1.5 bg-indigo-50 text-indigo-700 px-3 py-1 rounded-lg font-bold">
                                 <Calendar className="w-4 h-4 text-indigo-600" />
-                                {trip.startDate || '未定日期'} ~ {trip.endDate || '未定日期'}
+                                {formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang) || '未定日期'}
                             </span>
                             <span className="flex items-center gap-1 bg-slate-100 text-slate-700 px-3 py-1 rounded-lg">
                                 <Clock className="w-4 h-4 text-slate-500" />
@@ -323,7 +326,7 @@ export default function TripBrochureModal({
                                             </span>
                                         </div>
                                         <div className="text-slate-500 text-[11px]">
-                                            入住: {hotel.checkInDate || '-'} ➔ 退房: {hotel.checkOutDate || '-'}
+                                            入住: {hotel.checkInDate ? formatDateWithWeekday(hotel.checkInDate, lang) : '-'} ➔ 退房: {hotel.checkOutDate ? formatDateWithWeekday(hotel.checkOutDate, lang) : '-'}
                                         </div>
                                         {hotel.address && (
                                             <div className="text-slate-500 text-[11px] truncate">
@@ -378,7 +381,7 @@ export default function TripBrochureModal({
                                 <div key={plan.id || pIdx} className={`space-y-3 print:page-break-inside-avoid ${pageBreakPerDay && pIdx > 0 ? 'print:break-before-page' : ''}`}>
                                     <div className="bg-slate-100 p-2.5 rounded-xl flex items-center justify-between text-xs font-bold text-slate-800">
                                         <span className="flex items-center gap-2">
-                                            <span>Day {pIdx + 1} · {plan.date || '未排定'}</span>
+                                            <span>Day {pIdx + 1} · {plan.date ? formatDateWithWeekday(plan.date, lang) : '未排定'}</span>
                                             {plan.theme && (
                                                 <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-semibold">
                                                     {plan.theme}

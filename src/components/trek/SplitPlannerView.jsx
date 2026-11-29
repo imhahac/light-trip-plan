@@ -48,10 +48,13 @@ import { placeItemRepo, collabItemRepo, savedTourRepo } from '../../services/db'
 import { getStoredApiSyncConfig, pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
+import { useI18n } from '../../i18n';
 
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
+    const { lang } = useI18n();
     const { 
-        activeTrip, reservations, dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
+        activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
     const { activeTab } = useUIContext();
@@ -459,16 +462,59 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         })()}
                                     </div>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-4 text-xs text-indigo-200 font-medium mt-2">
-                                    <span className="flex items-center gap-1">
-                                        <Calendar className="w-3.5 h-3.5 text-indigo-300" />
-                                        {activeTrip.startDate} ~ {activeTrip.endDate}
+                                <div className="flex flex-wrap items-center gap-3 text-xs text-indigo-200 font-medium mt-2">
+                                    <span className="flex items-center gap-1.5">
+                                        <Calendar className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                                        <span>{formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang)}</span>
                                     </span>
+                                    {(() => {
+                                        const cd = getTripCountdown(activeTrip.startDate, activeTrip.endDate, lang);
+                                        if (!cd) return null;
+                                        return (
+                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-indigo-100">
+                                                <span>{cd.durationLabel}</span>
+                                                <span className="opacity-50">·</span>
+                                                <span className={cd.status === 'ongoing' ? 'text-emerald-300' : 'text-amber-200'}>
+                                                    {cd.countdownLabel}
+                                                </span>
+                                            </span>
+                                        );
+                                    })()}
                                     <span className="flex items-center gap-1">
                                         <Ticket className="w-3.5 h-3.5 text-emerald-300" />
                                         {unifiedReservations.length} 個預訂項目
                                     </span>
                                 </div>
+                                {/* 預算水位進度條（僅於有設定預算時顯示） */}
+                                {Number(activeTrip.budget) > 0 && (() => {
+                                    const budget = Number(activeTrip.budget);
+                                    const resTotal = (unifiedReservations || []).reduce((sum, r) => sum + (Number(r.priceTWD ?? r.baseAmount ?? 0) || 0), 0);
+                                    const expTotal = (expenses || []).reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount ?? 0) || 0), 0);
+                                    const spent = Math.round(resTotal + expTotal);
+                                    const pct = Math.min(100, Math.round((spent / budget) * 100));
+                                    const remaining = budget - spent;
+                                    const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+                                    return (
+                                        <div className="mt-3 pt-2.5 border-t border-white/10">
+                                            <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1">
+                                                <span>
+                                                    預算進度：{spent.toLocaleString()} / {budget.toLocaleString()} {activeTrip.baseCurrency || 'TWD'} ({pct}%)
+                                                </span>
+                                                <span className={remaining < 0 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
+                                                    {remaining < 0
+                                                        ? `超支 ${Math.abs(remaining).toLocaleString()}`
+                                                        : `剩餘 ${remaining.toLocaleString()}`}
+                                                </span>
+                                            </div>
+                                            <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                                                <div
+                                                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                                                    style={{ width: `${pct}%` }}
+                                                />
+                                            </div>
+                                        </div>
+                                    );
+                                })()}
                             </div>
                         </div>
 
