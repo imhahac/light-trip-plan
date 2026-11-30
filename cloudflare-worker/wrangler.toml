@@ -1,6 +1,8 @@
 name = "flight-api-proxy"
 main = "worker.js"
 compatibility_date = "2025-05-01"
+# 保留在 Cloudflare Dashboard 手動設定的純文字 Variables，避免每次 wrangler deploy 被清空
+keep_vars = true
 
 # ── Cloudflare Workers Logs / Observability (免費即時結構化日誌追蹤) ───────────
 [observability]
