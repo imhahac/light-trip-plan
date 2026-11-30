@@ -159,6 +159,7 @@ flowchart TD
 | `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致模式與自動 Migrations) | `xxxxxxxx-xxxx-...` |
 | `TRIPS_R2_BUCKET_NAME` | ⚪ 選配 | Cloudflare R2 Bucket 名稱（啟用 CF-2 HMAC 簽名媒體憑證儲存） | `light-trip-media` |
 | `ENABLE_WORKERS_AI` | ⚪ 選配 | 設為 `true` 動態注入 `[ai]` 綁定（啟用 CF-2 Workers AI 免 Key 收據／訂房辨識） | `true` |
+| `CF_PAGES_PROJECT_NAME` | ⚪ 選配 | Cloudflare Pages 專案名稱（啟用 CI 自動以 `VITE_BASE_PATH=/` 雙軌部署至 `trip.<domain>`） | `light-trip-plan` |
 | `ENABLE_DURABLE_OBJECTS` | ⚪ 選配 | 設為 `true` 動態注入 `TripRoomDO` SQLite DO 綁定（啟用 CF-4 即時廣播室） | `true` |
 
 ---

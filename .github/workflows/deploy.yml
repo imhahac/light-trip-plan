@@ -162,3 +162,109 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare-worker'
+
+  # 4. 部署 Cloudflare Pages 雙軌主站 (VITE_BASE_PATH=/，條件式啟用：需設定 CF_PAGES_PROJECT_NAME)
+  deploy-cf-pages:
+    needs: build
+    runs-on: ubuntu-latest
+    name: Deploy Cloudflare Pages
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check Cloudflare Pages prerequisites
+        id: check-pages
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_PAGES_PROJECT: ${{ vars.CF_PAGES_PROJECT_NAME }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_PAGES_PROJECT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare Pages project '$CF_PAGES_PROJECT' detected. Proceeding with dual-track build."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice ::CF_PAGES_PROJECT_NAME (Variable) 或 CLOUDFLARE_API_TOKEN (Secret) 未設定，跳過 Cloudflare Pages 自動部署。"
+          fi
+
+      - name: Set up Node.js
+        if: steps.check-pages.outputs.configured == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install dependencies (Lockfile Reproducible)
+        if: steps.check-pages.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Build for Cloudflare Pages (VITE_BASE_PATH=/)
+        if: steps.check-pages.outputs.configured == 'true'
+        env:
+          VITE_BASE_PATH: /
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
+          VITE_AVIATIONSTACK_API_KEY: ${{ secrets.VITE_AVIATIONSTACK_API_KEY }}
+          VITE_AIRLABS_API_KEY: ${{ secrets.VITE_AIRLABS_API_KEY }}
+          VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: npm run build
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.check-pages.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT_NAME }} --branch=main --commit-dirty=true
+
+  # 4. 部署 Cloudflare Pages 雙軌主站 (VITE_BASE_PATH=/，條件式啟用：需設定 CF_PAGES_PROJECT_NAME)
+  deploy-cf-pages:
+    needs: build
+    runs-on: ubuntu-latest
+    name: Deploy Cloudflare Pages
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Check Cloudflare Pages prerequisites
+        id: check-pages
+        shell: bash
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CF_PAGES_PROJECT: ${{ vars.CF_PAGES_PROJECT_NAME }}
+        run: |
+          if [ -n "$CF_TOKEN" ] && [ -n "$CF_PAGES_PROJECT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+            echo "Cloudflare Pages project '$CF_PAGES_PROJECT' detected. Proceeding with dual-track build."
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice ::CF_PAGES_PROJECT_NAME (Variable) 或 CLOUDFLARE_API_TOKEN (Secret) 未設定，跳過 Cloudflare Pages 自動部署。"
+          fi
+
+      - name: Set up Node.js
+        if: steps.check-pages.outputs.configured == 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+
+      - name: Install dependencies (Lockfile Reproducible)
+        if: steps.check-pages.outputs.configured == 'true'
+        run: npm ci
+
+      - name: Build for Cloudflare Pages (VITE_BASE_PATH=/)
+        if: steps.check-pages.outputs.configured == 'true'
+        env:
+          VITE_BASE_PATH: /
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
+          VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
+          VITE_AVIATIONSTACK_API_KEY: ${{ secrets.VITE_AVIATIONSTACK_API_KEY }}
+          VITE_AIRLABS_API_KEY: ${{ secrets.VITE_AIRLABS_API_KEY }}
+          VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
+          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+        run: npm run build
+
+      - name: Deploy to Cloudflare Pages
+        if: steps.check-pages.outputs.configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT_NAME }} --branch=main --commit-dirty=true

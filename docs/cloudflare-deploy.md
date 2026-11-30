@@ -237,6 +237,7 @@ curl -sS "$WORKER_URL/share/$SHARE_ID"
 | `TRIPS_D1_DATABASE_ID` | D1 Hybrid | D1 Database ID（啟用 D1 強一致與自動 Migrations） |
 | `TRIPS_R2_BUCKET_NAME` | CF-2 | R2 Bucket 名稱（啟用 `/api/v1/media` HMAC 簽名媒體儲存） |
 | `ENABLE_WORKERS_AI` | CF-2 | 設為 `true` 啟用 `[ai]` 綁定（免 Key 收據／訂房辨識） |
+| `CF_PAGES_PROJECT_NAME` | CF-3 | Cloudflare Pages 專案名稱（如 `light-trip-plan`，啟用 CI 以 `VITE_BASE_PATH=/` 自動雙軌發布） |
 | `ENABLE_DURABLE_OBJECTS` | CF-4 | 設為 `true` 啟用 `TripRoomDO`（SQLite `new_sqlite_classes` + Hibernatable WS 即時廣播室） |
 
 ### 3. Cloudflare Worker Secrets / Vars（依需設定）
