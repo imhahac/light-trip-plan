@@ -187,6 +187,7 @@ export function FilterProvider({ children }) {
         totalPaidTWD, totalPendingTWD,
         pastCostTWD, futureCostTWD, totalTripDays, sunkCostTWD,
         renderError,
+        allItinerary: effectiveItinerary,
         filteredTickets, filteredHotels, filteredActivities, filteredItinerary,
         itineraryForMap, hotelsForMap
     };

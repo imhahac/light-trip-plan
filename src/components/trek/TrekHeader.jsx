@@ -119,10 +119,12 @@ export default function TrekHeader() {
             revision: getLastSyncedRevision(cfg.channel || 'default'),
             storageEngine: null,
             doBound: false,
+            cfHealth: null,
             lastSyncTime: null,
         };
     });
     const [onlineCount, setOnlineCount] = useState(0);
+    const [isSendingNotifyTest, setIsSendingNotifyTest] = useState(false);
 
     const ticketContext = useTicketDataContext();
     const hotelContext = useHotelDataContext();
@@ -158,11 +160,12 @@ export default function TrekHeader() {
                 if (!data) return;
                 const engine = data.d1Bound ? 'd1-hybrid' : (data.storageEngine || 'kv');
                 const doBound = Boolean(data.doBound);
-                setKvSyncMeta((prev) => (
-                    prev.storageEngine === engine && prev.doBound === doBound
-                        ? prev
-                        : { ...prev, storageEngine: engine, doBound }
-                ));
+                setKvSyncMeta((prev) => ({
+                    ...prev,
+                    storageEngine: engine,
+                    doBound,
+                    cfHealth: data,
+                }));
             })
             .catch(() => {});
         return () => controller.abort();
@@ -771,7 +774,7 @@ export default function TrekHeader() {
                             </button>
 
                             {isKvMenuOpen && (
-                                <div className="absolute right-0 mt-2 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+                                <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                                     <div className="px-3.5 py-2 border-b border-slate-700/80">
                                         <div className="flex items-center justify-between gap-2 text-xs font-bold text-white">
                                             <span className="flex items-center gap-1.5 truncate">
@@ -787,16 +790,43 @@ export default function TrekHeader() {
                                                 拉取模式：{kvSyncMeta.importMode === 'replace' ? '覆寫 (replace)' : '合併 (merge)'}
                                                 {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
                                             </span>
-                                            {kvSyncMeta.storageEngine && (
-                                                <span className={`text-[10px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
-                                                    kvSyncMeta.storageEngine === 'd1-hybrid'
-                                                        ? 'bg-sky-500/20 text-sky-300 border border-sky-400/30'
-                                                        : 'bg-slate-700 text-slate-300'
-                                                }`}>
-                                                    {kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'}
+                                            {kvSyncMeta.cfHealth?.version && (
+                                                <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                                    Worker v{kvSyncMeta.cfHealth.version}
                                                 </span>
                                             )}
                                         </div>
+                                        {kvSyncMeta.cfHealth && (
+                                            <div className="mt-2 pt-2 border-t border-slate-700/60">
+                                                <div className="text-[10px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
+                                                    <span>☁️ Cloudflare 全棧引擎</span>
+                                                    {onlineCount > 0 && (
+                                                        <span className="text-emerald-300">🟢 {onlineCount} 人即時連線中</span>
+                                                    )}
+                                                </div>
+                                                <div className="flex flex-wrap gap-1">
+                                                    {[
+                                                        { on: kvSyncMeta.cfHealth.d1Bound, label: 'D1 強一致', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2 媒體', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.aiBound, label: 'Workers AI', cls: 'bg-violet-500/20 text-violet-300 border-violet-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.doBound, label: 'DO 即時室', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE 推播', cls: 'bg-green-500/20 text-green-300 border-green-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Resend 信件', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30' },
+                                                    ].map((item) => (
+                                                        <span
+                                                            key={item.label}
+                                                            className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
+                                                                item.on
+                                                                    ? item.cls
+                                                                    : 'bg-slate-700/50 text-slate-500 border-slate-700 line-through'
+                                                            }`}
+                                                        >
+                                                            {item.on ? '✓ ' : ''}{item.label}
+                                                        </span>
+                                                    ))}
+                                                </div>
+                                            </div>
+                                        )}
                                     </div>
                                     <div className="py-1 px-1.5 space-y-1">
                                         <button
@@ -817,6 +847,46 @@ export default function TrekHeader() {
                                             <CloudUpload className="w-4 h-4 text-emerald-400 shrink-0" />
                                             <span>將目前行程推送至雲端</span>
                                         </button>
+                                        {(kvSyncMeta.cfHealth?.lineConfigured || kvSyncMeta.cfHealth?.resendConfigured) && (
+                                            <button
+                                                type="button"
+                                                disabled={isSendingNotifyTest}
+                                                onClick={async () => {
+                                                    const cfg = getStoredApiSyncConfig();
+                                                    if (!cfg.endpointUrl || !cfg.apiToken) return;
+                                                    setIsSendingNotifyTest(true);
+                                                    try {
+                                                        const base = cfg.endpointUrl.replace(/\/+$/, '');
+                                                        const res = await fetch(
+                                                            `${base}/api/v1/notify/test?channel=${encodeURIComponent(cfg.channel || 'default')}&dryRun=true`,
+                                                            {
+                                                                method: 'POST',
+                                                                headers: { Authorization: `Bearer ${cfg.apiToken}` },
+                                                            }
+                                                        );
+                                                        const data = await res.json().catch(() => ({}));
+                                                        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+                                                        const providers = [
+                                                            data.configuredProviders?.line && 'LINE',
+                                                            data.configuredProviders?.resend && 'Resend',
+                                                        ].filter(Boolean).join(' + ');
+                                                        toast.success(`推播預檢通過（${providers || '未設定'}）`, {
+                                                            description: data.digest?.hasContent
+                                                                ? `今日摘要含 ${data.digest.counts?.activities || 0} 活動 / ${data.digest.counts?.flights || 0} 航班`
+                                                                : '今日無排定行程（每日 08:15 自動檢查推播）',
+                                                        });
+                                                    } catch (err) {
+                                                        toast.error(`推播預檢失敗：${err.message}`);
+                                                    } finally {
+                                                        setIsSendingNotifyTest(false);
+                                                    }
+                                                }}
+                                                className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-200 hover:bg-amber-600/20 flex items-center gap-2 transition disabled:opacity-50"
+                                            >
+                                                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                                                <span>{isSendingNotifyTest ? '檢查推播設定中...' : '預檢每日推播 (LINE / Resend)'}</span>
+                                            </button>
+                                        )}
                                     </div>
                                     <div className="pt-1 mt-1 border-t border-slate-700/80 px-1.5">
                                         <button
