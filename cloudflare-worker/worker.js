@@ -51,6 +51,7 @@ const MAX_PAYLOAD_BYTES = 512 * 1024; // 512 KB 上限防護
 const API_KV_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 天有效期
 const SUBKEYS_REGISTRY_KV_KEY = "api_keys:registry";
 const DEFAULT_ALLOWED_ORIGINS = [
+  "https://trip.imcloud.dev",
   "https://imhahac.github.io",
   "http://localhost:5173",
   "http://127.0.0.1:5173",
@@ -2030,9 +2031,9 @@ export default {
 
       const expParam = url.searchParams.get("exp");
       const sigParam = url.searchParams.get("sig");
-      let authorized = false;
+      let bearerAuth = null;
       if (expParam && sigParam) {
-        authorized = await verifyMediaSignature(mediaId, expParam, sigParam, env);
+        const authorized = await verifyMediaSignature(mediaId, expParam, sigParam, env);
         if (!authorized) {
           return json({ error: "媒體簽名無效或已過期 (403 Forbidden)" }, 403);
         }
@@ -2042,18 +2043,20 @@ export default {
           if (auth.status === 401) recordAuthFailure(request);
           return json({ error: auth.error }, auth.status);
         }
-        authorized = true;
+        bearerAuth = auth;
       }
 
       let r2Key = null;
+      let mediaChannel = "default";
       let fallbackContentType = "application/octet-stream";
       if (env.TRIPS_DB) {
         try {
           const row = await env.TRIPS_DB.prepare(
-            "SELECT r2_key, content_type FROM media_files WHERE id = ?"
+            "SELECT channel, r2_key, content_type FROM media_files WHERE id = ?"
           ).bind(mediaId).first();
           if (row?.r2_key) {
             r2Key = row.r2_key;
+            mediaChannel = row.channel || "default";
             fallbackContentType = row.content_type || fallbackContentType;
           }
         } catch {
@@ -2062,6 +2065,12 @@ export default {
       }
       if (!r2Key) {
         return json({ error: "找不到指定的媒體檔案" }, 404);
+      }
+
+      // 若採 Bearer Token 存取（非 HMAC 簽名），強制驗證該金鑰對目標頻道之 read 權限，防範跨頻道越權讀取
+      if (bearerAuth) {
+        const access = checkKeyAuthorization(bearerAuth, "read", mediaChannel);
+        if (!access.allowed) return json({ error: access.error }, access.status);
       }
 
       const obj = await env.TRIP_MEDIA.get(r2Key);
@@ -2073,10 +2082,10 @@ export default {
       return new Response(obj.body, {
         status: 200,
         headers: {
+          ...corsHeaders,
           "Content-Type": ct,
           "Cache-Control": "private, max-age=86400",
           "X-Content-Type-Options": "nosniff",
-          ...corsHeaders,
         },
       });
     }
@@ -2130,14 +2139,6 @@ export default {
       const access = checkKeyAuthorization(auth, "write", sanitizeChannel(url.searchParams.get("channel")));
       if (!access.allowed) return json({ error: access.error }, access.status);
 
-      const quota = await consumeAiDailyQuota(env);
-      if (!quota.allowed) {
-        return json({
-          error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK 或明日再試`,
-          quota,
-        }, 429);
-      }
-
       let body = {};
       try {
         body = await request.json();
@@ -2149,10 +2150,28 @@ export default {
       }
 
       const imageBytes = base64ToUint8Array(body.imageBase64);
-      const aiResp = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
-        prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
-        image: Array.from(imageBytes),
-      });
+      if (!imageBytes || imageBytes.byteLength === 0) {
+        return json({ error: "無效的 Base64 圖片資料" }, 400);
+      }
+
+      const quota = await consumeAiDailyQuota(env);
+      if (!quota.allowed) {
+        return json({
+          error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK 或明日再試`,
+          quota,
+        }, 429);
+      }
+
+      let aiResp;
+      try {
+        aiResp = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
+          prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
+          image: Array.from(imageBytes),
+        });
+      } catch (err) {
+        auditLog("ai_parse_receipt_error", { keyId: auth.keyId, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
 
       const rawText = aiResp?.response || aiResp?.description || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText) || {};
@@ -2190,11 +2209,6 @@ export default {
       const access = checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) return json({ error: access.error }, access.status);
 
-      const quota = await consumeAiDailyQuota(env);
-      if (!quota.allowed) {
-        return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
-      }
-
       let body = {};
       try {
         body = await request.json();
@@ -2206,15 +2220,26 @@ export default {
         return json({ error: "text 內容不可為空且上限為 64KB" }, 400);
       }
 
-      const aiResp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-        messages: [
-          {
-            role: "system",
-            content: "You extract travel bookings into strict JSON ONLY (no markdown). Return an object with optional arrays: tickets, hotels, activities. Hotels use {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Activities use {title, startDate, time, location, notes}.",
-          },
-          { role: "user", content: text.slice(0, 12000) },
-        ],
-      });
+      const quota = await consumeAiDailyQuota(env);
+      if (!quota.allowed) {
+        return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
+      }
+
+      let aiResp;
+      try {
+        aiResp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
+          messages: [
+            {
+              role: "system",
+              content: "You extract travel bookings into strict JSON ONLY (no markdown). Return an object with optional arrays: tickets, hotels, activities. Hotels use {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Activities use {title, startDate, time, location, notes}.",
+            },
+            { role: "user", content: text.slice(0, 12000) },
+          ],
+        });
+      } catch (err) {
+        auditLog("ai_parse_booking_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
 
       const rawText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText);
