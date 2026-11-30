@@ -1,32 +1,32 @@
 # 🛠️ Light Trip Plan 生產環境部署與 API 安全設定指南
 
-**Light Trip Plan** 採用現代化 **Jamstack + Serverless** 雲原生架構：
-* **前端 (Client SPA / PWA)**：100% 靜態 React 應用程式，透過 **GitHub Actions** 自動化建置並發布至 **GitHub Pages**。
-* **安全代理 (Cloudflare Worker)**：作為微型邊緣安全閘道 (Edge Gateway)，負責轉發第三方航班查詢 API、儲存唯讀行程分享快照 (KV)、短網址邊緣還原代理（`?api=unshorten`，支援 Google Maps 短網址展開）、強制 512KB Payload 限制與防 SSRF 內網阻斷。
-* **雲端同步 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供使用者個人加密備份與 500MB 大檔斷點續傳。
-* **排程通知 (LINE Bot)**：透過 GitHub Actions Cron 排程讀取 Google Drive 備份，推播每日航班與住宿通知（支援全球出發機場動態閉環）。
+**Light Trip Plan** 採用現代化 **Jamstack + Cloudflare 全棧 Serverless (v2.4)** 架構：
+* **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式，支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
+* **邊緣全棧閘道 (Cloudflare Worker v2.4 · `trip-api.<domain>`)**：整合 **D1** 強一致行程同步、**KV** 30 天唯讀快照、**R2** HMAC 簽名媒體憑證、**Workers AI** 免 Key 收據／訂房辨識、**Email Workers**（`trip-in.<domain>`）防偽轉寄入庫、**Durable Objects (`TripRoomDO`)** 即時廣播室、**Turnstile** 匿名分享防護、短網址 SSRF 防禦與航班代理（所有進階綁定皆支援條件式開關與優雅降級）。
+* **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
+* **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程讀取 D1 並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；亦保留 GitHub Actions Google Drive 備援排程。
 
 ---
 
-## 🏗️ 系統拓撲與資料流向
+## 🏗️ 系統拓撲與資料流向 (v2.4 Full-Stack)
 
-```
-┌────────────────────────────────────────────────────────┐
-│                   使用者瀏覽器 / PWA                    │
-│   (IndexedDB v4 / 19 個 Stores 本地儲存 + MapLibre)     │
-└──────┬────────────────────┬────────────────────┬───────┘
-       │                    │                    │
-       │ (1) OAuth 直連     │ (2) 靜態託管       │ (3) 帶鑑權轉發 / 分享快照
-       ▼                    ▼                    ▼
-┌──────────────┐    ┌───────────────┐    ┌────────────────────────┐
-│ Google Cloud │    │ GitHub Pages  │    │ Cloudflare Worker 代理 │
-│  Drive API   │    │ (GitHub Action│    │ (KV 快照 + 512KB 限制) │
-└──────────────┘    └───────────────┘    └───────────┬────────────┘
-                                                     │ 隱藏金鑰查詢
-                                                     ▼
-                                         ┌────────────────────────┐
-                                         │ AviationStack / AirLabs│
-                                         └────────────────────────┘
+```mermaid
+flowchart TD
+    Browser["使用者瀏覽器 / PWA (IndexedDB v4 - 19 Stores + MapLibre 3D)"]
+    Browser -->|"靜態託管 雙軌"| Pages["Cloudflare Pages (trip.domain) / GitHub Pages (/light-trip-plan/)"]
+    Browser -->|"OAuth 2.0 直連"| GDrive["Google Cloud Drive API (加密備份 / 500MB 續傳)"]
+    Browser -->|"REST / R2 / AI / 一次性 Ticket WS"| Worker["Cloudflare Worker v2.4 (trip-api.domain)"]
+
+    Worker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步")]
+    Worker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天快照")]
+    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證")]
+    Worker --> AI["Workers AI - 收據 / 訂房解析"]
+    Worker --> DO["Durable Objects TripRoomDO - 即時廣播"]
+
+    EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
+    Worker -->|"Cron 08:15 TW"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    Worker -->|"匿名 /share 驗證"| Turnstile["Cloudflare Turnstile"]
+    Worker -->|"隱藏金鑰 / SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
 ```
 
 ---
@@ -38,9 +38,10 @@
 1. **GitHub Pages 部署來源設定**：
    * 前往 GitHub 儲存庫 `Settings` ➔ `Pages` ➔ `Build and deployment`。
    * **Source** 必須選擇 **`GitHub Actions`**（⚠️ 勿選 `Deploy from a branch`）。
-2. **專案路徑 Base Path**：
-   * 專案 `vite.config.js` 預設為 `base: '/light-trip-plan/'`。
-   * 若您的 GitHub 儲存庫名稱為 `light-trip-plan`，則無須修改；若改名為 `my-trip`，請同步修改 `vite.config.js` 中的 `base: '/my-trip/'`。
+2. **雙軌專案路徑 Base Path (`VITE_BASE_PATH`)**：
+   * `vite.config.js` 透過環境變數 `VITE_BASE_PATH` 動態控制 `base` 與 PWA `start_url / scope`：
+     * **Cloudflare Pages 主站 (`trip.<domain>`)**：於 Pages 環境變數設定 `VITE_BASE_PATH=/`。
+     * **GitHub Pages 備援（預設）**：未設定時自動採用 `/light-trip-plan/`（若 Fork 後儲存庫改名為 `my-trip`，設定 `VITE_BASE_PATH=/my-trip/` 即可）。
 
 ---
 
@@ -67,13 +68,13 @@
 * **已獲授權的 JavaScript 來源 (Authorized JavaScript origins)**：
   > ⚠️ 注意：Origins **嚴禁包含任何子路徑**，結尾不得有斜線！
   * 本地開發：`http://localhost:5173`
-  * 正式生產：`https://<your-username>.github.io`
+  * Cloudflare Pages 主站：`https://trip.<domain>`
+  * GitHub Pages 備援：`https://<your-username>.github.io`
 * **已獲授權的重新導向 URI (Authorized redirect URIs)**：
-  > ⚠️ 注意：必須精確匹配前端進入點（包含 Repository 子路徑）：
-  * 本地開發：`http://localhost:5173`
-  * 本地開發：`http://localhost:5173/`
-  * 本地開發：`http://localhost:5173/light-trip-plan/`
-  * 正式生產：`https://<your-username>.github.io/light-trip-plan/`
+  > ⚠️ 注意：必須精確匹配前端進入點：
+  * 本地開發：`http://localhost:5173`、`http://localhost:5173/`、`http://localhost:5173/light-trip-plan/`
+  * Cloudflare Pages 主站：`https://trip.<domain>/`
+  * GitHub Pages 備援：`https://<your-username>.github.io/light-trip-plan/`
 * 點擊建立後，儲存產生的 **用戶端 ID (Client ID)** 與 **用戶端密碼 (Client Secret)**。
 
 ---
@@ -104,7 +105,7 @@
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。
      * `ALLOWED_ORIGINS` (Variable)：自訂網域或 Fork 專案時填入您的前端 Origin（如 `https://<your-username>.github.io`）。
-   * 完整變數表與部署後 `curl` 驗證 SOP 請參閱 [`cloudflare-worker/CLOUDFLARE_KV_DEPLOY.md`](./cloudflare-worker/CLOUDFLARE_KV_DEPLOY.md) 與 [`cloudflare-worker/API_GUIDE.md`](./cloudflare-worker/API_GUIDE.md)。
+   * 完整變數表與部署後 `curl` 驗證 SOP 請參閱 [`docs/cloudflare-deploy.md`](./cloudflare-deploy.md) 與 [`docs/api-guide.md`](./api-guide.md)。
 
 #### 路徑 B：本地手動發布 (Wrangler CLI)
 1. 本機安裝 Wrangler 並登入：
@@ -153,9 +154,12 @@
 
 | Variable 名稱 | 必填 | 說明 | 範例值 |
 | :--- | :---: | :--- | :--- |
-| `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址 | `https://flight-api-proxy.xxx.workers.dev` |
+| `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址 | `https://trip-api.<domain>` 或 `https://flight-api-proxy.xxx.workers.dev` |
 | `SHARED_TRIPS_KV_ID` | 🟢 推薦 | Cloudflare KV 命名空間 ID (唯讀分享快照與回退用) | `a1b2c3d4e5f6...` |
-| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致模式) | `xxxxxxxx-xxxx-...` |
+| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致模式與自動 Migrations) | `xxxxxxxx-xxxx-...` |
+| `TRIPS_R2_BUCKET_NAME` | ⚪ 選配 | Cloudflare R2 Bucket 名稱（啟用 CF-2 HMAC 簽名媒體憑證儲存） | `light-trip-media` |
+| `ENABLE_WORKERS_AI` | ⚪ 選配 | 設為 `true` 動態注入 `[ai]` 綁定（啟用 CF-2 Workers AI 免 Key 收據／訂房辨識） | `true` |
+| `ENABLE_DURABLE_OBJECTS` | ⚪ 選配 | 設為 `true` 動態注入 `TripRoomDO` SQLite DO 綁定（啟用 CF-4 即時廣播室） | `true` |
 
 ---
 
@@ -165,17 +169,26 @@
 
 1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
 2. **語法與代碼風格門禁**：`npm run lint`（強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **28 個測試套件** 100% 通過，涵蓋 IndexedDB v4 / 19 Stores 級聯刪除、Worker API v2.1 與同步引擎驗證）。
-4. **生產環境打包**：`npm run build`（注入環境變數、生成 PWA Service Worker 與預載入資產）。
-5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布。
-6. **(選用) Cloudflare Worker 乾跑防線**：自動執行 `wrangler deploy --dry-run` 靜態檢驗邊緣腳本語法與環境綁定。
-7. **(選用) 自動發布 Cloudflare Worker**：若有設定 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID`，自動更新邊緣代理程式。
+3. **單元測試全數門禁**：`npm test`（強制 **28 個測試套件** 100% 通過，涵蓋 IndexedDB v4 / 19 Stores 級聯刪除、Worker API v2.4 全棧 D1/R2/AI/Email/DO/Turnstile 整合測試）。
+4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker）。
+5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
+6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects 綁定並執行 `wrangler d1 migrations apply --remote`。
+7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v2.4。
 
 ---
 
-## 🤖 第五步：LINE Bot 定時行程通知 (選配)
+## 🤖 第五步：每日 08:15 行程通知（首推 Cloudflare Worker Cron，保留 GitHub Actions 備援）
 
-本專案支援透過 GitHub Actions Cron 排程（每天早上 8:15 台灣時間）自動讀取 Google Drive 備份，推播當日與即將到來的行程、航班、飯店資訊。
+### 方案 A：Cloudflare Worker Cron 雙軌推播（推薦，零 Google Refresh Token 過期問題）
+Worker v2.4 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 08:15），直接讀取 D1 活躍頻道並以 `cron_runs` 去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）：
+1. 於 Cloudflare Dashboard ➔ Worker ➔ **Settings ➔ Variables and Secrets** 設定：
+   * `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`（LINE 推播）
+   * `RESEND_API_KEY`、`RESEND_FROM_EMAIL`（如 `noreply@trip-mail.<domain>`）、`NOTIFY_EMAIL_TO`（Email 摘要）
+   * `CRON_NOTIFY_CHANNELS`（選填，逗號分隔指定頻道；未設時自動掃描 D1 所有活躍頻道）
+2. 可隨時呼叫 `POST /api/v1/notify/test?channel=<ch>&dryRun=true` 預覽當日推播內容。
+
+### 方案 B：GitHub Actions + Google Drive 備援排程（僅在未啟用 Worker D1 時使用）
+若未啟用 Cloudflare D1，仍可透過 GitHub Actions Cron 讀取 Google Drive 備份推播 LINE：
 
 ### 1. 取得 LINE Messaging API 憑證
 1. 前往 [LINE Developers Console](https://developers.line.biz/)。
@@ -224,10 +237,10 @@
 
 ## 🔍 第七步：故障排除與診斷 SOP (Runbook)
 
-### 1. GitHub Pages 打開反白或 404
+### 1. Cloudflare Pages / GitHub Pages 打開反白或 404
 * **排查點**：檢視瀏覽器主控台 (F12)。
-* **原因**：通常是 `vite.config.js` 的 `base` 與 GitHub 儲存庫名稱不一致。
-* **解決**：若儲存庫網址為 `https://username.github.io/my-repo/`，則 `vite.config.js` 必須為 `base: '/my-repo/'`。
+* **原因**：通常是建置時的 `VITE_BASE_PATH` 與實際部署路徑不一致。
+* **解決**：Cloudflare Pages 自訂網域（`trip.<domain>`）請設定環境變數 `VITE_BASE_PATH=/`；GitHub Pages 子路徑（`https://username.github.io/my-repo/`）請設定 `VITE_BASE_PATH=/my-repo/`（預設為 `/light-trip-plan/`）。
 
 ### 2. Google 登入報錯 `400: redirect_uri_mismatch`
 * **原因**：Google Cloud Console 內設定的重新導向網址與當前頁面網址不吻合。

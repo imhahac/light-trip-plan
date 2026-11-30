@@ -455,3 +455,208 @@ curl -X POST "${base}/api/v1/ingest?channel=${ch}&mode=replace" \\
 curl -X GET "${base}/api/v1/ingest?channel=${ch}" \\
   -H "Authorization: Bearer ${tokenDisplay}"`;
 }
+
+/**
+ * 上傳媒體或憑證至 Cloudflare R2 (/api/v1/media)，回傳 24 小時 HMAC 簽名 URL
+ */
+export async function uploadMediaToR2({
+    endpointUrl,
+    apiToken,
+    channel = 'default',
+    file,
+}) {
+    if (isEffectivelyOffline()) {
+        throw new Error('離線模式無法上傳至 R2');
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) throw new Error('尚未設定 Worker 端點網址');
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+    const form = new FormData();
+    form.append('file', file);
+
+    const res = await fetch(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
+        method: 'POST',
+        headers: buildAuthHeaders(apiToken),
+        body: form,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || `R2 上傳失敗 (${res.status})`);
+    }
+    return data;
+}
+
+/**
+ * 透過 Cloudflare Workers AI 免費辨識收據圖片 (/api/v1/ai/parse-receipt，免填 Gemini/OpenAI Key)
+ */
+export async function parseReceiptWithWorkersAI({
+    endpointUrl,
+    apiToken,
+    channel = 'default',
+    imageBase64,
+}) {
+    if (isEffectivelyOffline()) {
+        throw new Error('離線模式無法呼叫 Workers AI');
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+
+    const res = await fetch(`${base}/api/v1/ai/parse-receipt?channel=${encodeURIComponent(cleanChannel)}`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(apiToken),
+        },
+        body: JSON.stringify({ imageBase64 }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || `Workers AI 辨識失敗 (${res.status})`);
+    }
+    return data;
+}
+
+/**
+ * Phase CF-4：申請 60 秒一次性 WebSocket 連線票券 (POST /api/v1/realtime/ticket)
+ */
+export async function requestRealtimeTicket({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken,
+    channel = 'default',
+}) {
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base || !apiToken) throw new Error('尚未設定 Worker 端點或金鑰');
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+    const res = await fetch(`${base}/api/v1/realtime/ticket?channel=${encodeURIComponent(cleanChannel)}`, {
+        method: 'POST',
+        headers: buildAuthHeaders(apiToken),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const err = new Error(data?.error || `取得即時連線票券失敗 (${res.status})`);
+        err.status = res.status;
+        throw err;
+    }
+    return data;
+}
+
+/**
+ * Phase CF-4：建立 Durable Objects Hibernatable WebSocket 即時同步連線
+ * - 先透過 Bearer Token 換取一次性 Ticket，再以 wss:// 連線（不在 URL 暴露長效密鑰）
+ * - 具備心跳保活、斷線指數退避重連，以及遇 401/503 自動停止機制
+ */
+export function connectTripRealtime({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken,
+    channel = 'default',
+    onPresence,
+    onRevisionBumped,
+    onStatusChange,
+}) {
+    let closed = false;
+    let ws = null;
+    let pingTimer = null;
+    let reconnectTimer = null;
+    let retryCount = 0;
+    const MAX_RETRIES = 6;
+
+    const cleanupSocket = () => {
+        if (pingTimer) {
+            clearInterval(pingTimer);
+            pingTimer = null;
+        }
+        if (ws) {
+            try {
+                ws.onopen = null;
+                ws.onmessage = null;
+                ws.onclose = null;
+                ws.onerror = null;
+                if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                    ws.close(1000, 'client_disconnect');
+                }
+            } catch {
+                // ignore
+            }
+            ws = null;
+        }
+    };
+
+    const scheduleReconnect = () => {
+        if (closed || retryCount >= MAX_RETRIES) return;
+        const delayMs = Math.min(30000, 1500 * Math.pow(2, retryCount));
+        retryCount += 1;
+        reconnectTimer = setTimeout(() => {
+            if (!closed) connect();
+        }, delayMs);
+    };
+
+    const connect = async () => {
+        if (closed || typeof WebSocket === 'undefined' || isEffectivelyOffline()) return;
+        try {
+            onStatusChange?.('connecting');
+            const ticketResp = await requestRealtimeTicket({ endpointUrl, apiToken, channel });
+            if (closed) return;
+
+            const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+            const wsBase = base.replace(/^https:/i, 'wss:').replace(/^http:/i, 'ws:');
+            const wsUrl = `${wsBase}${ticketResp.wsPath || `/api/v1/realtime?ticket=${encodeURIComponent(ticketResp.ticket)}`}`;
+
+            ws = new WebSocket(wsUrl);
+            ws.onopen = () => {
+                retryCount = 0;
+                onStatusChange?.('connected');
+                pingTimer = setInterval(() => {
+                    if (ws && ws.readyState === WebSocket.OPEN) {
+                        try {
+                            ws.send(JSON.stringify({ type: 'ping' }));
+                        } catch {
+                            // ignore
+                        }
+                    }
+                }, 45000);
+            };
+            ws.onmessage = (event) => {
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg?.type === 'presence' && typeof msg.count === 'number') {
+                        onPresence?.(msg.count);
+                    } else if (msg?.type === 'revision_bumped') {
+                        onRevisionBumped?.(msg);
+                    }
+                } catch {
+                    // ignore non-JSON frame
+                }
+            };
+            ws.onclose = () => {
+                cleanupSocket();
+                onStatusChange?.('disconnected');
+                onPresence?.(0);
+                scheduleReconnect();
+            };
+            ws.onerror = () => {
+                // onclose will handle cleanup and backoff
+            };
+        } catch (err) {
+            onStatusChange?.('disconnected');
+            // 401/403/503 代表未授權或未綁定 Durable Objects，停止無效重連
+            if (err?.status === 401 || err?.status === 403 || err?.status === 503) {
+                closed = true;
+                return;
+            }
+            scheduleReconnect();
+        }
+    };
+
+    connect();
+
+    return () => {
+        closed = true;
+        if (reconnectTimer) {
+            clearTimeout(reconnectTimer);
+            reconnectTimer = null;
+        }
+        cleanupSocket();
+        onStatusChange?.('disconnected');
+    };
+}

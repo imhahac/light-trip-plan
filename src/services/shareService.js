@@ -5,6 +5,8 @@
  * 需要設定 VITE_FLIGHT_PROXY_URL（Worker 網址）才能運作。
  */
 
+import { getStoredApiSyncConfig } from './api/ingestApiService';
+
 const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api-proxy.imhahac.workers.dev').replace(/\/+$/, '');
 
 /**
@@ -44,17 +46,33 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
 
 /**
  * 將行程快照發送到 Worker，儲存至 KV，回傳 UUID。
+ * - 若使用者已設定 API Token，自動夾帶 Authorization Header（通過 Worker 驗證即可免 Turnstile）
+ * - 若有提供 turnstileToken，則透過 CF-Turnstile-Response 標頭送出驗證
  * @param {Object} snapshot - { trip, itinerary, tripLabels, hotels, activities, dayPlans, reservations }
+ * @param {{ turnstileToken?: string }} [options]
  * @returns {Promise<string>} 分享 UUID
  */
-export async function createShareSnapshot(snapshot) {
+export async function createShareSnapshot(snapshot, options = {}) {
     if (!PROXY_BASE) {
         throw new Error('尚未設定 VITE_FLIGHT_PROXY_URL，無法建立分享連結。');
     }
 
+    const headers = { 'Content-Type': 'application/json' };
+    try {
+        const cfg = getStoredApiSyncConfig();
+        if (cfg?.apiToken) {
+            headers.Authorization = `Bearer ${cfg.apiToken}`;
+        }
+    } catch {
+        // ignore storage access errors
+    }
+    if (options?.turnstileToken) {
+        headers['CF-Turnstile-Response'] = options.turnstileToken;
+    }
+
     const res = await fetch(`${PROXY_BASE}/share`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify(snapshot),
     });
 

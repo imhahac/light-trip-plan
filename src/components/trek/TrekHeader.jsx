@@ -45,6 +45,7 @@ import {
     setLastSyncedRevision,
     pullFromIngestApi,
     pushToIngestApi,
+    connectTripRealtime,
 } from '../../services/api/ingestApiService';
 import {
     parseUnifiedJsonInput,
@@ -117,9 +118,11 @@ export default function TrekHeader() {
             importMode: cfg.importMode || 'merge',
             revision: getLastSyncedRevision(cfg.channel || 'default'),
             storageEngine: null,
+            doBound: false,
             lastSyncTime: null,
         };
     });
+    const [onlineCount, setOnlineCount] = useState(0);
 
     const ticketContext = useTicketDataContext();
     const hotelContext = useHotelDataContext();
@@ -154,7 +157,12 @@ export default function TrekHeader() {
             .then((data) => {
                 if (!data) return;
                 const engine = data.d1Bound ? 'd1-hybrid' : (data.storageEngine || 'kv');
-                setKvSyncMeta((prev) => (prev.storageEngine === engine ? prev : { ...prev, storageEngine: engine }));
+                const doBound = Boolean(data.doBound);
+                setKvSyncMeta((prev) => (
+                    prev.storageEngine === engine && prev.doBound === doBound
+                        ? prev
+                        : { ...prev, storageEngine: engine, doBound }
+                ));
             })
             .catch(() => {});
         return () => controller.abort();
@@ -167,6 +175,73 @@ export default function TrekHeader() {
         window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
         return () => window.removeEventListener('treklite:sync-revision-updated', onSyncUpdated);
     }, []);
+
+    const realtimePullRef = useRef(null);
+    realtimePullRef.current = async (targetRev) => {
+        const cfg = getStoredApiSyncConfig();
+        if (!cfg.endpointUrl || !cfg.apiToken) return;
+        const localRev = getLastSyncedRevision(cfg.channel || 'default');
+        if (targetRev && targetRev <= localRev) return;
+        try {
+            const res = await pullFromIngestApi({
+                endpointUrl: cfg.endpointUrl,
+                apiToken: cfg.apiToken,
+                channel: cfg.channel,
+                sinceRevision: localRev,
+            });
+            if (!res?.data || res.unchanged) return;
+            const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
+            const importRes = await executeUnifiedJsonImport({
+                parsed,
+                activeTrip,
+                mode: cfg.importMode || 'replace',
+                tripTarget: activeTrip ? 'current' : 'new',
+                dataSetters: {
+                    setTickets: ticketContext.setTickets,
+                    setTripLabels: ticketContext.setTripLabels,
+                    setTripBudgets: ticketContext.setTripBudgets,
+                    setHotels: hotelContext.setHotels,
+                    setActivities: activityContext.setActivities,
+                    setOverrides: overrideContext.setOverrides,
+                },
+            });
+            const rev = res.revision || targetRev || 1;
+            setLastSyncedRevision(cfg.channel, rev);
+            await refreshTrips?.(importRes.targetTripId || activeTrip?.id || null);
+            setKvSyncMeta((prev) => ({
+                ...prev,
+                revision: rev,
+                lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+            }));
+            toast.info(`已即時同步雲端最新行程 (v${rev})`);
+        } catch {
+            // 背景自動拉取失敗時不打斷使用者
+        }
+    };
+
+    // Phase CF-4：若 Worker 已綁定 Durable Objects (doBound: true)，建立 Hibernatable WebSocket 即時廣播室連線
+    useEffect(() => {
+        if (!kvSyncMeta.configured || !kvSyncMeta.doBound || isSharedView || manualOffline || isEffectivelyOffline()) {
+            setOnlineCount(0);
+            return undefined;
+        }
+        const cfg = getStoredApiSyncConfig();
+        if (!cfg.endpointUrl || !cfg.apiToken) return undefined;
+
+        const disconnect = connectTripRealtime({
+            endpointUrl: cfg.endpointUrl,
+            apiToken: cfg.apiToken,
+            channel: cfg.channel || 'default',
+            onPresence: (count) => setOnlineCount(Number(count) || 0),
+            onRevisionBumped: (msg) => {
+                realtimePullRef.current?.(Number(msg?.revision) || 0);
+            },
+        });
+        return () => {
+            disconnect();
+            setOnlineCount(0);
+        };
+    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, isSharedView, manualOffline]);
 
     // 點擊氣泡選單外部或按 Esc 自動收合雲端同步選單
     useEffect(() => {
@@ -686,6 +761,11 @@ export default function TrekHeader() {
                                 <span className="hidden md:inline max-w-[96px] truncate">{kvSyncMeta.channel}</span>
                                 {kvSyncMeta.revision > 0 && (
                                     <span className="hidden xl:inline font-mono text-[10px] text-emerald-200/80">v{kvSyncMeta.revision}</span>
+                                )}
+                                {onlineCount > 0 && (
+                                    <span className="hidden lg:inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/20 text-[10px] font-bold text-emerald-200">
+                                        {onlineCount} 在線
+                                    </span>
                                 )}
                                 <ChevronDown className="w-3 h-3 text-slate-400" />
                             </button>

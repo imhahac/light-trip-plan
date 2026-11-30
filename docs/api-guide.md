@@ -1,27 +1,37 @@
-# 🔌 外部寫入與雲端自動同步 API 使用指南 (`API_GUIDE.md` · v2.2 Hybrid D1+KV)
+# 🔌 外部寫入與雲端自動同步 API 使用指南 (`docs/api-guide.md` · v2.4 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker + D1 (SQLite) + KV (Hybrid 架構)** 提供強一致性認證 RESTful 寫入、局部更新、單筆刪除、篩選查詢與標準格式匯出接口（未綁定 D1 時自動回退至 KV Append-Only Inbox，既有 KV 頻道於首次存取會自動零停機懶遷移至 D1）。
+本系統透過 **Cloudflare Worker + D1 (SQLite) + KV + R2 + Workers AI + Email Workers + Durable Objects** 提供強一致性認證 RESTful 寫入、局部更新、單筆刪除、篩選查詢、HMAC 簽名媒體儲存、免 Key AI 辨識、即時 WebSocket 廣播與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程或 AI Agent（支援 OpenAPI 3.1）直接操作**機票、飯店、活動、景點、預訂、記帳、待辦與旅伴共筆**；當開啟或重新整理網頁時，前端會自動比對版本號（`revision`）並拉取最新資料同步至本地資料庫。
 
 ---
 
-## 1. 運作流程架構（Append-Only Inbox + 自動壓縮）
+## 1. 運作流程架構（v2.4 Hybrid D1 + 即時廣播 + Email 入庫 + 每日推播）
 
 ```mermaid
 sequenceDiagram
-    participant Ext as 外部工具 (curl / AI / iOS 捷徑)
-    participant Worker as Cloudflare Worker (API v2.1)
-    participant KV as Cloudflare KV (SHARED_TRIPS)
+    participant Ext as 外部工具 / 轉寄信件 (cURL / AI / Email)
+    participant Worker as Cloudflare Worker (API v2.4)
+    participant D1 as Cloudflare D1 (TRIPS_DB)
+    participant DO as Durable Objects (TripRoomDO)
     participant Web as 網頁前端 (Light Trip Plan)
 
-    Ext->>Worker: POST / PATCH / DELETE /api/v1/ingest (Bearer / X-API-Key / X-Idempotency-Key)
-    Worker->>KV: 追加獨立事件鍵 (api_inbox:<channel>:<ts>_<uuid>)，消除併發 Lost Update
-    Worker->>Worker: 重播事件 + 去重 + 單筆 Tombstone 過濾 (滿 20 筆自動 Compaction)
-    Worker-->>Ext: 回傳 200 OK (revision, summary；帶 ?createSnapshot=true 才產生分享連結)
+    Note over Web,DO: 即時廣播室安全連線 (選配 ENABLE_DURABLE_OBJECTS=true)
+    Web->>Worker: POST /api/v1/realtime/ticket (Bearer Token)
+    Worker->>D1: 寫入 60 秒一次性 ws_tickets
+    Worker-->>Web: 回傳一次性 ticket
+    Web->>Worker: GET /api/v1/realtime?ticket=wst_... (Upgrade: websocket)
+    Worker->>D1: 原子核銷 ticket (防重放)
+    Worker->>DO: 轉交 ctx.acceptWebSocket (Hibernatable WS)
+    DO-->>Web: 廣播 presence (N 人在線)
 
-    Web->>Worker: 開頁/重整自動檢查 GET /api/v1/ingest?sinceRevision=<localRev>
-    Worker-->>Web: 若雲端 revision > localRev，回傳 hasUpdate: true、data 與 tombstones
-    Web->>Web: 自動合併匯入 IndexedDB / LocalStorage 並更新畫面
+    Note over Ext,Web: 資料寫入與即時同步 (支援 D1 強一致與 KV 優雅回退)
+    Ext->>Worker: POST / PATCH / DELETE /api/v1/ingest 或 Email 轉寄 (DKIM/SPF)
+    Worker->>D1: ACID 交易寫入 + 冪等鍵防重 + 樂觀鎖 (If-Match)
+    Worker->>DO: ctx.waitUntil 廣播 revision_bumped (channel, revision)
+    Worker-->>Ext: 回傳 200 OK (revision, summary) 或 Resend 確認信
+    DO-->>Web: 推送 revision_bumped 事件
+    Web->>Worker: 自動背景拉取 GET /api/v1/ingest?sinceRevision=localRev
+    Worker-->>Web: 回傳最新 data 與 tombstones，自動更新 IndexedDB
 ```
 
 ---
@@ -44,7 +54,7 @@ npx wrangler secret put API_SECRET_TOKEN
 ### 步驟二：於網頁端啟用自動拉取與互動測試
 1. 開啟網頁右上角 **「📤 匯入匯出 & 手冊」** ➔ 切換至 **「🔌 API 寫入接口」** 分頁。
 2. 填入 **Worker API 端點網址**、**同步 Token（推薦使用限權子金鑰 `ltp_sk_...`）** 與 **雲端通道名稱 (`channel`)**。
-3. 點擊 **「測試連線 & 檢查金鑰 (whoami)」** 確認連線與權限，預設拉取策略為安全的「合併同步 (`merge`)」；設定完成後，頂部導覽列會顯示 **☁️ KV 同步狀態膠囊**，可隨時一鍵拉取或推送。
+3. 點擊 **「測試連線 & 檢查金鑰 (whoami)」** 確認連線與權限，預設拉取策略為安全的「合併同步 (`merge`)」；設定完成後，頂部導覽列會顯示 **☁️ 雲端同步狀態膠囊**（自動偵測 **D1 強一致 / KV**，啟用 Durable Objects 時同步顯示 `N 在線` 與背景即時同步），可隨時一鍵拉取或推送。
 
 ---
 
@@ -60,7 +70,7 @@ npx wrangler secret put API_SECRET_TOKEN
 
 ### 3.1 權限層級與安全防護
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且唯一有權呼叫 `/api/v1/keys` 與 `/api/v1/channels`。
-- **動態子金鑰 (`ltp_sk_...`)**：於 KV 僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
+- **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）。
 - **CORS 嚴格白名單**：僅放行白名單來源並允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
 
@@ -88,21 +98,27 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 ---
 
-## 4. 完整 API 端點總覽 (v2.1)
+## 4. 完整 API 端點總覽 (v2.4)
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、KV 綁定狀態、時間戳，零 KV 讀取） |
+| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/DO/Turnstile/Cron 綁定狀態） |
 | `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效 Token | 查詢目前 Token / 子金鑰之角色、權限、允許通道與到期日 |
 | `GET` | `/api/v1/channels` | Master Admin | 列出所有活躍同步通道（嚴格排除系統內部鍵） |
 | `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
-| `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
+| `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
 | `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
 | `DELETE` | `/api/v1/ingest` | `delete` | 帶 `?type=&id=` 為**單筆 Tombstone 刪除**；未帶則清空整個通道 |
 | `POST` | `/api/v1/ingest/compact` | `write` | 手動觸發指定通道 Inbox 壓縮合併回單一快照鍵 |
 | `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`） |
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
+| `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
+| `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳、24h HMAC 簽名串流讀取與刪除 |
+| `POST` | `/api/v1/ai/parse-receipt` | `write` | Workers AI 免費收據影像辨識（含 D1 每日額度保護） |
+| `POST` | `/api/v1/ai/parse-booking` | `write` | Workers AI 訂房／機票文字抽取為標準化行程 JSON |
+| `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
+| `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播與在線人數同步 |
 
 > 💡 `/api/v1/sync` 為 `/api/v1/ingest` 的完全等效別名。
 
@@ -115,7 +131,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 - **Query Parameters**：
   - `channel`（選填，預設 `default`）：`^[a-zA-Z0-9_-]{1,64}$`
   - `mode`（選填，預設 `merge`；`PUT` 預設 `replace`；`PATCH` 強制 `merge`）
-  - `dryRun=true`（選填）：僅驗證格式並回傳預期 `projectedSummary`，**不寫入 KV**（零額度消耗）
+  - `dryRun=true`（選填）：僅驗證格式並回傳預期 `projectedSummary`，**不寫入 D1 / KV**（零寫入額度消耗）
   - `createSnapshot=true`（選填，預設 `false`）：顯式要求時才建立 30 天免認證 `?magic=` / `?view=` 公開快照，避免機敏資料隱性暴露
 - **Payload 大小上限**：`512 KB`。
 
@@ -154,7 +170,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
   - `?channel=<ch>&type=<field>&id=<itemId>`
   - 不會清空整個通道；於 Inbox 記錄 Tombstone 並於讀取時濾除該筆項目。
 - **清空整個通道**：
-  - `?channel=<ch>`（不帶 `type` 與 `id`），將刪除該通道所有 `api_sync:` 與 `api_inbox:` 鍵。
+  - `?channel=<ch>`（不帶 `type` 與 `id`），將清空 D1 該頻道資料與 Tombstone（KV 回退模式則刪除該通道所有 KV 鍵）。
 
 ---
 
@@ -200,7 +216,7 @@ curl -X PATCH "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026" \
   -H "Content-Type: application/json" \
   -d '{ "todo": { "id": "todo-jr-pass", "isDone": true } }'
 
-# 試跑驗證 JSON 格式與合併筆數（零 KV 寫入）
+# 試跑驗證 JSON 格式與合併筆數（零 D1 / KV 寫入）
 curl -X POST "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&dryRun=true" \
   -H "Authorization: Bearer <YOUR_TOKEN>" \
   -H "Content-Type: application/json" \

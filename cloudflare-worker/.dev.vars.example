@@ -1,0 +1,36 @@
+# ==============================================================================
+# Cloudflare Worker Local Dev Secrets Template (loaded by `npx wrangler dev`)
+# Usage: cp cloudflare-worker/.dev.vars.example cloudflare-worker/.dev.vars
+# (gitignored, never committed)
+# ==============================================================================
+
+# --- Required: API Master Admin Token (comma-separated for zero-downtime rotation) ---
+API_SECRET_TOKEN=ltp_dev_local_master_token
+
+# --- Optional: CORS Allowlist (local Vite default is 5173) ---
+ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173
+
+# --- Phase CF-1: Daily 08:15 TW Digest (LINE + Resend) ---
+LINE_CHANNEL_ACCESS_TOKEN=
+LINE_USER_ID=
+RESEND_API_KEY=
+RESEND_FROM_EMAIL=noreply@trip-mail.example.com
+NOTIFY_EMAIL_TO=
+CRON_NOTIFY_CHANNELS=tokyo-2026
+
+# --- Phase CF-2: R2 HMAC Signing & Workers AI Daily Quota ---
+MEDIA_SIGNING_SECRET=
+AI_DAILY_LIMIT=30
+
+# --- Phase CF-3: Email Workers Anti-Spoof Ingestion ---
+ALLOWED_EMAIL_SENDERS=you@example.com
+EMAIL_INGEST_PIN=
+CRON_DEFAULT_CHANNEL=tokyo-2026
+
+# --- Phase CF-4: Turnstile /share Guard (optional, leave empty to disable) ---
+# Cloudflare official always-pass test secret: 1x0000000000000000000000000000000AA
+TURNSTILE_SECRET_KEY=
+
+# --- Optional: Flight Proxy APIs ---
+AVIATIONSTACK_API_KEY=
+AIRLABS_API_KEY=

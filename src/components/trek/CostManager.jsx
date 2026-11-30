@@ -1471,7 +1471,7 @@ export default function CostManager() {
                                         <Camera className="w-3.5 h-3.5" />
                                         <span>AI 拍收據自動填表 (BYOK，金鑰僅存本次分頁)</span>
                                     </button>
-                                    {byokConfig.apiKey && (
+                                    {(byokConfig.provider === 'workers-ai' || byokConfig.apiKey) && (
                                         <label className="px-2 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold cursor-pointer flex items-center gap-1">
                                             {isScanningReceipt ? <Loader2 className="w-3 h-3 animate-spin" /> : <Camera className="w-3 h-3" />}
                                             <span>{isScanningReceipt ? '辨識中...' : '上傳收據'}</span>
@@ -1486,16 +1486,23 @@ export default function CostManager() {
                                             onChange={(e) => setByokConfig((p) => ({ ...p, provider: e.target.value }))}
                                             className="border border-indigo-200 rounded-lg px-2 py-1 bg-white"
                                         >
-                                            <option value="gemini">Gemini Flash</option>
-                                            <option value="openai">OpenAI / 相容</option>
+                                            <option value="workers-ai">☁️ Workers AI (免填 Key)</option>
+                                            <option value="gemini">Gemini Flash (BYOK)</option>
+                                            <option value="openai">OpenAI / 相容 (BYOK)</option>
                                         </select>
-                                        <input
-                                            type="password"
-                                            placeholder="貼上 API Key (sessionStorage)"
-                                            value={byokConfig.apiKey}
-                                            onChange={(e) => setByokConfig((p) => ({ ...p, apiKey: e.target.value }))}
-                                            className="sm:col-span-2 border border-indigo-200 rounded-lg px-2 py-1 bg-white font-mono"
-                                        />
+                                        {byokConfig.provider === 'workers-ai' ? (
+                                            <div className="sm:col-span-2 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 font-semibold flex items-center">
+                                                使用您的 Cloudflare Worker 內建免費 AI，無需填寫外部 API Key
+                                            </div>
+                                        ) : (
+                                            <input
+                                                type="password"
+                                                placeholder="貼上 API Key (sessionStorage)"
+                                                value={byokConfig.apiKey}
+                                                onChange={(e) => setByokConfig((p) => ({ ...p, apiKey: e.target.value }))}
+                                                className="sm:col-span-2 border border-indigo-200 rounded-lg px-2 py-1 bg-white font-mono"
+                                            />
+                                        )}
                                     </div>
                                 )}
                             </div>

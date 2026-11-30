@@ -1,2 +1,10 @@
 node_modules
 dist/
+.env
+.env.local
+.env.*.local
+!.env.example
+cloudflare-worker/.dev.vars
+cloudflare-worker/.dev.vars.*
+!cloudflare-worker/.dev.vars.example
+cloudflare-worker/.wrangler/

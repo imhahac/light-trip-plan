@@ -8,6 +8,10 @@ if (typeof dns.setDefaultResultOrder === 'function') {
     dns.setDefaultResultOrder('ipv4first')
 }
 
+// 支援雙軌部署：Cloudflare Pages 主站設 VITE_BASE_PATH=/；GitHub Pages 備援維持 /light-trip-plan/
+const rawBasePath = (process.env.VITE_BASE_PATH || '/light-trip-plan/').trim()
+const normalizedBasePath = rawBasePath.endsWith('/') ? rawBasePath : `${rawBasePath}/`
+
 // https://vitejs.dev/config/
 export default defineConfig({
     plugins: [
@@ -19,6 +23,8 @@ export default defineConfig({
                 name: 'Light Trip Plan',
                 short_name: 'LightTrip',
                 description: 'Light Trip Plan - 智能離線旅遊規劃中心',
+                start_url: normalizedBasePath,
+                scope: normalizedBasePath,
                 theme_color: '#4f46e5',
                 background_color: '#ffffff',
                 display: 'standalone',
@@ -62,8 +68,8 @@ export default defineConfig({
             }
         })
     ],
-    // 對應 GitHub Repository 名稱
-    base: '/light-trip-plan/',
+    // 支援 Cloudflare Pages (/) 與 GitHub Pages (/light-trip-plan/) 雙軌並存
+    base: normalizedBasePath,
     server: {
         host: true,
         port: 5173,

@@ -1,6 +1,14 @@
 name = "flight-api-proxy"
 main = "worker.js"
-compatibility_date = "2024-01-01"
+compatibility_date = "2025-05-01"
+
+# ── Cloudflare Workers Logs / Observability (免費即時結構化日誌追蹤) ───────────
+[observability]
+enabled = true
+
+# ── Cron Triggers (UTC 00:15 = 台灣時間每日 08:15 自動發送行程推播 & 清理過期鍵) ──
+[triggers]
+crons = ["15 0 * * *"]
 
 # ── KV Namespace 綁定（專責 /share/:uuid 30 天 TTL 唯讀分享快照；未綁定 D1 時亦作 API 回退） ──
 # 步驟：

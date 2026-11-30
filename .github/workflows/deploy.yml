@@ -107,12 +107,15 @@ jobs:
             echo "::notice ::TRIPS_D1_DATABASE_ID 未設定，Worker 將維持 KV 模式運行（不影響部署）。"
           fi
 
-      - name: Inject KV ID (and optional D1 Database ID) from GitHub Vars
+      - name: Inject KV ID (and optional D1 / R2 / AI / DO bindings) from GitHub Vars
         if: steps.check-config.outputs.configured == 'true'
         shell: bash
         env:
           KV_ID: ${{ vars.SHARED_TRIPS_KV_ID }}
           D1_ID: ${{ vars.TRIPS_D1_DATABASE_ID }}
+          R2_BUCKET: ${{ vars.TRIPS_R2_BUCKET_NAME }}
+          ENABLE_AI: ${{ vars.ENABLE_WORKERS_AI }}
+          ENABLE_DO: ${{ vars.ENABLE_DURABLE_OBJECTS }}
         run: |
           # 將 wrangler.toml 中的 __KV_ID__ 替換為 GitHub Variables 中的值
           sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
@@ -120,6 +123,21 @@ jobs:
           # 若有設定 TRIPS_D1_DATABASE_ID，動態附加 [[d1_databases]] 綁定區塊（啟用 Hybrid D1+KV 模式）
           if [ -n "$D1_ID" ]; then
             printf '\n[[d1_databases]]\nbinding = "TRIPS_DB"\ndatabase_name = "light-trip-plan-db"\ndatabase_id = "%s"\nmigrations_dir = "migrations"\n' "$D1_ID" >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若有設定 TRIPS_R2_BUCKET_NAME，動態附加 [[r2_buckets]] 綁定區塊（啟用 CF-2 R2 媒體儲存）
+          if [ -n "$R2_BUCKET" ]; then
+            printf '\n[[r2_buckets]]\nbinding = "TRIP_MEDIA"\nbucket_name = "%s"\n' "$R2_BUCKET" >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若有設定 ENABLE_WORKERS_AI=true，動態附加 [ai] 綁定區塊（啟用 CF-2 Workers AI 免 Key 辨識）
+          if [ "$ENABLE_AI" = "true" ]; then
+            printf '\n[ai]\nbinding = "AI"\n' >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若有設定 ENABLE_DURABLE_OBJECTS=true，動態附加 [durable_objects] 與 SQLite migration（相容 Free Plan）
+          if [ "$ENABLE_DO" = "true" ]; then
+            printf '\n[durable_objects]\nbindings = [{ name = "TRIP_ROOMS", class_name = "TripRoomDO" }]\n\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["TripRoomDO"]\n' >> cloudflare-worker/wrangler.toml
           fi
 
       - name: Apply Cloudflare D1 Migrations (Remote)

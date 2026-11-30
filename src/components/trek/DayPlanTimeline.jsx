@@ -47,6 +47,7 @@ import { placeItemRepo, dayPlanRepo } from '../../services/db';
 import { optimizeRouteWith2Opt, calculateTotalRouteDistance } from '../../services/map/tspService';
 import { getOSRMRoute, getMultiLegRoute, getGoogleMapsRouteUrl } from '../../services/map/routeService';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
+import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
 import { getDayNavigationLinks, getPlaceNavigationLinks } from '../../services/map/navigationLinks';
 import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../../services/map/transitousService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
@@ -173,6 +174,24 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         const file = e.target.files?.[0];
         if (!file) return;
         try {
+            const apiCfg = getStoredApiSyncConfig();
+            if (apiCfg.endpointUrl && apiCfg.apiToken) {
+                try {
+                    const r2Res = await uploadMediaToR2({
+                        endpointUrl: apiCfg.endpointUrl,
+                        apiToken: apiCfg.apiToken,
+                        channel: apiCfg.channel,
+                        file,
+                    });
+                    if (r2Res?.signedUrl) {
+                        setEditPlacePhotoUrl(r2Res.signedUrl);
+                        toast.success('☁️ 已上傳高畫質照片至 Cloudflare R2');
+                        return;
+                    }
+                } catch {
+                    // R2 未綁定或離線時無縫回退本地壓縮 Base64
+                }
+            }
             const compressed = await compressPlacePhoto(file, 480, 0.75);
             setEditPlacePhotoUrl(compressed);
             toast.success('已壓縮並套用自訂景點照片');

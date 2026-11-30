@@ -1,10 +1,27 @@
-# Cloudflare Worker Hybrid (D1 + KV) 唯讀分享與 API v2.2 同步功能 — 部署與驗證手冊
+# Cloudflare Worker 全棧架構 (v2.4 · D1 + KV + R2 + AI + Email + DO + Turnstile) — 部署與驗證手冊
 
-> 📖 若您已完成部署，欲查詢 `/api/v1/ingest` 批次寫入、局部修改 (`PATCH`)、精準刪除 (`DELETE`)、多頻道查詢、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入與雲端自動同步 API 使用指南 (API_GUIDE.md)](./API_GUIDE.md)**。
+> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/media`、`/api/v1/ai/*`、`/api/v1/realtime/*`、`/api/v1/notify/test`、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入與雲端自動同步 API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
-### 架構分工（v2.2 Hybrid 模式）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、冪等鍵、Tombstone 與子金鑰（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時會自動無縫回退 KV，既有 KV 頻道（如 `tokyo-2026`）亦會於首次存取自動懶遷移至 D1。
+### 架構分工（v2.4 全棧條件式架構）
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`media_files` 與 `ws_tickets`（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時自動無縫回退 KV。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
+- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與照片並核發 24h HMAC-SHA256 簽名 URL（未綁定時前端自動回退 Base64）。
+- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據與訂房文字（內建 D1 每日額度防爆保護，未綁定時維持 BYOK）。
+- **Email Workers & Cron (`trip-in.domain` / `08:15 TW` · CF-1/CF-3)**：白名單 + DKIM/SPF 防偽轉寄入庫，以及每日 LINE + Resend 行程摘要推播。
+- **Durable Objects (`TripRoomDO` · 選配 CF-4)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets 即時旅伴廣播室與在線人數；搭配選配 **Turnstile** 防護匿名 `/share`。
+
+### CI/CD 自動化部署與條件式綁定流程
+
+```mermaid
+flowchart LR
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest + build"]
+    Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
+    Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
+    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO"]
+    Inject --> Migrate["D1 Remote Migrations (0001 + 0002)"]
+    Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
+    DryRun --> Deploy["部署 Worker v2.4 (trip-api.domain)"]
+```
 
 本手冊提供兩條部署路徑：
 - **路徑 A：GitHub Actions 自動化部署 (推薦)** — 透過 `.github/workflows/deploy.yml` 通過 CI 門禁後自動注入 KV ID、執行 `--dry-run` 驗證並發布。
@@ -33,7 +50,7 @@
 
 ## 共通步驟 2：設定 Worker 機密與環境變數 (Cloudflare 端)
 
-> ⚠️ **重要提醒**：`.github/workflows/deploy.yml` 僅負責將程式碼與 `SHARED_TRIPS` KV 綁定部署至 Cloudflare，**不會**自動把 GitHub Secrets 同步為 Worker Secrets。請務必在 **Cloudflare Dashboard → 您的 Worker (`flight-api-proxy`) → Settings → Variables and Secrets**（或本機執行 `wrangler secret put`）設定以下變數：
+> ⚠️ **重要提醒**：`.github/workflows/deploy.yml` 僅負責將程式碼與條件式資源綁定（KV / D1 / R2 / AI / Durable Objects）部署至 Cloudflare，**不會**自動把 GitHub Secrets 同步為 Worker Secrets。請務必在 **Cloudflare Dashboard → 您的 Worker (`flight-api-proxy`) → Settings → Variables and Secrets**（或本機執行 `wrangler secret put`）設定以下變數：
 
 | 變數名稱 | 類型 | 必填 | 說明 |
 | :--- | :--- | :---: | :--- |
@@ -82,15 +99,16 @@ npx wrangler secret put AIRLABS_API_KEY
   1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint` → `npm test` → `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
-     - 透過 `sed` 將 `cloudflare-worker/wrangler.toml` 中的 `__KV_ID__` 替換為 `vars.SHARED_TRIPS_KV_ID`。
-     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔。
-     - 執行正式 `wrangler deploy` 上線至 Cloudflare 邊緣節點。
+     - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`) 與 Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 綁定。
+     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`。
+     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy` 上線。
 
 ---
 
-## 🛠️ 路徑 B：Cloudflare Dashboard / Wrangler CLI 手動部署
+## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-### 方式 B1：透過 Wrangler CLI 本機發布
+> ⚠️ **注意**：v2.4 起 Worker 為多模組架構（`worker.js` 匯入 `./lib/mimeParser.js`），**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+
 ```bash
 cd cloudflare-worker
 npx wrangler login
@@ -99,17 +117,9 @@ npx wrangler deploy --dry-run
 npx wrangler deploy
 ```
 
-### 方式 B2：透過 Cloudflare Dashboard 網頁手動貼上
-1. 在 Cloudflare Dashboard 進入 Worker (`flight-api-proxy`)。
-2. 點擊 **Settings** → **Bindings** → **Add binding** → 選擇 **KV namespace**：
-   - **Variable name**：必須輸入 `SHARED_TRIPS`（大小寫完全一致）。
-   - **KV namespace**：選擇共通步驟 1 建立的空間。
-3. 進入 **Edit code**，複製專案中 `cloudflare-worker/worker.js` 的全部內容並貼上，點擊 **Deploy**。
-4. 至 **Settings** → **Variables and Secrets** 補齊共通步驟 2 所需的機密（至少 `API_SECRET_TOKEN`）。
-
 ---
 
-## 🔍 部署後驗證 SOP (API v2.1)
+## 🔍 部署後驗證 SOP (API v2.4)
 
 部署完成後，請先在終端機設定變數（不寫入檔案）：
 ```bash
@@ -117,11 +127,11 @@ export WORKER_URL="https://flight-api-proxy.<your-subdomain>.workers.dev"
 export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
 ```
 
-### 1. 健康檢查與 D1 / KV 綁定確認（免認證）
+### 1. 健康檢查與全棧綁定確認（免認證）
 ```bash
 curl -sS "$WORKER_URL/api/v1/health"
 ```
-預期回傳包含 `"ok": true`、`"version": "2.2.0"`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true` 與 `"kvBound": true`。（若尚未設定 `TRIPS_D1_DATABASE_ID`，則 `"storageEngine": "kv"`, `"d1Bound": false` 仍可正常運作）。
+預期回傳包含 `"ok": true`、`"version": "2.4.0"`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
 
 ### 2. OpenAPI 3.1 規格書確認（免認證）
 ```bash
@@ -136,7 +146,7 @@ curl -sS "$WORKER_URL/api/v1/whoami" \
 ```
 預期回傳 `{"success": true, "role": "admin", "keyId": "master", "permissions": ["read", "write", "delete", "admin"], "allowedChannels": ["*"], ...}`。
 
-### 4. 預演驗證（Dry-Run，不寫入 KV）
+### 4. 預演驗證（Dry-Run，不寫入 D1 / KV）
 ```bash
 curl -sS -X POST "$WORKER_URL/api/v1/ingest?channel=verify-smoke&mode=merge&dryRun=true" \
   -H "Authorization: Bearer $API_TOKEN" \
@@ -202,6 +212,35 @@ curl -sS "$WORKER_URL/share/$SHARE_ID"
 
 | 項目 | 說明 |
 |---|---|
-| **有效期** | 唯讀分享快照 (`/share`) 有效期為 **30 天**（到期 KV 自動刪除）；Ingest 頻道資料 (`/api/v1/ingest`) 預設為 **90 天**滑動過期。 |
-| **連結格式** | `https://<your-domain>/light-trip-plan/?view=<UUID>` |
-| **安全性** | 唯讀存取且支援分享範圍過濾（`shareScopes`），僅暴露使用者勾選的分類快照；後續本地修改不會影響已分享的連結。 |
+| **有效期** | 唯讀分享快照 (`/share`) 有效期為 **30 天**（到期 KV 自動刪除）；Ingest 頻道資料 (`/api/v1/ingest`) 於 **D1 模式永久保存**（KV 回退模式為 90 天滑動過期）。 |
+| **連結格式** | `https://trip.<domain>/?view=<UUID>`（Cloudflare Pages 主站）或 `https://<your-domain>/light-trip-plan/?view=<UUID>`（GitHub Pages 備援） |
+| **安全性** | 唯讀存取且支援分享範圍過濾（`shareScopes`），並可選配 `TURNSTILE_SECRET_KEY` 對匿名 `POST /share` 進行 Cloudflare Turnstile 人機驗證（帶有效 API Token 自動放行）。 |
+
+---
+
+## 🚀 Cloudflare 全棧升級設定總覽（v2.4.0 · Phase CF-1 ～ CF-4）
+
+所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
+
+### 1. 子網域規劃
+| 子網域 | 用途 | 對應服務 |
+| :--- | :--- | :--- |
+| `trip.<domain>` | 雙軌主站前端（`VITE_BASE_PATH=/`） | Cloudflare Pages |
+| `trip-api.<domain>` | Worker REST / AI / R2 / WS API | Cloudflare Workers Custom Domain |
+| `trip-in.<domain>` | 轉寄確認信自動入庫（`import@trip-in.<domain>`） | Cloudflare Email Routing Subdomain |
+| `trip-mail.<domain>` | 每日摘要與入庫確認寄信（`noreply@trip-mail.<domain>`） | Resend Verified Subdomain |
+
+### 2. GitHub Actions Variables 條件式開關 (`.github/workflows/deploy.yml`)
+| GitHub Variable | 對應階段 | 說明（未設定時自動跳過） |
+| :--- | :---: | :--- |
+| `SHARED_TRIPS_KV_ID` | 基礎 | KV Namespace ID（`/share` 快照與回退儲存） |
+| `TRIPS_D1_DATABASE_ID` | D1 Hybrid | D1 Database ID（啟用 D1 強一致與自動 Migrations） |
+| `TRIPS_R2_BUCKET_NAME` | CF-2 | R2 Bucket 名稱（啟用 `/api/v1/media` HMAC 簽名媒體儲存） |
+| `ENABLE_WORKERS_AI` | CF-2 | 設為 `true` 啟用 `[ai]` 綁定（免 Key 收據／訂房辨識） |
+| `ENABLE_DURABLE_OBJECTS` | CF-4 | 設為 `true` 啟用 `TripRoomDO`（SQLite `new_sqlite_classes` + Hibernatable WS 即時廣播室） |
+
+### 3. Cloudflare Worker Secrets / Vars（依需設定）
+- **CF-1 每日 08:15 推播**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`
+- **CF-2 媒體與 AI**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `30`）
+- **CF-3 Email Workers 防偽收信**：`ALLOWED_EMAIL_SENDERS`（必填白名單，逗號分隔）、`EMAIL_INGEST_PIN`（選填通關碼）、`CRON_DEFAULT_CHANNEL`
+- **CF-4 公開分享防護**：`TURNSTILE_SECRET_KEY`（選填，僅驗證匿名 `POST /share`）

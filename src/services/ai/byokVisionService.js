@@ -6,6 +6,8 @@
  * - Compresses images via HTML5 Canvas (maxWidth 1280px, JPEG 0.8) to avoid payload bloat.
  */
 
+import { getStoredApiSyncConfig, parseReceiptWithWorkersAI } from '../api/ingestApiService';
+
 const SESSION_KEY_PROVIDER = 'ltp_byok_ai_provider';
 const SESSION_KEY_API_KEY = 'ltp_byok_ai_key';
 const SESSION_KEY_BASE_URL = 'ltp_byok_ai_base_url';
@@ -91,6 +93,29 @@ If a field is unknown, use null.`;
  * @param {{ provider?: 'gemini' | 'openai', apiKey: string, baseUrl?: string }} config
  */
 export async function scanReceiptWithByokAI(imageFile, config) {
+    if ((config?.provider || '') === 'workers-ai') {
+        const apiCfg = getStoredApiSyncConfig();
+        if (!apiCfg.endpointUrl || !apiCfg.apiToken) {
+            throw new Error('請先至「匯入匯出 → 雲端 API 同步」設定 Worker 網址與 Token');
+        }
+        const { base64 } = await compressImageToBase64(imageFile, 1024, 0.72);
+        const res = await parseReceiptWithWorkersAI({
+            endpointUrl: apiCfg.endpointUrl,
+            apiToken: apiCfg.apiToken,
+            channel: apiCfg.channel,
+            imageBase64: base64,
+        });
+        const r = res?.receipt || {};
+        return {
+            title: r.title || '收據消費',
+            amount: Number(r.amount) || 0,
+            currency: r.currency || 'JPY',
+            date: r.date || new Date().toISOString().slice(0, 10),
+            category: r.category || 'other',
+            notes: typeof res?.remainingToday === 'number' ? `Workers AI 辨識（今日剩餘 ${res.remainingToday} 次）` : '',
+        };
+    }
+
     if (!config?.apiKey) {
         throw new Error('請先輸入您的 AI API Key（僅存於本次分頁 sessionStorage）');
     }
