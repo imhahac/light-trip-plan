@@ -4,7 +4,7 @@
  */
 
 export const DB_NAME = 'treklite_db';
-export const DB_VERSION = 4;
+export const DB_VERSION = 5;
 
 export const STORES = {
     TRIPS: 'trips',
@@ -29,6 +29,11 @@ export const STORES = {
     COLLAB_ITEMS: 'collabItems',
     // v4 Light Tours：持久化 GPX 戶外軌跡收藏庫
     SAVED_TOURS: 'savedTours',
+    // v5 TREK Parity (T1–T3)：跨旅程口袋景點庫、旅途日誌、特休請假、世界足跡願望清單
+    COLLECTIONS: 'collections',
+    JOURNAL_ENTRIES: 'journalEntries',
+    VACAY_LEAVES: 'vacayLeaves',
+    ATLAS_BUCKET: 'atlasBucket',
 };
 
 export function setupIndexedDBSchema(db) {
@@ -162,5 +167,34 @@ export function setupIndexedDBSchema(db) {
         const store = db.createObjectStore(STORES.SAVED_TOURS, { keyPath: 'id' });
         store.createIndex('tripId', 'tripId', { unique: false });
         store.createIndex('createdAt', 'createdAt', { unique: false });
+    }
+
+    // 20. Collections (v5 跨旅程口袋景點庫)
+    if (!db.objectStoreNames.contains(STORES.COLLECTIONS)) {
+        const store = db.createObjectStore(STORES.COLLECTIONS, { keyPath: 'id' });
+        store.createIndex('listName', 'listName', { unique: false });
+        store.createIndex('status', 'status', { unique: false });
+        store.createIndex('updatedAt', 'updatedAt', { unique: false });
+    }
+
+    // 21. Journal Entries (v5 旅途日誌與遊記)
+    if (!db.objectStoreNames.contains(STORES.JOURNAL_ENTRIES)) {
+        const store = db.createObjectStore(STORES.JOURNAL_ENTRIES, { keyPath: 'id' });
+        store.createIndex('tripId', 'tripId', { unique: false });
+        store.createIndex('date', 'date', { unique: false });
+    }
+
+    // 22. Vacay Leaves (v5 特休假與連假規劃紀錄)
+    if (!db.objectStoreNames.contains(STORES.VACAY_LEAVES)) {
+        const store = db.createObjectStore(STORES.VACAY_LEAVES, { keyPath: 'id' });
+        store.createIndex('year', 'year', { unique: false });
+        store.createIndex('startDate', 'startDate', { unique: false });
+        store.createIndex('linkedTripId', 'linkedTripId', { unique: false });
+    }
+
+    // 23. Atlas Bucket (v5 世界足跡與願望清單，id = countryCode 如 JP / TW)
+    if (!db.objectStoreNames.contains(STORES.ATLAS_BUCKET)) {
+        const store = db.createObjectStore(STORES.ATLAS_BUCKET, { keyPath: 'id' });
+        store.createIndex('status', 'status', { unique: false });
     }
 }

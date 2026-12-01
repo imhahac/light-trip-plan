@@ -49,13 +49,35 @@ export function optimizeRouteWith2Opt(places, maxIterations = 500) {
 
     // 判斷哪些 index 是不可動的 (起點、迄點、或被使用者顯式鎖定的 index)
     const isFixed = (idx) => {
-        if (idx === 0 && route[0].isAnchorStart) return true;
-        if (idx === n - 1 && route[n - 1].isAnchorEnd) return true;
+        if (idx === 0 && route[0]?.isAnchorStart) return true;
+        if (idx === n - 1 && route[n - 1]?.isAnchorEnd) return true;
         return Boolean(route[idx]?.isLocked);
     };
 
-    // ── 1. Nearest Neighbour 預先建構 (僅針對未鎖定群體) ──
-    // 若沒有任何固定點限制，可先做貪婪最近鄰；若有固定點，保持原序做 2-opt 改善
+    const unlockedIndices = [];
+    for (let idx = 0; idx < n; idx++) {
+        if (!isFixed(idx)) unlockedIndices.push(idx);
+    }
+
+    if (unlockedIndices.length < 2) {
+        return {
+            optimizedPlaces: route,
+            originalDistance,
+            optimizedDistance: originalDistance,
+            improvedKm: 0,
+        };
+    }
+
+    const totalExactDistance = (arr) => {
+        let sum = 0;
+        for (let i = 0; i < arr.length - 1; i++) {
+            sum += calcDistance(arr[i], arr[i + 1]);
+        }
+        return sum;
+    };
+
+    // ── 1. 同時支援區段 2-opt 翻轉與跨鎖定點槽位交換（全程計算含鎖定點前後銜接之真實總距） ──
+    let currentTotal = totalExactDistance(route);
     let iteration = 0;
     let improved = true;
 
@@ -63,30 +85,43 @@ export function optimizeRouteWith2Opt(places, maxIterations = 500) {
         improved = false;
         iteration++;
 
-        for (let i = 1; i < n - 1; i++) {
+        // (a) 針對連續未鎖定區間進行經典 2-opt 翻轉
+        for (let i = 0; i < n - 1; i++) {
+            if (isFixed(i)) continue;
             for (let k = i + 1; k < n; k++) {
-                // 如果區間內包含鎖定的節點，不允許翻轉
-                let hasLockedInSubarray = false;
-                for (let check = i; check <= k; check++) {
-                    if (isFixed(check)) {
-                        hasLockedInSubarray = true;
-                        break;
-                    }
+                if (isFixed(k)) break; // 遇到鎖定點即停止延伸此連續區段
+
+                const candidate = [...route];
+                const reversed = candidate.slice(i, k + 1).reverse();
+                candidate.splice(i, k - i + 1, ...reversed);
+                const candDist = totalExactDistance(candidate);
+
+                if (candDist < currentTotal - 0.001) {
+                    route = candidate;
+                    currentTotal = candDist;
+                    improved = true;
+                    break;
                 }
-                if (hasLockedInSubarray) continue;
+            }
+            if (improved) break;
+        }
 
-                const pA = route[i - 1];
-                const pB = route[i];
-                const pC = route[k];
-                const pD = route[k + 1] || null;
+        if (improved) continue;
 
-                const currentEdges = calcDistance(pA, pB) + (pD ? calcDistance(pC, pD) : 0);
-                const newEdges = calcDistance(pA, pC) + (pD ? calcDistance(pB, pD) : 0);
+        // (b) 跨鎖定槽位兩兩交換（例如鎖定預約餐廳在 slot 2，可交換 slot 1 與 slot 3 降低總折返距離）
+        for (let a = 0; a < unlockedIndices.length - 1; a++) {
+            for (let b = a + 1; b < unlockedIndices.length; b++) {
+                const idxA = unlockedIndices[a];
+                const idxB = unlockedIndices[b];
+                const candidate = [...route];
+                const tmp = candidate[idxA];
+                candidate[idxA] = candidate[idxB];
+                candidate[idxB] = tmp;
+                const candDist = totalExactDistance(candidate);
 
-                if (newEdges < currentEdges - 0.001) { // 減少至少 1 公尺
-                    // 執行 2-opt 翻轉子序列 [i...k]
-                    const reversedSubarray = route.slice(i, k + 1).reverse();
-                    route.splice(i, k - i + 1, ...reversedSubarray);
+                if (candDist < currentTotal - 0.001) {
+                    route = candidate;
+                    currentTotal = candDist;
                     improved = true;
                     break;
                 }

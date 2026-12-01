@@ -61,6 +61,10 @@ export const SYNCABLE_IDB_STORES = [
     STORES.FILE_TRASH,
     STORES.COLLAB_ITEMS,
     STORES.SAVED_TOURS,
+    STORES.COLLECTIONS,
+    STORES.JOURNAL_ENTRIES,
+    STORES.VACAY_LEAVES,
+    STORES.ATLAS_BUCKET,
 ];
 
 /**
@@ -147,7 +151,9 @@ export const tripRepo = {
             STORES.EXPENSES,
             STORES.PACKING_ITEMS,
             STORES.TODOS,
-            STORES.ATTACHED_FILES
+            STORES.ATTACHED_FILES,
+            STORES.JOURNAL_ENTRIES,
+            STORES.VACAY_LEAVES,
         ], 'readwrite');
 
         await tx.objectStore(STORES.TRIPS).delete(id);
@@ -174,14 +180,15 @@ export const tripRepo = {
             }
         }
 
-        // 3. 級聯刪除具備 tripId 索引的其餘 6 個 Store
+        // 3. 級聯刪除具備 tripId 索引的其餘 7 個 Store（含 v5 旅途日誌）
         const storesWithTripIdIndex = [
             STORES.PLACE_ITEMS,
             STORES.RESERVATIONS,
             STORES.EXPENSES,
             STORES.PACKING_ITEMS,
             STORES.TODOS,
-            STORES.ATTACHED_FILES
+            STORES.ATTACHED_FILES,
+            STORES.JOURNAL_ENTRIES,
         ];
 
         for (const storeName of storesWithTripIdIndex) {
@@ -191,6 +198,14 @@ export const tripRepo = {
                 await itemCursor.delete();
                 itemCursor = await itemCursor.continue();
             }
+        }
+
+        // 4. 解除關聯之特休請假紀錄 linkedTripId（保留使用者特休資料不誤刪）
+        const vacayIndex = tx.objectStore(STORES.VACAY_LEAVES).index('linkedTripId');
+        let vacayCursor = await vacayIndex.openCursor(id);
+        while (vacayCursor) {
+            await vacayCursor.update({ ...vacayCursor.value, linkedTripId: null, updatedAt: Date.now() });
+            vacayCursor = await vacayCursor.continue();
         }
 
         await tx.done;
@@ -403,4 +418,70 @@ export const savedTourRepo = {
         return putItem(STORES.SAVED_TOURS, { ...tour, points: leanPoints, createdAt: tour.createdAt || Date.now() });
     },
     delete: (id) => deleteItem(STORES.SAVED_TOURS, id),
+};
+
+export const collectionRepo = {
+    getAll: () => getAll(STORES.COLLECTIONS),
+    get: (id) => getById(STORES.COLLECTIONS, id),
+    save: (item) => putItem(STORES.COLLECTIONS, {
+        ...item,
+        id: item.id || `col_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        listName: item.listName || '預設清單',
+        status: item.status || 'want',
+        createdAt: item.createdAt || Date.now(),
+        updatedAt: Date.now(),
+    }),
+    saveBatch: async (items = []) => {
+        const db = await getDB();
+        const tx = db.transaction(STORES.COLLECTIONS, 'readwrite');
+        for (const item of items) {
+            if (!item || !item.id) continue;
+            await tx.store.put({ ...item, updatedAt: item.updatedAt || Date.now() });
+        }
+        await tx.done;
+        return items;
+    },
+    delete: (id) => deleteItem(STORES.COLLECTIONS, id),
+};
+
+export const journalRepo = {
+    getAll: () => getAll(STORES.JOURNAL_ENTRIES),
+    getByTrip: (tripId) => getByIndex(STORES.JOURNAL_ENTRIES, 'tripId', tripId),
+    get: (id) => getById(STORES.JOURNAL_ENTRIES, id),
+    save: (entry) => putItem(STORES.JOURNAL_ENTRIES, {
+        ...entry,
+        id: entry.id || `jrn_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        createdAt: entry.createdAt || Date.now(),
+        updatedAt: Date.now(),
+    }),
+    delete: (id) => deleteItem(STORES.JOURNAL_ENTRIES, id),
+};
+
+export const vacayLeaveRepo = {
+    getAll: () => getAll(STORES.VACAY_LEAVES),
+    getByYear: (year) => getByIndex(STORES.VACAY_LEAVES, 'year', Number(year)),
+    save: (leave) => putItem(STORES.VACAY_LEAVES, {
+        ...leave,
+        id: leave.id || `vac_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        year: Number(leave.year || (leave.startDate ? leave.startDate.slice(0, 4) : new Date().getFullYear())),
+        createdAt: leave.createdAt || Date.now(),
+        updatedAt: Date.now(),
+    }),
+    delete: (id) => deleteItem(STORES.VACAY_LEAVES, id),
+};
+
+export const atlasBucketRepo = {
+    getAll: () => getAll(STORES.ATLAS_BUCKET),
+    get: (countryCode) => getById(STORES.ATLAS_BUCKET, String(countryCode || '').toUpperCase()),
+    save: (entry) => {
+        const code = String(entry.countryCode || entry.id || '').trim().toUpperCase();
+        return putItem(STORES.ATLAS_BUCKET, {
+            ...entry,
+            id: code,
+            countryCode: code,
+            status: entry.status || 'bucket',
+            updatedAt: Date.now(),
+        });
+    },
+    delete: (countryCode) => deleteItem(STORES.ATLAS_BUCKET, String(countryCode || '').toUpperCase()),
 };

@@ -41,7 +41,10 @@ describe('tspService - 2-opt TSP Route Optimizer', () => {
         const result = optimizeRouteWith2Opt(places);
 
         expect(result.optimizedPlaces[0].id).toBe('Hotel_Start');
-        expect(result.optimizedPlaces[result.optimizedPlaces.length - 1].id).toBe('Hotel_End');
+        expect(result.optimizedPlaces[1].id).toBe('P2');
         expect(result.optimizedPlaces[2].id).toBe('Locked_Spot');
+        expect(result.optimizedPlaces[3].id).toBe('P1');
+        expect(result.optimizedPlaces[result.optimizedPlaces.length - 1].id).toBe('Hotel_End');
+        expect(result.improvedKm).toBeGreaterThan(0);
     });
 });

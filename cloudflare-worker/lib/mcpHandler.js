@@ -1,0 +1,394 @@
+/**
+ * mcpHandler.js
+ * T2-3：零依賴 Cloudflare Worker 輕量 MCP Server (Streamable HTTP · JSON-RPC 2.0)
+ * - 嚴格沿用既有 Master / Sub-Key Bearer 認證與 checkKeyAuthorization(auth, perm, channel) 頻道隔離
+ * - 提供 11 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
+ */
+
+export const MCP_PROTOCOL_VERSION = "2024-11-05";
+
+export const MCP_TOOLS = [
+  {
+    name: "list_channels",
+    description: "List all active trip sync channels (Master Admin only; excludes _global).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_trip_summary",
+    description: "Get trip metadata, revision, and item counts for a channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channel: { type: "string", description: "Channel name (e.g. tokyo-2026)" } },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_day_plan",
+    description: "Get activities, hotels, and places for a specific date (YYYY-MM-DD) in a channel.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        date: { type: "string", description: "Date in YYYY-MM-DD format" },
+      },
+      required: ["channel", "date"],
+    },
+  },
+  {
+    name: "list_bookings",
+    description: "List tickets, hotels, and reservations in a channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channel: { type: "string" } },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_budget_summary",
+    description: "Get trip budget and expense summary for a channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channel: { type: "string" } },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_global_collections",
+    description: "Read cross-trip Collections place library, Vacay leaves, and Atlas bucket from _global channel.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_weather_forecast",
+    description: "Fetch 7-day Open-Meteo weather forecast for a latitude/longitude.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        lat: { type: "number" },
+        lng: { type: "number" },
+      },
+      required: ["lat", "lng"],
+    },
+  },
+  {
+    name: "add_activity",
+    description: "Add or merge a new activity into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        startDate: { type: "string", description: "YYYY-MM-DD" },
+        time: { type: "string", description: "HH:mm" },
+        location: { type: "string" },
+        notes: { type: "string" },
+      },
+      required: ["channel", "title", "startDate"],
+    },
+  },
+  {
+    name: "add_hotel",
+    description: "Add or merge a hotel stay into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        name: { type: "string" },
+        checkIn: { type: "string", description: "YYYY-MM-DD" },
+        checkOut: { type: "string", description: "YYYY-MM-DD" },
+        address: { type: "string" },
+        confirmationNo: { type: "string" },
+      },
+      required: ["channel", "name", "checkIn", "checkOut"],
+    },
+  },
+  {
+    name: "add_todo",
+    description: "Add a pre-trip todo item into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        dueDate: { type: "string" },
+        priority: { type: "string", enum: ["low", "medium", "high"] },
+      },
+      required: ["channel", "title"],
+    },
+  },
+  {
+    name: "patch_item",
+    description: "Partially update an existing item by type and id (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        type: { type: "string", description: "e.g. activities, hotels, todos, expenses" },
+        item: { type: "object", description: "Must include id and fields to update" },
+      },
+      required: ["channel", "type", "item"],
+    },
+  },
+  {
+    name: "delete_item",
+    description: "Delete a single item by type and id using tombstone (requires delete permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        type: { type: "string" },
+        id: { type: "string" },
+      },
+      required: ["channel", "type", "id"],
+    },
+  },
+];
+
+function rpcOk(id, result) {
+  return { jsonrpc: "2.0", id: id ?? null, result };
+}
+
+function rpcErr(id, code, message, data = undefined) {
+  return {
+    jsonrpc: "2.0",
+    id: id ?? null,
+    error: { code, message, ...(data !== undefined ? { data } : {}) },
+  };
+}
+
+function toolText(payload, isError = false) {
+  return {
+    content: [{ type: "text", text: typeof payload === "string" ? payload : JSON.stringify(payload, null, 2) }],
+    ...(isError ? { isError: true } : {}),
+  };
+}
+
+/**
+ * 處理單筆 MCP JSON-RPC 2.0 請求
+ */
+export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
+  if (!rpcReq || rpcReq.jsonrpc !== "2.0" || typeof rpcReq.method !== "string") {
+    return { status: 400, body: rpcErr(rpcReq?.id, -32600, "Invalid JSON-RPC 2.0 request") };
+  }
+
+  const { id, method, params = {} } = rpcReq;
+
+  if (method === "initialize") {
+    return {
+      status: 200,
+      body: rpcOk(id, {
+        protocolVersion: MCP_PROTOCOL_VERSION,
+        capabilities: { tools: {} },
+        serverInfo: { name: "light-trip-plan-mcp", version: "2.5.0" },
+      }),
+    };
+  }
+
+  if (method === "notifications/initialized" || method === "ping") {
+    return { status: 200, body: rpcOk(id, {}) };
+  }
+
+  if (method === "tools/list") {
+    return { status: 200, body: rpcOk(id, { tools: MCP_TOOLS }) };
+  }
+
+  if (method !== "tools/call") {
+    return { status: 200, body: rpcErr(id, -32601, `Method not found: ${method}`) };
+  }
+
+  const toolName = String(params?.name || "").trim();
+  const args = (params?.arguments && typeof params.arguments === "object") ? params.arguments : {};
+  const {
+    sanitizeChannel,
+    checkKeyAuthorization,
+    readChannel,
+    writeChannel,
+    deleteItem,
+    listChannels,
+    summarizePayload,
+    allowedItemTypes,
+  } = helpers;
+
+  try {
+    if (toolName === "list_channels") {
+      if (auth.role !== "admin") {
+        return { status: 403, body: rpcErr(id, -32003, "權限不足：list_channels 僅限 Master Admin Token") };
+      }
+      const channels = await listChannels();
+      return { status: 200, body: rpcOk(id, toolText({ channels })) };
+    }
+
+    if (toolName === "get_weather_forecast") {
+      const lat = Number(args.lat);
+      const lng = Number(args.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
+        return { status: 200, body: rpcErr(id, -32602, "lat 與 lng 必須為有效數字") };
+      }
+      const res = await fetch(
+        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`
+      );
+      const data = await res.json();
+      return { status: 200, body: rpcOk(id, toolText(data.daily || data)) };
+    }
+
+    if (toolName === "get_global_collections") {
+      const access = checkKeyAuthorization(auth, "read", "_global");
+      if (!access.allowed) {
+        return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+      }
+      const state = await readChannel("_global");
+      return {
+        status: 200,
+        body: rpcOk(id, toolText({
+          channel: "_global",
+          revision: state.revision || 0,
+          collections: state.payload?.collections || [],
+          vacayLeaves: state.payload?.vacayLeaves || [],
+          atlasBucket: state.payload?.atlasBucket || [],
+        })),
+      };
+    }
+
+    const channel = sanitizeChannel(args.channel);
+
+    // ── Read tools ──
+    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary"].includes(toolName)) {
+      const access = checkKeyAuthorization(auth, "read", channel);
+      if (!access.allowed) {
+        return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+      }
+      const state = await readChannel(channel);
+      const p = state.payload || {};
+
+      if (toolName === "get_trip_summary") {
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            revision: state.revision || 0,
+            updatedAt: state.updatedAt || null,
+            trip: p.trip || null,
+            summary: summarizePayload(p),
+          })),
+        };
+      }
+
+      if (toolName === "get_day_plan") {
+        const date = String(args.date || "").slice(0, 10);
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+          return { status: 200, body: rpcErr(id, -32602, "date 須為 YYYY-MM-DD 格式") };
+        }
+        const activities = (p.activities || []).filter((a) => String(a.startDate || "").slice(0, 10) === date);
+        const hotels = (p.hotels || []).filter((h) => h.checkIn && h.checkOut && date >= h.checkIn && date <= h.checkOut);
+        const todos = (p.todos || []).filter((t) => String(t.dueDate || "").slice(0, 10) === date);
+        return { status: 200, body: rpcOk(id, toolText({ channel, date, activities, hotels, todos })) };
+      }
+
+      if (toolName === "list_bookings") {
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            tickets: p.tickets || [],
+            hotels: p.hotels || [],
+            reservations: p.reservations || [],
+          })),
+        };
+      }
+
+      if (toolName === "get_budget_summary") {
+        const expenses = p.expenses || [];
+        const totalExpenseTWD = expenses.reduce((sum, e) => sum + (Number(e.amountTWD || e.amount) || 0), 0);
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            budget: p.trip?.budget || 0,
+            baseCurrency: p.trip?.baseCurrency || "TWD",
+            expenseCount: expenses.length,
+            totalExpenseTWD,
+          })),
+        };
+      }
+    }
+
+    // ── Write tools ──
+    if (["add_activity", "add_hotel", "add_todo", "patch_item"].includes(toolName)) {
+      const access = checkKeyAuthorization(auth, "write", channel);
+      if (!access.allowed) {
+        return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+      }
+
+      let payload = null;
+      if (toolName === "add_activity") {
+        if (!args.title || !args.startDate) {
+          return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title 或 startDate") };
+        }
+        payload = {
+          activity: {
+            id: `act_mcp_${Date.now()}`,
+            title: String(args.title).slice(0, 120),
+            startDate: String(args.startDate).slice(0, 10),
+            time: String(args.time || "").slice(0, 10),
+            location: String(args.location || "").slice(0, 160),
+            notes: String(args.notes || "").slice(0, 500),
+          },
+        };
+      } else if (toolName === "add_hotel") {
+        if (!args.name || !args.checkIn || !args.checkOut) {
+          return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 name / checkIn / checkOut") };
+        }
+        payload = {
+          hotel: {
+            id: `hotel_mcp_${Date.now()}`,
+            name: String(args.name).slice(0, 120),
+            checkIn: String(args.checkIn).slice(0, 10),
+            checkOut: String(args.checkOut).slice(0, 10),
+            address: String(args.address || "").slice(0, 200),
+            confirmationNo: String(args.confirmationNo || "").slice(0, 80),
+          },
+        };
+      } else if (toolName === "add_todo") {
+        if (!args.title) {
+          return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title") };
+        }
+        payload = {
+          todo: {
+            id: `todo_mcp_${Date.now()}`,
+            title: String(args.title).slice(0, 160),
+            dueDate: String(args.dueDate || "").slice(0, 10),
+            priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
+            isDone: false,
+          },
+        };
+      } else if (toolName === "patch_item") {
+        const type = String(args.type || "").trim();
+        if (!allowedItemTypes.has(type) || !args.item || !args.item.id) {
+          return { status: 200, body: rpcErr(id, -32602, "patch_item 需要合法 type 與含 id 的 item 物件") };
+        }
+        payload = { [type]: [args.item] };
+      }
+
+      const writeRes = await writeChannel(channel, payload);
+      return { status: 200, body: rpcOk(id, toolText({ success: true, channel, revision: writeRes.revision, summary: writeRes.summary })) };
+    }
+
+    // ── Delete tool ──
+    if (toolName === "delete_item") {
+      const access = checkKeyAuthorization(auth, "delete", channel);
+      if (!access.allowed) {
+        return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+      }
+      const type = String(args.type || "").trim();
+      const targetId = String(args.id || "").trim();
+      if (!allowedItemTypes.has(type) || !targetId) {
+        return { status: 200, body: rpcErr(id, -32602, "delete_item 需要合法 type 與 id") };
+      }
+      const delRes = await deleteItem(channel, type, targetId);
+      return { status: 200, body: rpcOk(id, toolText({ success: true, channel, deleted: { type, id: targetId }, revision: delRes.revision })) };
+    }
+
+    return { status: 200, body: rpcErr(id, -32601, `Unknown tool: ${toolName}`) };
+  } catch (err) {
+    return { status: 200, body: rpcOk(id, toolText({ error: err?.message || String(err) }, true)) };
+  }
+}

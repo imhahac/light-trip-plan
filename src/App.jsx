@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, lazy, Suspense } from 'react';
 import { MapPin, Globe, Columns, LayoutList, Maximize2 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppProvider } from './contexts/AppContext';
@@ -26,7 +26,9 @@ import {
 import TicketForm from './components/TicketForm';
 import HotelForm from './features/hotels/components/HotelForm';
 import ActivityForm from './components/ActivityForm';
-import BottomNav from './components/BottomNav';
+import MobileBottomNav from './components/trek/MobileBottomNav';
+const AiAssistantDrawer = lazy(() => import('./components/trek/AiAssistantDrawer'));
+const JourneyView = lazy(() => import('./components/trek/JourneyView'));
 import SearchFilterBar from './components/SearchFilterBar';
 import TabContent from './components/TabContent';
 import CostDashboard from './components/CostDashboard';
@@ -50,6 +52,7 @@ const WORKSPACES = [
             { key: 'reservations', label: '🎟️ 預訂總覽' },
             { key: 'calendar',     label: '📅 月曆視圖' },
             { key: 'map',          label: '🌐 航線地圖' },
+            { key: 'journal',      label: '📔 旅途日誌' },
         ]
     },
     {
@@ -109,6 +112,7 @@ const CONTENT_COMPONENT_BY_TAB = {
     costs: CostManager,
     packing: PackingAndTodoManager,
     analytics: CostManager,
+    journal: JourneyView,
 };
 
 function AppContent() {
@@ -253,7 +257,7 @@ function AppContent() {
         ws.tabs.some(tb => tb.key === activeTab) || 
         (ws.id === 'finance' && activeTab === 'analytics')
     ) || visibleWorkspaces[0] || WORKSPACES[0];
-    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing'].includes(activeTab);
+    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal'].includes(activeTab);
     const ActiveForm = FORM_COMPONENT_BY_TAB[activeTab] || null;
     const ActiveContent = CONTENT_COMPONENT_BY_TAB[activeTab] || TabContent;
 
@@ -392,7 +396,9 @@ function AppContent() {
                                 {ActiveForm ? <ActiveForm /> : null}
                             </div>
                         )}
-                        <ActiveContent />
+                        <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">載入視圖中...</div>}>
+                            <ActiveContent />
+                        </Suspense>
                     </div>
                 </div>
 
@@ -400,7 +406,10 @@ function AppContent() {
                     &copy; {new Date().getFullYear()} Light Trip Plan. 智能離線旅遊規劃系統.
                 </footer>
             </div>
-            <BottomNav WORKSPACES={visibleWorkspaces} TABS={TABS} activeTab={activeTab} setActiveTab={setActiveTab} workspaceTabs={workspaceTabs} />
+            <MobileBottomNav />
+            <Suspense fallback={null}>
+                <AiAssistantDrawer />
+            </Suspense>
         </div>
     );
 }

@@ -115,8 +115,11 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
 | `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳、24h HMAC 簽名串流讀取與刪除 |
+| `POST` | `/api/v1/media/sign-batch` | `read` | 批次續簽最多 50 筆 R2 `r2Id` 之 24h 簽名 URL（強制頻道隔離，防旅途日誌隔天破圖） |
 | `POST` | `/api/v1/ai/parse-receipt` | `write` | Workers AI 免費收據影像辨識（含 D1 每日額度保護） |
 | `POST` | `/api/v1/ai/parse-booking` | `write` | Workers AI 訂房／機票文字抽取為標準化行程 JSON |
+| `POST` | `/api/v1/ai/chat` | `read` | Workers AI 旅遊規劃助手（回傳結構化 Apply / Discard 變更提案） |
+| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，12 核心 Tools，嚴格權限與頻道隔離 + 429 限流） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播與在線人數同步 |
 

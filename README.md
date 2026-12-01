@@ -6,8 +6,8 @@
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
 [![Tests](https://img.shields.io/badge/Tests-28%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
-[![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v4%20(19%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
-[![Worker API](https://img.shields.io/badge/Worker%20API-v2.4%20Full--Stack%20CF-cyan)](./docs/api-guide.md)
+[![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
+[![Worker API](https://img.shields.io/badge/Worker%20API-v2.5%20Full--Stack%20%2B%20MCP-cyan)](./docs/api-guide.md)
 
 > **Light Trip Plan** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
 > 全系統無中心資料庫依賴，隱私 100% 本地留存，支援 **繁體中文 / English / 日本語** 三語介面，並提供選配之 **Cloudflare Worker 全棧架構 v2.4**（D1 強一致同步、R2 HMAC 媒體儲存、Workers AI 免 Key 辨識、Email Workers 轉寄入庫、Cron 每日 LINE/Resend 推播、Durable Objects 即時廣播室與 Turnstile 公開分享防護）。

@@ -487,6 +487,32 @@ export async function uploadMediaToR2({
 }
 
 /**
+ * T3-2：批次續簽 R2 24h 簽名 URL (/api/v1/media/sign-batch)，防止旅途日誌照片 24h 後破圖
+ */
+export async function signMediaBatch({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken,
+    ids = [],
+}) {
+    if (isEffectivelyOffline() || !Array.isArray(ids) || ids.length === 0) {
+        return { urls: {} };
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base || !apiToken) return { urls: {} };
+    const res = await fetch(`${base}/api/v1/media/sign-batch`, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...buildAuthHeaders(apiToken),
+        },
+        body: JSON.stringify({ ids }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) return { urls: {} };
+    return data;
+}
+
+/**
  * 透過 Cloudflare Workers AI 免費辨識收據圖片 (/api/v1/ai/parse-receipt，免填 Gemini/OpenAI Key)
  */
 export async function parseReceiptWithWorkersAI({

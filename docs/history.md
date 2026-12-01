@@ -4,6 +4,24 @@
 
 ---
 
+## v3.0.0 — TREK 全方位對標升級 (T1 ～ T3 · Worker v2.5.0 · IndexedDB v5) · 2026-12-01
+
+### T3 梯次：世界足跡與旅途回憶錄
+- **🗺️ Atlas 世界足跡統計 (`AtlasModal.jsx` + `atlasStatsService.js`)**：利用 7,917 離線機場庫自動計算總飛行公里數、繞地球圈數、造訪國家／機場、總出國天數與最常搭航空，支援願望清單 (`atlasBucket`) 與 `_global` 雲端同步。
+- **📔 Journey 旅途日誌與回憶錄 PDF (`JourneyView.jsx` + `TripBrochureModal.jsx`)**：新增「行程工作台 → 旅途日誌」分頁與 A4 PDF 日誌章節；照片永久存不可變 `r2Id` 並透過 Worker **`POST /api/v1/media/sign-batch`** 自動續簽 24h URL（無 R2 自動回退離線壓縮 Base64）。
+
+### T2 梯次：智慧規劃、特休連假與輕量 MCP Server
+- **🤖 內建 AI 旅遊規劃助手 (`AiAssistantDrawer.jsx` + `POST /api/v1/ai/chat`)**：支援 Workers AI（免 Key）＋ BYOK（Gemini / OpenAI），所有修改必經 **Apply / Discard 確認卡片**並保留 15 分鐘一鍵復原。
+- **🗓️ Vacay 特休假與連假規劃器 (`VacayModal.jsx` + `holidayService.js`)**：內建 **台灣 2025–2027 國定假日與補假表**（100% 離線）＋ Nager.Date 日本／多國假日，自動推薦「請 X 休 Y」連假並一鍵轉建旅程。
+- **🔌 Worker 輕量 MCP Server (`POST /mcp` + `cloudflare-worker/lib/mcpHandler.js`)**：標準 JSON-RPC 2.0 Streamable HTTP，提供 12 核心 Tools，納入 `429` 限流與 Sub-Key 權限／頻道隔離。
+
+### T1 梯次：出遊實用核心
+- **IndexedDB v4 → v5（19 → 23 Stores）與 `_global` 頻道隔離**：新增 `collections`、`journalEntries`、`vacayLeaves`、`atlasBucket`；`deleteTrip` 級聯清理日誌並解除特休綁定；Worker 擴充 `ALLOWED_ITEM_TYPES` 並使 Cron 排除 `_global`。
+- **地圖 7 分類探索周邊 ＋ TSP 跨鎖定槽位最佳化**：`MapLibreView.jsx` 支援一鍵存入口袋庫；`tspService.js` 支援跨鎖定節點交換以降低真實總距離。
+- **📌 Collections 口袋景點庫 ＋ 📱 手機版 5 格底部導覽列**：獨立跨旅程收藏庫（`React.lazy`）與適配 iOS safe-area 之單手底部列。
+
+---
+
 ## v2.4.0 — Cloudflare 全棧升級 (Phase CF-1 ～ CF-4) · 2026-11-30
 
 全階段採**專案專屬單層子網域**（`trip` / `trip-api` / `trip-in` / `trip-mail`）與 **CI 條件式綁定**（未設定時自動降級，完全相容 Cloudflare Free Plan）。

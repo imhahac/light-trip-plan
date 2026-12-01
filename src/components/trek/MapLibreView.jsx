@@ -11,7 +11,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import { Loader2, Mountain, Layers, Route, Image as ImageIcon } from 'lucide-react';
+import { toast } from 'sonner';
 import { fetchViewportPOIs } from '../../services/places/placeSearchService';
+import { searchNearbyPlaces } from '../../services/map/exploreNearbyService';
+import { collectionRepo } from '../../services/db';
 import { buildGradedTrackGeoJson } from '../../services/import/geoImportService';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
 import { useI18n } from '../../i18n';
@@ -420,9 +423,16 @@ export default function MapLibreView({
             if (!Number.isFinite(Number(poi.lat)) || !Number.isFinite(Number(poi.lng))) return;
             const el = document.createElement('div');
             el.className = 'cursor-pointer select-none';
-            const badgeColor = poi.category === 'food' ? 'bg-amber-500' : poi.category === 'convenience' ? 'bg-emerald-500' : 'bg-rose-500';
-            const iconText = poi.category === 'food' ? '🍜' : poi.category === 'convenience' ? '🏪' : '🏛️';
-            el.innerHTML = `<div class="w-6 h-6 rounded-full ${badgeColor} text-white text-[11px] flex items-center justify-center shadow-md border-2 border-white hover:scale-125 transition-transform">${iconText}</div>`;
+            const catMeta = {
+                food: { color: 'bg-amber-500', icon: '🍜' },
+                restaurant: { color: 'bg-amber-500', icon: '🍽️' },
+                cafe: { color: 'bg-orange-500', icon: '☕' },
+                convenience: { color: 'bg-emerald-500', icon: '🏪' },
+                station: { color: 'bg-sky-600', icon: '🚉' },
+                pharmacy: { color: 'bg-teal-600', icon: '💊' },
+                toilets: { color: 'bg-slate-600', icon: '🚻' },
+            }[poi.category] || { color: 'bg-rose-500', icon: '🏛️' };
+            el.innerHTML = `<div class="w-6 h-6 rounded-full ${catMeta.color} text-white text-[11px] flex items-center justify-center shadow-md border-2 border-white hover:scale-125 transition-transform">${catMeta.icon}</div>`;
 
             const popupEl = document.createElement('div');
             popupEl.className = 'p-1 text-xs space-y-1.5 min-w-[150px]';
@@ -449,6 +459,30 @@ export default function MapLibreView({
                 });
                 popupEl.appendChild(btn);
             }
+
+            const saveBtn = document.createElement('button');
+            saveBtn.type = 'button';
+            saveBtn.className = 'w-full px-2 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 rounded text-[11px] font-bold';
+            saveBtn.textContent = '📌 存入口袋景點庫';
+            saveBtn.addEventListener('click', async (ev) => {
+                ev.stopPropagation();
+                try {
+                    await collectionRepo.save({
+                        name: poi.name,
+                        listName: '地圖探索收藏',
+                        category: poi.category || 'attraction',
+                        status: 'want',
+                        lat: Number(poi.lat),
+                        lng: Number(poi.lng),
+                        address: poi.address || '',
+                        notes: poi.openingHours ? `營業時間：${poi.openingHours}` : '',
+                    });
+                    toast.success(`已將「${poi.name}」存入 Collections 口袋景點庫`);
+                } catch (err) {
+                    toast.error(`收藏失敗：${err?.message || err}`);
+                }
+            });
+            popupEl.appendChild(saveBtn);
 
             const popup = new maplibregl.Popup({ offset: 14, closeButton: true }).setDOMContent(popupEl);
             const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
@@ -543,16 +577,31 @@ export default function MapLibreView({
         setPoiCategory(cat);
         setIsFetchingPoi(true);
 
-        const bounds = map.getBounds();
-        const bbox = {
-            south: bounds.getSouth(),
-            west: bounds.getWest(),
-            north: bounds.getNorth(),
-            east: bounds.getEast()
-        };
-
-        const results = await fetchViewportPOIs(bbox, cat, 25);
-        setPois(results);
+        const center = map.getCenter();
+        try {
+            if (['cafe', 'station', 'pharmacy', 'toilets'].includes(cat)) {
+                const res = await searchNearbyPlaces({ lat: center.lat, lng: center.lng, radiusMeters: 1500, categoryId: cat });
+                setPois(res.items || []);
+            } else {
+                const bounds = map.getBounds();
+                const bbox = {
+                    south: bounds.getSouth(),
+                    west: bounds.getWest(),
+                    north: bounds.getNorth(),
+                    east: bounds.getEast()
+                };
+                const results = await fetchViewportPOIs(bbox, cat, 25);
+                if (results && results.length > 0) {
+                    setPois(results);
+                } else {
+                    const mappedCat = cat === 'sights' ? 'attraction' : cat === 'food' ? 'restaurant' : cat;
+                    const fallback = await searchNearbyPlaces({ lat: center.lat, lng: center.lng, radiusMeters: 1500, categoryId: mappedCat });
+                    setPois(fallback.items || []);
+                }
+            }
+        } catch {
+            setPois([]);
+        }
         setIsFetchingPoi(false);
     };
 
@@ -596,6 +645,25 @@ export default function MapLibreView({
                     <span>🏪 超商</span>
                     {poiCategory === 'convenience' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
                 </button>
+                {[
+                    { id: 'cafe', label: '☕ 咖啡', activeCls: 'bg-orange-600 text-white' },
+                    { id: 'station', label: '🚉 車站', activeCls: 'bg-sky-600 text-white' },
+                    { id: 'pharmacy', label: '💊 藥妝', activeCls: 'bg-teal-600 text-white' },
+                    { id: 'toilets', label: '🚻 廁所', activeCls: 'bg-slate-700 text-white' },
+                ].map((c) => (
+                    <button
+                        key={c.id}
+                        onClick={() => handleTogglePOI(c.id)}
+                        className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
+                            poiCategory === c.id
+                                ? c.activeCls
+                                : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
+                        }`}
+                    >
+                        <span>{c.label}</span>
+                        {poiCategory === c.id && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
+                    </button>
+                ))}
 
                 {/* 3D 地形、聚合與全行程總覽開關 */}
                 <button

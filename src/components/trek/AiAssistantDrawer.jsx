@@ -1,0 +1,327 @@
+/**
+ * AiAssistantDrawer.jsx
+ * T2-1：右下角懸浮 AI 旅遊規劃助手
+ * - 預設走 Cloudflare Workers AI (免填 Key)，可選切 BYOK Gemini / OpenAI
+ * - 所有修改皆透過「Apply / Discard 變更卡片」確認才寫入，套用後 15 分鐘內可一鍵復原
+ */
+
+import React, { useState, useRef, useEffect } from 'react';
+import { createPortal } from 'react-dom';
+import { Sparkles, X, Send, Loader2, Check, Ban, RotateCcw, ShieldAlert } from 'lucide-react';
+import { toast } from 'sonner';
+import {
+    buildCompactTripContext,
+    askTripAssistant,
+    applyAiProposal,
+} from '../../services/ai/tripAssistantService';
+import { placeItemRepo } from '../../services/db';
+import { useTrek } from '../../contexts/TrekContext';
+
+const UNDO_WINDOW_MS = 15 * 60 * 1000;
+
+export default function AiAssistantDrawer() {
+    const { activeTrip, dayPlans = [], refreshTrips, isSharedView } = useTrek();
+    const [isOpen, setIsOpen] = useState(false);
+    const [provider, setProvider] = useState('workers-ai');
+    const [byokKey, setByokKey] = useState(() => {
+        try { return window.localStorage.getItem('ltp_ai_assistant_byok') || ''; } catch { return ''; }
+    });
+    const [privacyAccepted, setPrivacyAccepted] = useState(() => {
+        try { return window.localStorage.getItem('ltp_ai_privacy_ok') === '1'; } catch { return false; }
+    });
+    const [input, setInput] = useState('');
+    const [isSending, setIsSending] = useState(false);
+    const [remainingToday, setRemainingToday] = useState(null);
+    const [messages, setMessages] = useState([
+        {
+            id: 'welcome',
+            role: 'assistant',
+            text: '嗨！我是您的 AI 旅遊規劃助手。可以問我行程動線建議，或請我幫您新增景點、待辦、記帳或口袋名單（所有修改都會先跳出確認卡片，不會擅自覆寫）。',
+            proposals: [],
+        },
+    ]);
+    // proposalId -> { status: 'applied'|'discarded'|'undone', appliedAt?, undoFn? }
+    const [proposalStates, setProposalStates] = useState({});
+    const listRef = useRef(null);
+
+    useEffect(() => {
+        if (isOpen && listRef.current) {
+            listRef.current.scrollTop = listRef.current.scrollHeight;
+        }
+    }, [messages, isOpen]);
+
+    if (isSharedView) return null;
+
+    const handleSaveByokKey = (val) => {
+        setByokKey(val);
+        try { window.localStorage.setItem('ltp_ai_assistant_byok', val); } catch { /* ignore */ }
+    };
+
+    const handleAcceptPrivacy = () => {
+        setPrivacyAccepted(true);
+        try { window.localStorage.setItem('ltp_ai_privacy_ok', '1'); } catch { /* ignore */ }
+    };
+
+    const handleSend = async (e) => {
+        e?.preventDefault();
+        const trimmed = input.trim();
+        if (!trimmed || isSending) return;
+        if (!privacyAccepted) {
+            toast.warning('請先確認隱私說明後再傳送對話');
+            return;
+        }
+
+        const userMsg = { id: `u_${Date.now()}`, role: 'user', text: trimmed };
+        setMessages((prev) => [...prev, userMsg]);
+        setInput('');
+        setIsSending(true);
+
+        try {
+            const places = activeTrip ? await placeItemRepo.getByTrip(activeTrip.id).catch(() => []) : [];
+            const tripContext = buildCompactTripContext({ activeTrip, dayPlans, places });
+            const res = await askTripAssistant({
+                provider,
+                byokApiKey: byokKey,
+                message: trimmed,
+                tripContext,
+            });
+            if (typeof res.remainingToday === 'number') setRemainingToday(res.remainingToday);
+            setMessages((prev) => [
+                ...prev,
+                {
+                    id: `a_${Date.now()}`,
+                    role: 'assistant',
+                    text: res.reply || '已整理建議如下：',
+                    proposals: res.proposals || [],
+                },
+            ]);
+        } catch (err) {
+            toast.error(err.message);
+            setMessages((prev) => [
+                ...prev,
+                { id: `err_${Date.now()}`, role: 'assistant', text: `⚠️ ${err.message}`, proposals: [] },
+            ]);
+        } finally {
+            setIsSending(false);
+        }
+    };
+
+    const handleApplyProposal = async (prop) => {
+        try {
+            const undoFn = await applyAiProposal(prop, { activeTrip, dayPlans, refreshTrips });
+            setProposalStates((prev) => ({
+                ...prev,
+                [prop.id]: { status: 'applied', appliedAt: Date.now(), undoFn },
+            }));
+            toast.success(`已套用：${prop.summary}`);
+        } catch (err) {
+            toast.error(`套用失敗：${err.message}`);
+        }
+    };
+
+    const handleUndoProposal = async (propId) => {
+        const st = proposalStates[propId];
+        if (!st?.undoFn) return;
+        if (Date.now() - (st.appliedAt || 0) > UNDO_WINDOW_MS) {
+            toast.warning('已超過 15 分鐘復原時限');
+            return;
+        }
+        try {
+            await st.undoFn();
+            setProposalStates((prev) => ({
+                ...prev,
+                [propId]: { status: 'undone' },
+            }));
+            toast.info('已復原該筆 AI 變更');
+        } catch (err) {
+            toast.error(`復原失敗：${err.message}`);
+        }
+    };
+
+    const actionBadge = {
+        add_place: '📍 新增景點',
+        add_todo: '✅ 新增待辦',
+        add_expense: '💰 新增支出',
+        add_collection: '📌 存入口袋庫',
+    };
+
+    return (
+        <>
+            {/* 懸浮開啟按鈕（避開手機底部導覽列） */}
+            {!isOpen && (
+                <button
+                    type="button"
+                    onClick={() => setIsOpen(true)}
+                    title="開啟 AI 旅遊規劃助手"
+                    className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[60] flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-xl shadow-indigo-600/30 transition active:scale-95"
+                >
+                    <Sparkles className="w-4 h-4" />
+                    <span>AI 規劃助手</span>
+                </button>
+            )}
+
+            {isOpen && typeof document !== 'undefined' && document.body && createPortal(
+                <div className="fixed inset-0 z-[85] bg-black/40 backdrop-blur-xs flex justify-end" onClick={() => setIsOpen(false)}>
+                    <div
+                        className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col overflow-hidden"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Header */}
+                        <div className="px-4 py-3.5 bg-gradient-to-r from-slate-900 to-indigo-950 text-white flex items-center justify-between">
+                            <div className="flex items-center gap-2">
+                                <Sparkles className="w-5 h-5 text-violet-400" />
+                                <div>
+                                    <h2 className="text-sm font-extrabold">🤖 AI 旅遊規劃助手</h2>
+                                    <p className="text-[10px] text-slate-300">
+                                        變更需經確認卡片套用 · 15 分鐘內可一鍵復原
+                                        {remainingToday !== null ? ` · 今日剩餘 ${remainingToday} 次` : ''}
+                                    </p>
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setIsOpen(false)} className="p-1 rounded-lg hover:bg-white/10">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        {/* Engine Selector */}
+                        <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2 text-[11px]">
+                            <select
+                                value={provider}
+                                onChange={(e) => setProvider(e.target.value)}
+                                className="px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700"
+                            >
+                                <option value="workers-ai">☁️ Cloudflare Workers AI (免 Key)</option>
+                                <option value="gemini">🔑 BYOK Gemini 2.0 Flash</option>
+                                <option value="openai">🔑 BYOK OpenAI GPT-4o-mini</option>
+                            </select>
+                            {provider !== 'workers-ai' && (
+                                <input
+                                    type="password"
+                                    value={byokKey}
+                                    onChange={(e) => handleSaveByokKey(e.target.value)}
+                                    placeholder="貼上本機 BYOK API Key..."
+                                    className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                />
+                            )}
+                        </div>
+
+                        {/* Privacy Consent Banner */}
+                        {!privacyAccepted && (
+                            <div className="mx-3.5 mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                                <div className="flex items-start gap-2">
+                                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                    <p className="leading-relaxed">
+                                        對話時僅會傳送精簡行程摘要（日期、景點名稱、預算），<strong>絕不傳送護照、確認碼或憑證檔案</strong>；所有修改皆須您點擊「套用」才會寫入。
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleAcceptPrivacy}
+                                    className="w-full py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold"
+                                >
+                                    了解並啟用 AI 助手
+                                </button>
+                            </div>
+                        )}
+
+                        {/* Messages */}
+                        <div ref={listRef} className="flex-1 overflow-y-auto p-3.5 space-y-3">
+                            {messages.map((m) => (
+                                <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+                                    <div
+                                        className={`max-w-[88%] px-3 py-2 rounded-2xl text-xs whitespace-pre-wrap leading-relaxed ${
+                                            m.role === 'user'
+                                                ? 'bg-indigo-600 text-white rounded-br-sm'
+                                                : 'bg-slate-100 text-slate-800 rounded-bl-sm'
+                                        }`}
+                                    >
+                                        {m.text}
+                                    </div>
+
+                                    {Array.isArray(m.proposals) && m.proposals.length > 0 && (
+                                        <div className="w-full mt-2 space-y-2">
+                                            {m.proposals.map((prop) => {
+                                                const st = proposalStates[prop.id];
+                                                return (
+                                                    <div key={prop.id} className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-xs space-y-2">
+                                                        <div className="flex items-center justify-between gap-2">
+                                                            <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                                                                {actionBadge[prop.action] || prop.action}
+                                                            </span>
+                                                            {st?.status === 'applied' && (
+                                                                <span className="text-[10px] font-bold text-emerald-700">✓ 已套用</span>
+                                                            )}
+                                                            {st?.status === 'discarded' && (
+                                                                <span className="text-[10px] font-bold text-slate-400">已略過</span>
+                                                            )}
+                                                            {st?.status === 'undone' && (
+                                                                <span className="text-[10px] font-bold text-amber-700">已復原</span>
+                                                            )}
+                                                        </div>
+                                                        <div className="font-bold text-slate-800">{prop.summary}</div>
+                                                        <div className="flex items-center gap-1.5">
+                                                            {!st && (
+                                                                <>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => handleApplyProposal(prop)}
+                                                                        className="flex-1 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center justify-center gap-1"
+                                                                    >
+                                                                        <Check className="w-3.5 h-3.5" />
+                                                                        <span>套用 (Apply)</span>
+                                                                    </button>
+                                                                    <button
+                                                                        type="button"
+                                                                        onClick={() => setProposalStates((p) => ({ ...p, [prop.id]: { status: 'discarded' } }))}
+                                                                        className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-600 font-bold flex items-center gap-1"
+                                                                    >
+                                                                        <Ban className="w-3 h-3" />
+                                                                        <span>略過</span>
+                                                                    </button>
+                                                                </>
+                                                            )}
+                                                            {st?.status === 'applied' && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => handleUndoProposal(prop.id)}
+                                                                    className="px-2.5 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-800 font-bold flex items-center gap-1"
+                                                                >
+                                                                    <RotateCcw className="w-3 h-3" />
+                                                                    <span>15 分鐘內一鍵復原</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })}
+                                        </div>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+
+                        {/* Input */}
+                        <form onSubmit={handleSend} className="p-3 border-t border-slate-200 bg-white flex items-center gap-2">
+                            <input
+                                type="text"
+                                value={input}
+                                onChange={(e) => setInput(e.target.value)}
+                                placeholder="例：幫我在 Day 3 加上淺草拉麵、或建立行前待辦..."
+                                disabled={isSending || !privacyAccepted}
+                                className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
+                            />
+                            <button
+                                type="submit"
+                                disabled={isSending || !privacyAccepted || !input.trim()}
+                                className="p-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-40"
+                            >
+                                {isSending ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
+                            </button>
+                        </form>
+                    </div>
+                </div>,
+                document.body
+            )}
+        </>
+    );
+}

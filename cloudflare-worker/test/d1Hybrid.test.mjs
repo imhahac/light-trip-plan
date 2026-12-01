@@ -110,10 +110,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     };
   });
 
-  it("reports v2.4.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
+  it("reports v2.5.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("2.4.0");
+    expect(health.version).toBe("2.5.0");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -694,5 +694,162 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     } finally {
       globalThis.fetch = origFetch;
     }
+  });
+
+  it("T1: supports _global channel (collections/vacayLeaves/atlasBucket/journalEntries) and excludes _-prefixed channels from /channels list", async () => {
+    const wRes = await req("/api/v1/ingest?channel=_global&mode=merge", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        collection: { id: "col_ramen_1", name: "銀座 篝 拉麵", listName: "東京必吃", status: "want", rating: 5 },
+        vacayLeave: { id: "vac_1", year: 2026, title: "聖誕連假特休", startDate: "2026-12-24", endDate: "2026-12-25", daysUsed: 2 },
+        atlasEntry: { id: "JP", countryCode: "JP", status: "visited" },
+      }),
+    });
+    expect(wRes.status).toBe(200);
+    const wBody = await wRes.json();
+    expect(wBody.summary.collections).toBe(1);
+    expect(wBody.summary.vacayLeaves).toBe(1);
+    expect(wBody.summary.atlasBucket).toBe(1);
+
+    const rRes = await req("/api/v1/ingest?channel=_global", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    const rBody = await rRes.json();
+    expect(rBody.data.collections[0].name).toBe("銀座 篝 拉麵");
+
+    // _global MUST be excluded from /api/v1/channels (and Cron daily notify scan)
+    const chRes = await req("/api/v1/channels", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    const chBody = await chRes.json();
+    expect(chBody.channels).not.toContain("_global");
+  });
+
+  it("T2: Worker POST /mcp (JSON-RPC 2.0 + Sub-Key isolation) & POST /api/v1/ai/chat structured proposals", async () => {
+    // 1. Issue a read-only Sub-Key for tokyo-2026
+    const kRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "MCP-RO", permissions: ["read"], allowedChannels: ["tokyo-2026"] }),
+    });
+    const roToken = (await kRes.json()).key.token;
+
+    // 2. MCP initialize & tools/list
+    const initRes = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+    });
+    expect(initRes.status).toBe(200);
+    expect((await initRes.json()).result.serverInfo.name).toBe("light-trip-plan-mcp");
+
+    const listRes = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+    });
+    expect((await listRes.json()).result.tools.length).toBeGreaterThanOrEqual(11);
+
+    // 3. Master writes activity via MCP add_activity
+    const addRes = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "add_activity", arguments: { channel: "tokyo-2026", title: "MCP 晴空塔", startDate: "2026-12-26", time: "18:00" } },
+      }),
+    });
+    expect(addRes.status).toBe(200);
+    expect((await addRes.json()).result.content[0].text).toContain('"revision": 1');
+
+    // 4. Read-only Sub-Key can read tokyo-2026, CANNOT write (403), CANNOT read other channel (403)
+    const roRead = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${roToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "get_trip_summary", arguments: { channel: "tokyo-2026" } } }),
+    });
+    expect(roRead.status).toBe(200);
+
+    const roWrite = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${roToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "add_todo", arguments: { channel: "tokyo-2026", title: "hack" } } }),
+    });
+    expect(roWrite.status).toBe(403);
+
+    const roCross = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${roToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "get_trip_summary", arguments: { channel: "osaka-2026" } } }),
+    });
+    expect(roCross.status).toBe(403);
+
+    // 5. POST /api/v1/ai/chat returns structured reply + proposals
+    const aiEnv = {
+      ...env,
+      AI: {
+        async run() {
+          return {
+            response: JSON.stringify({
+              reply: "已為您準備 Day 2 拉麵提案！",
+              proposals: [{ id: "p1", action: "add_place", summary: "Day 2 加入銀座篝拉麵", payload: { dayIndex: 1, name: "銀座篝拉麵" } }],
+            }),
+          };
+        },
+      },
+    };
+    const chatRes = await req("/api/v1/ai/chat?channel=tokyo-2026", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ message: "幫我在 Day 2 加一家拉麵", tripContext: "Day 2: 銀座" }),
+    }, aiEnv);
+    expect(chatRes.status).toBe(200);
+    const chatBody = await chatRes.json();
+    expect(chatBody.reply).toContain("拉麵");
+    expect(chatBody.proposals).toHaveLength(1);
+  });
+
+  it("T3: POST /api/v1/media/sign-batch re-signs authorized R2 media IDs and blocks cross-channel Sub-Keys", async () => {
+    const r2Store = new Map();
+    const r2Env = {
+      ...env,
+      TRIP_MEDIA: {
+        async put(k, body, opts) { r2Store.set(k, { body, httpMetadata: opts?.httpMetadata }); },
+        async get(k) { return r2Store.get(k) ?? null; },
+        async delete(k) { r2Store.delete(k); },
+      },
+    };
+
+    // Upload 1 image to tokyo-2026 and 1 image to osaka-2026
+    const f1 = new FormData();
+    f1.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), "t1.png");
+    const u1 = await (await req("/api/v1/media?channel=tokyo-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f1 }, r2Env)).json();
+
+    const f2 = new FormData();
+    f2.append("file", new Blob([new Uint8Array([4, 5, 6])], { type: "image/png" }), "o1.png");
+    const u2 = await (await req("/api/v1/media?channel=osaka-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f2 }, r2Env)).json();
+
+    // Issue Sub-Key limited ONLY to tokyo-2026
+    const kRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "TokyoOnly", permissions: ["read"], allowedChannels: ["tokyo-2026"] }),
+    }, r2Env);
+    const tokyoToken = (await kRes.json()).key.token;
+
+    // Batch sign with TokyoOnly Sub-Key MUST return ONLY u1.id and omit u2.id
+    const bRes = await req("/api/v1/media/sign-batch", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokyoToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [u1.id, u2.id] }),
+    }, r2Env);
+    expect(bRes.status).toBe(200);
+    const bBody = await bRes.json();
+    expect(bBody.count).toBe(1);
+    expect(bBody.urls[u1.id]?.signedUrl).toContain("sig=");
+    expect(bBody.urls[u2.id]).toBeUndefined();
   });
 });

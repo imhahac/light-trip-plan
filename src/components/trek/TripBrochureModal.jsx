@@ -22,7 +22,7 @@ import {
     Ticket
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { placeItemRepo, dayPlanRepo } from '../../services/db';
+import { placeItemRepo, dayPlanRepo, journalRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
 import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
@@ -44,6 +44,8 @@ export default function TripBrochureModal({
     const [includePhotos, setIncludePhotos] = useState(true);
     const [pageBreakPerDay, setPageBreakPerDay] = useState(false);
     const [includeCosts, setIncludeCosts] = useState(true);
+    const [includeJournal, setIncludeJournal] = useState(true);
+    const [journalEntries, setJournalEntries] = useState([]);
 
     // 檢查外部是否已傳入自帶 places 的 dayPlans
     const hasExternalPlaces = useMemo(() => {
@@ -88,6 +90,19 @@ export default function TripBrochureModal({
         loadAndAssemble();
         return () => { isMounted = false; };
     }, [isOpen, trip?.id, trip?.startDate, trip?.endDate, dayPlans, places, hasExternalPlaces]);
+
+    useEffect(() => {
+        if (!isOpen || !trip?.id) return;
+        let active = true;
+        journalRepo.getByTrip(trip.id)
+            .then((list) => {
+                if (active) {
+                    setJournalEntries((list || []).sort((a, b) => String(a.date || '').localeCompare(String(b.date || ''))));
+                }
+            })
+            .catch(() => { if (active) setJournalEntries([]); });
+        return () => { active = false; };
+    }, [isOpen, trip?.id]);
 
     // 取得最終有效的每日行程規劃清單
     const effectiveDayPlans = useMemo(() => {
@@ -226,6 +241,10 @@ export default function TripBrochureModal({
                         <label className="flex items-center gap-1.5 cursor-pointer">
                             <input type="checkbox" checked={includeCosts} onChange={(e) => setIncludeCosts(e.target.checked)} className="rounded text-indigo-500" />
                             <span>包含費用總表</span>
+                        </label>
+                        <label className="flex items-center gap-1.5 cursor-pointer">
+                            <input type="checkbox" checked={includeJournal} onChange={(e) => setIncludeJournal(e.target.checked)} className="rounded text-indigo-500" />
+                            <span>📔 包含旅途日誌</span>
                         </label>
                     </div>
                 </div>
@@ -477,6 +496,37 @@ export default function TripBrochureModal({
                                     <div key={item.id} className="flex items-center gap-2 p-1.5 rounded bg-slate-50">
                                         <span className="w-3.5 h-3.5 border border-slate-300 rounded inline-block" />
                                         <span className="truncate">{item.itemName}</span>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* ── 6. 旅途日誌與回憶錄 (T3-2) ────────────────────────── */}
+                    {includeJournal && journalEntries.length > 0 && (
+                        <div className="space-y-4 print:page-break-before">
+                            <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
+                                <span className="text-base">📔</span>
+                                <h2 className="text-base font-bold text-slate-900 uppercase tracking-wider">旅途日誌回憶錄</h2>
+                            </div>
+                            <div className="space-y-4">
+                                {journalEntries.map((entry) => (
+                                    <div key={entry.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 print:page-break-inside-avoid">
+                                        <div className="flex items-center justify-between text-xs text-slate-500 font-mono">
+                                            <span>{entry.date}</span>
+                                            <span>{entry.mood || ''}</span>
+                                        </div>
+                                        <h3 className="text-sm font-extrabold text-slate-900">{entry.title}</h3>
+                                        {entry.bodyMarkdown && (
+                                            <p className="text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">{entry.bodyMarkdown}</p>
+                                        )}
+                                        {includePhotos && Array.isArray(entry.photos) && entry.photos.length > 0 && (
+                                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
+                                                {entry.photos.filter((p) => p?.url).map((ph) => (
+                                                    <img key={ph.id} src={ph.url} alt={ph.caption || 'journal'} className="w-full h-28 object-cover rounded-lg border border-slate-200" />
+                                                ))}
+                                            </div>
+                                        )}
                                     </div>
                                 ))}
                             </div>

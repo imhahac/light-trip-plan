@@ -1,0 +1,252 @@
+/**
+ * tripAssistantService.js
+ * T2-1：內建 AI 旅遊規劃助手核心服務
+ * - 支援雙軌引擎：預設 Cloudflare Workers AI (免 Key)，可選切 BYOK (Gemini / OpenAI)
+ * - 嚴格白名單 Schema 驗證每筆 AI 提案，避免模型幻覺導致資料異常
+ * - 提供 applyProposal() 並回傳 undo() 復原函式（15 分鐘內一鍵復原）
+ */
+
+import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
+import { getStoredApiSyncConfig } from '../api/ingestApiService';
+
+const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
+
+/**
+ * 裁剪精簡旅程摘要作為 AI 上下文（絕不傳送護照、確認碼等敏感資訊）
+ */
+export function buildCompactTripContext({ activeTrip, dayPlans = [], places = [] }) {
+    if (!activeTrip) return '目前尚未建立作用中旅程。';
+    const lines = [
+        `旅程名稱：${activeTrip.title || '未命名旅程'}`,
+        `日期範圍：${activeTrip.startDate || '?'} ~ ${activeTrip.endDate || '?'} (共 ${dayPlans.length} 天)`,
+        `預算：${activeTrip.budget || 0} ${activeTrip.baseCurrency || 'TWD'}`,
+    ];
+    for (const d of dayPlans.slice(0, 14)) {
+        const dayPlaces = places
+            .filter((p) => p.dayPlanId === d.id)
+            .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
+            .map((p) => `${p.time ? `${p.time} ` : ''}${p.name}`)
+            .join(' → ');
+        lines.push(`Day ${d.dayIndex + 1} (${d.date || ''}): ${dayPlaces || '（空）'}`);
+    }
+    return lines.join('\n').slice(0, 9000);
+}
+
+/**
+ * 嚴格白名單驗證 AI 回傳的提案陣列，過濾不合法或缺少必要欄位的項目
+ */
+export function sanitizeAiProposals(rawProposals) {
+    if (!Array.isArray(rawProposals)) return [];
+    const valid = [];
+    rawProposals.forEach((p, idx) => {
+        if (!p || typeof p !== 'object') return;
+        const action = String(p.action || '').trim();
+        if (!ALLOWED_ACTIONS.has(action)) return;
+        const payload = (p.payload && typeof p.payload === 'object') ? p.payload : null;
+        if (!payload) return;
+
+        if (action === 'add_place' && !String(payload.name || '').trim()) return;
+        if (action === 'add_todo' && !String(payload.title || '').trim()) return;
+        if (action === 'add_expense' && (!String(payload.title || '').trim() || !(Number(payload.amount) > 0))) return;
+        if (action === 'add_collection' && !String(payload.name || '').trim()) return;
+
+        valid.push({
+            id: String(p.id || `prop_${Date.now()}_${idx}`),
+            action,
+            summary: String(p.summary || `${action}: ${payload.name || payload.title}`).slice(0, 140),
+            payload,
+        });
+    });
+    return valid.slice(0, 8);
+}
+
+function extractJson(text) {
+    const str = String(text || '').trim();
+    const fence = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
+    const candidate = fence ? fence[1].trim() : str;
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start === -1 || end <= start) return null;
+    try {
+        return JSON.parse(candidate.slice(start, end + 1));
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 呼叫 AI 規劃助手（Workers AI 免 Key 或 BYOK Gemini/OpenAI）
+ */
+export async function askTripAssistant({
+    provider = 'workers-ai',
+    byokApiKey = '',
+    message,
+    tripContext,
+}) {
+    if (!String(message || '').trim()) {
+        throw new Error('請輸入問題或規劃需求');
+    }
+
+    if (provider === 'workers-ai') {
+        const cfg = getStoredApiSyncConfig();
+        if (!cfg?.endpointUrl || !cfg?.apiToken) {
+            throw new Error('使用 Cloudflare Workers AI 請先於「匯入匯出 → API 寫入接口」設定 Worker 端點與金鑰，或切換 BYOK 模式');
+        }
+        const base = cfg.endpointUrl.replace(/\/+$/, '');
+        const res = await fetch(`${base}/api/v1/ai/chat?channel=${encodeURIComponent(cfg.channel || 'default')}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${cfg.apiToken}`,
+            },
+            body: JSON.stringify({ message, tripContext }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || `Workers AI 對話失敗 (HTTP ${res.status})`);
+        return {
+            provider: 'workers-ai',
+            reply: data.reply || '',
+            proposals: sanitizeAiProposals(data.proposals),
+            remainingToday: data.remainingToday,
+        };
+    }
+
+    if (!byokApiKey.trim()) {
+        throw new Error('請先輸入您的 BYOK API Key（金鑰僅存本機）');
+    }
+
+    const systemPrompt =
+        'You are a concise Traditional Chinese travel assistant. Return ONLY valid JSON: {"reply": string, "proposals": Array}. ' +
+        'Allowed actions: add_place ({dayIndex, name, time?, address?, notes?}), add_todo ({title, dueDate?, priority?}), ' +
+        'add_expense ({title, amount, currency, category?}), add_collection ({name, listName?, address?, notes?}). Each proposal has {id, action, summary, payload}.';
+
+    if (provider === 'gemini') {
+        const res = await fetch(
+            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(byokApiKey.trim())}`,
+            {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}\n\nUser:\n${message}` }] }],
+                }),
+            }
+        );
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error?.message || `Gemini 請求失敗 (${res.status})`);
+        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+        const parsed = extractJson(raw);
+        return {
+            provider: 'gemini',
+            reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+            proposals: sanitizeAiProposals(parsed?.proposals),
+        };
+    }
+
+    if (provider === 'openai') {
+        const res = await fetch('https://api.openai.com/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${byokApiKey.trim()}`,
+            },
+            body: JSON.stringify({
+                model: 'gpt-4o-mini',
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: `Context:\n${tripContext}\n\nUser:\n${message}` },
+                ],
+                temperature: 0.4,
+            }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data?.error?.message || `OpenAI 請求失敗 (${res.status})`);
+        const raw = data?.choices?.[0]?.message?.content || '';
+        const parsed = extractJson(raw);
+        return {
+            provider: 'openai',
+            reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+            proposals: sanitizeAiProposals(parsed?.proposals),
+        };
+    }
+
+    throw new Error(`不支援的 AI 供應商：${provider}`);
+}
+
+/**
+ * 套用單筆 AI 變更提案，並回傳 15 分鐘內可執行的 undo() 函式
+ */
+export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], refreshTrips }) {
+    const { action, payload } = proposal;
+
+    if (action === 'add_place') {
+        if (!activeTrip || dayPlans.length === 0) throw new Error('目前無作用中旅程日程');
+        const idx = Math.max(0, Math.min(dayPlans.length - 1, Number(payload.dayIndex) || 0));
+        const day = dayPlans[idx];
+        const existing = await placeItemRepo.getByDayPlan(day.id).catch(() => []);
+        const id = `place_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await placeItemRepo.save({
+            id,
+            tripId: activeTrip.id,
+            dayPlanId: day.id,
+            name: String(payload.name).trim(),
+            address: String(payload.address || '').trim(),
+            time: String(payload.time || '').trim(),
+            notes: String(payload.notes || '').trim(),
+            orderIndex: existing.length,
+            isLocked: false,
+        });
+        await refreshTrips?.(activeTrip.id);
+        return async () => {
+            await placeItemRepo.delete(id);
+            await refreshTrips?.(activeTrip.id);
+        };
+    }
+
+    if (action === 'add_todo') {
+        if (!activeTrip) throw new Error('目前無作用中旅程');
+        const id = `todo_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await todoRepo.save({
+            id,
+            tripId: activeTrip.id,
+            title: String(payload.title).trim(),
+            dueDate: String(payload.dueDate || '').slice(0, 10),
+            priority: ['low', 'medium', 'high'].includes(payload.priority) ? payload.priority : 'medium',
+            isDone: false,
+        });
+        return async () => {
+            await todoRepo.delete(id);
+        };
+    }
+
+    if (action === 'add_expense') {
+        if (!activeTrip) throw new Error('目前無作用中旅程');
+        const id = `exp_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        await expenseRepo.save({
+            id,
+            tripId: activeTrip.id,
+            title: String(payload.title).trim(),
+            amount: Number(payload.amount),
+            currency: String(payload.currency || activeTrip.baseCurrency || 'TWD').toUpperCase(),
+            category: String(payload.category || 'other'),
+            date: new Date().toISOString().slice(0, 10),
+        });
+        return async () => {
+            await expenseRepo.delete(id);
+        };
+    }
+
+    if (action === 'add_collection') {
+        const saved = await collectionRepo.save({
+            name: String(payload.name).trim(),
+            listName: String(payload.listName || 'AI 推薦口袋名單').trim(),
+            address: String(payload.address || '').trim(),
+            notes: String(payload.notes || '').trim(),
+            status: 'want',
+        });
+        return async () => {
+            await collectionRepo.delete(saved.id);
+        };
+    }
+
+    throw new Error(`未支援的提案動作：${action}`);
+}
