@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { normalizeShareSnapshot } from '../shareService';
+import { normalizeShareSnapshot, buildFilteredShareSnapshot } from '../shareService';
 
 describe('shareService', () => {
     describe('normalizeShareSnapshot', () => {
@@ -68,6 +68,31 @@ describe('shareService', () => {
             expect(normalized.dayPlans.length).toBe(12);
             expect(normalized.dayPlans[0].date).toBe('2026-12-23');
             expect(normalized.dayPlans[11].date).toBe('2027-01-03');
+        });
+    });
+
+    describe('buildFilteredShareSnapshot (F-02 隱私裁切)', () => {
+        it('includeCosts: false 時必須完全剝離 hotels/itinerary/activities/reservations 之所有價格欄位', () => {
+            const raw = {
+                trip: { id: 't1', title: 'Tokyo', budget: 99999 },
+                hotels: [{ id: 'h1', name: 'Park Hyatt', priceTotal: 88888, priceTWD: 18000 }],
+                itinerary: [{ id: 'it1', totalCostTWD: 24500, segments: [{ id: 's1', flightNo: 'BR198', priceTWD: 12250 }] }],
+                activities: [{ id: 'a1', title: 'TeamLab', price: 3800, priceTWD: 850 }],
+                reservations: [{ id: 'r1', title: 'Shinkansen', cost: 14000 }],
+                expenses: [{ id: 'e1', amount: 5000 }],
+            };
+
+            const snap = buildFilteredShareSnapshot(raw, { includeMap: true, includeBookings: true, includeCosts: false });
+            const serialized = JSON.stringify(snap);
+            expect(snap.expenses).toHaveLength(0);
+            expect(snap.trip.budget).toBeUndefined();
+            expect(serialized).not.toContain('99999');
+            expect(serialized).not.toContain('88888');
+            expect(serialized).not.toContain('24500');
+            expect(serialized).not.toContain('12250');
+            expect(serialized).not.toContain('priceTotal');
+            expect(serialized).not.toContain('totalCostTWD');
+            expect(serialized).not.toContain('priceTWD');
         });
     });
 });

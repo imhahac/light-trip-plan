@@ -151,20 +151,30 @@ export async function pushToIngestApi({
     channel = 'default',
     payload,
     mode = 'merge',
+    baseRevision,
+    idempotencyKey,
+    forceOverwrite = false,
 }) {
+    const resolvedBase = baseRevision !== undefined ? Number(baseRevision) : getLastSyncedRevision(channel);
     if (isEffectivelyOffline()) {
         const { enqueueOfflineWrite } = await import('../sync/offlineOutboxService');
         const entry = await enqueueOfflineWrite({
             channel,
             mode,
             payload,
-            baseRevision: getLastSyncedRevision(channel),
+            baseRevision: resolvedBase,
             label: `離線寫入 (${channel})`,
         });
         return { success: true, channel, mode, queuedOffline: true, outboxId: entry.id, idempotencyKey: entry.idempotencyKey };
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     const headers = buildAuthHeaders(apiToken);
+    // F-01 修復：線上推送同樣啟用 If-Match 樂觀鎖與 X-Idempotency-Key 冪等防重，杜絕併發靜默覆寫
+    if (!forceOverwrite && Number.isFinite(resolvedBase) && resolvedBase > 0) {
+        headers['If-Match'] = String(resolvedBase);
+    }
+    headers['X-Idempotency-Key'] = idempotencyKey || `push_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+
     const params = new URLSearchParams({
         channel: String(channel || 'default').trim() || 'default',
         mode: mode === 'replace' ? 'replace' : 'merge',
@@ -178,7 +188,13 @@ export async function pushToIngestApi({
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.error || `API 寫入失敗 (HTTP ${res.status})`);
+        const err = new Error(data.error || `API 寫入失敗 (HTTP ${res.status})`);
+        err.status = res.status;
+        if (res.status === 409) {
+            err.conflict = true;
+            err.serverRevision = data.currentRevision;
+        }
+        throw err;
     }
     return data;
 }

@@ -11,7 +11,11 @@ import {
     expenseRepo,
     packingRepo,
     todoRepo,
-    fileRepo
+    fileRepo,
+    settlementLogRepo,
+    collabItemRepo,
+    journalRepo,
+    vacayLeaveRepo,
 } from '../index';
 
 describe('tripRepo.delete - 9-Store Cascade Deletion Verification', () => {
@@ -39,6 +43,10 @@ describe('tripRepo.delete - 9-Store Cascade Deletion Verification', () => {
         await packingRepo.save({ id: 'pack_a1', tripId: tripA, name: '護照' });
         await todoRepo.save({ id: 'todo_a1', tripId: tripA, title: '換日幣' });
         await fileRepo.save({ id: 'file_a1', tripId: tripA, fileName: 'ticket.pdf' });
+        await settlementLogRepo.save({ id: 'settle_a1', tripId: tripA, from: 'Bob', to: 'Alice', amount: 500 });
+        await collabItemRepo.save({ id: 'collab_a1', tripId: tripA, kind: 'note', title: '必吃清單' });
+        await journalRepo.save({ id: 'j_a1', tripId: tripA, date: '2026-05-01', title: 'Day 1 遊記' });
+        await vacayLeaveRepo.save({ id: 'vac_a1', year: 2026, startDate: '2026-05-01', endDate: '2026-05-01', daysUsed: 1, linkedTripId: tripA });
 
         // 2. 為 Trip B 寫入干擾資料，確認不會被誤刪
         await tripRepo.save({ id: tripB, title: '應保留的旅程' });
@@ -65,6 +73,13 @@ describe('tripRepo.delete - 9-Store Cascade Deletion Verification', () => {
         expect(await packingRepo.getByTrip(tripA)).toHaveLength(0);
         expect(await todoRepo.getByTrip(tripA)).toHaveLength(0);
         expect(await fileRepo.getByTrip(tripA)).toHaveLength(0);
+        expect(await settlementLogRepo.getByTrip(tripA)).toHaveLength(0);
+        expect(await collabItemRepo.getByTrip(tripA)).toHaveLength(0);
+        expect(await journalRepo.getByTrip(tripA)).toHaveLength(0);
+        // 特休假保留但 linkedTripId 已安全解除綁定
+        const vacAfter = await vacayLeaveRepo.getByYear(2026);
+        expect(vacAfter).toHaveLength(1);
+        expect(vacAfter[0].linkedTripId).toBeNull();
 
         // 5. 驗證 Trip B 資料完好如初
         expect(await tripRepo.get(tripB)).toBeDefined();

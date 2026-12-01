@@ -23,8 +23,9 @@ export function calculateSettleUpTransactions(balances, primaryPayer = null) {
     // 1. 檢驗四捨五入後的整數分淨總額
     const netSum = entries.reduce((sum, item) => sum + item.balance, 0);
 
-    // 2. 若存在尾數差額 (例如浮點數換算導致 +1 或 -1 分)，由 primaryPayer 或最大金額者自動平衡吸收
-    if (netSum !== 0) {
+    // 2. F-05 修復：僅自動吸收正常四捨五入尾數差額（<= 參與人數），大額不平衡帳目絕不靜默塞給單人吸收
+    const maxRoundingTolerance = Math.max(2, entries.length);
+    if (netSum !== 0 && Math.abs(netSum) <= maxRoundingTolerance) {
         let absorber = entries.find(item => item.user === primaryPayer);
         if (!absorber) {
             // 尋找絕對值最大之參與者吸收差額
@@ -33,6 +34,8 @@ export function calculateSettleUpTransactions(balances, primaryPayer = null) {
             );
         }
         absorber.balance -= netSum;
+    } else if (Math.abs(netSum) > maxRoundingTolerance) {
+        console.warn(`[settleUpService] 偵測到帳務不平衡差額 (${netSum})，已略過靜默吸收，請檢查墊付與分攤總額是否一致。`);
     }
 
     const debtors = [];

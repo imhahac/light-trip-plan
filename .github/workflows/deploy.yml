@@ -50,8 +50,6 @@ jobs:
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
-          VITE_AVIATIONSTACK_API_KEY: ${{ secrets.VITE_AVIATIONSTACK_API_KEY }}
-          VITE_AIRLABS_API_KEY: ${{ secrets.VITE_AIRLABS_API_KEY }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         run: npm run build
@@ -140,14 +138,6 @@ jobs:
             printf '\n[durable_objects]\nbindings = [{ name = "TRIP_ROOMS", class_name = "TripRoomDO" }]\n\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["TripRoomDO"]\n' >> cloudflare-worker/wrangler.toml
           fi
 
-      - name: Apply Cloudflare D1 Migrations (Remote)
-        if: steps.check-config.outputs.configured == 'true' && steps.check-config.outputs.d1_configured == 'true'
-        uses: cloudflare/wrangler-action@v4
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          workingDirectory: 'cloudflare-worker'
-          command: d1 migrations apply light-trip-plan-db --remote
-
       - name: Validate Cloudflare Worker (Dry Run)
         if: steps.check-config.outputs.configured == 'true'
         uses: cloudflare/wrangler-action@v4
@@ -155,6 +145,14 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare-worker'
           command: deploy --dry-run
+
+      - name: Apply Cloudflare D1 Migrations (Remote)
+        if: steps.check-config.outputs.configured == 'true' && steps.check-config.outputs.d1_configured == 'true'
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare-worker'
+          command: d1 migrations apply light-trip-plan-db --remote
 
       - name: Deploy to Cloudflare Workers
         if: steps.check-config.outputs.configured == 'true'
@@ -203,8 +201,6 @@ jobs:
           VITE_BASE_PATH: /
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
-          VITE_AVIATIONSTACK_API_KEY: ${{ secrets.VITE_AVIATIONSTACK_API_KEY }}
-          VITE_AIRLABS_API_KEY: ${{ secrets.VITE_AIRLABS_API_KEY }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
           VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
         run: npm run build

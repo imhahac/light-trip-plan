@@ -149,6 +149,8 @@ export const tripRepo = {
             STORES.DAY_NOTES,
             STORES.RESERVATIONS,
             STORES.EXPENSES,
+            STORES.SETTLEMENT_LOGS,
+            STORES.COLLAB_ITEMS,
             STORES.PACKING_ITEMS,
             STORES.TODOS,
             STORES.ATTACHED_FILES,
@@ -180,11 +182,13 @@ export const tripRepo = {
             }
         }
 
-        // 3. 級聯刪除具備 tripId 索引的其餘 7 個 Store（含 v5 旅途日誌）
+        // 3. 級聯刪除具備 tripId 索引的其餘 9 個 Store（含結算日誌、共筆與 v5 旅途日誌）
         const storesWithTripIdIndex = [
             STORES.PLACE_ITEMS,
             STORES.RESERVATIONS,
             STORES.EXPENSES,
+            STORES.SETTLEMENT_LOGS,
+            STORES.COLLAB_ITEMS,
             STORES.PACKING_ITEMS,
             STORES.TODOS,
             STORES.ATTACHED_FILES,

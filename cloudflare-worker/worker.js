@@ -861,34 +861,40 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
 }
 
 async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt }) {
-  const row = await d1EnsureChannelMigrated(env, channel);
-  const currentRevision = row ? (Number(row.revision) || 0) : 0;
-  const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
+  // F-04 修復：使用 WHERE channel = ? AND revision = ? 原子 CAS 樂觀鎖並於併發衝突時自動重讀重試最多 2 次，杜絕 Lost Update
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const row = await d1EnsureChannelMigrated(env, channel);
+    const currentRevision = row ? (Number(row.revision) || 0) : 0;
+    const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
 
-  const nextPayload = { ...currentPayload };
-  if (Array.isArray(nextPayload[targetType])) {
-    nextPayload[targetType] = nextPayload[targetType].filter((item) => item && item.id !== targetId);
+    const nextPayload = { ...currentPayload };
+    if (Array.isArray(nextPayload[targetType])) {
+      nextPayload[targetType] = nextPayload[targetType].filter((item) => item && item.id !== targetId);
+    }
+    const nextRevision = currentRevision + 1;
+    const payloadJson = JSON.stringify(nextPayload);
+
+    const stmts = [
+      !row
+        ? env.TRIPS_DB.prepare(
+            `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
+             VALUES (?, ?, ?, ?, NULL)`
+          ).bind(channel, nextRevision, payloadJson, deletedAt)
+        : env.TRIPS_DB.prepare(
+            `UPDATE channels SET revision = ?, payload_json = ?, updated_at = ? WHERE channel = ? AND revision = ?`
+          ).bind(nextRevision, payloadJson, deletedAt, channel, currentRevision),
+      env.TRIPS_DB.prepare(
+        `INSERT OR REPLACE INTO tombstones (channel, item_type, item_id, deleted_at)
+         VALUES (?, ?, ?, ?)`
+      ).bind(channel, targetType, targetId, deletedAt),
+    ];
+
+    const batchResults = await env.TRIPS_DB.batch(stmts);
+    if (!row || (batchResults?.[0]?.meta?.changes || 0) > 0) {
+      return { payload: nextPayload, revision: nextRevision };
+    }
   }
-  const nextRevision = currentRevision + 1;
-  const payloadJson = JSON.stringify(nextPayload);
-
-  const stmts = [
-    !row
-      ? env.TRIPS_DB.prepare(
-          `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
-           VALUES (?, ?, ?, ?, NULL)`
-        ).bind(channel, nextRevision, payloadJson, deletedAt)
-      : env.TRIPS_DB.prepare(
-          `UPDATE channels SET revision = ?, payload_json = ?, updated_at = ? WHERE channel = ?`
-        ).bind(nextRevision, payloadJson, deletedAt, channel),
-    env.TRIPS_DB.prepare(
-      `INSERT OR REPLACE INTO tombstones (channel, item_type, item_id, deleted_at)
-       VALUES (?, ?, ?, ?)`
-    ).bind(channel, targetType, targetId, deletedAt),
-  ];
-
-  await env.TRIPS_DB.batch(stmts);
-  return { payload: nextPayload, revision: nextRevision };
+  return { conflict: true };
 }
 
 async function d1ClearChannel(env, channel) {
@@ -1261,6 +1267,34 @@ const ALLOWED_MEDIA_MIME = new Map([
   ["text/xml", "gpx"],
 ]);
 
+/**
+ * F-03 修復：驗證上傳檔案魔術字節 (Magic Bytes) 並阻斷惡意 XML/XHTML 腳本注入
+ */
+function validateMediaMagicBytes(contentType, bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return false;
+  if (contentType === "image/jpeg" || contentType === "image/jpg") {
+    return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  }
+  if (contentType === "image/png") {
+    return bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47;
+  }
+  if (contentType === "image/webp") {
+    return bytes.byteLength >= 12 &&
+      bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50;
+  }
+  if (contentType === "application/pdf") {
+    return bytes[0] === 0x25 && bytes[1] === 0x50 && bytes[2] === 0x44 && bytes[3] === 0x46;
+  }
+  if (contentType === "application/gpx+xml" || contentType === "text/xml") {
+    const head = new TextDecoder("utf-8", { fatal: false }).decode(bytes.subarray(0, 4096)).trimStart().toLowerCase();
+    if (!head.startsWith("<") || (!head.includes("<gpx") && !head.includes("<?xml"))) return false;
+    if (head.includes("<script") || head.includes("http://www.w3.org/1999/xhtml")) return false;
+    return true;
+  }
+  return false;
+}
+
 async function importHmacKey(secret) {
   const enc = new TextEncoder();
   return crypto.subtle.importKey(
@@ -1456,7 +1490,8 @@ function checkKeyAuthorization(auth, requiredPermission, targetChannel = "defaul
   if (auth.role === "admin") {
     return { allowed: true };
   }
-  const channels = auth.allowedChannels || ["*"];
+  // F-09 修復：Fail-Closed，若子金鑰異常缺少 allowedChannels 欄位一律拒絕，不得預設放行全頻道
+  const channels = Array.isArray(auth.allowedChannels) ? auth.allowedChannels : [];
   if (!channels.includes("*") && !channels.includes(targetChannel)) {
     return {
       allowed: false,
@@ -2115,6 +2150,9 @@ export default {
       if (bytes.byteLength === 0 || bytes.byteLength > MAX_MEDIA_BYTES) {
         return json({ error: "檔案大小須介於 1 Byte 至 10 MB 之間" }, 413);
       }
+      if (!validateMediaMagicBytes(contentType, bytes)) {
+        return json({ error: "檔案內容特徵與宣告的媒體格式不符，或包含不安全標記 (415)" }, 415);
+      }
 
       const ext = ALLOWED_MEDIA_MIME.get(contentType);
       const id = `med_${uuid().replace(/-/g, "").slice(0, 16)}`;
@@ -2280,6 +2318,7 @@ export default {
           },
         });
       }
+      const isXmlLike = ct === "text/xml" || ct === "application/gpx+xml";
       return new Response(obj.body, {
         status: 200,
         headers: {
@@ -2288,6 +2327,8 @@ export default {
           "ETag": etag,
           "Cache-Control": "private, max-age=86400",
           "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox",
+          ...(isXmlLike ? { "Content-Disposition": `attachment; filename="${mediaId}.gpx"` } : {}),
         },
       });
     }
@@ -3096,6 +3137,9 @@ export default {
           const deletedAt = new Date().toISOString();
           if (env.TRIPS_DB) {
             const d1Del = await d1DeleteItem(env, { channel, targetType, targetId, deletedAt });
+            if (d1Del.conflict) {
+              return json({ error: "併發衝突 (409 Conflict)：頻道版本已更新，請重試單筆刪除" }, 409);
+            }
             auditLog("ingest_item_deleted", { storageEngine: "d1-hybrid", channel, targetType, targetId, revision: d1Del.revision, keyId: auth.keyId });
             await notifyTripRoomRevision(env, ctx, channel, d1Del.revision, auth.label || auth.keyId);
             return json({
@@ -3128,6 +3172,12 @@ export default {
             revision: replayed.revision,
             summary: summarizeIngestPayload(replayed.payload || {}),
           });
+        }
+
+        // F-06 修復：清空整個雲端頻道屬高破壞性操作，嚴格限定 Master Admin Token，防止子金鑰誤清整庫
+        if (auth.role !== "admin") {
+          auditLog("authz_denied_clear_channel", { channel, keyId: auth.keyId });
+          return json({ error: "權限不足 (403 Forbidden)：清空整個頻道僅限 Master Admin Token，子金鑰請使用 ?type=&id= 單筆刪除" }, 403);
         }
 
         if (env.TRIPS_DB) {

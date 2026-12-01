@@ -14,6 +14,21 @@ const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api
  * @param {Object} raw
  * @param {{ includeMap?: boolean, includeBookings?: boolean, includePacking?: boolean, includeCosts?: boolean }} options
  */
+function stripPriceFields(obj) {
+    if (!obj || typeof obj !== 'object') return obj;
+    const clone = { ...obj };
+    delete clone.price;
+    delete clone.priceTWD;
+    delete clone.priceTotal;
+    delete clone.totalCostTWD;
+    delete clone.cost;
+    delete clone.budget;
+    if (Array.isArray(clone.segments)) {
+        clone.segments = clone.segments.map((seg) => stripPriceFields(seg));
+    }
+    return clone;
+}
+
 export function buildFilteredShareSnapshot(raw, options = {}) {
     const {
         includeMap = true,
@@ -27,17 +42,28 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
         delete cleanTrip.budget;
     }
 
+    const cleanHotels = includeBookings
+        ? (raw.hotels || []).map((h) => (includeCosts ? h : stripPriceFields(h)))
+        : [];
+    const cleanItinerary = includeBookings
+        ? (raw.itinerary || []).map((it) => (includeCosts ? it : stripPriceFields(it)))
+        : [];
+    const cleanActivities = includeMap
+        ? (raw.activities || []).map((act) => (includeCosts ? act : stripPriceFields(act)))
+        : [];
+    const cleanReservations = includeBookings
+        ? (raw.reservations || []).map((r) => (includeCosts ? r : stripPriceFields(r)))
+        : [];
+
     return {
         trip: cleanTrip,
         shareScopes: { includeMap, includeBookings, includePacking, includeCosts },
         tripLabels: raw.tripLabels || {},
         dayPlans: includeMap ? (raw.dayPlans || []) : [],
-        itinerary: includeBookings ? (raw.itinerary || []) : [],
-        hotels: includeBookings ? (raw.hotels || []) : [],
-        activities: includeMap ? (raw.activities || []) : [],
-        reservations: includeBookings
-            ? (raw.reservations || []).map((r) => (includeCosts ? r : { ...r, cost: undefined }))
-            : [],
+        itinerary: cleanItinerary,
+        hotels: cleanHotels,
+        activities: cleanActivities,
+        reservations: cleanReservations,
         packingItems: includePacking ? (raw.packingItems || []) : [],
         expenses: includeCosts ? (raw.expenses || []) : [],
         createdAt: raw.createdAt || new Date().toISOString(),

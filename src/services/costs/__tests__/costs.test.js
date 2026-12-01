@@ -77,4 +77,10 @@ describe('Costs & Settle-up Algorithms', () => {
         const totalPaid = txs.reduce((sum, t) => sum + t.amount, 0);
         expect(totalPaid).toBe(66); // Charlie absorbed the +1 discrepancy down to 66
     });
+
+    it('F-05: should NOT silently absorb large corrupted imbalances into a single member', () => {
+        // Corrupted expense: Alice +1000, Bob -600 (netSum = +400, far beyond rounding tolerance)
+        const txs = calculateSettleUpTransactions({ Alice: 1000, Bob: -600 }, 'Alice');
+        expect(txs).toEqual([{ from: 'Bob', to: 'Alice', amount: 600 }]);
+    });
 });

@@ -423,12 +423,13 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     }, cf2Env);
     expect(badMime.status).toBe(415);
 
-    // 3. Upload valid JPEG -> get HMAC signedUrl -> GET with signedUrl (no Bearer needed!)
+    // 3. Upload valid JPEG (with real JPEG magic bytes) -> get HMAC signedUrl -> GET with signedUrl (no Bearer needed!)
+    const validJpegBytes = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10]);
     const up = await (
       await req("/api/v1/media?channel=tokyo-2026", {
         method: "POST",
         headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "image/jpeg" },
-        body: "fake-jpeg-bytes",
+        body: validJpegBytes,
       }, cf2Env)
     ).json();
     expect(up.success).toBe(true);
@@ -437,7 +438,37 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     const signedPath = new URL(up.signedUrl).pathname + new URL(up.signedUrl).search;
     const imgOk = await req(signedPath, {}, cf2Env);
     expect(imgOk.status).toBe(200);
-    expect(await imgOk.text()).toBe("fake-jpeg-bytes");
+    expect(imgOk.headers.get("Content-Security-Policy")).toContain("sandbox");
+    expect(new Uint8Array(await imgOk.arrayBuffer())).toEqual(validJpegBytes);
+
+    // 3b. F-03: Spoofed JPEG bytes rejected (415) & malicious XHTML XML rejected (415)
+    const spoofed = await req("/api/v1/media?channel=tokyo-2026", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "image/jpeg" },
+      body: "not-a-real-jpeg",
+    }, cf2Env);
+    expect(spoofed.status).toBe(415);
+
+    const xssXml = await req("/api/v1/media?channel=tokyo-2026", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "text/xml" },
+      body: '<?xml version="1.0"?><gpx><script xmlns="http://www.w3.org/1999/xhtml">alert(1)</script></gpx>',
+    }, cf2Env);
+    expect(xssXml.status).toBe(415);
+
+    const validGpxRes = await req("/api/v1/media?channel=tokyo-2026", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/gpx+xml" },
+      body: '<?xml version="1.0"?><gpx version="1.1"><trk><name>Mt Fuji</name></trk></gpx>',
+    }, cf2Env);
+    expect(validGpxRes.status).toBe(200);
+    const validGpx = await validGpxRes.json();
+    const gpxGet = await req(new URL(validGpx.signedUrl).pathname + new URL(validGpx.signedUrl).search, {}, cf2Env);
+    expect(gpxGet.status).toBe(200);
+    expect(gpxGet.headers.get("Content-Disposition")).toContain("attachment");
+    expect(gpxGet.headers.get("Content-Security-Policy")).toContain("sandbox");
+    // Clean up GPX test upload so step 5 verifies empty r2Store
+    await req(`/api/v1/media/${validGpx.id}`, { method: "DELETE", headers: { Authorization: `Bearer ${MASTER}` } }, cf2Env);
 
     // 4. Tampered signature rejected (403)
     const imgTampered = await req(`${signedPath.slice(0, -4)}0000`, {}, cf2Env);
@@ -830,16 +861,17 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       },
     };
 
-    // Upload 1 image to tokyo-2026 and 1 image to osaka-2026
+    // Upload 1 valid PNG image to tokyo-2026 and 1 to osaka-2026
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
     const f1 = new FormData();
-    f1.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), "t1.png");
+    f1.append("file", new Blob([pngHeader], { type: "image/png" }), "t1.png");
     const u1Res = await req("/api/v1/media?channel=tokyo-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f1 }, r2Env);
     expect(u1Res.status).toBe(200);
     const u1 = await u1Res.json();
     expect(u1.id).toBeTruthy();
 
     const f2 = new FormData();
-    f2.append("file", new Blob([new Uint8Array([4, 5, 6])], { type: "image/png" }), "o1.png");
+    f2.append("file", new Blob([pngHeader], { type: "image/png" }), "o1.png");
     const u2Res = await req("/api/v1/media?channel=osaka-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f2 }, r2Env);
     expect(u2Res.status).toBe(200);
     const u2 = await u2Res.json();
@@ -912,5 +944,28 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(chatRes.status).toBe(200);
     const chatBody = await chatRes.json();
     expect(chatBody.remainingToday).toBe(49);
+
+    // F-06: Sub-Key with delete permission can delete single item, but CANNOT clear entire channel (403)
+    const delKeyRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { label: "DelCompanion", permissions: ["read", "write", "delete"], allowedChannels: ["tokyo"] },
+    });
+    const delToken = (await delKeyRes.json()).key.token;
+    await req("/api/v1/ingest?channel=tokyo&mode=merge", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${delToken}`, "Content-Type": "application/json" },
+      body: { activity: { id: "a-del-1", title: "Temp" } },
+    });
+    const clearDenied = await req("/api/v1/ingest?channel=tokyo", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${delToken}` },
+    });
+    expect(clearDenied.status).toBe(403);
+    const singleOk = await req("/api/v1/ingest?channel=tokyo&type=activities&id=a-del-1", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${delToken}` },
+    });
+    expect(singleOk.status).toBe(200);
   });
 });
