@@ -20,14 +20,14 @@ flowchart TD
 
     Worker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / _global")]
     Worker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天快照")]
-    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證與日誌照片")]
-    Worker --> AI["Workers AI - 收據 / 訂房解析 / AI 規劃助手"]
+    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證 / ETag 304")]
+    Worker --> AI["Workers AI - 收據 / 訂房解析 / AI 規劃助手 (50次/日)"]
     Worker --> DO["Durable Objects TripRoomDO - 即時廣播"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
-    Worker -->|"Cron 08:15 TW"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    Worker -->|"雙 Cron: 每日 08:15 推播 + 週日 11:00 D1 清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     Worker -->|"匿名 /share 驗證"| Turnstile["Cloudflare Turnstile"]
-    Worker -->|"隱藏金鑰 / SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
+    Worker -->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
 ```
 
 ---
@@ -181,8 +181,8 @@ flowchart TD
 
 ## 🤖 第五步：每日 08:15 行程通知（首推 Cloudflare Worker Cron，保留 GitHub Actions 備援）
 
-### 方案 A：Cloudflare Worker Cron 雙軌推播（推薦，零 Google Refresh Token 過期問題）
-Worker v2.5 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 08:15），直接讀取 D1 活躍頻道（自動排除 `_global` 等系統頻道）並以 `cron_runs` 去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）：
+### 方案 A：Cloudflare Worker 雙 Cron 排程（推薦，零 Google Refresh Token 過期問題）
+Worker v2.5 已內建雙 Cron Triggers：`[triggers] crons = ["15 0 * * *", "0 3 * * SUN"]`（每日台灣時間 08:15 推播 LINE 與 Resend HTML 卡片信，每週日台灣時間 11:00 自動批次清理過期 D1 紀錄；自動排除 `_global` 等系統頻道並以 `cron_runs` 去重）：
 1. 於 Cloudflare Dashboard ➔ Worker ➔ **Settings ➔ Variables and Secrets** 設定：
    * `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`（LINE 推播）
    * `RESEND_API_KEY`、`RESEND_FROM_EMAIL`（如 `noreply@trip-mail.<domain>`）、`NOTIFY_EMAIL_TO`（Email 摘要）
@@ -231,7 +231,7 @@ Worker v2.5 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 0
 
 ## 📱 第六步：PWA 離線安裝與快取策略
 
-* **Service Worker 自動更新**：基於 `workbox-window` 實現靜默下載與版本平滑過渡。
+* **Service Worker 自動更新與頁腳版本檢查 (`version.json`)**：基於 `workbox-window` 實現靜默下載與版本平滑過渡；每次編譯自動產出 `dist/version.json`（不納入 SW precache），頁腳即時比對遠端 Commit SHA 與編譯時間，偵測到新版時提供一鍵清除快取重整按鈕。
 * **Google Fonts 永久快取**：快取字型資源長達 365 天，離線時無任何字型抽搐或閃爍。
 * **全球離線機場庫**：內建 7,917+ 全球機場離線經緯度與時區庫，即使在機上飛行模式，地圖與航班仍可流暢檢視。
 

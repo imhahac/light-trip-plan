@@ -39,7 +39,8 @@
 * **AI 旅遊規劃助手 (Apply/Discard 變更卡片)**：支援 **Cloudflare Workers AI 免 Key** 與 **BYOK (Gemini / OpenAI)** 對話規劃行程，AI 產出結構化提案卡片後由使用者逐筆確認「✅ 套用」或「捨棄」（附 15 分鐘一鍵撤銷 Undo）。
 * **Transitous 多段大眾運輸轉乘 & 7 大導航跳轉**：自動查詢每段連續點對點之大眾運輸轉乘路線，並支援 Google Maps、Apple Maps、Naver Maps、KakaoMap、高德、OsmAnd、Maps.me 一鍵外部導航。
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
-* **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：行程工作台內建 **📔 旅途日誌**（支援 R2 永久 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，並可勾選印入 A4 回憶錄 PDF）；頂部工具列提供 **🗓️ 特休與台灣／日本連假規劃器**（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）與 **🗺️ 世界足跡統計**（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
+* **TREK 空間介面與單一頂部全域導覽列**：頂部採清爽亮色 5 膠囊全域導覽（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`），進入 `My Trips` 後將旅程切換器 (`TripSwitcher`) 與 4 大工作台合併於單一情境列，大幅釋放地圖與排程視野；頁腳內建 **`BuildFooter` ＋ `version.json`** 即時比對遠端靜態編譯版本並支援一鍵清除 PWA 快取更新。
+* **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：**📔 Journey** 採大片封面 Hero Banner + `ALL JOURNEYS` 卡片牆與撰寫工作台（R2 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，可勾選印入 A4 回憶錄 PDF）；**🗓️ Vacay** 提供 12 個月週一起始互動日曆與底部浮動筆刷列（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）；**🗺️ Atlas** 採全螢幕 Esri 淺灰世界地圖＋頂部搜尋膠囊＋底部毛玻璃統計 HUD（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
 * **手機專屬底部導覽列 (`MobileBottomNav`)**：`< md` 行動裝置自動呈現 5 格底部固定導覽列（支援 iOS `safe-area-inset-bottom` 安全區與「更多」抽屜）。
 * **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節（含旅途日誌回憶錄）之出版級 A4 PDF 手冊 / Markdown 匯出**。
 
@@ -81,16 +82,16 @@ flowchart TD
     Context -.->|"REST + _global + 批次續簽 + 一次性 Ticket WS"| CFWorker["Cloudflare Worker v2.5 (trip-api.domain)"]
     CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / _global 隔離 / 冪等 / 額度")]
     CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 回退")]
-    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 24h HMAC 單筆與批次續簽")]
-    CFWorker --> WAI["Workers AI - 收據 / 訂房解析 / AI 規劃助手"]
+    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 24h HMAC 單次批次續簽 + ETag 304")]
+    CFWorker --> WAI["Workers AI - 收據 / 訂房解析 / AI 規劃助手 (50次/日)"]
     CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS 即時廣播"]
 
     MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (12 Tools)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / OpenAPI 3.1"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
-    CFWorker -.->|"Cron 08:15 TW 每日摘要"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    CFWorker -.->|"雙 Cron: 每日 08:15 推播 + 週日 11:00 D1 清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     CFWorker -.->|"匿名 /share 人機驗證"| Turnstile["Cloudflare Turnstile"]
-    CFWorker -.->|"SSRF 防禦 / 512KB 限制"| ExtAPI["Aviation / AirLabs / Unshorten"]
+    CFWorker -.->|"Edge Cache (24h/5m) + SSRF 防禦 / 900KB UTF-8 上限"| ExtAPI["Aviation / AirLabs / Unshorten"]
 
     Context -.->|"OAuth 2.0 直連"| GDrive[("Google Drive 加密備份 / 500MB 續傳")]
     Context -.->|"匯出"| ExportEngine["A4 PDF 回憶錄手冊 / .ics / GPX 1.1 / CSV"]
@@ -142,10 +143,10 @@ node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/m
 2. **Cloudflare Worker 全棧安全閘道 (v2.5)**：
    * **Hybrid D1 + KV 多頻道同步與 `_global` 隔離**：優先走 Cloudflare D1 強一致 ACID 交易（未綁定自動回退 KV Append-Only Inbox）；支援 `POST` / `PUT` / `PATCH` / `DELETE`、`?dryRun=true`、`X-Idempotency-Key` 冪等防重、樂觀鎖 (`If-Match` / `baseRevision`)，以及跨旅程 `_global` 全域隔離頻道（不污染 `/channels` 與每日 Cron 推播）。
    * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作，內建 12 組旅遊工具供 Claude Desktop / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷，完整套用 `429` 速率限制與 Master / Sub-Key 細粒度權限控管。
-   * **R2 HMAC 媒體批次續簽與 Workers AI 規劃助手**：`/api/v1/media` 與 `/api/v1/media/sign-batch` 以 Web Crypto HMAC-SHA256 核發 24 小時簽名 URL（嚴格隔離跨頻道存取）；`/api/v1/ai/parse-receipt`、`/api/v1/ai/parse-booking` 與 `/api/v1/ai/chat` 內建 D1 每日額度保護。
-   * **Email Workers 防偽收信與 Cron 每日推播**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF 驗證後自動入庫並透過 Resend 回信；每日 08:15 台灣時間由 Worker Cron 推播 LINE 與 Resend 摘要（含 D1 `cron_runs` 去重）。
+   * **R2 HMAC 媒體批次續簽與 Workers AI 規劃助手**：`/api/v1/media` 與 `/api/v1/media/sign-batch` 採單次 SQL `IN (...)` ＋ HMAC `CryptoKey` 複用核發 24 小時簽名 URL（嚴格隔離跨頻道存取，讀取支援 `ETag` / `304 Not Modified`）；`/api/v1/ai/parse-receipt`、`/api/v1/ai/parse-booking` 與 `/api/v1/ai/chat` 內建 D1 每日 50 次免費保護額度。
+   * **Email Workers 防偽收信與雙 Cron 排程**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF 驗證後自動入庫並透過 Resend 回信；每日 08:15 TW (`15 0 * * *`) 推播 LINE 與 Resend 摘要，每週日 11:00 TW (`0 3 * * SUN`) 自動批次清理過期 D1 紀錄。
    * **Durable Objects 即時廣播室與 Turnstile 防護**：`TripRoomDO` 採 60 秒一次性 Ticket 認證 + Hibernatable WebSockets 零待機耗時廣播；匿名 `POST /share` 可啟用 Turnstile 防濫用。
-   * **分權子金鑰、多格式匯出與邊緣加固**：支援 `/api/v1/keys` 限權 Sub-Key、`/api/v1/export?format=csv|ics|gpx`、`/api/v1/openapi.json`、512KB 上限、`ALLOWED_ORIGINS` 白名單、`429` 速率限制與 SSRF 內網阻斷。
+   * **分權子金鑰、Edge Cache 與邊緣加固**：支援 `/api/v1/keys` 限權 Sub-Key、`/api/v1/export?format=csv|ics|gpx`、完整 `/api/v1/openapi.json` (v2.5.0)、**900KB UTF-8 位元組上限**、`?api=unshorten` (24h) / 航班代理 (5m) 免費 Edge Cache、`ALLOWED_ORIGINS` 白名單、`429` 速率限制與 SSRF 內網阻斷。
 3. **崩潰自癒與診斷包**：Error Boundary 提供一鍵下載除錯診斷包（含 IndexedDB 健康狀態與錯誤堆疊）與強制清除重設機制。
 
 ---

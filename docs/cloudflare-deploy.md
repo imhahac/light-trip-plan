@@ -5,10 +5,10 @@
 ### 架構分工（v2.5 全棧條件式架構）
 - **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道（含 `_global` 全域隔離頻道）、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`media_files` 與 `ws_tickets`（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時自動無縫回退 KV。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
-- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 單筆與批次續簽 URL（`/api/v1/media/sign-batch`，嚴格頻道隔離；未綁定時前端自動回退 Base64）。
-- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據／訂房文字與 AI 旅遊規劃助手（`/api/v1/ai/chat`，內建 D1 每日額度防爆保護，未綁定時維持 BYOK）。
+- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；`/api/v1/media/sign-batch` 採單次 SQL `IN (...)` 與 HMAC Key 複用（1 Subrequest），讀取支援 `ETag` / `304 Not Modified`（未綁定時前端自動回退 Base64）。
+- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據／訂房文字與 AI 旅遊規劃助手（`/api/v1/ai/chat`，內建 D1 每日 50 次預設額度保護，未綁定時維持 BYOK）。
 - **Streamable HTTP MCP Server (`POST /mcp` · v2.5 內建)**：零外部依賴 JSON-RPC 2.0 實作（`lib/mcpHandler.js`），開放 12 組旅遊工具給 Claude Desktop / Cursor / Windsurf，完整整合 `429` 限流與 Master / Sub-Key 權限隔離。
-- **Email Workers & Cron (`trip-in.domain` / `08:15 TW` · CF-1/CF-3)**：白名單 + DKIM/SPF 防偽轉寄入庫，以及每日 LINE + Resend 行程摘要推播（自動排除 `_global` 等系統頻道）。
+- **Email Workers & 雙 Cron Triggers (`trip-in.domain` / `15 0 * * *` + `0 3 * * SUN`)**：白名單 + DKIM/SPF 防偽轉寄入庫；每日 08:15 TW 推播 LINE + Resend 摘要（自動排除 `_global`），每週日 11:00 TW 自動批次清理過期 D1 紀錄；短網址 (`24h`) 與航班查詢 (`5m`) 內建免費 Edge Cache (`X-Edge-Cache: HIT|MISS`)。
 - **Durable Objects (`TripRoomDO` · 選配 CF-4)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets 即時旅伴廣播室與在線人數；搭配選配 **Turnstile** 防護匿名 `/share`。
 
 ### CI/CD 自動化部署與條件式綁定流程
@@ -252,6 +252,6 @@ curl -sS -X POST "$WORKER_URL/mcp" \
 
 ### 3. Cloudflare Worker Secrets / Vars（依需設定）
 - **CF-1 每日 08:15 推播**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`
-- **CF-2 媒體與 AI**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `30`）
+- **CF-2 媒體與 AI**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `50`）
 - **CF-3 Email Workers 防偽收信**：`ALLOWED_EMAIL_SENDERS`（必填白名單，逗號分隔）、`EMAIL_INGEST_PIN`（選填通關碼）、`CRON_DEFAULT_CHANNEL`
 - **CF-4 公開分享防護**：`TURNSTILE_SECRET_KEY`（選填，僅驗證匿名 `POST /share`）

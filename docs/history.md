@@ -4,6 +4,21 @@
 
 ---
 
+## v3.0.1 — TREK 空間介面重構、頁腳版本檢查與 Workers Free 深度優化 · 2026-12-01
+
+### UI/UX 與空間導覽升級（方案 A 混合版）
+- **單一亮色全域頂部導覽列 (`TrekHeader.jsx` + `TripSwitcher.jsx`)**：將 5 大全域入口（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`）置於頂部置中膠囊，抽出獨立 `TripSwitcher.jsx` 並於 `My Trips` 內與 4 大工作台合併成單一情境列，釋放垂直視野。
+- **4 大全頁空間視圖取代舊彈窗**：`VacayView.jsx`（12 個月週一起始互動日曆＋浮動筆刷列）、`AtlasView.jsx`（Esri 淺灰免費世界地圖＋頂部搜尋膠囊＋底部毛玻璃 HUD）、`CollectionsView.jsx`（三欄式口袋庫＋Esri 街圖）、`JourneyView.jsx`（大片封面 Hero Banner＋`ALL JOURNEYS` 卡片牆）。
+- **頁腳靜態編譯版本檢查 (`BuildFooter.jsx` + `dist/version.json`)**：編譯期注入 Git Short SHA 與時間戳並輸出不被 SW precache 的 `version.json`，即時確認是否為最新靜態版本並支援一鍵清除 PWA 快取重整。
+- **深色模式與紅隊加固**：補齊半透明亮色元件之 `html[data-theme="dark"]` 樣式、修正唯讀分享 (`?view=`) 強制離開個人全域 Hub、修正 `CollectionsView` 無座標點 Null Island `[0, 0]` 錯判與 `VacayView` 多日假重複疊加防呆，並清除 3 個已淘汰舊彈窗死碼。
+
+### Cloudflare Workers Free Tier 規格優化與 OpenAPI 3.1 同步
+- **`POST /api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用**：將 D1 查詢由 50 次降至 1 次 Subrequest，大幅降低 10ms CPU 消耗；`GET /api/v1/media/:id` 新增 `ETag` / `304 Not Modified`。
+- **雙 Cron Triggers (`15 0 * * *` + `0 3 * * SUN`)**：每週日 11:00 TW 自動批次清理 D1 過期 `idempotency_keys`、`ws_tickets`、`ai_daily_usage` 與 `cron_runs`。
+- **安全上限與 Edge Cache**：`MAX_PAYLOAD_BYTES` 調高至 **`900 KB`**（精準 UTF-8 位元組檢查）、`AI_DAILY_LIMIT` 預設調高至 **`50` 次/日**、短網址 (`24h`) 與航班查詢 (`5m`) 啟用免費 `caches.default` Edge Cache（採用真實 Worker Origin），並同步補全 `/api/v1/openapi.json` 至 **`2.5.0`** 全部端點。
+
+---
+
 ## v3.0.0 — TREK 全方位對標升級 (T1 ～ T3 · Worker v2.5.0 · IndexedDB v5) · 2026-12-01
 
 ### T3 梯次：世界足跡與旅途回憶錄

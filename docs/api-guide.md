@@ -114,11 +114,11 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`） |
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
-| `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳、24h HMAC 簽名串流讀取與刪除 |
-| `POST` | `/api/v1/media/sign-batch` | `read` | 批次續簽最多 50 筆 R2 `r2Id` 之 24h 簽名 URL（強制頻道隔離，防旅途日誌隔天破圖） |
-| `POST` | `/api/v1/ai/parse-receipt` | `write` | Workers AI 免費收據影像辨識（含 D1 每日額度保護） |
-| `POST` | `/api/v1/ai/parse-booking` | `write` | Workers AI 訂房／機票文字抽取為標準化行程 JSON |
-| `POST` | `/api/v1/ai/chat` | `read` | Workers AI 旅遊規劃助手（回傳結構化 Apply / Discard 變更提案） |
+| `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳（上限 10MB）、24h HMAC 簽名串流讀取（支援 `ETag` / `304 Not Modified`）與刪除 |
+| `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離，防旅途日誌隔天破圖） |
+| `POST` | `/api/v1/ai/parse-receipt` | `write` | Workers AI 免費收據影像辨識（含 D1 每日 50 次預設額度保護） |
+| `POST` | `/api/v1/ai/parse-booking` | `write` | Workers AI 訂房／機票文字抽取為標準化行程 JSON（含 D1 每日 50 次預設額度保護） |
+| `POST` | `/api/v1/ai/chat` | `read` | Workers AI 旅遊規劃助手（回傳結構化 Apply / Discard 變更提案，含 D1 每日 50 次預設額度保護） |
 | `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，12 核心 Tools，嚴格權限與頻道隔離 + 429 限流） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播與在線人數同步 |
@@ -136,7 +136,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
   - `mode`（選填，預設 `merge`；`PUT` 預設 `replace`；`PATCH` 強制 `merge`）
   - `dryRun=true`（選填）：僅驗證格式並回傳預期 `projectedSummary`，**不寫入 D1 / KV**（零寫入額度消耗）
   - `createSnapshot=true`（選填，預設 `false`）：顯式要求時才建立 30 天免認證 `?magic=` / `?view=` 公開快照，避免機敏資料隱性暴露
-- **Payload 大小上限**：`512 KB`。
+- **Payload 大小上限**：`900 KB`（以 UTF-8 實際位元組數精準計算，安全低於 D1 單列 1 MB 上限）。
 
 #### 支援的 Request Body 欄位（可混搭傳入）
 
@@ -329,7 +329,7 @@ curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
 | **`400 Bad Request`** | JSON 語法錯誤或單筆刪除缺少合法 `type`/`id` | 檢查 JSON 格式與 Query 參數 |
 | **`401 Unauthorized`** | 缺少認證標頭、Token 不符或子金鑰已撤銷／過期 | 確認 `Authorization: Bearer` 或 `X-API-Key`；可用 `/api/v1/whoami` 檢查 |
 | **`403 Forbidden`** | 子金鑰缺少對應權限（`read`/`write`/`delete`）、跨通道存取或非 Master 呼叫管理端點 | 改用具備對應權限之金鑰或重新簽發子金鑰 |
-| **`413 Payload Too Large`** | 單次請求超過 `512 KB` | 移除大型 Base64，大檔請改直傳 Google Drive |
+| **`413 Payload Too Large`** | 單次請求超過 `900 KB` (UTF-8 位元組) | 移除大型 Base64，大檔請改直傳 Google Drive 或 R2 `/api/v1/media` |
 | **`429 Too Many Requests`** | 同來源 IP 60 秒內認證失敗達 20 次 | 依 `Retry-After` 標頭等待 60 秒並確認 Token 正確 |
 | **`500 Internal Server Error`** | `SHARED_TRIPS` KV 未綁定 | 於 Cloudflare Worker Settings ➔ Bindings 綁定 `SHARED_TRIPS` |
 | **`503 Service Unavailable`** | Worker 尚未設定 `API_SECRET_TOKEN` | 於 Cloudflare Worker Settings ➔ Variables and Secrets 新增 `API_SECRET_TOKEN` |

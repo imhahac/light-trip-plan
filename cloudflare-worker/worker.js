@@ -332,7 +332,11 @@ function buildIcsExport(payload = {}, channel = "default") {
 function buildOpenApiSpec(origin) {
   return {
     openapi: "3.1.0",
-    info: { title: "Light Trip Plan Worker API", version: "2.2.0" },
+    info: {
+      title: "Light Trip Plan Worker API",
+      version: "2.5.0",
+      description: "Cloudflare Full-Stack Travel API (D1 Hybrid + KV + R2 HMAC + Workers AI + Streamable HTTP MCP + Durable Objects + Dual Cron + Edge Cache). Max JSON payload: 900KB UTF-8.",
+    },
     servers: [{ url: origin }],
     components: {
       securitySchemes: {
@@ -342,13 +346,13 @@ function buildOpenApiSpec(origin) {
     },
     security: [{ bearerAuth: [] }, { apiKeyAuth: [] }],
     paths: {
-      "/api/v1/health": { get: { summary: "Health check (public)", security: [] } },
+      "/api/v1/health": { get: { summary: "Health check & binding status (public)", security: [] } },
       "/api/v1/whoami": { get: { summary: "Inspect current Master Token or Sub-Key permissions" } },
-      "/api/v1/channels": { get: { summary: "List active sync channels (Master Admin only)" } },
+      "/api/v1/channels": { get: { summary: "List active sync channels, excluding _-prefixed system channels (Master Admin only)" } },
       "/api/v1/ingest": {
-        get: { summary: "Read channel data (supports sinceRevision, summaryOnly, type, date)" },
-        post: { summary: "Append/merge items into channel (supports X-Idempotency-Key, dryRun, createSnapshot)" },
-        put: { summary: "Replace full channel snapshot" },
+        get: { summary: "Read channel data (supports sinceRevision, summaryOnly, type, date, _global)" },
+        post: { summary: "Append/merge items into channel (max 900KB UTF-8; supports X-Idempotency-Key, If-Match, dryRun, createSnapshot)" },
+        put: { summary: "Replace full channel snapshot (max 900KB UTF-8)" },
         patch: { summary: "Partially update existing items by id" },
         delete: { summary: "Delete a single item (?type=&id=) or clear channel (requires delete permission)" },
       },
@@ -358,6 +362,37 @@ function buildOpenApiSpec(origin) {
         get: { summary: "List sub-keys (Master Admin only)" },
         post: { summary: "Issue scoped sub-key (Master Admin only)" },
         delete: { summary: "Revoke sub-key by ?id= (Master Admin only)" },
+      },
+      "/api/v1/media": {
+        post: { summary: "Upload image/PDF/GPX to R2 (max 10MB) and return 24h HMAC signed URL" },
+      },
+      "/api/v1/media/sign-batch": {
+        post: { summary: "Batch re-sign up to 50 R2 media IDs in 1 SQL query with channel RBAC isolation" },
+      },
+      "/api/v1/media/{id}": {
+        get: { summary: "Stream R2 media via 24h HMAC signature or Bearer token (supports ETag / 304 Not Modified)" },
+        delete: { summary: "Delete R2 media object and D1 index row (requires delete permission)" },
+      },
+      "/api/v1/ai/parse-receipt": {
+        post: { summary: "Workers AI vision receipt parser (default 50/day D1 quota guard)" },
+      },
+      "/api/v1/ai/parse-booking": {
+        post: { summary: "Workers AI booking/confirmation text extractor (default 50/day D1 quota guard)" },
+      },
+      "/api/v1/ai/chat": {
+        post: { summary: "Workers AI travel assistant returning structured Apply/Discard proposals (default 50/day D1 quota guard)" },
+      },
+      "/api/v1/notify/test": {
+        post: { summary: "Preview (?dryRun=true) or dispatch daily LINE + Resend digest (Master Admin only)" },
+      },
+      "/api/v1/realtime/ticket": {
+        post: { summary: "Issue 60s single-use WebSocket ticket for TripRoomDO" },
+      },
+      "/api/v1/realtime": {
+        get: { summary: "Upgrade to Durable Objects Hibernatable WebSocket (?ticket=wst_...)" },
+      },
+      "/mcp": {
+        post: { summary: "Streamable HTTP MCP Server (JSON-RPC 2.0, 12 travel tools, rate-limited & Sub-Key RBAC)" },
       },
     },
   };
