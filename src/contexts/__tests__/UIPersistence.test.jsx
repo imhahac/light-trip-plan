@@ -22,6 +22,7 @@ function UIProbe() {
             <div data-testid="ticketScope">{ticketScope}</div>
             <div data-testid="filterStatus">{filterStatus}</div>
             <button data-testid="btn-tab-planner" onClick={() => setActiveTab('planner')}>Planner</button>
+            <button data-testid="btn-tab-journal" onClick={() => setActiveTab('journal')}>Journal</button>
             <button data-testid="btn-tab-hotels" onClick={() => setActiveTab('hotels')}>Hotels</button>
             <button data-testid="btn-scope-all" onClick={() => setTicketScope('all')}>Scope All</button>
             <button data-testid="btn-filter-upcoming" onClick={() => setFilterStatus('upcoming')}>Upcoming</button>
@@ -77,5 +78,16 @@ describe('UIProvider layout & view persistence across page reloads', () => {
             planning: 'planner',
             tickets: 'hotels',
         });
+    });
+
+    it('allows switching to v3.0 journal tab and records it under journal hub', () => {
+        const view = render(
+            <UIProvider>
+                <UIProbe />
+            </UIProvider>
+        );
+        fireEvent.click(view.getByTestId('btn-tab-journal'));
+        expect(view.getByTestId('activeTab').textContent).toBe('journal');
+        expect(JSON.parse(view.getByTestId('workspaceTabs').textContent).journal).toBe('journal');
     });
 });

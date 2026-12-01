@@ -1,17 +1,20 @@
 /**
  * JourneyView.jsx
- * T3-2：📔 Journey 旅途日誌與照片牆
- * - 按日期撰寫每日遊記、選擇心情、附加多張實拍照片
- * - 偵測雲端 R2 可用時自動上傳並永久保存不可變 r2Id，開啟日誌時透過 POST /api/v1/media/sign-batch
- *   批次刷新 24h 簽名 URL（永不破圖）；未設定 R2 時自動壓縮為 Base64 離線保存
+ * TREK 風格旅途日誌 (Journey)：大片封面 Hero Banner + ALL JOURNEYS 卡片牆 + 沉浸式撰寫工作台
+ * - Gallery 模式：頂部 LATEST JOURNEY 封面橫幅 (ENTRIES / PHOTOS / PLACES + Continue writing >) + 全部旅程日誌卡片牆
+ * - Studio 模式：按日期撰寫每日遊記、心情標籤、多圖上傳（支援 R2 不可變 r2Id 自動批次續簽 / Base64 離線備援）
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
-import { BookOpen, Plus, Trash2, Image as ImageIcon, Loader2, Calendar } from 'lucide-react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+    BookOpen, Plus, Trash2, Image as ImageIcon, Loader2, Calendar,
+    ArrowLeft, ChevronRight,
+} from 'lucide-react';
 import { toast } from 'sonner';
-import { journalRepo } from '../../services/db';
+import { journalRepo, placeItemRepo } from '../../services/db';
 import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
+import { getTripStatus } from '../../services/trips/tripStatusService';
 
 const MOODS = [
     { id: 'amazing', label: '🤩 超棒' },
@@ -19,6 +22,13 @@ const MOODS = [
     { id: 'foodie', label: '😋 美食滿足' },
     { id: 'tired', label: '🥱 充實微累' },
     { id: 'rainy', label: '🌧️ 雨天備案' },
+];
+
+const COVER_GRADIENTS = [
+    'from-slate-900 via-emerald-900 to-teal-800',
+    'from-slate-900 via-indigo-900 to-violet-800',
+    'from-slate-900 via-amber-900 to-orange-800',
+    'from-slate-900 via-sky-900 to-cyan-800',
 ];
 
 function compressImageToDataUrl(file, maxWidth = 1024, quality = 0.78) {
@@ -44,13 +54,22 @@ function compressImageToDataUrl(file, maxWidth = 1024, quality = 0.78) {
 }
 
 export default function JourneyView() {
-    const { activeTrip, dayPlans = [], isSharedView } = useTrek();
-    const [entries, setEntries] = useState([]);
+    const { trips = [], activeTrip, selectTrip, isSharedView } = useTrek();
+
+    const [mode, setMode] = useState('gallery'); // gallery | studio
+    const [selectedTripId, setSelectedTripId] = useState(activeTrip?.id || null);
+    const [allEntries, setAllEntries] = useState([]);
+    const [placeCountByTrip, setPlaceCountByTrip] = useState({});
     const [signedUrls, setSignedUrls] = useState({});
     const [showComposer, setShowComposer] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
 
-    const defaultDate = activeTrip?.startDate || new Date().toISOString().slice(0, 10);
+    const studioTrip = useMemo(
+        () => trips.find((t) => t.id === selectedTripId) || activeTrip || trips[0] || null,
+        [trips, selectedTripId, activeTrip]
+    );
+
+    const defaultDate = studioTrip?.startDate || new Date().toISOString().slice(0, 10);
     const [draft, setDraft] = useState({
         date: defaultDate,
         title: '',
@@ -59,16 +78,21 @@ export default function JourneyView() {
         photos: [],
     });
 
-    const loadEntries = useCallback(async () => {
-        if (!activeTrip?.id) {
-            setEntries([]);
-            return;
-        }
-        const list = await journalRepo.getByTrip(activeTrip.id).catch(() => []);
-        const sorted = (list || []).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
-        setEntries(sorted);
+    const loadAllData = useCallback(async () => {
+        const [entriesList, placesList] = await Promise.all([
+            journalRepo.getAll().catch(() => []),
+            placeItemRepo.getAll().catch(() => []),
+        ]);
+        const sorted = (entriesList || []).sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+        setAllEntries(sorted);
 
-        // 收集所有 r2Id 並透過 /api/v1/media/sign-batch 一次續簽 24h URL，避免隔天破圖
+        const pCounts = {};
+        (placesList || []).forEach((p) => {
+            if (p?.tripId) pCounts[p.tripId] = (pCounts[p.tripId] || 0) + 1;
+        });
+        setPlaceCountByTrip(pCounts);
+
+        // 收集所有 r2Id 並透過 /api/v1/media/sign-batch 批次續簽 24h URL
         const r2Ids = [];
         sorted.forEach((e) => {
             (e.photos || []).forEach((p) => {
@@ -82,7 +106,7 @@ export default function JourneyView() {
                     endpointUrl: cfg.endpointUrl,
                     apiToken: cfg.apiToken,
                     ids: r2Ids,
-                });
+                }).catch(() => null);
                 if (res?.urls) {
                     const map = {};
                     Object.entries(res.urls).forEach(([id, info]) => {
@@ -92,55 +116,93 @@ export default function JourneyView() {
                 }
             }
         }
-    }, [activeTrip?.id]);
+    }, []);
 
     useEffect(() => {
-        loadEntries();
-    }, [loadEntries]);
+        loadAllData();
+    }, [loadAllData]);
+
+    useEffect(() => {
+        setDraft((prev) => ({ ...prev, date: studioTrip?.startDate || new Date().toISOString().slice(0, 10) }));
+    }, [studioTrip?.id, studioTrip?.startDate]);
+
+    const resolvePhotoSrc = useCallback((photo) => {
+        if (!photo) return '';
+        if (photo.r2Id && signedUrls[photo.r2Id]) return signedUrls[photo.r2Id];
+        return photo.dataUrl || photo.url || '';
+    }, [signedUrls]);
+
+    const journeySummaries = useMemo(() => {
+        return trips.map((trip, idx) => {
+            const tEntries = allEntries.filter((e) => e.tripId === trip.id);
+            const photos = tEntries.flatMap((e) => e.photos || []);
+            const coverPhoto = photos.length > 0 ? resolvePhotoSrc(photos[0]) : '';
+            const status = getTripStatus(trip);
+            return {
+                trip,
+                entries: tEntries,
+                entryCount: tEntries.length,
+                photoCount: photos.length,
+                placeCount: placeCountByTrip[trip.id] || 0,
+                coverPhoto,
+                gradient: COVER_GRADIENTS[idx % COVER_GRADIENTS.length],
+                status,
+                year: String(trip.startDate || '').slice(0, 4) || new Date().getFullYear(),
+            };
+        });
+    }, [trips, allEntries, placeCountByTrip, resolvePhotoSrc]);
+
+    const featured = useMemo(() => {
+        if (journeySummaries.length === 0) return null;
+        return journeySummaries.find((j) => j.trip.id === activeTrip?.id) || journeySummaries[0];
+    }, [journeySummaries, activeTrip?.id]);
+
+    const studioEntries = useMemo(
+        () => allEntries.filter((e) => e.tripId === studioTrip?.id),
+        [allEntries, studioTrip?.id]
+    );
+
+    const openJourney = (tripId, openComposer = false) => {
+        setSelectedTripId(tripId);
+        selectTrip?.(tripId);
+        setMode('studio');
+        setShowComposer(openComposer);
+    };
 
     const handlePhotoUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
+        const files = Array.from(e.target.files || []).slice(0, 4);
+        if (files.length === 0) return;
         setIsUploading(true);
+        const cfg = getStoredApiSyncConfig();
+        const uploaded = [];
         try {
-            const cfg = getStoredApiSyncConfig();
-            let photoObj = null;
-            if (cfg?.endpointUrl && cfg?.apiToken) {
-                try {
-                    const uploaded = await uploadMediaToR2({
-                        endpointUrl: cfg.endpointUrl,
-                        apiToken: cfg.apiToken,
-                        channel: cfg.channel || 'default',
-                        file,
-                    });
-                    if (uploaded?.id) {
-                        photoObj = {
-                            id: `ph_${Date.now()}`,
-                            r2Id: uploaded.id,
-                            url: uploaded.signedUrl || '',
-                            caption: file.name.replace(/\.[^.]+$/, ''),
-                        };
-                        if (uploaded.signedUrl) {
-                            setSignedUrls((prev) => ({ ...prev, [uploaded.id]: uploaded.signedUrl }));
+            for (const file of files) {
+                if (cfg?.endpointUrl && cfg?.apiToken) {
+                    try {
+                        const r2Res = await uploadMediaToR2({
+                            endpointUrl: cfg.endpointUrl,
+                            apiToken: cfg.apiToken,
+                            channel: cfg.channel || 'default',
+                            file,
+                        });
+                        if (r2Res?.id) {
+                            uploaded.push({ id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, r2Id: r2Res.id, caption: file.name });
+                            if (r2Res.signedUrl) {
+                                setSignedUrls((prev) => ({ ...prev, [r2Res.id]: r2Res.signedUrl }));
+                            }
+                            continue;
                         }
-                        toast.success('☁️ 照片已上傳至 Cloudflare R2（24h 自動續簽）');
+                    } catch {
+                        // 自動降級為離線 Base64
                     }
-                } catch {
-                    // R2 未綁定或離線時無縫回退本機壓縮 Base64
                 }
-            }
-            if (!photoObj) {
                 const dataUrl = await compressImageToDataUrl(file);
-                photoObj = {
-                    id: `ph_${Date.now()}`,
-                    url: dataUrl,
-                    caption: file.name.replace(/\.[^.]+$/, ''),
-                };
-                toast.success('已離線壓縮並附加照片');
+                uploaded.push({ id: `ph_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`, dataUrl, caption: file.name });
             }
-            setDraft((prev) => ({ ...prev, photos: [...prev.photos, photoObj] }));
+            setDraft((prev) => ({ ...prev, photos: [...prev.photos, ...uploaded] }));
+            toast.success(`已附加 ${uploaded.length} 張旅途照片`);
         } catch (err) {
-            toast.error(`附加照片失敗：${err.message}`);
+            toast.error(`照片處理失敗：${err.message}`);
         } finally {
             setIsUploading(false);
             e.target.value = '';
@@ -149,18 +211,15 @@ export default function JourneyView() {
 
     const handleSaveEntry = async (e) => {
         e.preventDefault();
-        if (!activeTrip?.id) {
-            toast.error('請先選擇或建立一趟旅程');
-            return;
-        }
+        if (!studioTrip?.id) return;
         if (!draft.title.trim() && !draft.bodyMarkdown.trim()) {
-            toast.error('請輸入日誌標題或遊記內容');
+            toast.error('請輸入日誌標題或心得內容');
             return;
         }
         await journalRepo.save({
-            tripId: activeTrip.id,
+            tripId: studioTrip.id,
             date: draft.date || defaultDate,
-            title: draft.title.trim() || `${draft.date} 旅途紀錄`,
+            title: draft.title.trim() || `${draft.date} 旅途札記`,
             mood: draft.mood,
             bodyMarkdown: draft.bodyMarkdown.trim(),
             photos: draft.photos,
@@ -168,176 +227,336 @@ export default function JourneyView() {
         toast.success('📔 已儲存旅途日誌！');
         setDraft({ date: defaultDate, title: '', mood: 'amazing', bodyMarkdown: '', photos: [] });
         setShowComposer(false);
-        await loadEntries();
+        await loadAllData();
     };
 
-    const handleDelete = async (id) => {
+    const handleDeleteEntry = async (id) => {
+        if (!confirm('確定要刪除這篇旅途日誌嗎？')) return;
         await journalRepo.delete(id);
         toast.success('已刪除日誌');
-        await loadEntries();
+        await loadAllData();
     };
 
-    if (!activeTrip) {
+    if (trips.length === 0) {
         return (
-            <div className="py-16 text-center text-slate-400 space-y-2">
-                <BookOpen className="w-10 h-10 mx-auto opacity-40" />
-                <p className="text-sm font-bold text-slate-500">請先選擇一趟旅程以撰寫旅途日誌</p>
+            <div className="bg-white rounded-3xl border border-dashed border-slate-200 py-20 text-center space-y-2">
+                <BookOpen className="w-10 h-10 text-slate-300 mx-auto" />
+                <p className="text-sm font-bold text-slate-500">請先建立一趟旅程以撰寫旅途日誌</p>
             </div>
         );
     }
 
-    return (
-        <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-200">
-                <div>
-                    <h2 className="text-base font-extrabold text-slate-900 flex items-center gap-2">
-                        <BookOpen className="w-5 h-5 text-indigo-600" />
-                        <span>📔 {activeTrip.title} — 旅途日誌與照片牆</span>
-                    </h2>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                        記錄每日心情、遊記與 R2 雲端實拍照片，並可於「匯入匯出 → A4 PDF 手冊」一鍵印出回憶錄。
-                    </p>
+    // ── MODE 1: TREK GALLERY (Hero Banner + All Journeys Cards) ───────────────
+    if (mode === 'gallery') {
+        return (
+            <div className="space-y-8">
+                {/* LATEST JOURNEY Hero Banner */}
+                {featured && (
+                    <div className={`relative rounded-3xl overflow-hidden min-h-[260px] flex flex-col justify-end p-6 sm:p-8 shadow-lg bg-gradient-to-br ${featured.gradient}`}>
+                        {featured.coverPhoto && (
+                            <img
+                                src={featured.coverPhoto}
+                                alt={featured.trip.title}
+                                className="absolute inset-0 w-full h-full object-cover"
+                            />
+                        )}
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/40 to-black/15" />
+
+                        <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
+                            <div className="space-y-3 max-w-2xl">
+                                <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-white/75">
+                                    LATEST JOURNEY · 最新旅途日誌
+                                </div>
+                                <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">
+                                    {featured.trip.title}
+                                </h1>
+                                <p className="text-xs sm:text-sm text-white/80 font-medium">
+                                    {featured.trip.startDate && featured.trip.endDate
+                                        ? `${featured.trip.startDate} ~ ${featured.trip.endDate}`
+                                        : '記錄每一次出發的風景、心情與實拍照片'}
+                                </p>
+
+                                {/* Frosted Glass Stat Pill */}
+                                <div className="inline-flex items-center gap-6 px-5 py-3 rounded-2xl bg-white/15 backdrop-blur-md border border-white/20 text-white">
+                                    <div>
+                                        <div className="text-lg font-black leading-none">{featured.entryCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-white/70 mt-1">ENTRIES</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-lg font-black leading-none">{featured.photoCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-white/70 mt-1">PHOTOS</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-lg font-black leading-none">{featured.placeCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-white/70 mt-1">PLACES</div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <button
+                                type="button"
+                                onClick={() => openJourney(featured.trip.id, false)}
+                                className="self-start md:self-end px-5 py-3 rounded-full bg-white hover:bg-slate-100 text-slate-900 font-extrabold text-xs sm:text-sm shadow-xl flex items-center gap-1.5 transition shrink-0"
+                            >
+                                <span>Continue writing</span>
+                                <ChevronRight className="w-4 h-4" />
+                            </button>
+                        </div>
+                    </div>
+                )}
+
+                {/* ALL JOURNEYS Grid */}
+                <div className="space-y-3">
+                    <div className="text-[11px] font-extrabold uppercase tracking-[0.18em] text-slate-400">
+                        ALL JOURNEYS ({journeySummaries.length})
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                        {journeySummaries.map((item) => (
+                            <div
+                                key={item.trip.id}
+                                onClick={() => openJourney(item.trip.id, false)}
+                                className="group rounded-2xl overflow-hidden bg-white border border-slate-200/80 shadow-xs hover:shadow-lg transition cursor-pointer flex flex-col"
+                            >
+                                <div className={`relative h-44 bg-gradient-to-br ${item.gradient} p-4 flex flex-col justify-between overflow-hidden`}>
+                                    {item.coverPhoto && (
+                                        <img
+                                            src={item.coverPhoto}
+                                            alt={item.trip.title}
+                                            className="absolute inset-0 w-full h-full object-cover group-hover:scale-105 transition duration-500"
+                                        />
+                                    )}
+                                    <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-black/25 to-black/10" />
+
+                                    <div className="relative z-10 flex items-center justify-between">
+                                        <span className="px-2.5 py-0.5 rounded-full bg-white/20 backdrop-blur-md text-white text-[10px] font-bold flex items-center gap-1">
+                                            <Calendar className="w-3 h-3" />
+                                            {item.year}
+                                        </span>
+                                        <span className="px-2.5 py-0.5 rounded-full bg-slate-900/70 backdrop-blur-md text-white text-[10px] font-extrabold uppercase tracking-wider">
+                                            {item.status === 'completed' ? 'COMPLETED' : item.status === 'ongoing' ? 'ONGOING' : 'PLANNING'}
+                                        </span>
+                                    </div>
+
+                                    <div className="relative z-10">
+                                        <h3 className="text-lg font-black text-white leading-snug line-clamp-2">
+                                            {item.trip.title}
+                                        </h3>
+                                        <p className="text-[11px] text-white/75 mt-0.5 truncate">
+                                            {item.trip.startDate || ''} {item.trip.endDate ? `→ ${item.trip.endDate}` : ''}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="px-4 py-3 bg-white flex items-center gap-6">
+                                    <div>
+                                        <div className="text-sm font-black text-slate-900">{item.entryCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">ENTRIES</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-sm font-black text-slate-900">{item.photoCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">PHOTOS</div>
+                                    </div>
+                                    <div>
+                                        <div className="text-sm font-black text-slate-900">{item.placeCount}</div>
+                                        <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">PLACES</div>
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
+
+                        {/* Create / Write New Entry Card (TREK dashed CTA) */}
+                        {!isSharedView && featured && (
+                            <button
+                                type="button"
+                                onClick={() => openJourney(featured.trip.id, true)}
+                                className="min-h-[240px] rounded-2xl border-2 border-dashed border-slate-300 bg-slate-50/70 hover:bg-slate-100/80 hover:border-indigo-400 transition flex flex-col items-center justify-center p-6 text-center gap-2.5"
+                            >
+                                <div className="w-11 h-11 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-md">
+                                    <Plus className="w-5 h-5" />
+                                </div>
+                                <div className="text-sm font-extrabold text-slate-800">撰寫一篇新旅途日誌</div>
+                                <div className="text-[11px] text-slate-400 max-w-[200px]">
+                                    紀錄每日遊記、心情與實拍照片，支援 R2 雲端自動續簽與 PDF 回憶錄匯出
+                                </div>
+                            </button>
+                        )}
+                    </div>
                 </div>
+            </div>
+        );
+    }
+
+    // ── MODE 2: WRITING STUDIO (Single Trip Timeline & Composer) ──────────────
+    return (
+        <div className="space-y-5 max-w-4xl mx-auto">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3">
+                    <button
+                        type="button"
+                        onClick={() => setMode('gallery')}
+                        className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
+                    >
+                        <ArrowLeft className="w-3.5 h-3.5" />
+                        <span>返回所有日誌</span>
+                    </button>
+                    <div>
+                        <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
+                            <BookOpen className="w-5 h-5 text-indigo-600" />
+                            <span>{studioTrip?.title}</span>
+                        </h2>
+                        <p className="text-xs text-slate-500">
+                            共 {studioEntries.length} 篇日誌 · 照片優先上傳 R2 並自動 24h 批次續簽，離線自動壓縮 Base64
+                        </p>
+                    </div>
+                </div>
+
                 {!isSharedView && (
                     <button
                         type="button"
                         onClick={() => setShowComposer((v) => !v)}
-                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm"
+                        className="px-4 py-2 rounded-full bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
                     >
                         <Plus className="w-4 h-4" />
-                        <span>寫一篇新日誌</span>
+                        <span>{showComposer ? '收合編輯器' : '撰寫新日誌'}</span>
                     </button>
                 )}
             </div>
 
             {showComposer && !isSharedView && (
-                <form onSubmit={handleSaveEntry} className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/40 space-y-3 text-xs">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                        <label className="flex items-center gap-1.5 bg-white border border-slate-300 rounded-lg px-2.5 py-1.5">
-                            <Calendar className="w-3.5 h-3.5 text-slate-400" />
+                <form onSubmit={handleSaveEntry} className="p-5 rounded-2xl bg-white border border-indigo-200 shadow-sm space-y-3 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <label className="space-y-1">
+                            <span className="font-bold text-slate-600">日期</span>
                             <input
                                 type="date"
                                 value={draft.date}
                                 onChange={(e) => setDraft((p) => ({ ...p, date: e.target.value }))}
-                                className="flex-1 focus:outline-none font-bold"
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold"
                             />
                         </label>
-                        <input
-                            type="text"
-                            placeholder="今日日誌標題（例：淺草雷門與晴空塔夜景）"
-                            value={draft.title}
-                            onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
-                            className="sm:col-span-2 px-3 py-1.5 rounded-lg border border-slate-300 bg-white font-bold"
-                        />
+                        <label className="sm:col-span-2 space-y-1">
+                            <span className="font-bold text-slate-600">當日標題</span>
+                            <input
+                                type="text"
+                                placeholder="例如：清晨清水寺散步與鴨川咖啡"
+                                value={draft.title}
+                                onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold"
+                            />
+                        </label>
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="font-bold text-slate-600 mr-1">今日心情：</span>
                         {MOODS.map((m) => (
                             <button
                                 key={m.id}
                                 type="button"
                                 onClick={() => setDraft((p) => ({ ...p, mood: m.id }))}
-                                className={`px-2.5 py-1 rounded-full font-bold transition ${
+                                className={`px-3 py-1 rounded-full border font-bold transition ${
                                     draft.mood === m.id
-                                        ? 'bg-indigo-600 text-white'
-                                        : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                                        ? 'bg-slate-900 text-white border-slate-900'
+                                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                                 }`}
                             >
                                 {m.label}
                             </button>
                         ))}
-                        {dayPlans.length > 0 && (
-                            <span className="ml-auto text-[11px] text-slate-500">
-                                旅程共 {dayPlans.length} 天
-                            </span>
-                        )}
                     </div>
 
                     <textarea
                         rows={4}
-                        placeholder="寫下今天的故事、美食心得、交通筆記..."
+                        placeholder="寫下今天發生的趣事、美食心得或下次想再訪的筆記..."
                         value={draft.bodyMarkdown}
                         onChange={(e) => setDraft((p) => ({ ...p, bodyMarkdown: e.target.value }))}
-                        className="w-full p-3 rounded-xl border border-slate-300 bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs leading-relaxed"
                     />
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold cursor-pointer">
-                            {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5 text-emerald-600" />}
-                            <span>{isUploading ? '上傳中...' : '附加實拍照片 (自動走 R2 / 離線壓縮)'}</span>
-                            <input type="file" accept="image/*" className="hidden" disabled={isUploading} onChange={handlePhotoUpload} />
+                        <label className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-bold cursor-pointer hover:bg-slate-100 flex items-center gap-1.5">
+                            {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />}
+                            <span>附加照片（最多 4 張）</span>
+                            <input type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" disabled={isUploading} />
                         </label>
-                        <div className="flex items-center gap-2">
-                            <button type="button" onClick={() => setShowComposer(false)} className="px-3 py-1.5 rounded-lg bg-white border border-slate-300 text-slate-600 font-bold">
-                                取消
-                            </button>
-                            <button type="submit" className="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold">
-                                儲存日誌
-                            </button>
-                        </div>
+
+                        <button
+                            type="submit"
+                            disabled={isUploading}
+                            className="px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition"
+                        >
+                            儲存日誌
+                        </button>
                     </div>
 
                     {draft.photos.length > 0 && (
-                        <div className="flex flex-wrap gap-2 pt-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
                             {draft.photos.map((ph) => (
-                                <img
-                                    key={ph.id}
-                                    src={(ph.r2Id && signedUrls[ph.r2Id]) || ph.url}
-                                    alt={ph.caption || 'photo'}
-                                    className="w-20 h-20 object-cover rounded-lg border border-slate-200"
-                                />
+                                <div key={ph.id} className="relative rounded-xl overflow-hidden border border-slate-200 aspect-video bg-slate-100">
+                                    <img src={resolvePhotoSrc(ph)} alt={ph.caption || 'photo'} className="w-full h-full object-cover" />
+                                    <button
+                                        type="button"
+                                        onClick={() => setDraft((p) => ({ ...p, photos: p.photos.filter((x) => x.id !== ph.id) }))}
+                                        className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white hover:bg-rose-600"
+                                    >
+                                        <Trash2 className="w-3 h-3" />
+                                    </button>
+                                </div>
                             ))}
                         </div>
                     )}
                 </form>
             )}
 
-            {entries.length === 0 ? (
-                <div className="py-12 text-center text-slate-400 border-2 border-dashed border-slate-200 rounded-2xl space-y-2">
-                    <BookOpen className="w-8 h-8 mx-auto opacity-40" />
-                    <p className="text-sm font-bold text-slate-500">這趟旅程還沒有日誌紀錄</p>
-                    <p className="text-xs">點擊右上角「寫一篇新日誌」，開始記錄旅途故事與照片吧！</p>
+            {studioEntries.length === 0 ? (
+                <div className="py-16 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 space-y-2">
+                    <BookOpen className="w-9 h-9 text-slate-300 mx-auto" />
+                    <p className="text-sm font-bold text-slate-600">這趟旅程還沒有日誌紀錄</p>
+                    <p className="text-xs text-slate-400">點擊上方「撰寫新日誌」開始紀錄，匯出 A4 PDF 手冊時可勾選印入回憶錄章節！</p>
                 </div>
             ) : (
                 <div className="space-y-4">
-                    {entries.map((entry) => {
+                    {studioEntries.map((entry) => {
                         const moodObj = MOODS.find((m) => m.id === entry.mood) || MOODS[0];
                         return (
-                            <article key={entry.id} className="p-4 rounded-2xl border border-slate-200 bg-white shadow-2xs space-y-3">
-                                <div className="flex items-start justify-between gap-2">
+                            <article key={entry.id} className="p-5 rounded-2xl bg-white border border-slate-200/80 shadow-xs space-y-3">
+                                <div className="flex items-start justify-between gap-3">
                                     <div>
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                            <span className="px-2 py-0.5 rounded-full bg-slate-900 text-white text-[11px] font-mono font-bold">
-                                                {entry.date}
-                                            </span>
-                                            <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-bold">
-                                                {moodObj.label}
-                                            </span>
+                                        <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400">
+                                            <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {entry.date}</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{moodObj.label}</span>
                                         </div>
-                                        <h3 className="text-base font-extrabold text-slate-900 mt-1.5">{entry.title}</h3>
+                                        <h3 className="text-base font-extrabold text-slate-900 mt-1">{entry.title}</h3>
                                     </div>
                                     {!isSharedView && (
                                         <button
                                             type="button"
-                                            onClick={() => handleDelete(entry.id)}
-                                            className="p-1.5 text-slate-400 hover:text-rose-600 rounded-lg"
+                                            onClick={() => handleDeleteEntry(entry.id)}
+                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                                             title="刪除日誌"
                                         >
                                             <Trash2 className="w-4 h-4" />
                                         </button>
                                     )}
                                 </div>
+
                                 {entry.bodyMarkdown && (
                                     <p className="text-sm text-slate-700 whitespace-pre-wrap leading-relaxed">{entry.bodyMarkdown}</p>
                                 )}
+
                                 {Array.isArray(entry.photos) && entry.photos.length > 0 && (
-                                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
                                         {entry.photos.map((ph) => {
-                                            const src = (ph.r2Id && signedUrls[ph.r2Id]) || ph.url;
+                                            const src = resolvePhotoSrc(ph);
                                             if (!src) return null;
                                             return (
-                                                <a key={ph.id} href={src} target="_blank" rel="noreferrer" className="block overflow-hidden rounded-xl border border-slate-200">
-                                                    <img src={src} alt={ph.caption || 'trip photo'} className="w-full h-32 object-cover hover:scale-105 transition" />
+                                                <a
+                                                    key={ph.id}
+                                                    href={src}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="block rounded-xl overflow-hidden border border-slate-200 aspect-video bg-slate-100 hover:opacity-95 transition"
+                                                >
+                                                    <img src={src} alt={ph.caption || 'journal'} className="w-full h-full object-cover" loading="lazy" />
                                                 </a>
                                             );
                                         })}

@@ -1,5 +1,8 @@
 import React, { useEffect, useRef, lazy, Suspense } from 'react';
-import { MapPin, Globe, Columns, LayoutList, Maximize2 } from 'lucide-react';
+import {
+    MapPin, Globe, Columns, LayoutList, Maximize2,
+    Briefcase, CalendarDays, Bookmark, Compass,
+} from 'lucide-react';
 import { toast } from 'sonner';
 import { AppProvider } from './contexts/AppContext';
 import { useFilterContext } from './contexts/FilterContext';
@@ -29,6 +32,9 @@ import ActivityForm from './components/ActivityForm';
 import MobileBottomNav from './components/trek/MobileBottomNav';
 const AiAssistantDrawer = lazy(() => import('./components/trek/AiAssistantDrawer'));
 const JourneyView = lazy(() => import('./components/trek/JourneyView'));
+const VacayView = lazy(() => import('./components/trek/VacayView'));
+const AtlasView = lazy(() => import('./components/trek/AtlasView'));
+const CollectionsView = lazy(() => import('./components/trek/CollectionsView'));
 import SearchFilterBar from './components/SearchFilterBar';
 import TabContent from './components/TabContent';
 import CostDashboard from './components/CostDashboard';
@@ -113,7 +119,20 @@ const CONTENT_COMPONENT_BY_TAB = {
     packing: PackingAndTodoManager,
     analytics: CostManager,
     journal: JourneyView,
+    vacay: VacayView,
+    atlas: AtlasView,
+    collections: CollectionsView,
 };
+
+const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
+
+const TREK_TOP_NAV = [
+    { id: 'trips', label: 'My Trips', sub: '行程', icon: Briefcase, isHub: false },
+    { id: 'vacay', label: 'Vacay', sub: '特休', icon: CalendarDays, isHub: true },
+    { id: 'atlas', label: 'Atlas', sub: '足跡', icon: Globe, isHub: true },
+    { id: 'collections', label: 'Collections', sub: '口袋庫', icon: Bookmark, isHub: true },
+    { id: 'journal', label: 'Journey', sub: '日誌', icon: Compass, isHub: true },
+];
 
 function AppContent() {
     const { t } = useI18n();
@@ -126,6 +145,25 @@ function AppContent() {
     const overrideContext = useOverrideDataContext?.() || {};
 
     const hasAutoPulledRef = useRef(false);
+
+    // 監聽全站 TREK Hub 導航事件（從頂部下拉、手機底部列或地圖探索直接切至全頁視圖）
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onVacay = () => setActiveTab('vacay');
+        const onAtlas = () => setActiveTab('atlas');
+        const onCollections = () => setActiveTab('collections');
+        const onJournal = () => setActiveTab('journal');
+        window.addEventListener('treklite:open-vacay', onVacay);
+        window.addEventListener('treklite:open-atlas', onAtlas);
+        window.addEventListener('treklite:open-collections', onCollections);
+        window.addEventListener('treklite:open-journal', onJournal);
+        return () => {
+            window.removeEventListener('treklite:open-vacay', onVacay);
+            window.removeEventListener('treklite:open-atlas', onAtlas);
+            window.removeEventListener('treklite:open-collections', onCollections);
+            window.removeEventListener('treklite:open-journal', onJournal);
+        };
+    }, [setActiveTab]);
 
     // Phase 5C.3: 每個 session 僅檢查一次 3 天內到期或已逾期的行前待辦
     useEffect(() => {
@@ -257,14 +295,55 @@ function AppContent() {
         ws.tabs.some(tb => tb.key === activeTab) || 
         (ws.id === 'finance' && activeTab === 'analytics')
     ) || visibleWorkspaces[0] || WORKSPACES[0];
-    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal'].includes(activeTab);
+    const isTrekHub = TREK_HUB_TABS.has(activeTab);
+    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal', 'vacay', 'atlas', 'collections'].includes(activeTab);
     const ActiveForm = FORM_COMPONENT_BY_TAB[activeTab] || null;
     const ActiveContent = CONTENT_COMPONENT_BY_TAB[activeTab] || TabContent;
 
     return (
-        <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-20">
+        <div className="min-h-screen bg-[#f8f9fb] font-sans text-slate-900 pb-20">
             <TrekHeader />
+
+            {/* TREK-style Centered Pill Top Navigation Bar */}
+            {!isSharedView && (
+                <div className="bg-white/90 backdrop-blur-md border-b border-slate-200/75 px-4 py-2.5 flex items-center justify-center overflow-x-auto">
+                    <nav aria-label="主導覽列" className="inline-flex items-center gap-1 bg-slate-100/90 p-1 rounded-2xl border border-slate-200/70 shadow-xs">
+                        {TREK_TOP_NAV.map((nav) => {
+                            const Icon = nav.icon;
+                            const isActive = nav.isHub ? activeTab === nav.id : !isTrekHub;
+                            return (
+                                <button
+                                    key={nav.id}
+                                    type="button"
+                                    onClick={() => {
+                                        if (nav.isHub) {
+                                            setActiveTab(nav.id);
+                                        } else if (isTrekHub) {
+                                            setActiveTab(workspaceTabs?.planning || 'planner');
+                                        }
+                                    }}
+                                    className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                                        isActive
+                                            ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/60'
+                                            : 'text-slate-500 hover:text-slate-900 hover:bg-white/50'
+                                    }`}
+                                >
+                                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900' : 'text-slate-400'}`} />
+                                    <span>{nav.label}</span>
+                                    <span className="hidden lg:inline text-[10px] font-semibold text-slate-400">{nav.sub}</span>
+                                </button>
+                            );
+                        })}
+                    </nav>
+                </div>
+            )}
+
             <div className="mx-auto p-4 md:p-6 max-w-[1600px] w-full">
+                {isTrekHub ? (
+                    <Suspense fallback={<div className="py-16 text-center text-xs font-bold text-slate-400">載入視圖中...</div>}>
+                        <ActiveContent />
+                    </Suspense>
+                ) : (
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
                     {/* Primary Workspace Navigation (商業高密度分組頁籤) */}
                     <div className="hidden md:flex items-center border-b border-slate-700 bg-slate-900 text-white px-2 pt-2 gap-1">
@@ -401,6 +480,7 @@ function AppContent() {
                         </Suspense>
                     </div>
                 </div>
+                )}
 
                 <footer className="mt-12 text-center text-xs text-slate-400 pb-4 md:pb-8 hidden md:block font-medium">
                     &copy; {new Date().getFullYear()} Light Trip Plan. 智能離線旅遊規劃系統.

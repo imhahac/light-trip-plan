@@ -1,0 +1,437 @@
+/**
+ * AtlasView.jsx
+ * TREK 風格全螢幕世界足跡地圖 + 頂部搜尋膠囊 + 底部毛玻璃統計 HUD
+ * - MapLibre GL JS + OpenFreeMap Positron 免 Key 向量世界地圖
+ * - 標註已造訪國家／機場與金色 ⭐ Bucket List 願望清單，點擊可飛至目的地
+ * - 底部毛玻璃卡片支援切換：Stats (足跡總覽與洲別) / Bucket List (願望清單管理) / Routes & Sync (飛行數據與 _global 同步)
+ */
+
+import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import {
+    Search, Globe, Star, Plane, Trash2, Plus, CloudUpload, CloudDownload, Loader2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import {
+    computeAtlasStats,
+    countryCodeToFlag,
+    getCountryDisplayName,
+    COUNTRY_LABELS,
+} from '../../services/atlas/atlasStatsService';
+import { atlasBucketRepo } from '../../services/db';
+import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
+import { useTrek } from '../../contexts/TrekContext';
+import { useTicketDataContext, useHotelDataContext } from '../../contexts/DataContext';
+
+const COUNTRY_CENTROIDS = {
+    TW: [121.0, 23.7], JP: [138.25, 36.2], KR: [127.77, 35.9], TH: [100.99, 15.87],
+    SG: [103.82, 1.35], HK: [114.17, 22.32], MO: [113.54, 22.2], VN: [108.28, 14.06],
+    MY: [101.98, 4.21], PH: [121.77, 12.88], ID: [113.92, -0.79], CN: [104.2, 35.86],
+    US: [-98.58, 39.83], CA: [-106.35, 56.13], AU: [133.78, -25.27], NZ: [174.89, -40.9],
+    GB: [-3.44, 55.38], FR: [2.21, 46.23], DE: [10.45, 51.17], IT: [12.57, 41.87],
+    ES: [-3.75, 40.46], CH: [8.23, 46.82], NL: [5.29, 52.13], AT: [14.55, 47.52],
+    CZ: [15.47, 49.82], IS: [-19.02, 64.96], NO: [8.47, 60.47], SE: [18.64, 60.13],
+    FI: [25.75, 61.92],
+};
+
+const COUNTRY_REGION = {
+    TW: 'ASIA', JP: 'ASIA', KR: 'ASIA', TH: 'ASIA', SG: 'ASIA', HK: 'ASIA', MO: 'ASIA',
+    VN: 'ASIA', MY: 'ASIA', PH: 'ASIA', ID: 'ASIA', CN: 'ASIA',
+    GB: 'EUROPE', FR: 'EUROPE', DE: 'EUROPE', IT: 'EUROPE', ES: 'EUROPE', CH: 'EUROPE',
+    NL: 'EUROPE', AT: 'EUROPE', CZ: 'EUROPE', IS: 'EUROPE', NO: 'EUROPE', SE: 'EUROPE', FI: 'EUROPE',
+    US: 'N_AMERICA', CA: 'N_AMERICA',
+    AU: 'OCEANIA', NZ: 'OCEANIA',
+};
+
+const MARKER_PALETTE = ['#f97316', '#ef4444', '#38bdf8', '#a855f7', '#10b981', '#6366f1', '#ec4899'];
+
+export default function AtlasView() {
+    const { trips = [] } = useTrek();
+    const { tickets = [] } = useTicketDataContext();
+    const { rawHotels = [] } = useHotelDataContext();
+
+    const mapContainerRef = useRef(null);
+    const mapRef = useRef(null);
+    const markersRef = useRef([]);
+
+    const [stats, setStats] = useState(null);
+    const [hudTab, setHudTab] = useState('stats'); // stats | bucket | routes
+    const [search, setSearch] = useState('');
+    const [searchFocused, setSearchFocused] = useState(false);
+    const [isSyncing, setIsSyncing] = useState(false);
+
+    const refreshStats = useCallback(async () => {
+        const manualBucket = await atlasBucketRepo.getAll().catch(() => []);
+        const computed = await computeAtlasStats({ trips, tickets, hotels: rawHotels, manualBucket });
+        setStats(computed);
+    }, [trips, tickets, rawHotels]);
+
+    useEffect(() => {
+        refreshStats();
+    }, [refreshStats]);
+
+    // Initialize MapLibre World Map
+    useEffect(() => {
+        if (!mapContainerRef.current || mapRef.current) return undefined;
+        let map;
+        try {
+            map = new maplibregl.Map({
+                container: mapContainerRef.current,
+                style: 'https://tiles.openfreemap.org/styles/positron',
+                center: [105, 28],
+                zoom: 2.1,
+                attributionControl: false,
+            });
+            map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+            mapRef.current = map;
+        } catch {
+            // Gracefully ignore in headless / WebGL-less environments
+        }
+        return () => {
+            markersRef.current.forEach((m) => m.remove());
+            markersRef.current = [];
+            if (mapRef.current) {
+                mapRef.current.remove();
+                mapRef.current = null;
+            }
+        };
+    }, []);
+
+    // Render visited & bucket markers on the world map
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !stats) return;
+        markersRef.current.forEach((m) => m.remove());
+        markersRef.current = [];
+
+        // 1. Visited countries (colored flag pill markers)
+        stats.visitedCountries.forEach((cc, idx) => {
+            const coords = COUNTRY_CENTROIDS[cc];
+            if (!coords) return;
+            const el = document.createElement('div');
+            el.className = 'atlas-visited-pin';
+            el.style.cssText = `
+                background:${MARKER_PALETTE[idx % MARKER_PALETTE.length]};
+                color:#fff;font-size:11px;font-weight:800;padding:4px 9px;
+                border-radius:999px;border:2px solid #fff;box-shadow:0 4px 12px rgba(15,23,42,0.22);
+                cursor:pointer;white-space:nowrap;
+            `;
+            el.textContent = `${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)}`;
+            const marker = new maplibregl.Marker({ element: el })
+                .setLngLat(coords)
+                .addTo(map);
+            markersRef.current.push(marker);
+        });
+
+        // 2. Bucket list countries (gold ⭐ circles just like TREK!)
+        stats.bucketCountries.forEach((cc) => {
+            const coords = COUNTRY_CENTROIDS[cc];
+            if (!coords) return;
+            const el = document.createElement('div');
+            el.title = `願望清單：${getCountryDisplayName(cc)}`;
+            el.style.cssText = `
+                width:28px;height:28px;border-radius:999px;background:#fbbf24;color:#fff;
+                border:2.5px solid #fff;box-shadow:0 4px 12px rgba(245,158,11,0.4);
+                display:flex;align-items:center;justify-content:center;font-size:13px;cursor:pointer;
+            `;
+            el.textContent = '★';
+            const marker = new maplibregl.Marker({ element: el })
+                .setLngLat(coords)
+                .addTo(map);
+            markersRef.current.push(marker);
+        });
+    }, [stats]);
+
+    const flyToCountry = (cc) => {
+        const coords = COUNTRY_CENTROIDS[cc];
+        if (coords && mapRef.current) {
+            mapRef.current.flyTo({ center: coords, zoom: 4.2, duration: 900 });
+        }
+    };
+
+    const handleMarkCountry = async (cc, status) => {
+        await atlasBucketRepo.save({ countryCode: cc, name: getCountryDisplayName(cc), status });
+        toast.success(`已將 ${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)} 標記為${status === 'visited' ? '已造訪' : '願望清單'}`);
+        setSearch('');
+        setSearchFocused(false);
+        await refreshStats();
+        flyToCountry(cc);
+    };
+
+    const handleRemoveCountry = async (cc) => {
+        await atlasBucketRepo.delete(cc);
+        await refreshStats();
+    };
+
+    const handleSyncGlobal = async (dir) => {
+        setIsSyncing(true);
+        try {
+            if (dir === 'push') {
+                await pushGlobalDataToCloud('merge');
+                toast.success('已同步世界足跡至雲端 _global');
+            } else {
+                const res = await pullGlobalDataFromCloud();
+                await refreshStats();
+                toast.success(`已從 _global 拉取 ${res.counts.atlasBucket} 筆足跡紀錄`);
+            }
+        } catch (err) {
+            toast.error(err.message);
+        } finally {
+            setIsSyncing(false);
+        }
+    };
+
+    const searchMatches = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        return Object.entries(COUNTRY_LABELS)
+            .filter(([cc, name]) => !q || cc.toLowerCase().includes(q) || name.toLowerCase().includes(q))
+            .slice(0, 8);
+    }, [search]);
+
+    const regionCounts = useMemo(() => {
+        const counts = { ASIA: 0, EUROPE: 0, N_AMERICA: 0, OCEANIA: 0 };
+        (stats?.visitedCountries || []).forEach((cc) => {
+            const r = COUNTRY_REGION[cc];
+            if (r && counts[r] !== undefined) counts[r] += 1;
+        });
+        return counts;
+    }, [stats]);
+
+    return (
+        <div className="relative h-[calc(100vh-190px)] min-h-[540px] rounded-3xl overflow-hidden border border-slate-200/80 bg-slate-100 shadow-sm">
+            {/* ── Full-bleed MapLibre World Map ────────────────────────────── */}
+            <div ref={mapContainerRef} className="w-full h-full" />
+
+            {/* ── Floating Top-Center Search Pill (TREK style) ─────────────── */}
+            <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-md">
+                <div className="relative">
+                    <Search className="w-4 h-4 text-slate-400 absolute left-4 top-1/2 -translate-y-1/2" />
+                    <input
+                        type="text"
+                        value={search}
+                        onFocus={() => setSearchFocused(true)}
+                        onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="搜尋國家標記足跡或願望清單 (例如：日本、冰島、IS)..."
+                        className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-lg text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
+                    />
+                    {searchFocused && searchMatches.length > 0 && (
+                        <div className="absolute top-full mt-2 inset-x-0 bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-slate-200/80 p-1.5 max-h-64 overflow-y-auto">
+                            {searchMatches.map(([cc, name]) => (
+                                <div key={cc} className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-50 text-xs">
+                                    <button
+                                        type="button"
+                                        onMouseDown={() => flyToCountry(cc)}
+                                        className="font-bold text-slate-800 flex items-center gap-2"
+                                    >
+                                        <span className="text-base">{countryCodeToFlag(cc)}</span>
+                                        <span>{name}</span>
+                                        <span className="text-[10px] font-mono text-slate-400">{cc}</span>
+                                    </button>
+                                    <div className="flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onMouseDown={() => handleMarkCountry(cc, 'visited')}
+                                            className="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px]"
+                                        >
+                                            ✅ 已造訪
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onMouseDown={() => handleMarkCountry(cc, 'bucket')}
+                                            className="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-[11px]"
+                                        >
+                                            ⭐ 願望
+                                        </button>
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            </div>
+
+            {/* ── Floating Bottom-Center Frosted Glass HUD (TREK signature) ── */}
+            <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 w-[94%] max-w-3xl">
+                <div className="bg-white/85 backdrop-blur-xl rounded-3xl shadow-2xl border border-white/70 p-4 space-y-3">
+                    {/* Segmented Switcher */}
+                    <div className="grid grid-cols-3 gap-1 bg-slate-200/60 p-1 rounded-2xl text-xs font-bold">
+                        <button
+                            type="button"
+                            onClick={() => setHudTab('stats')}
+                            className={`py-1.5 rounded-xl flex items-center justify-center gap-1.5 transition ${
+                                hudTab === 'stats' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                        >
+                            <Globe className="w-3.5 h-3.5" />
+                            <span>Stats 統計</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setHudTab('bucket')}
+                            className={`py-1.5 rounded-xl flex items-center justify-center gap-1.5 transition ${
+                                hudTab === 'bucket' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                        >
+                            <Star className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Bucket List ({stats?.bucketCountries?.length || 0})</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setHudTab('routes')}
+                            className={`py-1.5 rounded-xl flex items-center justify-center gap-1.5 transition ${
+                                hudTab === 'routes' ? 'bg-white text-slate-900 shadow-xs' : 'text-slate-600 hover:text-slate-900'
+                            }`}
+                        >
+                            <Plane className="w-3.5 h-3.5 text-sky-600" />
+                            <span>飛行與同步</span>
+                        </button>
+                    </div>
+
+                    {/* Tab 1: Stats */}
+                    {hudTab === 'stats' && stats && (
+                        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-4">
+                            <div className="px-5 py-3 rounded-2xl bg-slate-200/60 flex items-baseline gap-2 shrink-0">
+                                <span className="text-3xl font-black text-slate-950 tracking-tight">
+                                    {stats.visitedCountries.length}
+                                </span>
+                                <span className="text-xs font-bold text-slate-600">Countries</span>
+                            </div>
+
+                            <div className="flex-1 grid grid-cols-4 gap-2 text-center border-r border-slate-200/80 pr-3">
+                                <div>
+                                    <div className="text-lg font-black text-slate-900">{stats.totalTrips}</div>
+                                    <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">TRIPS</div>
+                                </div>
+                                <div>
+                                    <div className="text-lg font-black text-slate-900">{stats.visitedAirports.length}</div>
+                                    <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">AIRPORTS</div>
+                                </div>
+                                <div>
+                                    <div className="text-lg font-black text-slate-900">{stats.totalTripDays}</div>
+                                    <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">DAYS</div>
+                                </div>
+                                <div>
+                                    <div className="text-lg font-black text-sky-700">{stats.earthLaps}</div>
+                                    <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">LAPS</div>
+                                </div>
+                            </div>
+
+                            <div className="grid grid-cols-4 gap-2 text-center shrink-0">
+                                <div>
+                                    <div className="text-base font-black text-slate-800">{regionCounts.ASIA}</div>
+                                    <div className="text-[9px] font-extrabold text-slate-400">ASIA</div>
+                                </div>
+                                <div>
+                                    <div className="text-base font-black text-slate-800">{regionCounts.EUROPE}</div>
+                                    <div className="text-[9px] font-extrabold text-slate-400">EUROPE</div>
+                                </div>
+                                <div>
+                                    <div className="text-base font-black text-slate-800">{regionCounts.N_AMERICA}</div>
+                                    <div className="text-[9px] font-extrabold text-slate-400">N. AMER</div>
+                                </div>
+                                <div>
+                                    <div className="text-base font-black text-slate-800">{regionCounts.OCEANIA}</div>
+                                    <div className="text-[9px] font-extrabold text-slate-400">OCEANIA</div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Tab 2: Bucket List & Visited Chips */}
+                    {hudTab === 'bucket' && stats && (
+                        <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                            <div className="flex flex-wrap gap-1.5 items-center">
+                                <span className="text-[10px] font-extrabold text-emerald-700 uppercase mr-1">已造訪</span>
+                                {stats.visitedCountries.length === 0 ? (
+                                    <span className="text-[11px] text-slate-400">尚無紀錄，可由上方搜尋列加入</span>
+                                ) : stats.visitedCountries.map((cc) => (
+                                    <button
+                                        key={cc}
+                                        type="button"
+                                        onClick={() => flyToCountry(cc)}
+                                        className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 flex items-center gap-1 hover:bg-emerald-100"
+                                    >
+                                        <span>{countryCodeToFlag(cc)} {getCountryDisplayName(cc)}</span>
+                                    </button>
+                                ))}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5 items-center pt-1">
+                                <span className="text-[10px] font-extrabold text-amber-700 uppercase mr-1">願望清單</span>
+                                {stats.bucketCountries.length === 0 ? (
+                                    <span className="text-[11px] text-slate-400">點選上方搜尋列加入 ⭐ 願望國家</span>
+                                ) : stats.bucketCountries.map((cc) => (
+                                    <span
+                                        key={cc}
+                                        className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 flex items-center gap-1.5"
+                                    >
+                                        <button type="button" onClick={() => flyToCountry(cc)}>
+                                            {countryCodeToFlag(cc)} {getCountryDisplayName(cc)}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleMarkCountry(cc, 'visited')}
+                                            title="標記為已造訪"
+                                            className="text-emerald-600 hover:text-emerald-800"
+                                        >
+                                            <Plus className="w-3 h-3" />
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => handleRemoveCountry(cc)}
+                                            title="移除"
+                                            className="text-slate-400 hover:text-rose-500"
+                                        >
+                                            <Trash2 className="w-3 h-3" />
+                                        </button>
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+
+                    {/* Tab 3: Flight Metrics & Cloud Sync */}
+                    {hudTab === 'routes' && stats && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                            <div className="flex flex-wrap items-center gap-4">
+                                <div>
+                                    <span className="text-[10px] text-slate-400 font-bold block">總飛行里程</span>
+                                    <span className="font-black text-slate-900">{stats.totalFlightKm.toLocaleString()} km ({stats.totalSegments} 航段)</span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-400 font-bold block">最常搭航空</span>
+                                    <span className="font-black text-slate-900">{stats.topAirline}</span>
+                                </div>
+                                <div>
+                                    <span className="text-[10px] text-slate-400 font-bold block">機酒累計</span>
+                                    <span className="font-black text-indigo-700">NT$ {stats.totalSpendTWD.toLocaleString()}</span>
+                                </div>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    disabled={isSyncing}
+                                    onClick={() => handleSyncGlobal('pull')}
+                                    className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-indigo-700 font-bold flex items-center gap-1 hover:bg-indigo-50"
+                                >
+                                    {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
+                                    <span>拉取</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={isSyncing}
+                                    onClick={() => handleSyncGlobal('push')}
+                                    className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold flex items-center gap-1 hover:bg-indigo-600"
+                                >
+                                    <CloudUpload className="w-3.5 h-3.5" />
+                                    <span>推送 _global</span>
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </div>
+            </div>
+        </div>
+    );
+}

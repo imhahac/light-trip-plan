@@ -48,7 +48,7 @@ function nextMonotonicInboxKey(channel, eventId) {
   return `api_inbox:${channel}:${paddedTs}_${paddedSeq}_${eventId}`;
 }
 
-const MAX_PAYLOAD_BYTES = 512 * 1024; // 512 KB 上限防護
+const MAX_PAYLOAD_BYTES = 900 * 1024; // 900 KB 上限防護（安全低於 D1 單列 1MB 上限，兼顧長途多週行程）
 const API_KV_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 天有效期
 const SUBKEYS_REGISTRY_KV_KEY = "api_keys:registry";
 const DEFAULT_ALLOWED_ORIGINS = [
@@ -1226,19 +1226,28 @@ const ALLOWED_MEDIA_MIME = new Map([
   ["text/xml", "gpx"],
 ]);
 
-async function hmacSha256Hex(secret, message) {
+async function importHmacKey(secret) {
   const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
+  return crypto.subtle.importKey(
     "raw",
     enc.encode(String(secret)),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"]
   );
-  const sigBuf = await crypto.subtle.sign("HMAC", key, enc.encode(String(message)));
+}
+
+async function hmacSha256HexWithKey(cryptoKey, message) {
+  const enc = new TextEncoder();
+  const sigBuf = await crypto.subtle.sign("HMAC", cryptoKey, enc.encode(String(message)));
   return Array.from(new Uint8Array(sigBuf))
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
+}
+
+async function hmacSha256Hex(secret, message) {
+  const key = await importHmacKey(secret);
+  return hmacSha256HexWithKey(key, message);
 }
 
 async function signMediaUrl(origin, mediaId, env, ttlSeconds = MEDIA_SIGN_TTL_SECONDS) {
@@ -1292,7 +1301,7 @@ function extractJsonObjectFromText(rawText) {
 }
 
 async function consumeAiDailyQuota(env) {
-  const limit = Math.max(1, Number(env.AI_DAILY_LIMIT) || 30);
+  const limit = Math.max(1, Number(env.AI_DAILY_LIMIT) || 50);
   if (!env.TRIPS_DB) {
     return { allowed: true, used: 0, limit, remaining: limit };
   }
@@ -2130,19 +2139,35 @@ export default {
       )).slice(0, 50);
 
       const urls = {};
-      for (const id of cleanIds) {
-        let row = null;
-        try {
-          row = await env.TRIPS_DB.prepare("SELECT channel, r2_key FROM media_files WHERE id = ?").bind(id).first();
-        } catch {
-          row = null;
-        }
-        if (!row?.r2_key) continue;
-        const access = checkKeyAuthorization(auth, "read", row.channel || "default");
-        if (!access.allowed) continue;
-        const signed = await signMediaUrl(url.origin, id, env);
-        if (signed) {
-          urls[id] = { signedUrl: signed.signedUrl, expiresAt: signed.expiresAt };
+      if (cleanIds.length > 0) {
+        const masters = getMasterTokens(env);
+        if (masters.length > 0) {
+          // Workers Free 優化：以單次 SQL IN (...) 取代 50 次迴圈查詢（50 -> 1 subrequest），並複用單一 HMAC CryptoKey（大幅降低 10ms CPU 消耗）
+          const placeholders = cleanIds.map(() => "?").join(", ");
+          let rows = [];
+          try {
+            const res = await env.TRIPS_DB.prepare(
+              `SELECT id, channel, r2_key FROM media_files WHERE id IN (${placeholders})`
+            ).bind(...cleanIds).all();
+            rows = Array.isArray(res?.results) ? res.results : [];
+          } catch {
+            rows = [];
+          }
+          if (rows.length > 0) {
+            const hmacKey = await importHmacKey(masters[0]);
+            const exp = Math.floor(Date.now() / 1000) + MEDIA_SIGN_TTL_SECONDS;
+            const expiresAt = new Date(exp * 1000).toISOString();
+            for (const row of rows) {
+              if (!row?.id || !row?.r2_key) continue;
+              const access = checkKeyAuthorization(auth, "read", row.channel || "default");
+              if (!access.allowed) continue;
+              const sig = await hmacSha256HexWithKey(hmacKey, `${row.id}:${exp}`);
+              urls[row.id] = {
+                signedUrl: `${url.origin}/api/v1/media/${encodeURIComponent(row.id)}?exp=${exp}&sig=${sig}`,
+                expiresAt,
+              };
+            }
+          }
         }
       }
 
@@ -2208,11 +2233,24 @@ export default {
       }
 
       const ct = obj.httpMetadata?.contentType || fallbackContentType;
+      const etag = obj.httpEtag || (obj.etag ? `"${obj.etag}"` : `"${mediaId}"`);
+      const ifNoneMatch = request.headers.get("If-None-Match");
+      if (ifNoneMatch && ifNoneMatch.trim() === etag) {
+        return new Response(null, {
+          status: 304,
+          headers: {
+            ...corsHeaders,
+            "ETag": etag,
+            "Cache-Control": "private, max-age=86400",
+          },
+        });
+      }
       return new Response(obj.body, {
         status: 200,
         headers: {
           ...corsHeaders,
           "Content-Type": ct,
+          "ETag": etag,
           "Cache-Control": "private, max-age=86400",
           "X-Content-Type-Options": "nosniff",
         },
@@ -2275,7 +2313,7 @@ export default {
         return json({ error: "請以 JSON 傳入 { imageBase64 }" }, 400);
       }
       if (!body.imageBase64 || String(body.imageBase64).length > MAX_PAYLOAD_BYTES) {
-        return json({ error: "缺少 imageBase64 或圖片壓縮後仍超過 512KB 上限" }, 400);
+        return json({ error: "缺少 imageBase64 或圖片壓縮後仍超過 900KB 上限" }, 400);
       }
 
       const imageBytes = base64ToUint8Array(body.imageBase64);
@@ -2845,14 +2883,14 @@ export default {
       if (request.method === "POST" || request.method === "PUT" || request.method === "PATCH") {
         const contentLength = parseInt(request.headers.get("content-length") || "0", 10);
         if (contentLength > MAX_PAYLOAD_BYTES) {
-          return json({ error: "承載資料過大 (Payload Too Large，上限 512KB)" }, 413);
+          return json({ error: "承載資料過大 (Payload Too Large，上限 900KB)" }, 413);
         }
 
         let parsedBody;
         try {
           const rawText = await request.text();
           if (rawText.length > MAX_PAYLOAD_BYTES) {
-            return json({ error: "承載資料過大 (上限 512KB)" }, 413);
+            return json({ error: "承載資料過大 (上限 900KB)" }, 413);
           }
           parsedBody = JSON.parse(rawText);
         } catch (e) {
@@ -3118,13 +3156,13 @@ export default {
       // 2. 嚴格檢查 Content-Length 防範 DoS
       const contentLength = parseInt(request.headers.get("content-length") || "0", 10);
       if (contentLength > MAX_PAYLOAD_BYTES) {
-        return json({ error: "承載資料過大 (Payload Too Large，上限 512KB)" }, 413);
+        return json({ error: "承載資料過大 (Payload Too Large，上限 900KB)" }, 413);
       }
 
       try {
         const body = await request.text();
         if (body.length > MAX_PAYLOAD_BYTES) {
-          return json({ error: "承載資料過大 (上限 512KB)" }, 413);
+          return json({ error: "承載資料過大 (上限 900KB)" }, 413);
         }
 
         // 3. 驗證是合法結構化 JSON 物件
@@ -3177,12 +3215,48 @@ export default {
       });
     }
 
-    // ── 功能一：短網址邊緣還原代理 (逐跳手動驗證防範 302 SSRF 繞過) ──────────
+    // ── 功能一：短網址邊緣還原代理 (逐跳手動驗證防範 302 SSRF 繞過 + 24h Edge Cache) ──
     if (apiType === 'unshorten') {
       const targetUrl = url.searchParams.get('url');
       if (!targetUrl) {
         return json({ error: "缺少必要的 'url' 參數" }, 400);
       }
+
+      // Workers Free 免費 Edge Cache：命中時直接回傳，省下外部 Subrequests 與轉址延遲
+      const edgeCache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
+      const cacheKey = edgeCache ? new Request(`https://edge-cache.internal/unshorten?url=${encodeURIComponent(targetUrl)}`, { method: "GET" }) : null;
+      if (edgeCache && cacheKey) {
+        try {
+          const cached = await edgeCache.match(cacheKey);
+          if (cached) {
+            const cachedText = await cached.text();
+            return new Response(cachedText, {
+              status: 200,
+              headers: { "Content-Type": "application/json", "X-Edge-Cache": "HIT", ...corsHeaders },
+            });
+          }
+        } catch {
+          // 忽略快取異常，直接回源
+        }
+      }
+
+      const respondUnshorten = (resolvedUrl) => {
+        const bodyStr = JSON.stringify({ success: true, resolvedUrl });
+        if (edgeCache && cacheKey) {
+          const putPromise = edgeCache.put(
+            cacheKey,
+            new Response(bodyStr, {
+              status: 200,
+              headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=86400" },
+            })
+          ).catch(() => {});
+          if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putPromise);
+        }
+        return new Response(bodyStr, {
+          status: 200,
+          headers: { "Content-Type": "application/json", "X-Edge-Cache": "MISS", ...corsHeaders },
+        });
+      };
 
       let currentUrl = targetUrl;
       try {
@@ -3197,13 +3271,13 @@ export default {
           if (resp.status >= 300 && resp.status < 400) {
             const location = resp.headers.get("Location");
             if (!location) {
-              return json({ success: true, resolvedUrl: check.url });
+              return respondUnshorten(check.url);
             }
             // 解析相對或絕對轉址目標，並於下一跳重新驗證 SSRF
             currentUrl = new URL(location, check.url).toString();
             continue;
           }
-          return json({ success: true, resolvedUrl: resp.url || check.url });
+          return respondUnshorten(resp.url || check.url);
         }
         return json({ error: "轉址次數過多，已中止還原" }, 400);
       } catch (error) {
@@ -3241,11 +3315,40 @@ export default {
         return json({ error: "參數 'api' 無效。請使用 'unshorten'、'aviationstack' 或 'airlabs'" }, 400);
       }
 
+      // Workers Free 免費 Edge Cache：航班查詢快取 5 分鐘（驗證通過後才讀快取，保護付費 API 額度）
+      const edgeCache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
+      const flightCacheKey = edgeCache ? new Request(`https://edge-cache.internal/flight/${apiType}/${flightNo}`, { method: "GET" }) : null;
+      if (edgeCache && flightCacheKey) {
+        try {
+          const cached = await edgeCache.match(flightCacheKey);
+          if (cached) {
+            const cachedText = await cached.text();
+            return new Response(cachedText, {
+              status: 200,
+              headers: { "Content-Type": "application/json", "X-Edge-Cache": "HIT", ...corsHeaders },
+            });
+          }
+        } catch {
+          // 忽略快取異常
+        }
+      }
+
       const response = await fetchWithTimeout(targetUrl, {}, UPSTREAM_TIMEOUT_MS);
       const data = await response.json();
-      return new Response(JSON.stringify(data), {
+      const bodyStr = JSON.stringify(data);
+      if (response.status === 200 && edgeCache && flightCacheKey) {
+        const putPromise = edgeCache.put(
+          flightCacheKey,
+          new Response(bodyStr, {
+            status: 200,
+            headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=300" },
+          })
+        ).catch(() => {});
+        if (ctx && typeof ctx.waitUntil === "function") ctx.waitUntil(putPromise);
+      }
+      return new Response(bodyStr, {
         status: response.status,
-        headers: { "Content-Type": "application/json", ...corsHeaders }
+        headers: { "Content-Type": "application/json", "X-Edge-Cache": "MISS", ...corsHeaders }
       });
 
     } catch (error) {
@@ -3253,23 +3356,37 @@ export default {
     }
   },
 
-  // ── Phase CF-1：Cloudflare Cron Triggers 定時排程（每日 08:15 台灣時間） ──────
+  // ── Phase CF-1：Cloudflare Cron Triggers 定時排程 ────────────────────────────
+  // 1) "15 0 * * *"  (每日 08:15 TW)：專責 LINE + Resend 行程摘要推播（保持 10ms CPU 輕量化）
+  // 2) "0 3 * * 0"   (每週日 11:00 TW)：專責 D1 過期冪等鍵、WS 票券、舊 AI 額度與舊 Cron 紀錄清理
   async scheduled(event, env, ctx) {
     const runTask = async () => {
-      const targetDate = getTaipeiDateStr();
       if (!hasApiStorage(env)) return;
 
-      // 1. 清理過期冪等鍵與一次性 WS 票券
-      if (env.TRIPS_DB) {
-        try {
-          await env.TRIPS_DB.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").bind(Date.now() - IDEM_TTL_MS).run();
-          await env.TRIPS_DB.prepare("DELETE FROM ws_tickets WHERE expires_at < ?").bind(Date.now()).run();
-        } catch {
-          // 忽略未遷移表
+      // 週期清理任務（每週日 03:00 UTC）
+      if (event?.cron === "0 3 * * 0") {
+        if (env.TRIPS_DB) {
+          try {
+            const nowMs = Date.now();
+            const aiCutoffDate = new Date(nowMs - 30 * 86400000).toISOString().slice(0, 10);
+            const cronCutoffDate = new Date(nowMs - 90 * 86400000).toISOString().slice(0, 10);
+            await env.TRIPS_DB.batch([
+              env.TRIPS_DB.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").bind(nowMs - IDEM_TTL_MS),
+              env.TRIPS_DB.prepare("DELETE FROM ws_tickets WHERE expires_at < ?").bind(nowMs),
+              env.TRIPS_DB.prepare("DELETE FROM ai_daily_usage WHERE usage_date < ?").bind(aiCutoffDate),
+              env.TRIPS_DB.prepare("DELETE FROM cron_runs WHERE run_date < ?").bind(cronCutoffDate),
+            ]);
+            auditLog("cron_weekly_cleanup_done", { aiCutoffDate, cronCutoffDate });
+          } catch (err) {
+            auditLog("cron_weekly_cleanup_error", { error: err?.message || String(err) });
+          }
         }
+        return;
       }
 
-      // 2. 決定要推播的頻道清單（CRON_NOTIFY_CHANNELS 優先，未設定時自動掃描 D1/KV 活躍頻道）
+      const targetDate = getTaipeiDateStr();
+
+      // 每日行程推播：決定要推播的頻道清單（CRON_NOTIFY_CHANNELS 優先，未設定時自動掃描 D1 活躍頻道）
       let targetChannels = [];
       if (env.CRON_NOTIFY_CHANNELS) {
         targetChannels = String(env.CRON_NOTIFY_CHANNELS)

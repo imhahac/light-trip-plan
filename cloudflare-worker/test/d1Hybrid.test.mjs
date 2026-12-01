@@ -864,5 +864,53 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(bBody.count).toBe(1);
     expect(bBody.urls[u1.id]?.signedUrl).toContain("sig=");
     expect(bBody.urls[u2.id]).toBeUndefined();
+
+    // Verify ETag + 304 Not Modified on GET /api/v1/media/:id
+    const signedPath = new URL(bBody.urls[u1.id].signedUrl).pathname + new URL(bBody.urls[u1.id].signedUrl).search;
+    const g1 = await req(signedPath, { method: "GET" }, r2Env);
+    expect(g1.status).toBe(200);
+    const etag = g1.headers.get("ETag");
+    expect(etag).toBeTruthy();
+    const g2 = await req(signedPath, { method: "GET", headers: { "If-None-Match": etag } }, r2Env);
+    expect(g2.status).toBe(304);
+  });
+
+  it("Workers Free optimizations: weekly cleanup Cron purges expired D1 rows & default AI quota is 50", async () => {
+    // Seed expired rows in D1
+    const oldMs = Date.now() - 10 * 86400000;
+    await env.TRIPS_DB.prepare("INSERT INTO idempotency_keys (channel, idem_key, revision, response_json, created_at) VALUES (?, ?, ?, ?, ?)").bind("tokyo", "old-idem", 1, "{}", oldMs).run();
+    await env.TRIPS_DB.prepare("INSERT INTO ws_tickets (ticket, channel, key_id, label, expires_at) VALUES (?, ?, ?, ?, ?)").bind("old-wst", "tokyo", "master", "m", oldMs).run();
+    await env.TRIPS_DB.prepare("INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, ?)").bind("2020-01-01", 12).run();
+    await env.TRIPS_DB.prepare("INSERT INTO cron_runs (run_date, channel, sent_at, channels_sent) VALUES (?, ?, ?, ?)").bind("2020-01-01", "tokyo", "2020-01-01T00:15:00Z", "line").run();
+
+    // Trigger weekly cleanup Cron ("0 3 * * 0")
+    await worker.scheduled({ cron: "0 3 * * 0" }, env, null);
+
+    const idemLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM idempotency_keys").first();
+    const wsLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM ws_tickets").first();
+    const aiLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM ai_daily_usage WHERE usage_date = '2020-01-01'").first();
+    const cronLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM cron_runs WHERE run_date = '2020-01-01'").first();
+    expect(idemLeft.c).toBe(0);
+    expect(wsLeft.c).toBe(0);
+    expect(aiLeft.c).toBe(0);
+    expect(cronLeft.c).toBe(0);
+
+    // Verify default AI_DAILY_LIMIT is 50
+    const aiEnv = {
+      ...env,
+      AI: {
+        async run() {
+          return { response: JSON.stringify({ reply: "OK", proposals: [] }) };
+        },
+      },
+    };
+    const chatRes = await req("/api/v1/ai/chat?channel=tokyo", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { message: "hi" },
+    }, aiEnv);
+    expect(chatRes.status).toBe(200);
+    const chatBody = await chatRes.json();
+    expect(chatBody.remainingToday).toBe(49);
   });
 });

@@ -4,7 +4,7 @@
  * 雙欄佈局視角切換器、以及 Google Drive 雲端同步狀態
  */
 
-import React, { useState, useMemo, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useMemo, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Compass, 
@@ -68,10 +68,6 @@ import AppearanceSettingsModal from './AppearanceSettingsModal';
 import QuickHelpModal from './QuickHelpModal';
 import { useI18n } from '../../i18n';
 
-const CollectionsDrawer = lazy(() => import('./CollectionsDrawer'));
-const VacayModal = lazy(() => import('./VacayModal'));
-const AtlasModal = lazy(() => import('./AtlasModal'));
-
 export default function TrekHeader() {
     const { t, lang } = useI18n();
     const { 
@@ -113,9 +109,6 @@ export default function TrekHeader() {
     const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isExploreMenuOpen, setIsExploreMenuOpen] = useState(false);
-    const [isCollectionsOpen, setIsCollectionsOpen] = useState(false);
-    const [isVacayOpen, setIsVacayOpen] = useState(false);
-    const [isAtlasOpen, setIsAtlasOpen] = useState(false);
     const [isKvMenuOpen, setIsKvMenuOpen] = useState(false);
     const [isKvSyncing, setIsKvSyncing] = useState(false);
     const [kvSyncMeta, setKvSyncMeta] = useState(() => {
@@ -184,18 +177,9 @@ export default function TrekHeader() {
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onSyncUpdated = () => refreshKvMeta();
-        const onOpenCollections = () => setIsCollectionsOpen(true);
-        const onOpenVacay = () => setIsVacayOpen(true);
-        const onOpenAtlas = () => setIsAtlasOpen(true);
         window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
-        window.addEventListener('treklite:open-collections', onOpenCollections);
-        window.addEventListener('treklite:open-vacay', onOpenVacay);
-        window.addEventListener('treklite:open-atlas', onOpenAtlas);
         return () => {
             window.removeEventListener('treklite:sync-revision-updated', onSyncUpdated);
-            window.removeEventListener('treklite:open-collections', onOpenCollections);
-            window.removeEventListener('treklite:open-vacay', onOpenVacay);
-            window.removeEventListener('treklite:open-atlas', onOpenAtlas);
         };
     }, []);
 
@@ -762,7 +746,7 @@ export default function TrekHeader() {
                                 <div className="absolute right-0 mt-2 w-52 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-1.5 px-1.5 z-50 space-y-1">
                                     <button
                                         type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setIsCollectionsOpen(true); }}
+                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('collections'); }}
                                         className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-200 hover:bg-slate-700 flex items-center gap-2"
                                     >
                                         <span>📌</span>
@@ -770,7 +754,7 @@ export default function TrekHeader() {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setIsVacayOpen(true); }}
+                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('vacay'); }}
                                         className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-200 hover:bg-slate-700 flex items-center gap-2"
                                     >
                                         <span>🗓️</span>
@@ -778,11 +762,19 @@ export default function TrekHeader() {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setIsAtlasOpen(true); }}
+                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('atlas'); }}
                                         className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-sky-200 hover:bg-slate-700 flex items-center gap-2"
                                     >
                                         <span>🗺️</span>
                                         <span>Atlas 世界足跡統計</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('journal'); }}
+                                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-200 hover:bg-slate-700 flex items-center gap-2"
+                                    >
+                                        <span>📔</span>
+                                        <span>Journey 旅途日誌</span>
                                     </button>
                                 </div>
                             )}
@@ -1313,21 +1305,6 @@ export default function TrekHeader() {
             />
             <AppearanceSettingsModal isOpen={isAppearanceOpen} onClose={() => setIsAppearanceOpen(false)} />
             <QuickHelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
-            {isCollectionsOpen && (
-                <Suspense fallback={null}>
-                    <CollectionsDrawer isOpen={isCollectionsOpen} onClose={() => setIsCollectionsOpen(false)} />
-                </Suspense>
-            )}
-            {isVacayOpen && (
-                <Suspense fallback={null}>
-                    <VacayModal isOpen={isVacayOpen} onClose={() => setIsVacayOpen(false)} />
-                </Suspense>
-            )}
-            {isAtlasOpen && (
-                <Suspense fallback={null}>
-                    <AtlasModal isOpen={isAtlasOpen} onClose={() => setIsAtlasOpen(false)} />
-                </Suspense>
-            )}
         </header>
     );
 }

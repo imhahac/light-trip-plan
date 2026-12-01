@@ -77,13 +77,17 @@ export default function MobileBottomNav() {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => {
-                                            setMoreOpen(false);
-                                            window.dispatchEvent(new CustomEvent('treklite:open-atlas'));
-                                        }}
+                                        onClick={() => go('atlas')}
                                         className="flex items-center gap-2 p-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-xs font-bold text-sky-900"
                                     >
                                         <span>🗺️ Atlas 世界足跡</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => go('journal')}
+                                        className="flex items-center gap-2 p-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-900"
+                                    >
+                                        <span>📔 Journey 旅途日誌</span>
                                     </button>
                                 </>
                             )}
