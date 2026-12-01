@@ -31,7 +31,6 @@ import {
     WifiOff,
     Palette,
     HelpCircle,
-    Bookmark
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -108,7 +107,6 @@ export default function TrekHeader() {
     const [isResolvingConflict, setIsResolvingConflict] = useState(false);
     const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
-    const [isExploreMenuOpen, setIsExploreMenuOpen] = useState(false);
     const [isKvMenuOpen, setIsKvMenuOpen] = useState(false);
     const [isKvSyncing, setIsKvSyncing] = useState(false);
     const [kvSyncMeta, setKvSyncMeta] = useState(() => {
@@ -728,58 +726,6 @@ export default function TrekHeader() {
                         {manualOffline ? <WifiOff className="w-3.5 h-3.5" /> : <Wifi className="w-3.5 h-3.5 text-emerald-400" />}
                         <span className="hidden md:inline">{manualOffline ? t('header.offline', '離線模式') : t('header.online', '線上')}</span>
                     </button>
-
-                    {/* 全域「探索與足跡」下拉選單 (Collections 口袋庫 / Vacay 特休連假) */}
-                    {!isSharedView && (
-                        <div className="relative">
-                            <button
-                                type="button"
-                                onClick={() => setIsExploreMenuOpen((v) => !v)}
-                                title="探索與足跡（Collections 口袋庫 / Vacay 特休連假）"
-                                className="flex items-center gap-1 px-2 py-1.5 bg-slate-800 hover:bg-slate-700 border border-amber-500/30 rounded-lg text-xs font-bold text-amber-300 transition"
-                            >
-                                <Bookmark className="w-3.5 h-3.5 text-amber-400" />
-                                <span className="hidden xl:inline">探索</span>
-                                <ChevronDown className="w-3 h-3 text-slate-400" />
-                            </button>
-                            {isExploreMenuOpen && (
-                                <div className="absolute right-0 mt-2 w-52 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-1.5 px-1.5 z-50 space-y-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('collections'); }}
-                                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-200 hover:bg-slate-700 flex items-center gap-2"
-                                    >
-                                        <span>📌</span>
-                                        <span>Collections 口袋景點庫</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('vacay'); }}
-                                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-200 hover:bg-slate-700 flex items-center gap-2"
-                                    >
-                                        <span>🗓️</span>
-                                        <span>Vacay 特休連假規劃</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('atlas'); }}
-                                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-sky-200 hover:bg-slate-700 flex items-center gap-2"
-                                    >
-                                        <span>🗺️</span>
-                                        <span>Atlas 世界足跡統計</span>
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => { setIsExploreMenuOpen(false); setActiveTab('journal'); }}
-                                        className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-200 hover:bg-slate-700 flex items-center gap-2"
-                                    >
-                                        <span>📔</span>
-                                        <span>Journey 旅途日誌</span>
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-                    )}
 
                     {/* 外觀主題與語系設定 */}
                     <button

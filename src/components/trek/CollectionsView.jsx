@@ -20,6 +20,32 @@ import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/a
 import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 
+const COLLECTIONS_MAP_STYLE = {
+    version: 8,
+    sources: {
+        'carto-voyager': {
+            type: 'raster',
+            tiles: [
+                'https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                'https://b.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                'https://c.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+                'https://d.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}@2x.png',
+            ],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        },
+    },
+    layers: [
+        {
+            id: 'carto-voyager-layer',
+            type: 'raster',
+            source: 'carto-voyager',
+            minzoom: 0,
+            maxzoom: 19,
+        },
+    ],
+};
+
 const CATEGORY_META = {
     restaurant: { label: '餐廳美食', emoji: '🍜', pill: 'bg-orange-50 text-orange-700 border-orange-200', avatar: 'bg-orange-100 text-orange-700' },
     cafe: { label: 'Bar / Cafe', emoji: '☕', pill: 'bg-amber-50 text-amber-700 border-amber-200', avatar: 'bg-amber-100 text-amber-700' },
@@ -101,12 +127,13 @@ export default function CollectionsView() {
         try {
             const map = new maplibregl.Map({
                 container: mapContainerRef.current,
-                style: 'https://tiles.openfreemap.org/styles/positron',
+                style: COLLECTIONS_MAP_STYLE,
                 center: [139.75, 35.68],
                 zoom: 3.5,
                 attributionControl: false,
             });
             map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-left');
+            map.on('load', () => map.resize());
             mapRef.current = map;
         } catch {
             // ignore headless

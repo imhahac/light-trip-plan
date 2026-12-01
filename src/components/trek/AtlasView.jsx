@@ -44,6 +44,32 @@ const COUNTRY_REGION = {
     AU: 'OCEANIA', NZ: 'OCEANIA',
 };
 
+const ATLAS_LIGHT_MAP_STYLE = {
+    version: 8,
+    sources: {
+        'carto-positron': {
+            type: 'raster',
+            tiles: [
+                'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+                'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+                'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+                'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+            ],
+            tileSize: 256,
+            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        },
+    },
+    layers: [
+        {
+            id: 'carto-positron-layer',
+            type: 'raster',
+            source: 'carto-positron',
+            minzoom: 0,
+            maxzoom: 19,
+        },
+    ],
+};
+
 const MARKER_PALETTE = ['#f97316', '#ef4444', '#38bdf8', '#a855f7', '#10b981', '#6366f1', '#ec4899'];
 
 export default function AtlasView() {
@@ -78,12 +104,13 @@ export default function AtlasView() {
         try {
             map = new maplibregl.Map({
                 container: mapContainerRef.current,
-                style: 'https://tiles.openfreemap.org/styles/positron',
+                style: ATLAS_LIGHT_MAP_STYLE,
                 center: [105, 28],
                 zoom: 2.1,
                 attributionControl: false,
             });
             map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+            map.on('load', () => map.resize());
             mapRef.current = map;
         } catch {
             // Gracefully ignore in headless / WebGL-less environments

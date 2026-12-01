@@ -58,7 +58,6 @@ const WORKSPACES = [
             { key: 'reservations', label: '🎟️ 預訂總覽' },
             { key: 'calendar',     label: '📅 月曆視圖' },
             { key: 'map',          label: '🌐 航線地圖' },
-            { key: 'journal',      label: '📔 旅途日誌' },
         ]
     },
     {
