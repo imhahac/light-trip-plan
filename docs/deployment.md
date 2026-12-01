@@ -1,26 +1,27 @@
 # 🛠️ Light Trip Plan 生產環境部署與 API 安全設定指南
 
-**Light Trip Plan** 採用現代化 **Jamstack + Cloudflare 全棧 Serverless (v2.4)** 架構：
-* **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式，支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
-* **邊緣全棧閘道 (Cloudflare Worker v2.4 · `trip-api.<domain>`)**：整合 **D1** 強一致行程同步、**KV** 30 天唯讀快照、**R2** HMAC 簽名媒體憑證、**Workers AI** 免 Key 收據／訂房辨識、**Email Workers**（`trip-in.<domain>`）防偽轉寄入庫、**Durable Objects (`TripRoomDO`)** 即時廣播室、**Turnstile** 匿名分享防護、短網址 SSRF 防禦與航班代理（所有進階綁定皆支援條件式開關與優雅降級）。
+**Light Trip Plan (v3.0)** 採用現代化 **Jamstack + Cloudflare 全棧 Serverless (Worker v2.5)** 架構：
+* **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
+* **邊緣全棧閘道 (Cloudflare Worker v2.5 · `trip-api.<domain>`)**：整合 **D1** 強一致行程同步（含 `_global` 全域隔離頻道）、**KV** 30 天唯讀快照、**R2** HMAC 單筆與批次簽名媒體憑證 (`/api/v1/media/sign-batch`)、**Workers AI** 免 Key 收據／訂房辨識與 AI 旅遊規劃助手 (`/api/v1/ai/chat`)、**Streamable HTTP MCP Server (`POST /mcp`, 12 Tools)**、**Email Workers**（`trip-in.<domain>`）防偽轉寄入庫、**Durable Objects (`TripRoomDO`)** 即時廣播室、**Turnstile** 匿名分享防護、短網址 SSRF 防禦與航班代理（所有進階綁定皆支援條件式開關與優雅降級）。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
 * **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程讀取 D1 並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；亦保留 GitHub Actions Google Drive 備援排程。
 
 ---
 
-## 🏗️ 系統拓撲與資料流向 (v2.4 Full-Stack)
+## 🏗️ 系統拓撲與資料流向 (App v3.0 / Worker v2.5 Full-Stack)
 
 ```mermaid
 flowchart TD
-    Browser["使用者瀏覽器 / PWA (IndexedDB v4 - 19 Stores + MapLibre 3D)"]
+    Browser["使用者瀏覽器 / PWA (IndexedDB v5 - 23 Stores + MapLibre 3D + v3.0 Modules)"]
     Browser -->|"靜態託管 雙軌"| Pages["Cloudflare Pages (trip.domain) / GitHub Pages (/light-trip-plan/)"]
     Browser -->|"OAuth 2.0 直連"| GDrive["Google Cloud Drive API (加密備份 / 500MB 續傳)"]
-    Browser -->|"REST / R2 / AI / 一次性 Ticket WS"| Worker["Cloudflare Worker v2.4 (trip-api.domain)"]
+    Browser -->|"REST / _global / R2 批次續簽 / AI Chat / Ticket WS"| Worker["Cloudflare Worker v2.5 (trip-api.domain)"]
+    MCP["MCP Clients (Claude / Cursor / Windsurf)"] -->|"POST /mcp JSON-RPC 2.0"| Worker
 
-    Worker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步")]
+    Worker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / _global")]
     Worker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天快照")]
-    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證")]
-    Worker --> AI["Workers AI - 收據 / 訂房解析"]
+    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證與日誌照片")]
+    Worker --> AI["Workers AI - 收據 / 訂房解析 / AI 規劃助手"]
     Worker --> DO["Durable Objects TripRoomDO - 即時廣播"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
@@ -170,18 +171,18 @@ flowchart TD
 
 1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
 2. **語法與代碼風格門禁**：`npm run lint`（強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **28 個測試套件** 100% 通過，涵蓋 IndexedDB v4 / 19 Stores 級聯刪除、Worker API v2.4 全棧 D1/R2/AI/Email/DO/Turnstile 整合測試）。
+3. **單元測試全數門禁**：`npm test`（強制 **30 個測試套件** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores 級聯刪除、2-opt TSP、台灣連假規劃、世界足跡統計與 Worker API v2.5 全棧 D1/R2/AI/MCP/Email/DO/Turnstile 整合測試）。
 4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
 6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects 綁定並執行 `wrangler d1 migrations apply --remote`。
-7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v2.4。
+7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v2.5。
 
 ---
 
 ## 🤖 第五步：每日 08:15 行程通知（首推 Cloudflare Worker Cron，保留 GitHub Actions 備援）
 
 ### 方案 A：Cloudflare Worker Cron 雙軌推播（推薦，零 Google Refresh Token 過期問題）
-Worker v2.4 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 08:15），直接讀取 D1 活躍頻道並以 `cron_runs` 去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）：
+Worker v2.5 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 08:15），直接讀取 D1 活躍頻道（自動排除 `_global` 等系統頻道）並以 `cron_runs` 去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）：
 1. 於 Cloudflare Dashboard ➔ Worker ➔ **Settings ➔ Variables and Secrets** 設定：
    * `LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`（LINE 推播）
    * `RESEND_API_KEY`、`RESEND_FROM_EMAIL`（如 `noreply@trip-mail.<domain>`）、`NOTIFY_EMAIL_TO`（Email 摘要）
@@ -254,4 +255,4 @@ Worker v2.4 已內建 `[triggers] crons = ["15 0 * * *"]`（每日台灣時間 0
 ### 4. 系統除錯診斷包與徹底自癒重設
 * **崩潰自癒**：當介面遭遇未預期的渲染崩潰時，Error Boundary 提供「📥 下載除錯診斷包 (Diagnostic Dump)」保全錯誤堆疊與環境數據。
 * **徹底重設**：點擊「⚠️ 強制清除資料並重設」將完整抹除 IndexedDB (`treklite_db`)、`localStorage` 與 `sessionStorage`，根除毀損數據引發的死循環白屏。
-* **平時匯出**：亦可於導航列「匯入匯出 & 手冊」➔「資料匯出」中下載，包含 IndexedDB v4 (19 個 Stores) 的健康狀態與環境指標，不含個人機密。
+* **平時匯出**：亦可於導航列「匯入匯出 & 手冊」➔「資料匯出」中下載，包含 IndexedDB v5 (23 個 Stores) 的健康狀態與環境指標，不含個人機密。

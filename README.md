@@ -4,13 +4,13 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-28%20Test%20Suites-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-30%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Worker API](https://img.shields.io/badge/Worker%20API-v2.5%20Full--Stack%20%2B%20MCP-cyan)](./docs/api-guide.md)
 
-> **Light Trip Plan** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
-> 全系統無中心資料庫依賴，隱私 100% 本地留存，支援 **繁體中文 / English / 日本語** 三語介面，並提供選配之 **Cloudflare Worker 全棧架構 v2.4**（D1 強一致同步、R2 HMAC 媒體儲存、Workers AI 免 Key 辨識、Email Workers 轉寄入庫、Cron 每日 LINE/Resend 推播、Durable Objects 即時廣播室與 Turnstile 公開分享防護）。
+> **Light Trip Plan (v3.0)** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
+> 全系統無中心資料庫依賴，隱私 100% 本地留存，支援 **繁體中文 / English / 日本語** 三語介面，內建 **口袋景點庫 (Collections)**、**周邊景點探索 (Explore Nearby)**、**AI 旅遊規劃助手 (Apply/Discard 變更卡)**、**特休連假規劃器 (Vacay)**、**世界足跡統計 (Atlas)** 與 **旅途日誌 (Journey)**，並提供選配之 **Cloudflare Worker 全棧架構 v2.5**（D1 強一致同步與 `_global` 全域隔離頻道、R2 HMAC 批次簽名媒體、Workers AI 免 Key 辨識與聊天、**Streamable HTTP MCP Server 12 工具**、Email Workers 轉寄入庫、Cron 每日 LINE/Resend 推播、Durable Objects 即時廣播室與 Turnstile 公開分享防護）。
 
 🔗 **[線上體驗 Demo](https://imhahac.github.io/light-trip-plan/)**
 
@@ -34,11 +34,14 @@
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
 * **MapLibre GL JS + OpenFreeMap 3D 向量圖資**：免商業 Token、支援 **3D DEM 地形起伏**、地標聚類、實拍照片標記（Photo Markers），以及點擊地圖 POI 一鍵加入指定日程。
 * **原生拖曳排序、時間防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**，並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
-* **Per-Leg OSRM 逐段實際路徑 & 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 2-opt TSP 演算法最佳化當日動線。
+* **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
+* **口袋景點庫 (Collections) & 周邊景點探索 (Explore Nearby)**：地圖支援 7 大類周邊 POI 探索（景點、咖啡、餐飲、觀景、超市、飯店、購物），一鍵「📌 存入口袋景點庫」跨旅程收藏、搜尋篩選並排入任意日程（支援 Worker `_global` 頻道跨裝置同步）。
+* **AI 旅遊規劃助手 (Apply/Discard 變更卡片)**：支援 **Cloudflare Workers AI 免 Key** 與 **BYOK (Gemini / OpenAI)** 對話規劃行程，AI 產出結構化提案卡片後由使用者逐筆確認「✅ 套用」或「捨棄」（附 15 分鐘一鍵撤銷 Undo）。
 * **Transitous 多段大眾運輸轉乘 & 7 大導航跳轉**：自動查詢每段連續點對點之大眾運輸轉乘路線，並支援 Google Maps、Apple Maps、Naver Maps、KakaoMap、高德、OsmAnd、Maps.me 一鍵外部導航。
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
-* **景點評分、照片與行程複用**：支援 1–5★ 評分、壓縮實拍照片留存、Road Trip 公路模式、一鍵複製行程 (`duplicateTrip`)，以及單一或跨全部行程匯出 RFC 5545 `.ics` 行事曆。
-* **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節之出版級 A4 PDF 手冊 / Markdown 匯出**。
+* **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：行程工作台內建 **📔 旅途日誌**（支援 R2 永久 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，並可勾選印入 A4 回憶錄 PDF）；頂部工具列提供 **🗓️ 特休與台灣／日本連假規劃器**（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）與 **🗺️ 世界足跡統計**（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
+* **手機專屬底部導覽列 (`MobileBottomNav`)**：`< md` 行動裝置自動呈現 5 格底部固定導覽列（支援 iOS `safe-area-inset-bottom` 安全區與「更多」抽屜）。
+* **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節（含旅途日誌回憶錄）之出版級 A4 PDF 手冊 / Markdown 匯出**。
 
 ### 2. 💰 多幣別財務與智慧清帳 (Finance Workspace)
 * **Frankfurter API 匯率凍結**：記帳當下即時鎖定國際匯率（Frozen Rate），支援預訂費用自動連動。
@@ -63,24 +66,26 @@
 
 ---
 
-## 🏗️ 系統架構概念 (System Architecture · v2.4)
+## 🏗️ 系統架構概念 (System Architecture · App v3.0 / Worker v2.5)
 
 ```mermaid
 flowchart TD
-    UI["Light Trip Plan SPA / PWA (CF Pages trip.domain / GH Pages)"] --> Context["React Context / Undo-Redo / Offline Outbox"]
-    Context --> DB[("IndexedDB v4 - 19 Stores 本地優先")]
+    UI["Light Trip Plan v3.0 SPA / PWA (CF Pages / GH Pages)"] --> Context["React Context / Undo-Redo / Offline Outbox"]
+    UI --> V3Modules["v3.0 Modules: Collections / Explore / AI Chat / Vacay / Atlas / Journey / Mobile Bar"]
+    Context --> DB[("IndexedDB v5 - 23 Stores 本地優先")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
-    UI --> MapEngine["MapLibre 3D + OSRM + Transitous + 2-opt TSP"]
+    UI --> MapEngine["MapLibre 3D + OSRM + Transitous + 跨鎖定時段 2-opt TSP"]
     UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK or Workers AI"]
 
-    Context -.->|"REST + 一次性 Ticket WS"| CFWorker["Cloudflare Worker v2.4 (trip-api.domain)"]
-    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / 冪等 / 額度 / WS 票券")]
+    Context -.->|"REST + _global + 批次續簽 + 一次性 Ticket WS"| CFWorker["Cloudflare Worker v2.5 (trip-api.domain)"]
+    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / _global 隔離 / 冪等 / 額度")]
     CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 回退")]
-    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 24h HMAC 簽名憑證與照片")]
-    CFWorker --> WAI["Workers AI - 免 Key 收據與訂房解析"]
+    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 24h HMAC 單筆與批次續簽")]
+    CFWorker --> WAI["Workers AI - 收據 / 訂房解析 / AI 規劃助手"]
     CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS 即時廣播"]
 
+    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (12 Tools)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / OpenAPI 3.1"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
     CFWorker -.->|"Cron 08:15 TW 每日摘要"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
@@ -88,12 +93,13 @@ flowchart TD
     CFWorker -.->|"SSRF 防禦 / 512KB 限制"| ExtAPI["Aviation / AirLabs / Unshorten"]
 
     Context -.->|"OAuth 2.0 直連"| GDrive[("Google Drive 加密備份 / 500MB 續傳")]
-    Context -.->|"匯出"| ExportEngine["A4 PDF 手冊 / .ics / GPX 1.1 / CSV"]
+    Context -.->|"匯出"| ExportEngine["A4 PDF 回憶錄手冊 / .ics / GPX 1.1 / CSV"]
 ```
 
-### 資料儲存核心 (`treklite_db` — IndexedDB v4 / 19 Stores)
+### 資料儲存核心 (`treklite_db` — IndexedDB v5 / 23 Stores)
 全系統採用 `idb` 封裝與跨 Store 原子交易，徹底突破 `localStorage` 5MB 上限：
 * **核心行程與日程**：`trips`、`dayPlans`、`placeItems`、`dayNotes`、`savedTours`（GPX 軌跡收藏庫）
+* **探索、日誌與旅遊規劃 (v3.0 新增)**：`collections`（跨旅程口袋景點庫）、`journalEntries`（旅途日誌與 R2 媒體 ID）、`vacayLeaves`（特休假單紀錄）、`atlasBucket`（世界足跡 Bucket List）
 * **票券與憑證**：`reservations`、`tickets`、`hotels`、`activities`
 * **財務與清帳**：`expenses`、`settlementLogs`
 * **整備與檔案**：`packingItems`、`todos`、`attachedFiles`、`fileTrash`
@@ -121,21 +127,22 @@ npm run build
 # 靜態代碼檢查 (強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (28 個測試套件)
+# 單元與整合測試 (30 個測試套件)
 npm test
 
 # Worker 腳本語法檢查
-node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/mimeParser.js
+node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/mimeParser.js && node --check cloudflare-worker/lib/mcpHandler.js
 ```
 
 ---
 
-## 🔐 隱私、資安與 Cloudflare Worker API v2.4
+## 🔐 隱私、資安與 Cloudflare Worker API v2.5
 
 1. **零追蹤、零中心儲存**：旅客之航班、護照、住宿與花費 100% 留存於個人裝置 IndexedDB，BYOK AI 金鑰僅存本機不經中繼。
-2. **Cloudflare Worker 全棧安全閘道 (v2.4)**：
-   * **Hybrid D1 + KV 多頻道同步**：優先走 Cloudflare D1 強一致 ACID 交易（未綁定自動回退 KV Append-Only Inbox）；支援 `POST` / `PUT` / `PATCH` / `DELETE`、`?dryRun=true`、`X-Idempotency-Key` 冪等防重與樂觀鎖 (`If-Match` / `baseRevision`)。
-   * **R2 HMAC 媒體與 Workers AI 免 Key 辨識**：`/api/v1/media` 以 Web Crypto HMAC-SHA256 核發 24 小時簽名 URL；`/api/v1/ai/parse-receipt` 與 `/api/v1/ai/parse-booking` 內建 D1 每日額度保護。
+2. **Cloudflare Worker 全棧安全閘道 (v2.5)**：
+   * **Hybrid D1 + KV 多頻道同步與 `_global` 隔離**：優先走 Cloudflare D1 強一致 ACID 交易（未綁定自動回退 KV Append-Only Inbox）；支援 `POST` / `PUT` / `PATCH` / `DELETE`、`?dryRun=true`、`X-Idempotency-Key` 冪等防重、樂觀鎖 (`If-Match` / `baseRevision`)，以及跨旅程 `_global` 全域隔離頻道（不污染 `/channels` 與每日 Cron 推播）。
+   * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作，內建 12 組旅遊工具供 Claude Desktop / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷，完整套用 `429` 速率限制與 Master / Sub-Key 細粒度權限控管。
+   * **R2 HMAC 媒體批次續簽與 Workers AI 規劃助手**：`/api/v1/media` 與 `/api/v1/media/sign-batch` 以 Web Crypto HMAC-SHA256 核發 24 小時簽名 URL（嚴格隔離跨頻道存取）；`/api/v1/ai/parse-receipt`、`/api/v1/ai/parse-booking` 與 `/api/v1/ai/chat` 內建 D1 每日額度保護。
    * **Email Workers 防偽收信與 Cron 每日推播**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF 驗證後自動入庫並透過 Resend 回信；每日 08:15 台灣時間由 Worker Cron 推播 LINE 與 Resend 摘要（含 D1 `cron_runs` 去重）。
    * **Durable Objects 即時廣播室與 Turnstile 防護**：`TripRoomDO` 採 60 秒一次性 Ticket 認證 + Hibernatable WebSockets 零待機耗時廣播；匿名 `POST /share` 可啟用 Turnstile 防濫用。
    * **分權子金鑰、多格式匯出與邊緣加固**：支援 `/api/v1/keys` 限權 Sub-Key、`/api/v1/export?format=csv|ics|gpx`、`/api/v1/openapi.json`、512KB 上限、`ALLOWED_ORIGINS` 白名單、`429` 速率限制與 SSRF 內網阻斷。
@@ -144,9 +151,9 @@ node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/m
 ---
 
 ## 📖 部署與 API 使用文件
-詳細之 Cloudflare Worker v2.4、Cloudflare Pages / GitHub Pages 雙軌主站、Google OAuth 憑證、Cron LINE & Resend 推播與外部 API 規格，請參閱：
+詳細之 Cloudflare Worker v2.5、Cloudflare Pages / GitHub Pages 雙軌主站、Google OAuth 憑證、Cron LINE & Resend 推播、MCP Server 與外部 API 規格，請參閱：
 * 👉 **[完整生產環境部署指南 (docs/deployment.md)](./docs/deployment.md)**
-* 👉 **[外部寫入與雲端自動同步 API v2.4 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
+* 👉 **[外部寫入、MCP 與雲端自動同步 API v2.5 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
 * 👉 **[Cloudflare Worker 全棧部署與驗證手冊 (docs/cloudflare-deploy.md)](./docs/cloudflare-deploy.md)**
 * 👉 **[版本升級紀錄 (docs/history.md)](./docs/history.md)**
 

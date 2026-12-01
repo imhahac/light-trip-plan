@@ -1,19 +1,19 @@
-# 🔌 外部寫入與雲端自動同步 API 使用指南 (`docs/api-guide.md` · v2.4 Full-Stack Cloudflare)
+# 🔌 外部寫入、MCP 與雲端自動同步 API 使用指南 (`docs/api-guide.md` · v2.5 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker + D1 (SQLite) + KV + R2 + Workers AI + Email Workers + Durable Objects** 提供強一致性認證 RESTful 寫入、局部更新、單筆刪除、篩選查詢、HMAC 簽名媒體儲存、免 Key AI 辨識、即時 WebSocket 廣播與標準格式匯出接口（所有進階綁定均支援優雅降級）。
-您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程或 AI Agent（支援 OpenAPI 3.1）直接操作**機票、飯店、活動、景點、預訂、記帳、待辦與旅伴共筆**；當開啟或重新整理網頁時，前端會自動比對版本號（`revision`）並拉取最新資料同步至本地資料庫。
+本系統透過 **Cloudflare Worker + D1 (SQLite) + KV + R2 + Workers AI + MCP Server + Email Workers + Durable Objects** 提供強一致性認證 RESTful 寫入、局部更新、單筆刪除、篩選查詢、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識與聊天助手、Streamable HTTP MCP Server（12 組工具）、即時 WebSocket 廣播與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；當開啟或重新整理網頁時，前端會自動比對版本號（`revision`）並拉取最新資料同步至本地資料庫。
 
 ---
 
-## 1. 運作流程架構（v2.4 Hybrid D1 + 即時廣播 + Email 入庫 + 每日推播）
+## 1. 運作流程架構（v2.5 Hybrid D1 + MCP + 即時廣播 + Email 入庫 + 每日推播）
 
 ```mermaid
 sequenceDiagram
-    participant Ext as 外部工具 / 轉寄信件 (cURL / AI / Email)
-    participant Worker as Cloudflare Worker (API v2.4)
+    participant Ext as 外部工具 / MCP Client / Email
+    participant Worker as Cloudflare Worker (API v2.5)
     participant D1 as Cloudflare D1 (TRIPS_DB)
     participant DO as Durable Objects (TripRoomDO)
-    participant Web as 網頁前端 (Light Trip Plan)
+    participant Web as 網頁前端 (Light Trip Plan v3.0)
 
     Note over Web,DO: 即時廣播室安全連線 (選配 ENABLE_DURABLE_OBJECTS=true)
     Web->>Worker: POST /api/v1/realtime/ticket (Bearer Token)
@@ -24,14 +24,14 @@ sequenceDiagram
     Worker->>DO: 轉交 ctx.acceptWebSocket (Hibernatable WS)
     DO-->>Web: 廣播 presence (N 人在線)
 
-    Note over Ext,Web: 資料寫入與即時同步 (支援 D1 強一致與 KV 優雅回退)
-    Ext->>Worker: POST / PATCH / DELETE /api/v1/ingest 或 Email 轉寄 (DKIM/SPF)
-    Worker->>D1: ACID 交易寫入 + 冪等鍵防重 + 樂觀鎖 (If-Match)
+    Note over Ext,Web: 資料寫入、MCP 工具呼叫與即時同步 (支援 D1 強一致與 KV 優雅回退)
+    Ext->>Worker: POST / PATCH / DELETE /api/v1/ingest 或 POST /mcp (JSON-RPC 2.0)
+    Worker->>D1: ACID 交易寫入 + 冪等鍵防重 + 樂觀鎖 (If-Match) + _global 隔離
     Worker->>DO: ctx.waitUntil 廣播 revision_bumped (channel, revision)
-    Worker-->>Ext: 回傳 200 OK (revision, summary) 或 Resend 確認信
+    Worker-->>Ext: 回傳 200 OK (revision, summary) 或 MCP JSON-RPC 回應
     DO-->>Web: 推送 revision_bumped 事件
     Web->>Worker: 自動背景拉取 GET /api/v1/ingest?sinceRevision=localRev
-    Worker-->>Web: 回傳最新 data 與 tombstones，自動更新 IndexedDB
+    Worker-->>Web: 回傳最新 data 與 tombstones，自動更新 IndexedDB v5
 ```
 
 ---
@@ -98,7 +98,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 ---
 
-## 4. 完整 API 端點總覽 (v2.4)
+## 4. 完整 API 端點總覽 (v2.5)
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
@@ -152,6 +152,12 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `"packingItem": { ... }` | `"packingItems": [ ... ]` | 行李清單項目（含 `bagName`, `weightGrams`, `isPacked`） |
 | `"todo": { ... }` | `"todos": [ ... ]` | 行前待辦事項（含 `priority`, `dueDate`, `isDone`） |
 | `"collabItem": { ... }` | `"collabItems": [ ... ]` | 旅伴共筆項目（`kind: note \| link \| poll \| next`） |
+| `"collection": { ... }` | `"collections": [ ... ]` | 跨旅程口袋景點庫（通常同步於 `_global` 系統隔離頻道） |
+| `"journalEntry": { ... }` | `"journalEntries": [ ... ]` | 旅途日誌項目（支援 R2 永久 `r2Id` 與批次簽名續期） |
+| `"vacayLeave": { ... }` | `"vacayLeaves": [ ... ]` | 特休與連假規劃紀錄（通常同步於 `_global` 頻道） |
+| `"atlasBucketItem": { ... }` | `"atlasBucket": [ ... ]` | 世界足跡 Bucket List（通常同步於 `_global` 頻道） |
+
+> 🔒 **系統頻道隔離慣例 (`_global`)**：以底線 `_` 開頭的頻道（如 `_global`）用於跨旅程全域資料同步，Worker 會自動將其排除於 `GET /api/v1/channels` 列表與每日 Cron 推播外，不污染一般行程頻道。
 
 ---
 
@@ -295,6 +301,22 @@ resp = requests.post(
     timeout=10,
 )
 print(resp.status_code, resp.json())
+```
+
+### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
+Worker v2.5 內建零依賴 MCP Server（12 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`），完整套用 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
+```bash
+# 列出 MCP 工具清單
+curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+
+# 呼叫工具：查詢指定頻道摘要
+curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
+  -H "Authorization: Bearer <YOUR_TOKEN>" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_trip_summary","arguments":{"channel":"tokyo2026"}}}'
 ```
 
 ---

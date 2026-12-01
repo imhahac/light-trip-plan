@@ -1,13 +1,14 @@
-# Cloudflare Worker 全棧架構 (v2.4 · D1 + KV + R2 + AI + Email + DO + Turnstile) — 部署與驗證手冊
+# Cloudflare Worker 全棧架構 (v2.5 · D1 + KV + R2 + AI + MCP + Email + DO + Turnstile) — 部署與驗證手冊
 
-> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/media`、`/api/v1/ai/*`、`/api/v1/realtime/*`、`/api/v1/notify/test`、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入與雲端自動同步 API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
+> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/media`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*`、`/api/v1/notify/test`、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入、MCP 與雲端自動同步 API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
-### 架構分工（v2.4 全棧條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`media_files` 與 `ws_tickets`（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時自動無縫回退 KV。
+### 架構分工（v2.5 全棧條件式架構）
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道（含 `_global` 全域隔離頻道）、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`media_files` 與 `ws_tickets`（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時自動無縫回退 KV。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
-- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與照片並核發 24h HMAC-SHA256 簽名 URL（未綁定時前端自動回退 Base64）。
-- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據與訂房文字（內建 D1 每日額度防爆保護，未綁定時維持 BYOK）。
-- **Email Workers & Cron (`trip-in.domain` / `08:15 TW` · CF-1/CF-3)**：白名單 + DKIM/SPF 防偽轉寄入庫，以及每日 LINE + Resend 行程摘要推播。
+- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 單筆與批次續簽 URL（`/api/v1/media/sign-batch`，嚴格頻道隔離；未綁定時前端自動回退 Base64）。
+- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據／訂房文字與 AI 旅遊規劃助手（`/api/v1/ai/chat`，內建 D1 每日額度防爆保護，未綁定時維持 BYOK）。
+- **Streamable HTTP MCP Server (`POST /mcp` · v2.5 內建)**：零外部依賴 JSON-RPC 2.0 實作（`lib/mcpHandler.js`），開放 12 組旅遊工具給 Claude Desktop / Cursor / Windsurf，完整整合 `429` 限流與 Master / Sub-Key 權限隔離。
+- **Email Workers & Cron (`trip-in.domain` / `08:15 TW` · CF-1/CF-3)**：白名單 + DKIM/SPF 防偽轉寄入庫，以及每日 LINE + Resend 行程摘要推播（自動排除 `_global` 等系統頻道）。
 - **Durable Objects (`TripRoomDO` · 選配 CF-4)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets 即時旅伴廣播室與在線人數；搭配選配 **Turnstile** 防護匿名 `/share`。
 
 ### CI/CD 自動化部署與條件式綁定流程
@@ -20,7 +21,7 @@ flowchart LR
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO"]
     Inject --> Migrate["D1 Remote Migrations (0001 + 0002)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署 Worker v2.4 (trip-api.domain)"]
+    DryRun --> Deploy["部署 Worker v2.5 (trip-api.domain)"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -107,7 +108,7 @@ npx wrangler secret put AIRLABS_API_KEY
 
 ## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-> ⚠️ **注意**：v2.4 起 Worker 為多模組架構（`worker.js` 匯入 `./lib/mimeParser.js`），**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+> ⚠️ **注意**：v2.5 Worker 為多模組架構（`worker.js` 匯入 `./lib/mimeParser.js` 與 `./lib/mcpHandler.js`），**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
 
 ```bash
 cd cloudflare-worker
@@ -119,7 +120,7 @@ npx wrangler deploy
 
 ---
 
-## 🔍 部署後驗證 SOP (API v2.4)
+## 🔍 部署後驗證 SOP (API v2.5)
 
 部署完成後，請先在終端機設定變數（不寫入檔案）：
 ```bash
@@ -131,7 +132,7 @@ export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
 ```bash
 curl -sS "$WORKER_URL/api/v1/health"
 ```
-預期回傳包含 `"ok": true`、`"version": "2.4.0"`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
+預期回傳包含 `"ok": true`、`"version": "2.5.0"`、`"mcpEnabled": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
 
 ### 2. OpenAPI 3.1 規格書確認（免認證）
 ```bash
@@ -193,6 +194,15 @@ SHARE_ID=$(curl -sS -X POST "$WORKER_URL/share" \
 curl -sS "$WORKER_URL/share/$SHARE_ID"
 ```
 
+### 7. MCP Server 驗證 (`POST /mcp`)
+```bash
+curl -sS -X POST "$WORKER_URL/mcp" \
+  -H "Authorization: Bearer $API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+```
+預期回傳 JSON-RPC 2.0 回應且 `result.tools` 包含 12 組旅遊工具。
+
 ---
 
 ## 🧯 常見問題排錯 (Troubleshooting)
@@ -218,7 +228,7 @@ curl -sS "$WORKER_URL/share/$SHARE_ID"
 
 ---
 
-## 🚀 Cloudflare 全棧升級設定總覽（v2.4.0 · Phase CF-1 ～ CF-4）
+## 🚀 Cloudflare 全棧升級設定總覽（v2.5.0 · Phase CF-1 ～ CF-4 + TREK v3.0 Parity）
 
 所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
 

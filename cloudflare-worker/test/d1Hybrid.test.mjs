@@ -89,15 +89,22 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
   let kv;
   let env;
 
-  const req = (urlPath, { method = "GET", headers = {}, body } = {}, customEnv = env) =>
-    worker.fetch(
+  const req = (urlPath, { method = "GET", headers = {}, body } = {}, customEnv = env) => {
+    const isRawBody =
+      typeof body === "string" ||
+      body instanceof FormData ||
+      body instanceof Blob ||
+      body instanceof Uint8Array ||
+      body instanceof ArrayBuffer;
+    return worker.fetch(
       new Request(`https://worker.test${urlPath}`, {
         method,
         headers,
-        body: body !== undefined ? (typeof body === "string" ? body : JSON.stringify(body)) : undefined,
+        body: body !== undefined ? (isRawBody ? body : JSON.stringify(body)) : undefined,
       }),
       customEnv
     );
+  };
 
   beforeEach(() => {
     d1 = createRealSqliteD1();
@@ -826,11 +833,17 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     // Upload 1 image to tokyo-2026 and 1 image to osaka-2026
     const f1 = new FormData();
     f1.append("file", new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), "t1.png");
-    const u1 = await (await req("/api/v1/media?channel=tokyo-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f1 }, r2Env)).json();
+    const u1Res = await req("/api/v1/media?channel=tokyo-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f1 }, r2Env);
+    expect(u1Res.status).toBe(200);
+    const u1 = await u1Res.json();
+    expect(u1.id).toBeTruthy();
 
     const f2 = new FormData();
     f2.append("file", new Blob([new Uint8Array([4, 5, 6])], { type: "image/png" }), "o1.png");
-    const u2 = await (await req("/api/v1/media?channel=osaka-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f2 }, r2Env)).json();
+    const u2Res = await req("/api/v1/media?channel=osaka-2026", { method: "POST", headers: { Authorization: `Bearer ${MASTER}` }, body: f2 }, r2Env);
+    expect(u2Res.status).toBe(200);
+    const u2 = await u2Res.json();
+    expect(u2.id).toBeTruthy();
 
     // Issue Sub-Key limited ONLY to tokyo-2026
     const kRes = await req("/api/v1/keys", {
