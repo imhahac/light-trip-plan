@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, lazy, Suspense } from 'react';
 import {
     MapPin, Globe, Columns, LayoutList, Maximize2,
-    Briefcase, CalendarDays, Bookmark, Compass,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { AppProvider } from './contexts/AppContext';
@@ -40,6 +39,7 @@ import SearchFilterBar from './components/SearchFilterBar';
 import TabContent from './components/TabContent';
 import CostDashboard from './components/CostDashboard';
 import TrekHeader from './components/trek/TrekHeader';
+import TripSwitcher from './components/trek/TripSwitcher';
 import SplitPlannerView from './components/trek/SplitPlannerView';
 import CostManager from './components/trek/CostManager';
 import PackingAndTodoManager from './components/trek/PackingAndTodoManager';
@@ -125,14 +125,6 @@ const CONTENT_COMPONENT_BY_TAB = {
 };
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
-
-const TREK_TOP_NAV = [
-    { id: 'trips', label: 'My Trips', sub: '行程', icon: Briefcase, isHub: false },
-    { id: 'vacay', label: 'Vacay', sub: '特休', icon: CalendarDays, isHub: true },
-    { id: 'atlas', label: 'Atlas', sub: '足跡', icon: Globe, isHub: true },
-    { id: 'collections', label: 'Collections', sub: '口袋庫', icon: Bookmark, isHub: true },
-    { id: 'journal', label: 'Journey', sub: '日誌', icon: Compass, isHub: true },
-];
 
 function AppContent() {
     const { t } = useI18n();
@@ -295,48 +287,16 @@ function AppContent() {
         ws.tabs.some(tb => tb.key === activeTab) || 
         (ws.id === 'finance' && activeTab === 'analytics')
     ) || visibleWorkspaces[0] || WORKSPACES[0];
-    const isTrekHub = TREK_HUB_TABS.has(activeTab);
-    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal', 'vacay', 'atlas', 'collections'].includes(activeTab);
-    const ActiveForm = FORM_COMPONENT_BY_TAB[activeTab] || null;
-    const ActiveContent = CONTENT_COMPONENT_BY_TAB[activeTab] || TabContent;
+    // 唯讀分享模式下強制離開個人全域 Hub (Vacay/Atlas/Collections/Journey)，避免訪客看到本機個人資料
+    const effectiveTab = isSharedView && TREK_HUB_TABS.has(activeTab) ? 'planner' : activeTab;
+    const isTrekHub = !isSharedView && TREK_HUB_TABS.has(effectiveTab);
+    const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal', 'vacay', 'atlas', 'collections'].includes(effectiveTab);
+    const ActiveForm = FORM_COMPONENT_BY_TAB[effectiveTab] || null;
+    const ActiveContent = CONTENT_COMPONENT_BY_TAB[effectiveTab] || TabContent;
 
     return (
-        <div className="min-h-screen bg-[#f8f9fb] font-sans text-slate-900 pb-20">
+        <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-20">
             <TrekHeader />
-
-            {/* TREK-style Centered Pill Top Navigation Bar */}
-            {!isSharedView && (
-                <div className="bg-white/90 backdrop-blur-md border-b border-slate-200/75 px-4 py-2.5 flex items-center justify-center overflow-x-auto">
-                    <nav aria-label="主導覽列" className="inline-flex items-center gap-1 bg-slate-100/90 p-1 rounded-2xl border border-slate-200/70 shadow-xs">
-                        {TREK_TOP_NAV.map((nav) => {
-                            const Icon = nav.icon;
-                            const isActive = nav.isHub ? activeTab === nav.id : !isTrekHub;
-                            return (
-                                <button
-                                    key={nav.id}
-                                    type="button"
-                                    onClick={() => {
-                                        if (nav.isHub) {
-                                            setActiveTab(nav.id);
-                                        } else if (isTrekHub) {
-                                            setActiveTab(workspaceTabs?.planning || 'planner');
-                                        }
-                                    }}
-                                    className={`px-3.5 sm:px-4 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all whitespace-nowrap ${
-                                        isActive
-                                            ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200/60'
-                                            : 'text-slate-500 hover:text-slate-900 hover:bg-white/50'
-                                    }`}
-                                >
-                                    <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900' : 'text-slate-400'}`} />
-                                    <span>{nav.label}</span>
-                                    <span className="hidden lg:inline text-[10px] font-semibold text-slate-400">{nav.sub}</span>
-                                </button>
-                            );
-                        })}
-                    </nav>
-                </div>
-            )}
 
             <div className="mx-auto p-4 md:p-6 max-w-[1600px] w-full">
                 {isTrekHub ? (
@@ -345,31 +305,36 @@ function AppContent() {
                     </Suspense>
                 ) : (
                 <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
-                    {/* Primary Workspace Navigation (商業高密度分組頁籤) */}
-                    <div className="hidden md:flex items-center border-b border-slate-700 bg-slate-900 text-white px-2 pt-2 gap-1">
-                        {visibleWorkspaces.map(ws => {
-                            const isActiveWs = currentWorkspace.id === ws.id;
-                            return (
-                                <button
-                                    key={ws.id}
-                                    onClick={() => {
-                                        if (!isActiveWs) setActiveTab(workspaceTabs?.[ws.id] || ws.defaultTab);
-                                    }}
-                                    className={`px-5 py-3 text-xs font-bold rounded-t-xl transition-all border-b-2 flex items-center gap-2 ${
-                                        isActiveWs
-                                            ? 'bg-white text-slate-900 border-indigo-600 shadow-sm'
-                                            : 'border-transparent text-slate-400 hover:text-slate-200 hover:bg-slate-800/60'
-                                    }`}
-                                >
-                                    <span>{ws.label}</span>
-                                    <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold ${
-                                        isActiveWs ? 'bg-indigo-50 text-indigo-700' : 'bg-slate-800 text-slate-400'
-                                    }`}>
-                                        {ws.tabs.length}
-                                    </span>
-                                </button>
-                            );
-                        })}
+                    {/* My Trips 單一情境列：左側旅程切換器 ＋ 右側 4 大工作台分組 */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-2.5">
+                        <TripSwitcher />
+
+                        <div className="hidden md:flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/60">
+                            {visibleWorkspaces.map(ws => {
+                                const isActiveWs = currentWorkspace.id === ws.id;
+                                return (
+                                    <button
+                                        key={ws.id}
+                                        type="button"
+                                        onClick={() => {
+                                            if (!isActiveWs) setActiveTab(workspaceTabs?.[ws.id] || ws.defaultTab);
+                                        }}
+                                        className={`px-3.5 py-1.5 text-xs font-bold rounded-lg transition-all flex items-center gap-1.5 ${
+                                            isActiveWs
+                                                ? 'bg-slate-900 text-white shadow-xs'
+                                                : 'text-slate-600 hover:text-slate-900 hover:bg-white/70'
+                                        }`}
+                                    >
+                                        <span>{ws.label}</span>
+                                        <span className={`text-[10px] px-1.5 py-0.5 rounded-full font-mono font-semibold ${
+                                            isActiveWs ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-500'
+                                        }`}>
+                                            {ws.tabs.length}
+                                        </span>
+                                    </button>
+                                );
+                            })}
+                        </div>
                     </div>
 
                     {/* Secondary Sub-tab Navigation Bar (若當前工作區包含多個視圖) */}

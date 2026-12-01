@@ -43,6 +43,10 @@ const COLLECTIONS_MAP_STYLE = {
     ],
 };
 
+function hasValidCoord(val) {
+    return val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val));
+}
+
 const CATEGORY_META = {
     restaurant: { label: '餐廳美食', emoji: '🍜', pill: 'bg-orange-50 text-orange-700 border-orange-200', avatar: 'bg-orange-100 text-orange-700' },
     cafe: { label: 'Bar / Cafe', emoji: '☕', pill: 'bg-amber-50 text-amber-700 border-amber-200', avatar: 'bg-amber-100 text-amber-700' },
@@ -152,7 +156,7 @@ export default function CollectionsView() {
         markersRef.current.forEach((m) => m.remove());
         markersRef.current = [];
 
-        const geoItems = filtered.filter((it) => Number.isFinite(Number(it.lat)) && Number.isFinite(Number(it.lng)));
+        const geoItems = filtered.filter((it) => hasValidCoord(it.lat) && hasValidCoord(it.lng));
         const bounds = new maplibregl.LngLatBounds();
 
         geoItems.forEach((it) => {
@@ -189,7 +193,7 @@ export default function CollectionsView() {
 
     const focusItemOnMap = (item) => {
         setFocusedId(item.id);
-        if (mapRef.current && Number.isFinite(Number(item.lat)) && Number.isFinite(Number(item.lng))) {
+        if (mapRef.current && hasValidCoord(item.lat) && hasValidCoord(item.lng)) {
             mapRef.current.flyTo({ center: [Number(item.lng), Number(item.lat)], zoom: 14, duration: 700 });
         }
     };

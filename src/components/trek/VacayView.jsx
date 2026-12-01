@@ -151,6 +151,11 @@ export default function VacayView() {
             }
             return;
         }
+        // 若該日屬於既有多日假單，避免重複疊加扣雙倍天數，提示使用者先清除
+        if (existing?.leave?.id && existing.leave.startDate !== existing.leave.endDate) {
+            toast.info('此日已包含於多日請假紀錄中，若需修改請先切換「清除」筆刷移除原假單');
+            return;
+        }
         // 若該日已有單日假單且換筆刷，先刪舊再寫新
         if (existing?.leave?.id && existing.leave.startDate === existing.leave.endDate) {
             await vacayLeaveRepo.delete(existing.leave.id);

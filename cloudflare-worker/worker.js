@@ -2889,7 +2889,8 @@ export default {
         let parsedBody;
         try {
           const rawText = await request.text();
-          if (rawText.length > MAX_PAYLOAD_BYTES) {
+          const rawByteLen = new TextEncoder().encode(rawText).byteLength;
+          if (rawByteLen > MAX_PAYLOAD_BYTES) {
             return json({ error: "承載資料過大 (上限 900KB)" }, 413);
           }
           parsedBody = JSON.parse(rawText);
@@ -3161,7 +3162,7 @@ export default {
 
       try {
         const body = await request.text();
-        if (body.length > MAX_PAYLOAD_BYTES) {
+        if (new TextEncoder().encode(body).byteLength > MAX_PAYLOAD_BYTES) {
           return json({ error: "承載資料過大 (上限 900KB)" }, 413);
         }
 
@@ -3222,9 +3223,9 @@ export default {
         return json({ error: "缺少必要的 'url' 參數" }, 400);
       }
 
-      // Workers Free 免費 Edge Cache：命中時直接回傳，省下外部 Subrequests 與轉址延遲
+      // Workers Free 免費 Edge Cache：使用真實 Worker Origin（避免合成 .internal 網域被 Cache API 略過）
       const edgeCache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
-      const cacheKey = edgeCache ? new Request(`https://edge-cache.internal/unshorten?url=${encodeURIComponent(targetUrl)}`, { method: "GET" }) : null;
+      const cacheKey = edgeCache ? new Request(`${url.origin}/__edge_cache/unshorten?url=${encodeURIComponent(targetUrl)}`, { method: "GET" }) : null;
       if (edgeCache && cacheKey) {
         try {
           const cached = await edgeCache.match(cacheKey);
@@ -3315,9 +3316,9 @@ export default {
         return json({ error: "參數 'api' 無效。請使用 'unshorten'、'aviationstack' 或 'airlabs'" }, 400);
       }
 
-      // Workers Free 免費 Edge Cache：航班查詢快取 5 分鐘（驗證通過後才讀快取，保護付費 API 額度）
+      // Workers Free 免費 Edge Cache：航班查詢快取 5 分鐘（驗證通過後才讀快取，使用真實 Worker Origin）
       const edgeCache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
-      const flightCacheKey = edgeCache ? new Request(`https://edge-cache.internal/flight/${apiType}/${flightNo}`, { method: "GET" }) : null;
+      const flightCacheKey = edgeCache ? new Request(`${url.origin}/__edge_cache/flight/${apiType}/${flightNo}`, { method: "GET" }) : null;
       if (edgeCache && flightCacheKey) {
         try {
           const cached = await edgeCache.match(flightCacheKey);
