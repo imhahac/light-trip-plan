@@ -4,6 +4,7 @@ import { AIRPORT_COORDINATES, loadGoogleMapsApi, getAirportCoordinates } from '.
 import { logger } from '../utils/logger';
 import { MAP } from '../constants/config';
 import { HotelForMapPropType, TripForMapPropType } from '../types/propTypes';
+import MapPlaceSearchBox from './trek/MapPlaceSearchBox';
 
 export default function TripMap({ itinerary, hotels, onClearSelectedTrip, selectedTripId, selectedHotelId }) {
     const mapRef = useRef(null);
@@ -11,6 +12,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
     const [error, setError] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const markersRef = useRef([]);
+    const searchMarkerRef = useRef(null);
     const directionsRendererRef = useRef(null);
     const [selectedDay, setSelectedDay] = useState(null); // null means All Days
     const [travelMode, setTravelMode] = useState('TRANSIT'); // TRANSIT or DRIVING
@@ -109,7 +111,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
             }
         };
         initMap();
-        
+
         return () => { 
             isMounted = false; 
             if (map && window.google) {
@@ -325,6 +327,30 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
     const targetTrip = selectedTripId && itinerary.length > 0 ? itinerary[0] : null;
 
+    const handleSelectSearchPlace = (place) => {
+        if (!mapInstance || !window.google?.maps) return;
+        const lat = Number(place?.lat);
+        const lng = Number(place?.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.setMap(null);
+        }
+        const pos = { lat, lng };
+        const marker = new window.google.maps.Marker({
+            position: pos,
+            map: mapInstance,
+            title: place.name,
+            animation: window.google.maps.Animation.DROP,
+        });
+        const info = new window.google.maps.InfoWindow({
+            content: `<div style="font-size:12px;max-width:220px;"><strong>${String(place.name || '').replace(/</g, '&lt;')}</strong><div style="color:#64748b;margin-top:2px;">${String(place.address || '').replace(/</g, '&lt;')}</div></div>`,
+        });
+        info.open(mapInstance, marker);
+        searchMarkerRef.current = marker;
+        mapInstance.panTo(pos);
+        mapInstance.setZoom(14);
+    };
+
     return (
         <div className="flex flex-col h-full space-y-4">
             <div className="flex items-center justify-between px-2">
@@ -383,6 +409,14 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
             )}
 
             <div className="w-full h-[500px] bg-slate-100 rounded-2xl overflow-hidden shadow-inner border border-slate-200 relative">
+                {!error && (
+                    <div className="absolute top-3 left-3 right-3 sm:left-auto z-20 sm:w-72">
+                        <MapPlaceSearchBox
+                            onSelectPlace={handleSelectSearchPlace}
+                            className="w-full"
+                        />
+                    </div>
+                )}
                 {isLoading && <div className="absolute inset-0 flex items-center justify-center bg-slate-50/80 z-10"><div className="animate-spin rounded-full h-10 w-10 border-b-2 border-indigo-600"></div></div>}
                 {error && <div className="absolute inset-0 flex items-center justify-center bg-slate-50 z-10 p-6 text-center"><div className="text-red-500 font-bold bg-red-50 p-4 rounded-xl border border-red-100">⚠️ {error}</div></div>}
                 <div ref={mapRef} className="w-full h-full" />

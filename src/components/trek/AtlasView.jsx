@@ -21,6 +21,7 @@ import {
 } from '../../services/atlas/atlasStatsService';
 import { atlasBucketRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
+import { searchPlaces } from '../../services/places/placeSearchService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useTicketDataContext, useHotelDataContext } from '../../contexts/DataContext';
 import { useI18n } from '../../i18n';
@@ -93,11 +94,14 @@ export default function AtlasView() {
     const mapContainerRef = useRef(null);
     const mapRef = useRef(null);
     const markersRef = useRef([]);
+    const searchMarkerRef = useRef(null);
 
     const [stats, setStats] = useState(null);
     const [hudTab, setHudTab] = useState('stats'); // stats | bucket | routes
     const [search, setSearch] = useState('');
     const [searchFocused, setSearchFocused] = useState(false);
+    const [placeResults, setPlaceResults] = useState([]);
+    const [isSearchingPlaces, setIsSearchingPlaces] = useState(false);
     const [isSyncing, setIsSyncing] = useState(false);
 
     const refreshStats = useCallback(async () => {
@@ -190,6 +194,51 @@ export default function AtlasView() {
         }
     };
 
+    const flyToPlace = (place) => {
+        const map = mapRef.current;
+        const lat = Number(place?.lat);
+        const lng = Number(place?.lng);
+        if (!map || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.remove();
+            searchMarkerRef.current = null;
+        }
+        const el = document.createElement('div');
+        el.style.cssText = 'width:32px;height:32px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:14px;';
+        el.textContent = '📍';
+        searchMarkerRef.current = new maplibregl.Marker({ element: el })
+            .setLngLat([lng, lat])
+            .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`))
+            .addTo(map);
+        searchMarkerRef.current.togglePopup();
+        map.flyTo({ center: [lng, lat], zoom: 12, duration: 900 });
+        setSearchFocused(false);
+    };
+
+    useEffect(() => {
+        const q = search.trim();
+        if (q.length < 2) {
+            setPlaceResults([]);
+            return undefined;
+        }
+        let cancelled = false;
+        const timer = setTimeout(async () => {
+            setIsSearchingPlaces(true);
+            try {
+                const res = await searchPlaces(q);
+                if (!cancelled) setPlaceResults((res || []).slice(0, 5));
+            } catch {
+                if (!cancelled) setPlaceResults([]);
+            } finally {
+                if (!cancelled) setIsSearchingPlaces(false);
+            }
+        }, 450);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+        };
+    }, [search]);
+
     const handleMarkCountry = async (cc, status) => {
         await atlasBucketRepo.save({ countryCode: cc, name: getCountryDisplayName(cc), status });
         toast.success(`已將 ${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)} 標記為${status === 'visited' ? '已造訪' : '願望清單'}`);
@@ -256,8 +305,8 @@ export default function AtlasView() {
                         placeholder={t('atlas.searchPlaceholder')}
                         className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-lg text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                     />
-                    {searchFocused && searchMatches.length > 0 && (
-                        <div className="absolute top-full mt-2 inset-x-0 bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-slate-200/80 p-1.5 max-h-64 overflow-y-auto">
+                    {searchFocused && (searchMatches.length > 0 || placeResults.length > 0 || isSearchingPlaces) && (
+                        <div className="absolute top-full mt-2 inset-x-0 bg-white/95 backdrop-blur-xl rounded-2xl shadow-2xl border border-slate-200/80 p-1.5 max-h-72 overflow-y-auto">
                             {searchMatches.map(([cc, name]) => (
                                 <div key={cc} className="flex items-center justify-between px-3 py-2 rounded-xl hover:bg-slate-50 text-xs">
                                     <button
@@ -286,6 +335,26 @@ export default function AtlasView() {
                                         </button>
                                     </div>
                                 </div>
+                            ))}
+                            {isSearchingPlaces && (
+                                <div className="px-3 py-2 text-[11px] text-slate-400 flex items-center gap-2">
+                                    <Loader2 className="w-3 h-3 animate-spin" />
+                                    <span>{t('collections.mapSearching')}</span>
+                                </div>
+                            )}
+                            {placeResults.map((place) => (
+                                <button
+                                    key={place.id}
+                                    type="button"
+                                    onMouseDown={() => flyToPlace(place)}
+                                    className="w-full text-left px-3 py-2 rounded-xl hover:bg-indigo-50/70 text-xs flex items-start gap-2"
+                                >
+                                    <span className="text-sm shrink-0">📍</span>
+                                    <div className="min-w-0">
+                                        <div className="font-bold text-slate-800 truncate">{place.name}</div>
+                                        <div className="text-[10px] text-slate-400 truncate">{place.address}</div>
+                                    </div>
+                                </button>
                             ))}
                         </div>
                     )}

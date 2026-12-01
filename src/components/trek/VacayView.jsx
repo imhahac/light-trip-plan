@@ -379,11 +379,11 @@ export default function VacayView() {
                         ) : (
                             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                                 {suggestions.slice(0, 6).map((sug) => (
-                                    <div key={`${sug.holidayDate}_${sug.startDate}`} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
+                                    <div key={sug.id || `${sug.startDate}_${sug.endDate}`} className="p-2.5 rounded-xl bg-slate-50 border border-slate-100 space-y-1.5">
                                         <div className="flex items-center justify-between gap-1">
                                             <span className="text-xs font-extrabold text-slate-800 truncate">{sug.holidayName}</span>
                                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold shrink-0">
-                                                {t('vacay.bridgeRatio', { leave: sug.leaveNeeded, total: sug.totalDaysOff })}
+                                                {t('vacay.bridgeRatio', { leave: sug.leaveNeeded, total: sug.totalDays ?? sug.totalDaysOff ?? 0 })}
                                             </span>
                                         </div>
                                         <div className="flex items-center justify-between text-[10px] text-slate-500">

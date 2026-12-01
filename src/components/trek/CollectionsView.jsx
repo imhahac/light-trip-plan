@@ -20,6 +20,7 @@ import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/a
 import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
+import MapPlaceSearchBox from './MapPlaceSearchBox';
 
 const COLLECTIONS_MAP_STYLE = {
     version: 8,
@@ -72,6 +73,7 @@ export default function CollectionsView() {
     const mapContainerRef = useRef(null);
     const mapRef = useRef(null);
     const markersRef = useRef([]);
+    const searchMarkerRef = useRef(null);
 
     const [draft, setDraft] = useState({
         name: '',
@@ -144,6 +146,10 @@ export default function CollectionsView() {
         return () => {
             markersRef.current.forEach((m) => m.remove());
             markersRef.current = [];
+            if (searchMarkerRef.current) {
+                searchMarkerRef.current.remove();
+                searchMarkerRef.current = null;
+            }
             if (mapRef.current) {
                 mapRef.current.remove();
                 mapRef.current = null;
@@ -198,6 +204,53 @@ export default function CollectionsView() {
         if (mapRef.current && hasValidCoord(item.lat) && hasValidCoord(item.lng)) {
             mapRef.current.flyTo({ center: [Number(item.lng), Number(item.lat)], zoom: 14, duration: 700 });
         }
+    };
+
+    const handlePreviewSearchResult = (place) => {
+        if (!mapRef.current || !hasValidCoord(place.lat) || !hasValidCoord(place.lng)) return;
+        const lng = Number(place.lng);
+        const lat = Number(place.lat);
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.remove();
+            searchMarkerRef.current = null;
+        }
+        const el = document.createElement('div');
+        el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;';
+        el.textContent = '📍';
+        searchMarkerRef.current = new maplibregl.Marker({ element: el })
+            .setLngLat([lng, lat])
+            .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`))
+            .addTo(mapRef.current);
+        searchMarkerRef.current.togglePopup();
+        mapRef.current.flyTo({ center: [lng, lat], zoom: 15, duration: 800 });
+    };
+
+    const handleSaveSearchResult = async (place) => {
+        const catMap = {
+            restaurant: 'restaurant',
+            fast_food: 'restaurant',
+            cafe: 'cafe',
+            bar: 'cafe',
+            hotel: 'hotel',
+            park: 'nature',
+            mall: 'shopping',
+            supermarket: 'shopping',
+        };
+        const listTarget = selectedList !== 'ALL' ? selectedList : (draft.listName || '預設清單');
+        await collectionRepo.save({
+            name: place.name,
+            listName: listTarget,
+            category: catMap[place.category] || 'attraction',
+            status: 'want',
+            rating: 0,
+            address: place.address || '',
+            notes: '',
+            ...(hasValidCoord(place.lat) ? { lat: Number(place.lat) } : {}),
+            ...(hasValidCoord(place.lng) ? { lng: Number(place.lng) } : {}),
+        });
+        toast.success(t('collections.mapSavedToast', { name: place.name }));
+        handlePreviewSearchResult(place);
+        await loadItems();
     };
 
     const handleAdd = async (e) => {
@@ -613,17 +666,13 @@ export default function CollectionsView() {
                     {/* Right Live MapLibre Map */}
                     <div className="xl:col-span-6 h-[560px] rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 relative shadow-xs">
                         <div ref={mapContainerRef} className="w-full h-full" />
-                        <div className="absolute top-3 right-3 z-10 w-56">
-                            <div className="relative">
-                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                                <input
-                                    type="text"
-                                    value={search}
-                                    onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="Search places..."
-                                    className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white/95 backdrop-blur-md shadow-md border border-slate-200/80 text-xs font-medium"
-                                />
-                            </div>
+                        <div className="absolute top-3 right-3 left-3 sm:left-auto z-10 sm:w-72">
+                            <MapPlaceSearchBox
+                                onSelectPlace={handlePreviewSearchResult}
+                                onActionPlace={handleSaveSearchResult}
+                                actionLabel={t('collections.mapSaveSpot')}
+                                className="w-full"
+                            />
                         </div>
                     </div>
                 </div>

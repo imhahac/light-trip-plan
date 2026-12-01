@@ -18,6 +18,7 @@ import { collectionRepo } from '../../services/db';
 import { buildGradedTrackGeoJson } from '../../services/import/geoImportService';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
 import { useI18n } from '../../i18n';
+import MapPlaceSearchBox from './MapPlaceSearchBox';
 
 function escapeHtml(str) {
     return String(str ?? '')
@@ -152,6 +153,7 @@ export default function MapLibreView({
     const mapRef = useRef(null);
     const markersRef = useRef([]);
     const poiMarkersRef = useRef([]);
+    const searchMarkerRef = useRef(null);
     const [isMapLoaded, setIsMapLoaded] = useState(false);
     const [styleVersion, setStyleVersion] = useState(0);
     const [currentStyleId, setCurrentStyleId] = useState('streets');
@@ -605,13 +607,55 @@ export default function MapLibreView({
         setIsFetchingPoi(false);
     };
 
+    const handleSelectSearchPlace = (place) => {
+        const map = mapRef.current;
+        if (!map || !Number.isFinite(Number(place?.lat)) || !Number.isFinite(Number(place?.lng))) return;
+        const lng = Number(place.lng);
+        const lat = Number(place.lat);
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.remove();
+            searchMarkerRef.current = null;
+        }
+        const el = document.createElement('div');
+        el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;';
+        el.textContent = '📍';
+        searchMarkerRef.current = new maplibregl.Marker({ element: el })
+            .setLngLat([lng, lat])
+            .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`))
+            .addTo(map);
+        searchMarkerRef.current.togglePopup();
+        map.flyTo({ center: [lng, lat], zoom: 15, duration: 800 });
+    };
+
+    const handleAddSearchPlaceToDay = (place) => {
+        handleSelectSearchPlace(place);
+        if (onAddPoiToDay) {
+            onAddPoiToDay({
+                name: place.name,
+                address: place.address || '',
+                lat: Number(place.lat),
+                lng: Number(place.lng),
+                category: place.category || 'attraction',
+            });
+        }
+    };
+
     return (
         <div className="relative w-full h-full min-h-[400px]">
             {/* MapLibre DOM 容器 */}
             <div ref={mapContainerRef} className="w-full h-full absolute inset-0" />
 
             {/* 視角與 POI 探索浮動工具列 */}
-            <div className="absolute top-3 left-3 right-12 z-10 flex flex-wrap items-center gap-1.5">
+            <div className="absolute top-3 left-3 right-12 z-10 flex flex-col gap-2 pointer-events-none">
+                <div className="pointer-events-auto max-w-xs">
+                    <MapPlaceSearchBox
+                        onSelectPlace={handleSelectSearchPlace}
+                        onActionPlace={onAddPoiToDay ? handleAddSearchPlaceToDay : null}
+                        actionLabel={t('map.addToDay', '加入行程')}
+                        className="w-full"
+                    />
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
                 <button
                     onClick={() => handleTogglePOI('sights')}
                     className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
@@ -736,6 +780,7 @@ export default function MapLibreView({
                             {s.label}
                         </button>
                     ))}
+                </div>
                 </div>
             </div>
 
