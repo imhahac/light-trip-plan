@@ -30,6 +30,7 @@ import TicketForm from './components/TicketForm';
 import HotelForm from './features/hotels/components/HotelForm';
 import ActivityForm from './components/ActivityForm';
 import MobileBottomNav from './components/trek/MobileBottomNav';
+import BuildFooter from './components/layout/BuildFooter';
 const AiAssistantDrawer = lazy(() => import('./components/trek/AiAssistantDrawer'));
 const JourneyView = lazy(() => import('./components/trek/JourneyView'));
 const VacayView = lazy(() => import('./components/trek/VacayView'));
@@ -481,9 +482,7 @@ function AppContent() {
                 </div>
                 )}
 
-                <footer className="mt-12 text-center text-xs text-slate-400 pb-4 md:pb-8 hidden md:block font-medium">
-                    &copy; {new Date().getFullYear()} Light Trip Plan. 智能離線旅遊規劃系統.
-                </footer>
+                <BuildFooter />
             </div>
             <MobileBottomNav />
             <Suspense fallback={null}>

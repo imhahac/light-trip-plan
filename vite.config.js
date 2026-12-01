@@ -1,4 +1,5 @@
 import dns from 'node:dns'
+import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { VitePWA } from 'vite-plugin-pwa'
@@ -12,10 +13,47 @@ if (typeof dns.setDefaultResultOrder === 'function') {
 const rawBasePath = (process.env.VITE_BASE_PATH || '/light-trip-plan/').trim()
 const normalizedBasePath = rawBasePath.endsWith('/') ? rawBasePath : `${rawBasePath}/`
 
+function resolveBuildSha() {
+    const envSha = (process.env.GITHUB_SHA || process.env.CF_PAGES_COMMIT_SHA || '').trim()
+    if (envSha) return envSha.slice(0, 7)
+    try {
+        return execSync('git rev-parse --short HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim().slice(0, 7) || 'local'
+    } catch {
+        return 'local'
+    }
+}
+
+const APP_VERSION = '3.0.0'
+const BUILD_SHA = resolveBuildSha()
+const BUILD_TIME = new Date().toISOString()
+
+function emitVersionJsonPlugin() {
+    return {
+        name: 'emit-version-json',
+        generateBundle() {
+            this.emitFile({
+                type: 'asset',
+                fileName: 'version.json',
+                source: JSON.stringify({
+                    version: APP_VERSION,
+                    commit: BUILD_SHA,
+                    builtAt: BUILD_TIME,
+                }, null, 2),
+            })
+        },
+    }
+}
+
 // https://vitejs.dev/config/
 export default defineConfig({
+    define: {
+        __APP_VERSION__: JSON.stringify(APP_VERSION),
+        __BUILD_SHA__: JSON.stringify(BUILD_SHA),
+        __BUILD_TIME__: JSON.stringify(BUILD_TIME),
+    },
     plugins: [
         react(),
+        emitVersionJsonPlugin(),
         VitePWA({
             registerType: 'autoUpdate',
             injectRegister: 'auto',

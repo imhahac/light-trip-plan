@@ -47,25 +47,36 @@ const COUNTRY_REGION = {
 const ATLAS_LIGHT_MAP_STYLE = {
     version: 8,
     sources: {
-        'carto-positron': {
+        'esri-gray-base': {
             type: 'raster',
             tiles: [
-                'https://a.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-                'https://b.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-                'https://c.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
-                'https://d.basemaps.cartocdn.com/light_all/{z}/{x}/{y}@2x.png',
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}',
             ],
             tileSize: 256,
-            attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+            attribution: 'Tiles &copy; Esri',
+        },
+        'esri-gray-ref': {
+            type: 'raster',
+            tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
         },
     },
     layers: [
         {
-            id: 'carto-positron-layer',
+            id: 'esri-gray-base-layer',
             type: 'raster',
-            source: 'carto-positron',
+            source: 'esri-gray-base',
             minzoom: 0,
-            maxzoom: 19,
+            maxzoom: 16,
+        },
+        {
+            id: 'esri-gray-ref-layer',
+            type: 'raster',
+            source: 'esri-gray-ref',
+            minzoom: 0,
+            maxzoom: 16,
         },
     ],
 };
