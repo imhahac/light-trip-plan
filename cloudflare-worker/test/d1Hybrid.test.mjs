@@ -883,8 +883,8 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     await env.TRIPS_DB.prepare("INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, ?)").bind("2020-01-01", 12).run();
     await env.TRIPS_DB.prepare("INSERT INTO cron_runs (run_date, channel, sent_at, channels_sent) VALUES (?, ?, ?, ?)").bind("2020-01-01", "tokyo", "2020-01-01T00:15:00Z", "line").run();
 
-    // Trigger weekly cleanup Cron ("0 3 * * 0")
-    await worker.scheduled({ cron: "0 3 * * 0" }, env, null);
+    // Trigger weekly cleanup Cron ("0 3 * * SUN")
+    await worker.scheduled({ cron: "0 3 * * SUN" }, env, null);
 
     const idemLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM idempotency_keys").first();
     const wsLeft = await env.TRIPS_DB.prepare("SELECT COUNT(*) as c FROM ws_tickets").first();

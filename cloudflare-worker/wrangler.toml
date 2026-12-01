@@ -9,8 +9,9 @@ keep_vars = true
 enabled = true
 
 # ── Cron Triggers（Workers Free 最多 3 個：每日 08:15 TW 推播 + 每週日 11:00 TW 資料庫清理） ──
+# 注意：Cloudflare Cron 星期欄位為 1-7 (SUN-SAT)，不支援 0
 [triggers]
-crons = ["15 0 * * *", "0 3 * * 0"]
+crons = ["15 0 * * *", "0 3 * * SUN"]
 
 # ── KV Namespace 綁定（專責 /share/:uuid 30 天 TTL 唯讀分享快照；未綁定 D1 時亦作 API 回退） ──
 # 步驟：
