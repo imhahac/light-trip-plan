@@ -191,8 +191,8 @@ export default function AiAssistantDrawer() {
                                 className="px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700"
                             >
                                 <option value="workers-ai">☁️ Cloudflare Workers AI (免 Key)</option>
-                                <option value="gemini">🔑 BYOK Gemini 2.0 Flash</option>
-                                <option value="openai">🔑 BYOK OpenAI GPT-4o-mini</option>
+                                <option value="gemini">🔑 BYOK Gemini 3 Flash</option>
+                                <option value="openai">🔑 BYOK OpenAI GPT-5.4 mini</option>
                             </select>
                             {provider !== 'workers-ai' && (
                                 <input
