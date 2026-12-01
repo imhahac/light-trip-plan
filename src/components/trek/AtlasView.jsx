@@ -23,6 +23,7 @@ import { atlasBucketRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useTicketDataContext, useHotelDataContext } from '../../contexts/DataContext';
+import { useI18n } from '../../i18n';
 
 const COUNTRY_CENTROIDS = {
     TW: [121.0, 23.7], JP: [138.25, 36.2], KR: [127.77, 35.9], TH: [100.99, 15.87],
@@ -87,6 +88,7 @@ export default function AtlasView() {
     const { trips = [] } = useTrek();
     const { tickets = [] } = useTicketDataContext();
     const { rawHotels = [] } = useHotelDataContext();
+    const { t } = useI18n();
 
     const mapContainerRef = useRef(null);
     const mapRef = useRef(null);
@@ -251,7 +253,7 @@ export default function AtlasView() {
                         onFocus={() => setSearchFocused(true)}
                         onBlur={() => setTimeout(() => setSearchFocused(false), 180)}
                         onChange={(e) => setSearch(e.target.value)}
-                        placeholder="搜尋國家標記足跡或願望清單 (例如：日本、冰島、IS)..."
+                        placeholder={t('atlas.searchPlaceholder')}
                         className="w-full pl-10 pr-4 py-2.5 rounded-full bg-white/90 backdrop-blur-md border border-slate-200/80 shadow-lg text-xs font-semibold text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-400"
                     />
                     {searchFocused && searchMatches.length > 0 && (
@@ -273,14 +275,14 @@ export default function AtlasView() {
                                             onMouseDown={() => handleMarkCountry(cc, 'visited')}
                                             className="px-2.5 py-1 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-bold text-[11px]"
                                         >
-                                            ✅ 已造訪
+                                            {t('atlas.markVisited')}
                                         </button>
                                         <button
                                             type="button"
                                             onMouseDown={() => handleMarkCountry(cc, 'bucket')}
                                             className="px-2.5 py-1 rounded-full bg-amber-50 hover:bg-amber-100 text-amber-700 font-bold text-[11px]"
                                         >
-                                            ⭐ 願望
+                                            {t('atlas.markBucket')}
                                         </button>
                                     </div>
                                 </div>
@@ -303,7 +305,7 @@ export default function AtlasView() {
                             }`}
                         >
                             <Globe className="w-3.5 h-3.5" />
-                            <span>Stats 統計</span>
+                            <span>{t('atlas.tabStats')}</span>
                         </button>
                         <button
                             type="button"
@@ -313,7 +315,7 @@ export default function AtlasView() {
                             }`}
                         >
                             <Star className="w-3.5 h-3.5 text-amber-500" />
-                            <span>Bucket List ({stats?.bucketCountries?.length || 0})</span>
+                            <span>{t('atlas.tabBucket')} ({stats?.bucketCountries?.length || 0})</span>
                         </button>
                         <button
                             type="button"
@@ -323,7 +325,7 @@ export default function AtlasView() {
                             }`}
                         >
                             <Plane className="w-3.5 h-3.5 text-sky-600" />
-                            <span>飛行與同步</span>
+                            <span>{t('atlas.tabRoutes')}</span>
                         </button>
                     </div>
 
@@ -381,9 +383,9 @@ export default function AtlasView() {
                     {hudTab === 'bucket' && stats && (
                         <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
                             <div className="flex flex-wrap gap-1.5 items-center">
-                                <span className="text-[10px] font-extrabold text-emerald-700 uppercase mr-1">已造訪</span>
+                                <span className="text-[10px] font-extrabold text-emerald-700 uppercase mr-1">{t('atlas.visitedLabel')}</span>
                                 {stats.visitedCountries.length === 0 ? (
-                                    <span className="text-[11px] text-slate-400">尚無紀錄，可由上方搜尋列加入</span>
+                                    <span className="text-[11px] text-slate-400">{t('atlas.visitedEmpty')}</span>
                                 ) : stats.visitedCountries.map((cc) => (
                                     <button
                                         key={cc}
@@ -396,9 +398,9 @@ export default function AtlasView() {
                                 ))}
                             </div>
                             <div className="flex flex-wrap gap-1.5 items-center pt-1">
-                                <span className="text-[10px] font-extrabold text-amber-700 uppercase mr-1">願望清單</span>
+                                <span className="text-[10px] font-extrabold text-amber-700 uppercase mr-1">{t('atlas.bucketLabel')}</span>
                                 {stats.bucketCountries.length === 0 ? (
-                                    <span className="text-[11px] text-slate-400">點選上方搜尋列加入 ⭐ 願望國家</span>
+                                    <span className="text-[11px] text-slate-400">{t('atlas.bucketEmpty')}</span>
                                 ) : stats.bucketCountries.map((cc) => (
                                     <span
                                         key={cc}
@@ -410,7 +412,7 @@ export default function AtlasView() {
                                         <button
                                             type="button"
                                             onClick={() => handleMarkCountry(cc, 'visited')}
-                                            title="標記為已造訪"
+                                            title={t('atlas.markVisitedTitle')}
                                             className="text-emerald-600 hover:text-emerald-800"
                                         >
                                             <Plus className="w-3 h-3" />
@@ -418,7 +420,7 @@ export default function AtlasView() {
                                         <button
                                             type="button"
                                             onClick={() => handleRemoveCountry(cc)}
-                                            title="移除"
+                                            title={t('atlas.removeTitle')}
                                             className="text-slate-400 hover:text-rose-500"
                                         >
                                             <Trash2 className="w-3 h-3" />
@@ -434,15 +436,15 @@ export default function AtlasView() {
                         <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
                             <div className="flex flex-wrap items-center gap-4">
                                 <div>
-                                    <span className="text-[10px] text-slate-400 font-bold block">總飛行里程</span>
-                                    <span className="font-black text-slate-900">{stats.totalFlightKm.toLocaleString()} km ({stats.totalSegments} 航段)</span>
+                                    <span className="text-[10px] text-slate-400 font-bold block">{t('atlas.totalDistance')}</span>
+                                    <span className="font-black text-slate-900">{stats.totalFlightKm.toLocaleString()} km ({t('atlas.segments', { count: stats.totalSegments })})</span>
                                 </div>
                                 <div>
-                                    <span className="text-[10px] text-slate-400 font-bold block">最常搭航空</span>
+                                    <span className="text-[10px] text-slate-400 font-bold block">{t('atlas.topAirline')}</span>
                                     <span className="font-black text-slate-900">{stats.topAirline}</span>
                                 </div>
                                 <div>
-                                    <span className="text-[10px] text-slate-400 font-bold block">機酒累計</span>
+                                    <span className="text-[10px] text-slate-400 font-bold block">{t('atlas.flightsAndStays')}</span>
                                     <span className="font-black text-indigo-700">NT$ {stats.totalSpendTWD.toLocaleString()}</span>
                                 </div>
                             </div>
@@ -454,7 +456,7 @@ export default function AtlasView() {
                                     className="px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-indigo-700 font-bold flex items-center gap-1 hover:bg-indigo-50"
                                 >
                                     {isSyncing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CloudDownload className="w-3.5 h-3.5" />}
-                                    <span>拉取</span>
+                                    <span>{t('atlas.pull')}</span>
                                 </button>
                                 <button
                                     type="button"
@@ -463,7 +465,7 @@ export default function AtlasView() {
                                     className="px-3 py-1.5 rounded-xl bg-slate-900 text-white font-bold flex items-center gap-1 hover:bg-indigo-600"
                                 >
                                     <CloudUpload className="w-3.5 h-3.5" />
-                                    <span>推送 _global</span>
+                                    <span>{t('atlas.pushGlobal')}</span>
                                 </button>
                             </div>
                         </div>

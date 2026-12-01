@@ -342,7 +342,7 @@ function AppContent() {
                         <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200/90 bg-slate-50/80 overflow-x-auto">
                             <div className="flex items-center gap-1.5">
                                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 hidden sm:inline">
-                                    視圖切換：
+                                    {t('app.viewSwitch')}
                                 </span>
                                 {currentWorkspace.tabs.map(subTab => (
                                     <button
@@ -372,7 +372,7 @@ function AppContent() {
                                         title={`僅顯示當前行程：${activeTrip?.title || '未選定'}`}
                                     >
                                         <MapPin className="w-3.5 h-3.5 text-indigo-500" />
-                                        <span className="max-w-[130px] truncate">{activeTrip?.title || (isLoading ? '載入中...' : '當前行程')}</span>
+                                        <span className="max-w-[130px] truncate">{activeTrip?.title || (isLoading ? t('app.loading') : t('app.activeTrip'))}</span>
                                     </button>
                                     <button
                                         onClick={() => setTicketScope('all')}
@@ -381,10 +381,10 @@ function AppContent() {
                                                 ? 'bg-white text-indigo-700 shadow-sm' 
                                                 : 'text-slate-600 hover:text-slate-900'
                                         }`}
-                                        title="顯示全站所有票券憑證"
+                                        title={t('app.allTripsTitle')}
                                     >
                                         <Globe className="w-3.5 h-3.5 text-emerald-500" />
-                                        <span>全域總匯</span>
+                                        <span>{t('app.allTrips')}</span>
                                     </button>
                                 </div>
                             )}
@@ -394,7 +394,7 @@ function AppContent() {
                                 <div className="flex items-center p-1 bg-slate-200/70 rounded-xl border border-slate-300/50 shrink-0">
                                     <button
                                         onClick={() => setViewMode('split')}
-                                        title="雙欄佈局 (左排程 + 右地圖)"
+                                        title={t('app.layoutSplitTitle')}
                                         className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
                                             viewMode === 'split'
                                                 ? 'bg-white text-indigo-700 shadow-sm'
@@ -402,11 +402,11 @@ function AppContent() {
                                         }`}
                                     >
                                         <Columns className="w-3.5 h-3.5 text-indigo-500" />
-                                        <span>雙欄</span>
+                                        <span>{t('app.layoutSplit')}</span>
                                     </button>
                                     <button
                                         onClick={() => setViewMode('planner-only')}
-                                        title="純排程檢視 (隱藏地圖)"
+                                        title={t('app.layoutListTitle')}
                                         className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
                                             viewMode === 'planner-only'
                                                 ? 'bg-white text-indigo-700 shadow-sm'
@@ -414,11 +414,11 @@ function AppContent() {
                                         }`}
                                     >
                                         <LayoutList className="w-3.5 h-3.5 text-indigo-500" />
-                                        <span>日程</span>
+                                        <span>{t('app.layoutList')}</span>
                                     </button>
                                     <button
                                         onClick={() => setViewMode('map-only')}
-                                        title="全螢幕地圖 (隱藏排程)"
+                                        title={t('app.layoutMapTitle')}
                                         className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
                                             viewMode === 'map-only'
                                                 ? 'bg-white text-indigo-700 shadow-sm'
@@ -426,7 +426,7 @@ function AppContent() {
                                         }`}
                                     >
                                         <Maximize2 className="w-3.5 h-3.5 text-indigo-500" />
-                                        <span>地圖</span>
+                                        <span>{t('app.layoutMap')}</span>
                                     </button>
                                 </div>
                             )}
@@ -440,7 +440,7 @@ function AppContent() {
                                 {ActiveForm ? <ActiveForm /> : null}
                             </div>
                         )}
-                        <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">載入視圖中...</div>}>
+                        <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">{t('app.loadingView')}</div>}>
                             <ActiveContent />
                         </Suspense>
                     </div>

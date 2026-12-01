@@ -7,6 +7,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, CheckCircle2, ArrowUpCircle, WifiOff } from 'lucide-react';
+import { useI18n } from '../../i18n';
 
 const LOCAL_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.0.0';
 const LOCAL_SHA = typeof __BUILD_SHA__ !== 'undefined' ? __BUILD_SHA__ : 'dev';
@@ -21,6 +22,7 @@ function formatLocalBuildTime(iso) {
 }
 
 export default function BuildFooter() {
+    const { t } = useI18n();
     const [status, setStatus] = useState('checking'); // checking | latest | outdated | offline | dev
     const [remoteInfo, setRemoteInfo] = useState(null);
     const [isUpdating, setIsUpdating] = useState(false);
@@ -88,7 +90,7 @@ export default function BuildFooter() {
                 {status === 'latest' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-bold">
                         <CheckCircle2 className="w-3 h-3" />
-                        <span>已是最新靜態版本</span>
+                        <span>{t('footer.latest')}</span>
                     </span>
                 )}
 
@@ -98,30 +100,37 @@ export default function BuildFooter() {
                         disabled={isUpdating}
                         onClick={handleForceUpdate}
                         className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-amber-500 hover:bg-amber-600 text-white font-bold shadow-xs animate-pulse transition"
-                        title={`遠端最新版本：#${remoteInfo?.commit || ''} (${formatLocalBuildTime(remoteInfo?.builtAt)})`}
+                        title={t('footer.remoteLatestTitle', {
+                            commit: remoteInfo?.commit || '',
+                            time: formatLocalBuildTime(remoteInfo?.builtAt),
+                        })}
                     >
                         <ArrowUpCircle className="w-3 h-3" />
-                        <span>{isUpdating ? '更新中...' : `發現新版本 #${remoteInfo?.commit || ''}，點擊更新`}</span>
+                        <span>
+                            {isUpdating
+                                ? t('footer.updating')
+                                : t('footer.updateAvailable', { commit: remoteInfo?.commit || '' })}
+                        </span>
                     </button>
                 )}
 
                 {status === 'dev' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200/80 font-bold">
-                        <span>本地開發模式 (HMR)</span>
+                        <span>{t('footer.devMode')}</span>
                     </span>
                 )}
 
                 {status === 'offline' && (
                     <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 font-bold">
                         <WifiOff className="w-3 h-3" />
-                        <span>離線快取版本</span>
+                        <span>{t('footer.offlineCache')}</span>
                     </span>
                 )}
 
                 {status === 'checking' && (
                     <span className="inline-flex items-center gap-1 text-slate-400">
                         <RefreshCw className="w-3 h-3 animate-spin" />
-                        <span>檢查版本中...</span>
+                        <span>{t('footer.checking')}</span>
                     </span>
                 )}
 
@@ -129,7 +138,7 @@ export default function BuildFooter() {
                     type="button"
                     onClick={checkLatestBuild}
                     disabled={status === 'checking'}
-                    title="重新檢查遠端靜態版本"
+                    title={t('footer.recheck')}
                     className="p-1 rounded-lg hover:bg-slate-100 text-slate-400 hover:text-slate-700 transition"
                 >
                     <RefreshCw className={`w-3 h-3 ${status === 'checking' ? 'animate-spin' : ''}`} />

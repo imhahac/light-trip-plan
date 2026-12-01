@@ -21,19 +21,13 @@ import { vacayLeaveRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
-
-const MONTH_NAMES = [
-    'January 一月', 'February 二月', 'March 三月', 'April 四月',
-    'May 五月', 'June 六月', 'July 七月', 'August 八月',
-    'September 九月', 'October 十月', 'November 十一月', 'December 十二月',
-];
-const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+import { useI18n } from '../../i18n';
 
 const BRUSHES = [
-    { id: 'annual', label: '特休 Annual', dot: 'bg-indigo-500', activeBg: 'bg-slate-900 text-white' },
-    { id: 'comp', label: '補休 / 彈性', dot: 'bg-violet-500', activeBg: 'bg-violet-600 text-white' },
-    { id: 'half', label: '半天 Half day', dot: 'bg-amber-500', activeBg: 'bg-amber-500 text-white' },
-    { id: 'erase', label: '清除', dot: 'bg-slate-400', activeBg: 'bg-rose-600 text-white', isErase: true },
+    { id: 'annual', labelKey: 'vacay.brushAnnual', dot: 'bg-indigo-500', activeBg: 'bg-slate-900 text-white' },
+    { id: 'comp', labelKey: 'vacay.brushComp', dot: 'bg-violet-500', activeBg: 'bg-violet-600 text-white' },
+    { id: 'half', labelKey: 'vacay.brushHalf', dot: 'bg-amber-500', activeBg: 'bg-amber-500 text-white' },
+    { id: 'erase', labelKey: 'vacay.brushErase', dot: 'bg-slate-400', activeBg: 'bg-rose-600 text-white', isErase: true },
 ];
 
 function pad2(n) {
@@ -74,6 +68,9 @@ function expandLeaveDates(leave) {
 export default function VacayView() {
     const { createTrip } = useTrek();
     const { setActiveTab } = useUIContext();
+    const { t } = useI18n();
+    const monthNames = useMemo(() => t('vacay.months').split(','), [t]);
+    const weekdays = useMemo(() => t('vacay.weekdays').split(','), [t]);
 
     const [year, setYear] = useState(2026);
     const [country, setCountry] = useState('TW');
@@ -232,13 +229,13 @@ export default function VacayView() {
                 <aside className="w-full lg:w-72 shrink-0 space-y-4">
                     {/* YEAR Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3">
-                        <div className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">YEAR 年度</div>
+                        <div className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">{t('vacay.yearHeading')}</div>
                         <div className="flex items-center justify-between">
                             <button
                                 type="button"
                                 onClick={() => setYear((y) => Math.max(2025, y - 1))}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
-                                aria-label="前一年"
+                                aria-label={t('vacay.prevYear')}
                             >
                                 <ChevronLeft className="w-4 h-4" />
                             </button>
@@ -247,7 +244,7 @@ export default function VacayView() {
                                 type="button"
                                 onClick={() => setYear((y) => Math.min(2028, y + 1))}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
-                                aria-label="下一年"
+                                aria-label={t('vacay.nextYear')}
                             >
                                 <ChevronRight className="w-4 h-4" />
                             </button>
@@ -285,7 +282,7 @@ export default function VacayView() {
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-3">
                         <div className="flex items-center justify-between">
                             <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">
-                                ENTITLEMENT {year}
+                                {t('vacay.entitlement', { year })}
                             </span>
                             <button
                                 type="button"
@@ -293,7 +290,7 @@ export default function VacayView() {
                                 className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
                             >
                                 <Settings2 className="w-3 h-3" />
-                                <span>{showQuotaEdit ? '完成' : '調整額度'}</span>
+                                <span>{showQuotaEdit ? t('vacay.done') : t('vacay.editQuota')}</span>
                             </button>
                         </div>
 
@@ -301,7 +298,7 @@ export default function VacayView() {
                             <div className="flex items-center justify-between text-xs">
                                 <span className="font-bold text-slate-800 flex items-center gap-1.5">
                                     <span className="w-2 h-2 rounded-full bg-indigo-500" />
-                                    我的特休
+                                    {t('vacay.myAnnual')}
                                 </span>
                                 <span className="font-mono font-bold text-slate-500">
                                     {totalUsed} / {totalAvailable}
@@ -315,15 +312,15 @@ export default function VacayView() {
                             </div>
                             <div className="grid grid-cols-3 gap-2 pt-1">
                                 <div className="bg-white rounded-lg p-2 border border-slate-100">
-                                    <div className="text-[10px] text-slate-400 font-semibold">Days</div>
+                                    <div className="text-[10px] text-slate-400 font-semibold">{t('vacay.days')}</div>
                                     <div className="text-base font-black text-slate-900">{totalAvailable}</div>
                                 </div>
                                 <div className="bg-white rounded-lg p-2 border border-slate-100">
-                                    <div className="text-[10px] text-slate-400 font-semibold">Used</div>
+                                    <div className="text-[10px] text-slate-400 font-semibold">{t('vacay.used')}</div>
                                     <div className="text-base font-black text-indigo-600">{totalUsed}</div>
                                 </div>
                                 <div className="bg-white rounded-lg p-2 border border-slate-100">
-                                    <div className="text-[10px] text-slate-400 font-semibold">Left</div>
+                                    <div className="text-[10px] text-slate-400 font-semibold">{t('vacay.left')}</div>
                                     <div className="text-base font-black text-amber-500">{remainingDays}</div>
                                 </div>
                             </div>
@@ -332,7 +329,7 @@ export default function VacayView() {
                         {showQuotaEdit && (
                             <div className="grid grid-cols-2 gap-2 text-xs pt-1">
                                 <label className="space-y-1">
-                                    <span className="text-[10px] font-bold text-slate-500">年度特休</span>
+                                    <span className="text-[10px] font-bold text-slate-500">{t('vacay.annualQuota')}</span>
                                     <input
                                         type="number"
                                         min="0"
@@ -343,7 +340,7 @@ export default function VacayView() {
                                     />
                                 </label>
                                 <label className="space-y-1">
-                                    <span className="text-[10px] font-bold text-slate-500">去年遞延</span>
+                                    <span className="text-[10px] font-bold text-slate-500">{t('vacay.carryOver')}</span>
                                     <input
                                         type="number"
                                         min="0"
@@ -359,13 +356,13 @@ export default function VacayView() {
 
                     {/* LEGEND Card */}
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-2.5">
-                        <div className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">LEGEND 圖例</div>
+                        <div className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">{t('vacay.legendHeading')}</div>
                         <div className="grid grid-cols-2 gap-2 text-[11px] font-semibold text-slate-600">
-                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-rose-100 border border-rose-200" />國定假日</span>
-                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-slate-100 border border-slate-200" />週末</span>
-                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-indigo-500" />特休</span>
-                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-violet-500" />補休彈性</span>
-                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-amber-500" />半天假</span>
+                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-rose-100 border border-rose-200" />{t('vacay.legendHoliday')}</span>
+                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded bg-slate-100 border border-slate-200" />{t('vacay.legendWeekend')}</span>
+                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-indigo-500" />{t('vacay.legendAnnual')}</span>
+                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-violet-500" />{t('vacay.legendComp')}</span>
+                            <span className="flex items-center gap-1.5"><span className="w-3 h-3 rounded-full bg-amber-500" />{t('vacay.legendHalf')}</span>
                         </div>
                     </div>
 
@@ -373,12 +370,12 @@ export default function VacayView() {
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-4 space-y-2.5">
                         <div className="flex items-center justify-between">
                             <span className="text-[10px] font-extrabold uppercase tracking-widest text-emerald-600 flex items-center gap-1">
-                                <Sparkles className="w-3 h-3" /> 請 X 休 Y 連假推薦
+                                <Sparkles className="w-3 h-3" /> {t('vacay.bridgeHeading')}
                             </span>
                             {loadingHolidays && <Loader2 className="w-3.5 h-3.5 animate-spin text-slate-400" />}
                         </div>
                         {suggestions.length === 0 ? (
-                            <p className="text-[11px] text-slate-400 py-2">尚無連假推薦資料</p>
+                            <p className="text-[11px] text-slate-400 py-2">{t('vacay.bridgeEmpty')}</p>
                         ) : (
                             <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
                                 {suggestions.slice(0, 6).map((sug) => (
@@ -386,7 +383,7 @@ export default function VacayView() {
                                         <div className="flex items-center justify-between gap-1">
                                             <span className="text-xs font-extrabold text-slate-800 truncate">{sug.holidayName}</span>
                                             <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold shrink-0">
-                                                請 {sug.leaveNeeded} 休 {sug.totalDaysOff}
+                                                {t('vacay.bridgeRatio', { leave: sug.leaveNeeded, total: sug.totalDaysOff })}
                                             </span>
                                         </div>
                                         <div className="flex items-center justify-between text-[10px] text-slate-500">
@@ -397,7 +394,7 @@ export default function VacayView() {
                                                 className="px-2 py-0.5 rounded-md bg-slate-900 hover:bg-indigo-600 text-white font-bold flex items-center gap-1 transition"
                                             >
                                                 <Rocket className="w-2.5 h-2.5" />
-                                                <span>建旅程</span>
+                                                <span>{t('vacay.planTrip')}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -410,7 +407,7 @@ export default function VacayView() {
                     <div className="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
                             <Calendar className="w-3.5 h-3.5 text-indigo-500" />
-                            雲端 _global
+                            {t('vacay.cloudGlobal')}
                         </span>
                         <div className="flex items-center gap-1.5">
                             <button
@@ -420,7 +417,7 @@ export default function VacayView() {
                                 className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-indigo-700 text-[11px] font-bold flex items-center gap-1"
                             >
                                 {isSyncing ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
-                                <span>拉取</span>
+                                <span>{t('vacay.pull')}</span>
                             </button>
                             <button
                                 type="button"
@@ -429,7 +426,7 @@ export default function VacayView() {
                                 className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-emerald-50 text-emerald-700 text-[11px] font-bold flex items-center gap-1"
                             >
                                 <CloudUpload className="w-3 h-3" />
-                                <span>推送</span>
+                                <span>{t('vacay.push')}</span>
                             </button>
                         </div>
                     </div>
@@ -437,7 +434,7 @@ export default function VacayView() {
 
                 {/* ── Right 12-Month Calendar Grid ─────────────────────────── */}
                 <div className="flex-1 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4 w-full">
-                    {MONTH_NAMES.map((monthTitle, mIdx) => {
+                    {monthNames.map((monthTitle, mIdx) => {
                         const cells = getMonthCells(year, mIdx);
                         return (
                             <div
@@ -448,7 +445,7 @@ export default function VacayView() {
                                     {monthTitle}
                                 </div>
                                 <div className="grid grid-cols-7 gap-1 text-center mb-1.5">
-                                    {WEEKDAYS.map((w) => (
+                                    {weekdays.map((w) => (
                                         <span key={w} className="text-[10px] font-bold text-slate-400">
                                             {w}
                                         </span>
@@ -517,7 +514,7 @@ export default function VacayView() {
                                 ) : (
                                     <span className={`w-2.5 h-2.5 rounded-full ${active ? 'bg-white' : b.dot}`} />
                                 )}
-                                <span>{b.label}</span>
+                                <span>{t(b.labelKey)}</span>
                             </button>
                         );
                     })}

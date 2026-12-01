@@ -15,13 +15,14 @@ import { journalRepo, placeItemRepo } from '../../services/db';
 import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus } from '../../services/trips/tripStatusService';
+import { useI18n } from '../../i18n';
 
 const MOODS = [
-    { id: 'amazing', label: '🤩 超棒' },
-    { id: 'happy', label: '😊 愉快' },
-    { id: 'foodie', label: '😋 美食滿足' },
-    { id: 'tired', label: '🥱 充實微累' },
-    { id: 'rainy', label: '🌧️ 雨天備案' },
+    { id: 'amazing', labelKey: 'journey.moodAmazing' },
+    { id: 'happy', labelKey: 'journey.moodHappy' },
+    { id: 'foodie', labelKey: 'journey.moodFoodie' },
+    { id: 'tired', labelKey: 'journey.moodTired' },
+    { id: 'rainy', labelKey: 'journey.moodRainy' },
 ];
 
 const COVER_GRADIENTS = [
@@ -55,6 +56,7 @@ function compressImageToDataUrl(file, maxWidth = 1024, quality = 0.78) {
 
 export default function JourneyView() {
     const { trips = [], activeTrip, selectTrip, isSharedView } = useTrek();
+    const { t } = useI18n();
 
     const [mode, setMode] = useState('gallery'); // gallery | studio
     const [selectedTripId, setSelectedTripId] = useState(activeTrip?.id || null);
@@ -241,7 +243,7 @@ export default function JourneyView() {
         return (
             <div className="bg-white rounded-3xl border border-dashed border-slate-200 py-20 text-center space-y-2">
                 <BookOpen className="w-10 h-10 text-slate-300 mx-auto" />
-                <p className="text-sm font-bold text-slate-500">請先建立一趟旅程以撰寫旅途日誌</p>
+                <p className="text-sm font-bold text-slate-500">{t('journey.noTrips')}</p>
             </div>
         );
     }
@@ -265,7 +267,7 @@ export default function JourneyView() {
                         <div className="relative z-10 flex flex-col md:flex-row md:items-end justify-between gap-6">
                             <div className="space-y-3 max-w-2xl">
                                 <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-white/75">
-                                    LATEST JOURNEY · 最新旅途日誌
+                                    {t('journey.latestEyebrow')}
                                 </div>
                                 <h1 className="text-3xl sm:text-4xl font-black text-white tracking-tight leading-tight">
                                     {featured.trip.title}
@@ -273,7 +275,7 @@ export default function JourneyView() {
                                 <p className="text-xs sm:text-sm text-white/80 font-medium">
                                     {featured.trip.startDate && featured.trip.endDate
                                         ? `${featured.trip.startDate} ~ ${featured.trip.endDate}`
-                                        : '記錄每一次出發的風景、心情與實拍照片'}
+                                        : t('journey.defaultSubtitle')}
                                 </p>
 
                                 {/* Frosted Glass Stat Pill */}
@@ -374,9 +376,9 @@ export default function JourneyView() {
                                 <div className="w-11 h-11 rounded-full bg-slate-900 text-white flex items-center justify-center shadow-md">
                                     <Plus className="w-5 h-5" />
                                 </div>
-                                <div className="text-sm font-extrabold text-slate-800">撰寫一篇新旅途日誌</div>
+                                <div className="text-sm font-extrabold text-slate-800">{t('journey.writeNewTitle')}</div>
                                 <div className="text-[11px] text-slate-400 max-w-[200px]">
-                                    紀錄每日遊記、心情與實拍照片，支援 R2 雲端自動續簽與 PDF 回憶錄匯出
+                                    {t('journey.writeNewDesc')}
                                 </div>
                             </button>
                         )}
@@ -397,7 +399,7 @@ export default function JourneyView() {
                         className="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition"
                     >
                         <ArrowLeft className="w-3.5 h-3.5" />
-                        <span>返回所有日誌</span>
+                        <span>{t('journey.backToAll')}</span>
                     </button>
                     <div>
                         <h2 className="text-lg font-extrabold text-slate-900 flex items-center gap-2">
@@ -405,7 +407,7 @@ export default function JourneyView() {
                             <span>{studioTrip?.title}</span>
                         </h2>
                         <p className="text-xs text-slate-500">
-                            共 {studioEntries.length} 篇日誌 · 照片優先上傳 R2 並自動 24h 批次續簽，離線自動壓縮 Base64
+                            {t('journey.studioSubtitle', { count: studioEntries.length })}
                         </p>
                     </div>
                 </div>
@@ -417,7 +419,7 @@ export default function JourneyView() {
                         className="px-4 py-2 rounded-full bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
                     >
                         <Plus className="w-4 h-4" />
-                        <span>{showComposer ? '收合編輯器' : '撰寫新日誌'}</span>
+                        <span>{showComposer ? t('journey.hideEditor') : t('journey.newEntry')}</span>
                     </button>
                 )}
             </div>
@@ -426,7 +428,7 @@ export default function JourneyView() {
                 <form onSubmit={handleSaveEntry} className="p-5 rounded-2xl bg-white border border-indigo-200 shadow-sm space-y-3 text-xs">
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <label className="space-y-1">
-                            <span className="font-bold text-slate-600">日期</span>
+                            <span className="font-bold text-slate-600">{t('journey.dateLabel')}</span>
                             <input
                                 type="date"
                                 value={draft.date}
@@ -435,10 +437,10 @@ export default function JourneyView() {
                             />
                         </label>
                         <label className="sm:col-span-2 space-y-1">
-                            <span className="font-bold text-slate-600">當日標題</span>
+                            <span className="font-bold text-slate-600">{t('journey.titleLabel')}</span>
                             <input
                                 type="text"
-                                placeholder="例如：清晨清水寺散步與鴨川咖啡"
+                                placeholder={t('journey.titlePlaceholder')}
                                 value={draft.title}
                                 onChange={(e) => setDraft((p) => ({ ...p, title: e.target.value }))}
                                 className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white font-bold"
@@ -447,7 +449,7 @@ export default function JourneyView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-bold text-slate-600 mr-1">今日心情：</span>
+                        <span className="font-bold text-slate-600 mr-1">{t('journey.moodLabel')}</span>
                         {MOODS.map((m) => (
                             <button
                                 key={m.id}
@@ -459,14 +461,14 @@ export default function JourneyView() {
                                         : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
                                 }`}
                             >
-                                {m.label}
+                                {t(m.labelKey)}
                             </button>
                         ))}
                     </div>
 
                     <textarea
                         rows={4}
-                        placeholder="寫下今天發生的趣事、美食心得或下次想再訪的筆記..."
+                        placeholder={t('journey.bodyPlaceholder')}
                         value={draft.bodyMarkdown}
                         onChange={(e) => setDraft((p) => ({ ...p, bodyMarkdown: e.target.value }))}
                         className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs leading-relaxed"
@@ -475,7 +477,7 @@ export default function JourneyView() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                         <label className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-700 font-bold cursor-pointer hover:bg-slate-100 flex items-center gap-1.5">
                             {isUploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ImageIcon className="w-3.5 h-3.5 text-indigo-600" />}
-                            <span>附加照片（最多 4 張）</span>
+                            <span>{t('journey.attachPhotos')}</span>
                             <input type="file" accept="image/*" multiple onChange={handlePhotoUpload} className="hidden" disabled={isUploading} />
                         </label>
 
@@ -484,7 +486,7 @@ export default function JourneyView() {
                             disabled={isUploading}
                             className="px-5 py-2 rounded-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold transition"
                         >
-                            儲存日誌
+                            {t('journey.saveEntry')}
                         </button>
                     </div>
 
@@ -510,8 +512,8 @@ export default function JourneyView() {
             {studioEntries.length === 0 ? (
                 <div className="py-16 text-center rounded-2xl border border-dashed border-slate-200 bg-slate-50/60 space-y-2">
                     <BookOpen className="w-9 h-9 text-slate-300 mx-auto" />
-                    <p className="text-sm font-bold text-slate-600">這趟旅程還沒有日誌紀錄</p>
-                    <p className="text-xs text-slate-400">點擊上方「撰寫新日誌」開始紀錄，匯出 A4 PDF 手冊時可勾選印入回憶錄章節！</p>
+                    <p className="text-sm font-bold text-slate-600">{t('journey.emptyTitle')}</p>
+                    <p className="text-xs text-slate-400">{t('journey.emptyDesc')}</p>
                 </div>
             ) : (
                 <div className="space-y-4">
@@ -523,7 +525,7 @@ export default function JourneyView() {
                                     <div>
                                         <div className="flex items-center gap-2 text-[11px] font-bold text-slate-400">
                                             <span className="flex items-center gap-1"><Calendar className="w-3 h-3" /> {entry.date}</span>
-                                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{moodObj.label}</span>
+                                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{t(moodObj.labelKey)}</span>
                                         </div>
                                         <h3 className="text-base font-extrabold text-slate-900 mt-1">{entry.title}</h3>
                                     </div>

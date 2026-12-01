@@ -65,11 +65,11 @@ import { useI18n } from '../../i18n';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
-    { id: 'trips', label: 'My Trips', sub: '行程', icon: Briefcase, isHub: false },
-    { id: 'vacay', label: 'Vacay', sub: '特休', icon: CalendarDays, isHub: true },
-    { id: 'atlas', label: 'Atlas', sub: '足跡', icon: Globe, isHub: true },
-    { id: 'collections', label: 'Collections', sub: '口袋庫', icon: Bookmark, isHub: true },
-    { id: 'journal', label: 'Journey', sub: '日誌', icon: Compass, isHub: true },
+    { id: 'trips', labelKey: 'nav.myTrips', subKey: 'nav.myTripsSub', icon: Briefcase, isHub: false },
+    { id: 'vacay', labelKey: 'nav.vacay', subKey: 'nav.vacaySub', icon: CalendarDays, isHub: true },
+    { id: 'atlas', labelKey: 'nav.atlas', subKey: 'nav.atlasSub', icon: Globe, isHub: true },
+    { id: 'collections', labelKey: 'nav.collections', subKey: 'nav.collectionsSub', icon: Bookmark, isHub: true },
+    { id: 'journal', labelKey: 'nav.journey', subKey: 'nav.journeySub', icon: Compass, isHub: true },
 ];
 
 export default function TrekHeader() {
@@ -421,7 +421,7 @@ export default function TrekHeader() {
                         type="button"
                         onClick={() => setActiveTab(workspaceTabs?.planning || 'planner')}
                         className="w-9 h-9 rounded-xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-emerald-400 flex items-center justify-center shadow-md shadow-indigo-500/20 shrink-0 hover:opacity-95 transition"
-                        title="回到我的行程"
+                        title={t('header.backToTrips')}
                     >
                         <Compass className="w-5 h-5 text-white" />
                     </button>
@@ -434,12 +434,12 @@ export default function TrekHeader() {
                                 type="button"
                                 onClick={() => setIsStatusModalOpen(true)}
                                 className="hidden 2xl:flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-slate-200/70 border border-slate-200/80 text-[10px] text-slate-600 font-bold transition"
-                                title="檢視系統環境與運行狀態"
+                                title={t('header.systemStatus')}
                             >
                                 <span className={`w-1.5 h-1.5 rounded-full ${accessToken ? 'bg-emerald-500 animate-pulse' : 'bg-indigo-500'}`} />
-                                <span>{accessToken ? '雲端就緒' : '離線就緒'}</span>
+                                <span>{accessToken ? t('header.cloudReady') : t('header.offlineReady')}</span>
                                 {configWarnings && configWarnings.length > 0 && (
-                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title="有配置提示" />
+                                    <span className="w-1.5 h-1.5 rounded-full bg-amber-400" title={t('header.configWarnings')} />
                                 )}
                             </button>
                         </div>
@@ -473,8 +473,10 @@ export default function TrekHeader() {
                                     }`}
                                 >
                                     <Icon className={`w-3.5 h-3.5 ${isActive ? 'text-slate-900' : 'text-slate-400'}`} />
-                                    <span>{nav.label}</span>
-                                    <span className="hidden xl:inline text-[10px] font-semibold text-slate-400">{nav.sub}</span>
+                                    <span>{t(nav.labelKey)}</span>
+                                    {t(nav.subKey) && (
+                                        <span className="hidden xl:inline text-[10px] font-semibold text-slate-400">{t(nav.subKey)}</span>
+                                    )}
                                 </button>
                             );
                         })}
@@ -540,7 +542,7 @@ export default function TrekHeader() {
                                 )}
                                 {onlineCount > 0 && (
                                     <span className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-200/70 text-[10px] font-bold text-emerald-900">
-                                        {onlineCount} 在線
+                                        {t('header.onlineCount', { count: onlineCount })}
                                     </span>
                                 )}
                                 <ChevronDown className="w-3 h-3 text-emerald-600/70" />
@@ -552,7 +554,7 @@ export default function TrekHeader() {
                                         <div className="flex items-center justify-between gap-2 text-xs font-bold text-white">
                                             <span className="flex items-center gap-1.5 truncate">
                                                 <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
-                                                <span className="truncate">雲端頻道：{kvSyncMeta.channel}</span>
+                                                <span className="truncate">{t('header.cloudChannel', { channel: kvSyncMeta.channel })}</span>
                                             </span>
                                             <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300 shrink-0">
                                                 v{kvSyncMeta.revision || 0}
@@ -560,7 +562,7 @@ export default function TrekHeader() {
                                         </div>
                                         <div className="flex items-center justify-between gap-2 mt-1.5">
                                             <span className="text-[11px] text-slate-400">
-                                                拉取模式：{kvSyncMeta.importMode === 'replace' ? '覆寫 (replace)' : '合併 (merge)'}
+                                                {t('header.pullMode')}{kvSyncMeta.importMode === 'replace' ? t('header.modeReplace') : t('header.modeMerge')}
                                                 {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
                                             </span>
                                             {kvSyncMeta.cfHealth?.version && (
@@ -609,7 +611,7 @@ export default function TrekHeader() {
                                             className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-200 hover:bg-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50"
                                         >
                                             <CloudDownload className="w-4 h-4 text-indigo-400 shrink-0" />
-                                            <span>立即從雲端拉取同步</span>
+                                            <span>{t('header.pullNow')}</span>
                                         </button>
                                         <button
                                             type="button"
@@ -618,7 +620,7 @@ export default function TrekHeader() {
                                             className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-200 hover:bg-emerald-600/30 flex items-center gap-2 transition disabled:opacity-50"
                                         >
                                             <CloudUpload className="w-4 h-4 text-emerald-400 shrink-0" />
-                                            <span>將目前行程推送至雲端</span>
+                                            <span>{t('header.pushNow')}</span>
                                         </button>
                                         {(kvSyncMeta.cfHealth?.lineConfigured || kvSyncMeta.cfHealth?.resendConfigured) && (
                                             <button
@@ -657,7 +659,7 @@ export default function TrekHeader() {
                                                 className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-200 hover:bg-amber-600/20 flex items-center gap-2 transition disabled:opacity-50"
                                             >
                                                 <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                                                <span>{isSendingNotifyTest ? '檢查推播設定中...' : '預檢每日推播 (LINE / Resend)'}</span>
+                                                <span>{isSendingNotifyTest ? t('header.checkingNotify') : t('header.testNotify')}</span>
                                             </button>
                                         )}
                                     </div>
@@ -667,7 +669,7 @@ export default function TrekHeader() {
                                             onClick={() => { setIsKvMenuOpen(false); setIsExportModalOpen(true); }}
                                             className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-slate-300 hover:bg-slate-700/70 transition"
                                         >
-                                            ⚙️ 開啟完整 API 同步設定
+                                            {t('header.openApiSettings')}
                                         </button>
                                     </div>
                                 </div>

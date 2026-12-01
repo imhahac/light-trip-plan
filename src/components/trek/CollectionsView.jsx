@@ -19,6 +19,7 @@ import { collectionRepo, placeItemRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
+import { useI18n } from '../../i18n';
 
 const COLLECTIONS_MAP_STYLE = {
     version: 8,
@@ -48,16 +49,17 @@ function hasValidCoord(val) {
 }
 
 const CATEGORY_META = {
-    restaurant: { label: '餐廳美食', emoji: '🍜', pill: 'bg-orange-50 text-orange-700 border-orange-200', avatar: 'bg-orange-100 text-orange-700' },
-    cafe: { label: 'Bar / Cafe', emoji: '☕', pill: 'bg-amber-50 text-amber-700 border-amber-200', avatar: 'bg-amber-100 text-amber-700' },
-    attraction: { label: 'Viewpoint 景點', emoji: '🏛️', pill: 'bg-sky-50 text-sky-700 border-sky-200', avatar: 'bg-sky-100 text-sky-700' },
-    nature: { label: 'Nature 自然', emoji: '🌲', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', avatar: 'bg-emerald-100 text-emerald-700' },
-    shopping: { label: '購物逛街', emoji: '🛍️', pill: 'bg-pink-50 text-pink-700 border-pink-200', avatar: 'bg-pink-100 text-pink-700' },
-    hotel: { label: '住宿飯店', emoji: '🏨', pill: 'bg-indigo-50 text-indigo-700 border-indigo-200', avatar: 'bg-indigo-100 text-indigo-700' },
+    restaurant: { labelKey: 'collections.catRestaurant', emoji: '🍜', pill: 'bg-orange-50 text-orange-700 border-orange-200', avatar: 'bg-orange-100 text-orange-700' },
+    cafe: { labelKey: 'collections.catCafe', emoji: '☕', pill: 'bg-amber-50 text-amber-700 border-amber-200', avatar: 'bg-amber-100 text-amber-700' },
+    attraction: { labelKey: 'collections.catAttraction', emoji: '🏛️', pill: 'bg-sky-50 text-sky-700 border-sky-200', avatar: 'bg-sky-100 text-sky-700' },
+    nature: { labelKey: 'collections.catNature', emoji: '🌲', pill: 'bg-emerald-50 text-emerald-700 border-emerald-200', avatar: 'bg-emerald-100 text-emerald-700' },
+    shopping: { labelKey: 'collections.catShopping', emoji: '🛍️', pill: 'bg-pink-50 text-pink-700 border-pink-200', avatar: 'bg-pink-100 text-pink-700' },
+    hotel: { labelKey: 'collections.catHotel', emoji: '🏨', pill: 'bg-indigo-50 text-indigo-700 border-indigo-200', avatar: 'bg-indigo-100 text-indigo-700' },
 };
 
 export default function CollectionsView() {
     const { activeTrip, dayPlans = [], refreshTrips } = useTrek();
+    const { t } = useI18n();
     const [items, setItems] = useState([]);
     const [search, setSearch] = useState('');
     const [selectedList, setSelectedList] = useState('ALL');
@@ -300,7 +302,7 @@ export default function CollectionsView() {
                         className="w-full py-2.5 px-3 rounded-xl border border-dashed border-slate-300 hover:border-indigo-400 hover:bg-indigo-50/40 text-xs font-bold text-slate-700 flex items-center justify-center gap-1.5 transition"
                     >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>{showAddForm ? '收合新增表單' : '新增收藏景點'}</span>
+                        <span>{showAddForm ? t('collections.hideForm') : t('collections.addPlace')}</span>
                     </button>
 
                     <button
@@ -314,7 +316,7 @@ export default function CollectionsView() {
                     >
                         <span className="flex items-center gap-2">
                             <Layers className="w-3.5 h-3.5 text-slate-500" />
-                            <span>All saved</span>
+                            <span>{t('collections.allSaved')}</span>
                         </span>
                         <span className="text-[11px] font-mono text-slate-400">{items.length}</span>
                     </button>
@@ -348,7 +350,7 @@ export default function CollectionsView() {
                             className="flex-1 py-1.5 rounded-lg bg-slate-50 hover:bg-indigo-50 text-indigo-700 text-[11px] font-bold flex items-center justify-center gap-1 border border-slate-200/70"
                         >
                             {isSyncingGlobal ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
-                            <span>拉取</span>
+                            <span>{t('collections.pull')}</span>
                         </button>
                         <button
                             type="button"
@@ -357,7 +359,7 @@ export default function CollectionsView() {
                             className="flex-1 py-1.5 rounded-lg bg-slate-50 hover:bg-emerald-50 text-emerald-700 text-[11px] font-bold flex items-center justify-center gap-1 border border-slate-200/70"
                         >
                             <CloudUpload className="w-3 h-3" />
-                            <span>推送</span>
+                            <span>{t('collections.push')}</span>
                         </button>
                     </div>
                 </div>
@@ -369,16 +371,16 @@ export default function CollectionsView() {
                 <div className="rounded-3xl bg-gradient-to-r from-indigo-900 via-indigo-700 to-slate-900 text-white px-6 py-5 shadow-md flex flex-wrap items-end justify-between gap-4">
                     <div>
                         <div className="text-[10px] font-extrabold uppercase tracking-[0.2em] text-indigo-200">
-                            YOUR LIBRARY · 口袋景點庫
+                            {t('collections.bannerEyebrow')}
                         </div>
                         <h2 className="text-2xl sm:text-3xl font-black tracking-tight mt-1">
-                            {selectedList === 'ALL' ? 'All saved' : selectedList}
+                            {selectedList === 'ALL' ? t('collections.allSaved') : selectedList}
                         </h2>
                     </div>
 
                     {activeTrip && dayPlans.length > 0 && (
                         <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs">
-                            <span className="text-indigo-200 font-semibold">快速排入：</span>
+                            <span className="text-indigo-200 font-semibold">{t('collections.quickAdd')}</span>
                             <select
                                 value={targetDayId}
                                 onChange={(e) => setTargetDayId(e.target.value)}
@@ -398,7 +400,7 @@ export default function CollectionsView() {
                 {showAddForm && (
                     <form onSubmit={handleAdd} className="bg-white rounded-2xl border border-indigo-200 shadow-sm p-4 space-y-3 text-xs">
                         <div className="flex items-center justify-between">
-                            <span className="font-extrabold text-slate-800">新增口袋景點 / 餐廳</span>
+                            <span className="font-extrabold text-slate-800">{t('collections.formTitle')}</span>
                             <button type="button" onClick={() => setShowAddForm(false)} className="text-slate-400 hover:text-slate-700">
                                 <X className="w-4 h-4" />
                             </button>
@@ -407,14 +409,14 @@ export default function CollectionsView() {
                             <input
                                 type="text"
                                 required
-                                placeholder="名稱（如：築地場外市場）"
+                                placeholder={t('collections.namePlaceholder')}
                                 value={draft.name}
                                 onChange={(e) => setDraft((p) => ({ ...p, name: e.target.value }))}
                                 className="px-3 py-2 rounded-xl border border-slate-200 font-bold"
                             />
                             <input
                                 type="text"
-                                placeholder="清單分類（如：日本口袋名單）"
+                                placeholder={t('collections.listPlaceholder')}
                                 value={draft.listName}
                                 onChange={(e) => setDraft((p) => ({ ...p, listName: e.target.value }))}
                                 className="px-3 py-2 rounded-xl border border-slate-200"
@@ -425,14 +427,14 @@ export default function CollectionsView() {
                                 className="px-3 py-2 rounded-xl border border-slate-200 font-bold bg-white"
                             >
                                 {Object.entries(CATEGORY_META).map(([k, v]) => (
-                                    <option key={k} value={k}>{v.emoji} {v.label}</option>
+                                    <option key={k} value={k}>{v.emoji} {t(v.labelKey)}</option>
                                 ))}
                             </select>
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                             <input
                                 type="text"
-                                placeholder="地址或 Google Maps 網址（自動擷取 @lat,lng）"
+                                placeholder={t('collections.addressPlaceholder')}
                                 value={draft.address}
                                 onChange={(e) => setDraft((p) => ({ ...p, address: e.target.value }))}
                                 className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200"
@@ -441,7 +443,7 @@ export default function CollectionsView() {
                                 <input
                                     type="number"
                                     step="any"
-                                    placeholder="緯度 lat"
+                                    placeholder={t('collections.latPlaceholder')}
                                     value={draft.lat}
                                     onChange={(e) => setDraft((p) => ({ ...p, lat: e.target.value }))}
                                     className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200"
@@ -449,7 +451,7 @@ export default function CollectionsView() {
                                 <input
                                     type="number"
                                     step="any"
-                                    placeholder="經度 lng"
+                                    placeholder={t('collections.lngPlaceholder')}
                                     value={draft.lng}
                                     onChange={(e) => setDraft((p) => ({ ...p, lng: e.target.value }))}
                                     className="w-1/2 px-2.5 py-2 rounded-xl border border-slate-200"
@@ -459,13 +461,13 @@ export default function CollectionsView() {
                         <div className="flex items-center justify-between gap-2">
                             <input
                                 type="text"
-                                placeholder="備註（必點菜色、營業時間、預約連結...）"
+                                placeholder={t('collections.notesPlaceholder')}
                                 value={draft.notes}
                                 onChange={(e) => setDraft((p) => ({ ...p, notes: e.target.value }))}
                                 className="flex-1 px-3 py-2 rounded-xl border border-slate-200"
                             />
                             <button type="submit" className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white font-bold transition">
-                                儲存收藏
+                                {t('collections.save')}
                             </button>
                         </div>
                     </form>
@@ -479,9 +481,9 @@ export default function CollectionsView() {
                         <div className="flex flex-wrap items-center gap-2">
                             <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-xl text-xs font-bold">
                                 {[
-                                    { id: 'all', label: '全部' },
-                                    { id: 'want', label: '🔖 Want to go' },
-                                    { id: 'visited', label: '✓ Visited' },
+                                    { id: 'all', label: t('collections.filterAll') },
+                                    { id: 'want', label: t('collections.filterWant') },
+                                    { id: 'visited', label: t('collections.filterVisited') },
                                 ].map((f) => (
                                     <button
                                         key={f.id}
@@ -503,7 +505,7 @@ export default function CollectionsView() {
                                     type="text"
                                     value={search}
                                     onChange={(e) => setSearch(e.target.value)}
-                                    placeholder="篩選名稱或地址..."
+                                    placeholder={t('collections.searchPlaceholder')}
                                     className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-medium"
                                 />
                             </div>
@@ -513,8 +515,8 @@ export default function CollectionsView() {
                         {filtered.length === 0 ? (
                             <div className="bg-white rounded-2xl border border-dashed border-slate-200 py-14 text-center space-y-2">
                                 <Bookmark className="w-8 h-8 text-slate-300 mx-auto" />
-                                <p className="text-sm font-bold text-slate-500">尚無符合條件的口袋收藏</p>
-                                <p className="text-xs text-slate-400">點選左側「新增收藏景點」，或在地圖周邊探索點擊「存入口袋景點庫」</p>
+                                <p className="text-sm font-bold text-slate-500">{t('collections.emptyTitle')}</p>
+                                <p className="text-xs text-slate-400">{t('collections.emptyDesc')}</p>
                             </div>
                         ) : (
                             <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
@@ -549,7 +551,7 @@ export default function CollectionsView() {
                                                         )}
                                                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
                                                             <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.pill}`}>
-                                                                {meta.label}
+                                                                {t(meta.labelKey)}
                                                             </span>
                                                             {item.rating > 0 && (
                                                                 <span className="text-[10px] font-bold text-amber-500 flex items-center gap-0.5">
@@ -581,17 +583,17 @@ export default function CollectionsView() {
                                                                 type="button"
                                                                 onClick={(e) => { e.stopPropagation(); handleAddToActiveTrip(item); }}
                                                                 className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-[10px] font-bold flex items-center gap-1"
-                                                                title="排入目前旅程"
+                                                                title={t('collections.addToTripTitle')}
                                                             >
                                                                 <ArrowRightCircle className="w-3 h-3" />
-                                                                <span>排入</span>
+                                                                <span>{t('collections.addToTrip')}</span>
                                                             </button>
                                                         )}
                                                         <button
                                                             type="button"
                                                             onClick={(e) => { e.stopPropagation(); handleDelete(item); }}
                                                             className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
-                                                            title="刪除"
+                                                            title={t('collections.delete')}
                                                         >
                                                             <Trash2 className="w-3.5 h-3.5" />
                                                         </button>

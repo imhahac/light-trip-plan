@@ -15,7 +15,7 @@ import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripS
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 
 export default function TripSwitcher() {
-    const { lang } = useI18n();
+    const { lang, t } = useI18n();
     const {
         trips,
         activeTrip,
@@ -121,7 +121,7 @@ export default function TripSwitcher() {
             >
                 <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
                 <span className="font-extrabold max-w-[140px] sm:max-w-[220px] truncate">
-                    {activeTrip ? activeTrip.title : (isLoading ? '載入旅程中...' : '選擇或建立旅程')}
+                    {activeTrip ? activeTrip.title : (isLoading ? t('tripSwitcher.loading') : t('tripSwitcher.selectOrCreate'))}
                 </span>
                 {activeTrip && (
                     <span className="text-[11px] text-slate-500 font-medium hidden xl:inline">
@@ -131,13 +131,13 @@ export default function TripSwitcher() {
                 {activeTrip && (() => {
                     const st = getTripStatus(activeTrip);
                     if (st === 'ongoing') {
-                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hidden sm:inline">進行中</span>;
+                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold hidden sm:inline">{t('tripSwitcher.ongoing')}</span>;
                     }
                     if (st === 'completed') {
-                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-bold hidden sm:inline">已結束</span>;
+                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-bold hidden sm:inline">{t('tripSwitcher.completed')}</span>;
                     }
                     if (st === 'archived') {
-                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold hidden sm:inline">已封存</span>;
+                        return <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-700 border border-amber-200 font-bold hidden sm:inline">{t('tripSwitcher.archived')}</span>;
                     }
                     return null;
                 })()}
@@ -147,13 +147,13 @@ export default function TripSwitcher() {
             {isDropdownOpen && !isSharedView && (
                 <div className="absolute left-0 mt-2 w-80 sm:w-96 bg-white border border-slate-200 rounded-2xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                     <div className="px-3.5 py-2 border-b border-slate-100 flex items-center justify-between text-xs text-slate-500 font-bold uppercase tracking-wider">
-                        <span>所有旅程 ({trips.length})</span>
+                        <span>{t('tripSwitcher.allTrips', { count: trips.length })}</span>
                         <button
                             type="button"
                             onClick={() => { setIsCreateModalOpen(true); setIsDropdownOpen(false); }}
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 font-bold normal-case transition"
                         >
-                            <Plus className="w-3.5 h-3.5" /> 新增旅程
+                            <Plus className="w-3.5 h-3.5" /> {t('tripSwitcher.newTrip')}
                         </button>
                     </div>
 
@@ -161,10 +161,10 @@ export default function TripSwitcher() {
                         {/* 規劃與進行中 */}
                         <div className="py-1">
                             <div className="px-3.5 py-1 text-[11px] font-bold text-slate-400">
-                                規劃與進行中 ({activeTrips.length})
+                                {t('tripSwitcher.activeSection', { count: activeTrips.length })}
                             </div>
                             {activeTrips.length === 0 ? (
-                                <div className="px-4 py-3 text-xs text-slate-400 text-center">無進行或規劃中的旅程</div>
+                                <div className="px-4 py-3 text-xs text-slate-400 text-center">{t('tripSwitcher.noActive')}</div>
                             ) : (
                                 activeTrips.map((trip) => {
                                     const status = getTripStatus(trip);
@@ -235,7 +235,7 @@ export default function TripSwitcher() {
                                 >
                                     <span className="flex items-center gap-1.5">
                                         <Archive className="w-3 h-3 text-slate-400" />
-                                        <span>已結束 / 封存 ({archivedTrips.length})</span>
+                                        <span>{t('tripSwitcher.archivedSection', { count: archivedTrips.length })}</span>
                                     </span>
                                     {isArchivedExpanded ? <ChevronDown className="w-3 h-3" /> : <ChevronRight className="w-3 h-3" />}
                                 </button>

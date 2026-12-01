@@ -8,10 +8,12 @@ import React, { useState } from 'react';
 import { CalendarDays, Map, Ticket, Wallet, Menu, Backpack, Bookmark, X } from 'lucide-react';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTrek } from '../../contexts/TrekContext';
+import { useI18n } from '../../i18n';
 
 export default function MobileBottomNav() {
     const { activeTab, setActiveTab } = useUIContext();
     const { isSharedView } = useTrek();
+    const { t } = useI18n();
     const [moreOpen, setMoreOpen] = useState(false);
 
     const go = (tab) => {
@@ -20,10 +22,10 @@ export default function MobileBottomNav() {
     };
 
     const items = [
-        { key: 'planner', label: '今日行程', icon: CalendarDays, isActive: activeTab === 'planner' || activeTab === 'timeline' },
-        { key: 'map', label: '地圖', icon: Map, isActive: activeTab === 'map' },
-        { key: 'reservations', label: '票券', icon: Ticket, isActive: activeTab === 'reservations' || activeTab === 'list' || activeTab === 'hotels' || activeTab === 'activities' },
-        { key: 'costs', label: '記帳', icon: Wallet, isActive: activeTab === 'costs' },
+        { key: 'planner', label: t('mobileNav.planner'), icon: CalendarDays, isActive: activeTab === 'planner' || activeTab === 'timeline' },
+        { key: 'map', label: t('mobileNav.map'), icon: Map, isActive: activeTab === 'map' },
+        { key: 'reservations', label: t('mobileNav.bookings'), icon: Ticket, isActive: activeTab === 'reservations' || activeTab === 'list' || activeTab === 'hotels' || activeTab === 'activities' },
+        { key: 'costs', label: t('mobileNav.costs'), icon: Wallet, isActive: activeTab === 'costs' },
     ];
 
     return (
@@ -38,7 +40,7 @@ export default function MobileBottomNav() {
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100">
-                            <span className="text-xs font-extrabold text-slate-700">更多工作台與工具</span>
+                            <span className="text-xs font-extrabold text-slate-700">{t('mobileNav.moreTitle')}</span>
                             <button type="button" onClick={() => setMoreOpen(false)} className="p-1 text-slate-400">
                                 <X className="w-4 h-4" />
                             </button>
@@ -50,7 +52,7 @@ export default function MobileBottomNav() {
                                 className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 text-xs font-bold text-slate-800"
                             >
                                 <Backpack className="w-4 h-4 text-rose-500" />
-                                <span>🎒 整備與待辦</span>
+                                <span>{t('mobileNav.packing')}</span>
                             </button>
                             {!isSharedView && (
                                 <>
@@ -63,7 +65,7 @@ export default function MobileBottomNav() {
                                         className="flex items-center gap-2 p-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-900"
                                     >
                                         <Bookmark className="w-4 h-4 text-amber-500" />
-                                        <span>📌 口袋景點庫</span>
+                                        <span>{t('mobileNav.collections')}</span>
                                     </button>
                                     <button
                                         type="button"
@@ -73,21 +75,21 @@ export default function MobileBottomNav() {
                                         }}
                                         className="flex items-center gap-2 p-2.5 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-xs font-bold text-emerald-900"
                                     >
-                                        <span>🗓️ Vacay 特休連假</span>
+                                        <span>{t('mobileNav.vacay')}</span>
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => go('atlas')}
                                         className="flex items-center gap-2 p-2.5 rounded-xl bg-sky-50 hover:bg-sky-100 text-xs font-bold text-sky-900"
                                     >
-                                        <span>🗺️ Atlas 世界足跡</span>
+                                        <span>{t('mobileNav.atlas')}</span>
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => go('journal')}
                                         className="flex items-center gap-2 p-2.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 text-xs font-bold text-indigo-900"
                                     >
-                                        <span>📔 Journey 旅途日誌</span>
+                                        <span>{t('mobileNav.journey')}</span>
                                     </button>
                                 </>
                             )}
@@ -96,14 +98,14 @@ export default function MobileBottomNav() {
                                 onClick={() => go('calendar')}
                                 className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 text-xs font-bold text-slate-800"
                             >
-                                <span>📅 月曆視圖</span>
+                                <span>{t('mobileNav.calendar')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => go('timeline')}
                                 className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 text-xs font-bold text-slate-800"
                             >
-                                <span>✈️ 全景時間軸</span>
+                                <span>{t('mobileNav.timeline')}</span>
                             </button>
                         </div>
                     </div>
@@ -140,7 +142,7 @@ export default function MobileBottomNav() {
                         }`}
                     >
                         <Menu className="w-5 h-5" />
-                        <span>更多</span>
+                        <span>{t('mobileNav.more')}</span>
                     </button>
                 </div>
             </nav>
