@@ -1356,17 +1356,58 @@ function base64ToUint8Array(b64) {
 }
 
 function extractJsonObjectFromText(rawText) {
+  if (rawText && typeof rawText === "object" && !Array.isArray(rawText)) {
+    return rawText;
+  }
   const str = String(rawText || "").trim();
   const fenced = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : str;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1 || end <= start) return null;
+  const slice = candidate.slice(start, end + 1);
   try {
-    return JSON.parse(candidate.slice(start, end + 1));
+    return JSON.parse(slice);
   } catch {
-    return null;
+    try {
+      // Llama 等開源模型常誤把單引號寫成 \'（非法 JSON 跳脫），修正後重試解析
+      return JSON.parse(slice.replace(/\\'/g, "'"));
+    } catch {
+      return null;
+    }
   }
+}
+
+const DEFAULT_AI_TEXT_MODELS = [
+  "@cf/meta/llama-3.1-8b-instruct-fast",
+  "@cf/meta/llama-4-scout-17b-16e-instruct",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+];
+
+const DEFAULT_AI_VISION_MODELS = [
+  "@cf/meta/llama-3.2-11b-vision-instruct",
+  "@cf/moondream/moondream3.1-9B-A2B",
+];
+
+/**
+ * 統一呼叫 Workers AI 並內建多模型自動降級（防範 Cloudflare 模型淘汰 5028 錯誤）
+ * 亦可隨時於 Dashboard 設定 AI_TEXT_MODEL / AI_VISION_MODEL 覆寫主模型，免重新部署。
+ */
+async function runWorkersAiWithFallback(env, { kind = "text", payload }) {
+  const custom = kind === "vision" ? env.AI_VISION_MODEL : env.AI_TEXT_MODEL;
+  const baseList = kind === "vision" ? DEFAULT_AI_VISION_MODELS : DEFAULT_AI_TEXT_MODELS;
+  const candidates = Array.from(new Set([custom, ...baseList].filter((m) => typeof m === "string" && m.trim())));
+  let lastErr = null;
+  for (const model of candidates) {
+    try {
+      const resp = await env.AI.run(model, payload);
+      return { resp, model };
+    } catch (err) {
+      lastErr = err;
+      auditLog("workers_ai_model_fallback", { kind, model, error: err?.message || String(err) });
+    }
+  }
+  throw lastErr || new Error("所有 Workers AI 候選模型皆無法回應");
 }
 
 async function consumeAiDailyQuota(env) {
@@ -2406,11 +2447,16 @@ export default {
       }
 
       let aiResp;
+      let aiModelUsed = null;
       try {
-        aiResp = await env.AI.run("@cf/meta/llama-3.2-11b-vision-instruct", {
-          prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
-          image: Array.from(imageBytes),
-        });
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "vision",
+          payload: {
+            prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
+            image: Array.from(imageBytes),
+            max_tokens: 384,
+          },
+        }));
       } catch (err) {
         auditLog("ai_parse_receipt_error", { keyId: auth.keyId, error: err?.message || String(err) });
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
@@ -2469,16 +2515,21 @@ export default {
       }
 
       let aiResp;
+      let aiModelUsed = null;
       try {
-        aiResp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-          messages: [
-            {
-              role: "system",
-              content: "You extract travel bookings into strict JSON ONLY (no markdown). Return an object with optional arrays: tickets, hotels, activities. Hotels use {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Activities use {title, startDate, time, location, notes}.",
-            },
-            { role: "user", content: text.slice(0, 12000) },
-          ],
-        });
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content: "You extract travel bookings into strict JSON ONLY (no markdown). Return an object with optional arrays: tickets, hotels, activities. Hotels use {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Activities use {title, startDate, time, location, notes}.",
+              },
+              { role: "user", content: text.slice(0, 12000) },
+            ],
+            max_tokens: 768,
+          },
+        }));
       } catch (err) {
         auditLog("ai_parse_booking_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
@@ -2532,41 +2583,49 @@ export default {
       }
 
       let aiResp;
+      let aiModelUsed = null;
       try {
-        aiResp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-          messages: [
-            {
-              role: "system",
-              content:
-                "You are a concise Traditional Chinese travel planning assistant for Light Trip Plan. " +
-                "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
-                "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
-                "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
-                "\"add_todo\" (payload: {title: string, dueDate?: string, priority?: 'low'|'medium'|'high'}), " +
-                "\"add_expense\" (payload: {title: string, amount: number, currency: string, category?: string}), " +
-                "\"add_collection\" (payload: {name: string, listName?: string, address?: string, notes?: string}). " +
-                "Each proposal MUST have {id, action, summary, payload}.",
-            },
-            {
-              role: "user",
-              content: `Trip Context:\n${tripContext || "(none)"}\n\nUser Request:\n${userMessage}`,
-            },
-          ],
-        });
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You are a concise Traditional Chinese travel planning assistant for Light Trip Plan. " +
+                  "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
+                  "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
+                  "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
+                  "\"add_todo\" (payload: {title: string, dueDate?: string, priority?: 'low'|'medium'|'high'}), " +
+                  "\"add_expense\" (payload: {title: string, amount: number, currency: string, category?: string}), " +
+                  "\"add_collection\" (payload: {name: string, listName?: string, address?: string, notes?: string}). " +
+                  "Each proposal MUST have {id, action, summary, payload}.",
+              },
+              {
+                role: "user",
+                content: `Trip Context:\n${tripContext || "(none)"}\n\nUser Request:\n${userMessage}`,
+              },
+            ],
+            max_tokens: 768,
+          },
+        }));
       } catch (err) {
         auditLog("ai_chat_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
       }
 
-      const rawText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText);
-      const reply = parsed?.reply ? String(parsed.reply) : String(rawText).trim();
+      const reply = parsed?.reply
+        ? (typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply))
+        : (typeof rawText === "string" ? rawText.trim() : JSON.stringify(rawText));
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
-      auditLog("ai_chat", { keyId: auth.keyId, channel, proposalCount: proposals.length, remaining: quota.remaining });
+      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, proposalCount: proposals.length, remaining: quota.remaining });
       return json({
         success: true,
         provider: "workers-ai",
+        model: aiModelUsed,
         reply,
         proposals,
         remainingToday: quota.remaining,
@@ -3576,17 +3635,21 @@ export default {
         return;
       }
 
-      const aiResp = await env.AI.run("@cf/meta/llama-3.1-8b-instruct", {
-        messages: [
-          {
-            role: "system",
-            content: "Extract travel booking details from this forwarded email into strict JSON ONLY (no markdown). Allowed top-level arrays: tickets, hotels, activities. Hotels: {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Tickets: {airline, outboundFlightNo, outboundDate, outboundTime, departRegion, returnRegion}. Activities: {title, startDate, time, location, notes}.",
-          },
-          {
-            role: "user",
-            content: `Subject: ${parsedEmail.subject}\n\n${parsedEmail.text.slice(0, 12000)}`,
-          },
-        ],
+      const { resp: aiResp } = await runWorkersAiWithFallback(env, {
+        kind: "text",
+        payload: {
+          messages: [
+            {
+              role: "system",
+              content: "Extract travel booking details from this forwarded email into strict JSON ONLY (no markdown). Allowed top-level arrays: tickets, hotels, activities. Hotels: {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Tickets: {airline, outboundFlightNo, outboundDate, outboundTime, departRegion, returnRegion}. Activities: {title, startDate, time, location, notes}.",
+            },
+            {
+              role: "user",
+              content: `Subject: ${parsedEmail.subject}\n\n${parsedEmail.text.slice(0, 12000)}`,
+            },
+          ],
+          max_tokens: 768,
+        },
       });
 
       const rawAiText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));

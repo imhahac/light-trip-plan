@@ -927,12 +927,17 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(aiLeft.c).toBe(0);
     expect(cronLeft.c).toBe(0);
 
-    // Verify default AI_DAILY_LIMIT is 50
+    // Verify default AI_DAILY_LIMIT is 50 & automatic fallback when primary model throws 5028 deprecated
+    const triedModels = [];
     const aiEnv = {
       ...env,
       AI: {
-        async run() {
-          return { response: JSON.stringify({ reply: "OK", proposals: [] }) };
+        async run(model) {
+          triedModels.push(model);
+          if (triedModels.length === 1) {
+            throw new Error("5028: model deprecated");
+          }
+          return { response: JSON.stringify({ reply: "OK via fallback", proposals: [] }) };
         },
       },
     };
@@ -944,6 +949,9 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(chatRes.status).toBe(200);
     const chatBody = await chatRes.json();
     expect(chatBody.remainingToday).toBe(49);
+    expect(chatBody.reply).toBe("OK via fallback");
+    expect(triedModels[0]).toBe("@cf/meta/llama-3.1-8b-instruct-fast");
+    expect(triedModels[1]).toBe("@cf/meta/llama-4-scout-17b-16e-instruct");
 
     // F-06: Sub-Key with delete permission can delete single item, but CANNOT clear entire channel (403)
     const delKeyRes = await req("/api/v1/keys", {

@@ -120,53 +120,74 @@ export async function askTripAssistant({
         'Allowed actions: add_place ({dayIndex, name, time?, address?, notes?}), add_todo ({title, dueDate?, priority?}), ' +
         'add_expense ({title, amount, currency, category?}), add_collection ({name, listName?, address?, notes?}). Each proposal has {id, action, summary, payload}.';
 
+    const geminiModels = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+    const openaiModels = ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-4o-mini'];
+
     if (provider === 'gemini') {
-        const res = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(byokApiKey.trim())}`,
-            {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}\n\nUser:\n${message}` }] }],
-                }),
+        let lastError = null;
+        for (const model of geminiModels) {
+            const res = await fetch(
+                `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': byokApiKey.trim(),
+                    },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}\n\nUser:\n${message}` }] }],
+                    }),
+                }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+                const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                const parsed = extractJson(raw);
+                return {
+                    provider: 'gemini',
+                    model,
+                    reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+                    proposals: sanitizeAiProposals(parsed?.proposals),
+                };
             }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.error?.message || `Gemini 請求失敗 (${res.status})`);
-        const raw = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
-        const parsed = extractJson(raw);
-        return {
-            provider: 'gemini',
-            reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
-            proposals: sanitizeAiProposals(parsed?.proposals),
-        };
+            lastError = new Error(data?.error?.message || `Gemini 請求失敗 (${res.status})`);
+            if (res.status === 401 || res.status === 403 || res.status === 429) throw lastError;
+        }
+        throw lastError || new Error('Gemini 候選模型皆無法回應');
     }
 
     if (provider === 'openai') {
-        const res = await fetch('https://api.openai.com/v1/chat/completions', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${byokApiKey.trim()}`,
-            },
-            body: JSON.stringify({
-                model: 'gpt-4o-mini',
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: `Context:\n${tripContext}\n\nUser:\n${message}` },
-                ],
-                temperature: 0.4,
-            }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data?.error?.message || `OpenAI 請求失敗 (${res.status})`);
-        const raw = data?.choices?.[0]?.message?.content || '';
-        const parsed = extractJson(raw);
-        return {
-            provider: 'openai',
-            reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
-            proposals: sanitizeAiProposals(parsed?.proposals),
-        };
+        let lastError = null;
+        for (const model of openaiModels) {
+            const res = await fetch('https://api.openai.com/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${byokApiKey.trim()}`,
+                },
+                body: JSON.stringify({
+                    model,
+                    messages: [
+                        { role: 'system', content: systemPrompt },
+                        { role: 'user', content: `Context:\n${tripContext}\n\nUser:\n${message}` },
+                    ],
+                }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok) {
+                const raw = data?.choices?.[0]?.message?.content || '';
+                const parsed = extractJson(raw);
+                return {
+                    provider: 'openai',
+                    model,
+                    reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+                    proposals: sanitizeAiProposals(parsed?.proposals),
+                };
+            }
+            lastError = new Error(data?.error?.message || `OpenAI 請求失敗 (${res.status})`);
+            if (res.status === 401 || res.status === 403 || res.status === 429) throw lastError;
+        }
+        throw lastError || new Error('OpenAI 候選模型皆無法回應');
     }
 
     throw new Error(`不支援的 AI 供應商：${provider}`);

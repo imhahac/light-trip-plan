@@ -127,47 +127,70 @@ export async function scanReceiptWithByokAI(imageFile, config) {
     try {
         let rawText = '';
         if ((config.provider || 'gemini') === 'gemini') {
-            const url = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(config.apiKey)}`;
-            const res = await fetch(url, {
-                method: 'POST',
-                signal: controller.signal,
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    contents: [{
-                        parts: [
-                            { text: RECEIPT_PROMPT },
-                            { inline_data: { mime_type: mimeType, data: base64 } },
-                        ],
-                    }],
-                }),
-            });
-            if (!res.ok) throw new Error(`Gemini API 錯誤 (${res.status})`);
-            const data = await res.json();
-            rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+            const geminiModels = ['gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-2.5-flash'];
+            let lastErr = null;
+            for (const model of geminiModels) {
+                const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+                const res = await fetch(url, {
+                    method: 'POST',
+                    signal: controller.signal,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-goog-api-key': config.apiKey,
+                    },
+                    body: JSON.stringify({
+                        contents: [{
+                            parts: [
+                                { text: RECEIPT_PROMPT },
+                                { inline_data: { mime_type: mimeType, data: base64 } },
+                            ],
+                        }],
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || '';
+                    lastErr = null;
+                    break;
+                }
+                lastErr = new Error(data?.error?.message || `Gemini API 錯誤 (${res.status})`);
+                if (res.status === 401 || res.status === 403 || res.status === 429) throw lastErr;
+            }
+            if (lastErr) throw lastErr;
         } else {
             const base = (config.baseUrl || 'https://api.openai.com/v1').replace(/\/+$/, '');
-            const res = await fetch(`${base}/chat/completions`, {
-                method: 'POST',
-                signal: controller.signal,
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${config.apiKey}`,
-                },
-                body: JSON.stringify({
-                    model: 'gpt-4o-mini',
-                    messages: [{
-                        role: 'user',
-                        content: [
-                            { type: 'text', text: RECEIPT_PROMPT },
-                            { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64}` } },
-                        ],
-                    }],
-                    max_tokens: 300,
-                }),
-            });
-            if (!res.ok) throw new Error(`OpenAI API 錯誤 (${res.status})`);
-            const data = await res.json();
-            rawText = data?.choices?.[0]?.message?.content || '';
+            const openaiModels = ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-4o-mini'];
+            let lastErr = null;
+            for (const model of openaiModels) {
+                const res = await fetch(`${base}/chat/completions`, {
+                    method: 'POST',
+                    signal: controller.signal,
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${config.apiKey}`,
+                    },
+                    body: JSON.stringify({
+                        model,
+                        messages: [{
+                            role: 'user',
+                            content: [
+                                { type: 'text', text: RECEIPT_PROMPT },
+                                { type: 'image_url', image_url: { url: `data:${mimeType};base64,${base64}` } },
+                            ],
+                        }],
+                        max_completion_tokens: 400,
+                    }),
+                });
+                const data = await res.json().catch(() => ({}));
+                if (res.ok) {
+                    rawText = data?.choices?.[0]?.message?.content || '';
+                    lastErr = null;
+                    break;
+                }
+                lastErr = new Error(data?.error?.message || `OpenAI API 錯誤 (${res.status})`);
+                if (res.status === 401 || res.status === 403 || res.status === 429) throw lastErr;
+            }
+            if (lastErr) throw lastErr;
         }
 
         const parsed = extractJsonFromAiText(rawText);
