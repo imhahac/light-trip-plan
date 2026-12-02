@@ -560,6 +560,48 @@ export async function parseReceiptWithWorkersAI({
 }
 
 /**
+ * 透過 Cloudflare Workers AI 結構化解析機票 / 飯店 / 活動文字 (/api/v1/ai/parse-booking)
+ */
+export async function parseBookingWithWorkersAI({
+    endpointUrl,
+    apiToken = '',
+    channel = 'default',
+    text,
+    timeoutMs = 12000,
+}) {
+    if (isEffectivelyOffline()) {
+        throw new Error('離線模式無法呼叫 Workers AI');
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+    const cleanText = String(text || '').trim();
+    if (!cleanText) throw new Error('文字內容不可為空');
+
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+    try {
+        const res = await fetch(`${base}/api/v1/ai/parse-booking?channel=${encodeURIComponent(cleanChannel)}`, {
+            method: 'POST',
+            credentials: 'include',
+            signal: controller?.signal,
+            headers: {
+                'Content-Type': 'application/json',
+                ...(apiToken ? buildAuthHeaders(apiToken) : {}),
+            },
+            body: JSON.stringify({ text: cleanText.slice(0, 24000) }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data?.error || `Workers AI 憑證解析失敗 (${res.status})`);
+        }
+        return data;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+/**
  * Phase CF-4：申請 60 秒一次性 WebSocket 連線票券 (POST /api/v1/realtime/ticket)
  */
 export async function requestRealtimeTicket({

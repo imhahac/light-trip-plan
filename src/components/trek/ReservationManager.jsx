@@ -150,9 +150,14 @@ export default function ReservationManager({ unifiedReservations = null }) {
                 activityDetails: result.activityDetails || null,
                 trainDetails: result.trainDetails || null,
                 fileName: file.name,
+                parsedBy: result.parsedBy || 'local-regex',
             });
             setCreateLinkedCost(true);
-            toast.info('已解析憑證！請於審核視窗確認內容後存檔');
+            toast.info(
+                result.parsedBy === 'workers-ai'
+                    ? '已透過 Workers AI 完成憑證解析！請於審核視窗確認內容後存檔'
+                    : '已解析憑證！請於審核視窗確認內容後存檔'
+            );
         } catch (err) {
             toast.error(`匯入過程發生錯誤: ${err.message}`);
         } finally {
@@ -666,13 +671,23 @@ export default function ReservationManager({ unifiedReservations = null }) {
                 <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
                     <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl text-slate-800 space-y-3">
                         <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
-                            <h3 className="font-extrabold text-sm flex items-center gap-1.5">
+                            <h3 className="font-extrabold text-sm flex items-center gap-1.5 flex-wrap">
                                 <Sparkles className="w-4 h-4 text-indigo-600" />
                                 <span>憑證匯入審核 (Review Step)</span>
+                                {reviewDraft.parsedBy === 'workers-ai' && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-700">
+                                        Workers AI 辨識
+                                    </span>
+                                )}
+                                {reviewDraft.parsedBy === 'local-regex' && (
+                                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">
+                                        本地離線解析
+                                    </span>
+                                )}
                             </h3>
                             <button type="button" onClick={() => setReviewDraft(null)} className="text-slate-400 hover:text-slate-700">&times;</button>
                         </div>
-                        <form onSubmit={handleConfirmReviewImport} className="space-y-3 text-xs">
+                        <form onSubmit={handleConfirmReviewImport} className="space-y-3 text-xs max-h-[75vh] overflow-y-auto pr-0.5">
                             <div>
                                 <label className="block font-bold text-slate-600 mb-1">標題</label>
                                 <input
@@ -706,6 +721,92 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                     </select>
                                 </div>
                             </div>
+                            {reviewDraft.type === 'flight' && (
+                                <div className="grid grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">航班編號</label>
+                                        <input
+                                            type="text"
+                                            placeholder="例：BR198"
+                                            value={reviewDraft.flightDetails?.flightNumber || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                flightDetails: { ...(reviewDraft.flightDetails || {}), flightNumber: e.target.value.toUpperCase() },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">出發日期 / 時間</label>
+                                        <input
+                                            type="text"
+                                            placeholder="例：2026-12-23 08:50"
+                                            value={reviewDraft.flightDetails?.departureTime || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                flightDetails: { ...(reviewDraft.flightDetails || {}), departureTime: e.target.value },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">出發機場 (IATA)</label>
+                                        <input
+                                            type="text"
+                                            placeholder="例：TPE"
+                                            value={reviewDraft.flightDetails?.from || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                flightDetails: { ...(reviewDraft.flightDetails || {}), from: e.target.value.toUpperCase() },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">抵達機場 (IATA)</label>
+                                        <input
+                                            type="text"
+                                            placeholder="例：NRT"
+                                            value={reviewDraft.flightDetails?.to || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                flightDetails: { ...(reviewDraft.flightDetails || {}), to: e.target.value.toUpperCase() },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 font-mono bg-white"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+                            {reviewDraft.type === 'accommodation' && (
+                                <div className="grid grid-cols-2 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-2.5">
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">入住日期</label>
+                                        <input
+                                            type="text"
+                                            placeholder="YYYY-MM-DD"
+                                            value={reviewDraft.accommodationDetails?.checkInDate || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                accommodationDetails: { ...(reviewDraft.accommodationDetails || {}), checkInDate: e.target.value },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block font-bold text-slate-600 mb-1">退房日期</label>
+                                        <input
+                                            type="text"
+                                            placeholder="YYYY-MM-DD"
+                                            value={reviewDraft.accommodationDetails?.checkOutDate || ''}
+                                            onChange={(e) => setReviewDraft({
+                                                ...reviewDraft,
+                                                accommodationDetails: { ...(reviewDraft.accommodationDetails || {}), checkOutDate: e.target.value },
+                                            })}
+                                            className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 bg-white"
+                                        />
+                                    </div>
+                                </div>
+                            )}
                             <div className="grid grid-cols-2 gap-2.5">
                                 <div>
                                     <label className="block font-bold text-slate-600 mb-1">金額 (可填寫以連動記帳)</label>

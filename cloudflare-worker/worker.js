@@ -3596,11 +3596,17 @@ export default {
             messages: [
               {
                 role: "system",
-                content: "You extract travel bookings into strict JSON ONLY (no markdown). Return an object with optional arrays: tickets, hotels, activities. Hotels use {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal}. Activities use {title, startDate, time, location, notes}.",
+                content:
+                  "You extract travel bookings (flights, hotels, trains, activities) from e-ticket PDFs or confirmation emails into strict JSON ONLY (no markdown, no explanation). " +
+                  "Return an object with optional arrays: tickets, hotels, activities. " +
+                  "Each item in tickets uses: {category: 'flight'|'train'|'bus'|'ferry', airline, flightNumber, from, to, departureDate, departureTime, arrivalDate, arrivalTime, confirmationNo, passengerName, seat, terminal, currency, priceTotal, notes} where dates are YYYY-MM-DD, times are HH:mm, and from/to are 3-letter IATA airport codes or station names. " +
+                  "Each item in hotels uses: {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal, notes}. " +
+                  "Each item in activities uses: {title, startDate, time, location, confirmationNo, currency, priceTotal, notes}. " +
+                  "Omit unknown fields or set them to empty string. Never invent airport codes or dates.",
               },
               { role: "user", content: text.slice(0, 12000) },
             ],
-            max_tokens: 768,
+            max_tokens: 1024,
           },
         }));
       } catch (err) {
