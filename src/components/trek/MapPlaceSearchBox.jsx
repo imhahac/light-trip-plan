@@ -12,6 +12,7 @@ import { useI18n } from '../../i18n';
 export default function MapPlaceSearchBox({
     onSelectPlace,
     onActionPlace = null,
+    onClear = null,
     actionLabel = null,
     placeholder = null,
     className = 'w-full sm:w-72',
@@ -97,6 +98,7 @@ export default function MapPlaceSearchBox({
                             setQuery('');
                             setResults([]);
                             setIsOpen(false);
+                            onClear?.();
                         }}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
                     >

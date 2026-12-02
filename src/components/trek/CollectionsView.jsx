@@ -206,20 +206,26 @@ export default function CollectionsView() {
         }
     };
 
-    const handlePreviewSearchResult = (place) => {
-        if (!mapRef.current || !hasValidCoord(place.lat) || !hasValidCoord(place.lng)) return;
-        const lng = Number(place.lng);
-        const lat = Number(place.lat);
+    const clearSearchMarker = () => {
         if (searchMarkerRef.current) {
             searchMarkerRef.current.remove();
             searchMarkerRef.current = null;
         }
+    };
+
+    const handlePreviewSearchResult = (place) => {
+        if (!mapRef.current || !hasValidCoord(place.lat) || !hasValidCoord(place.lng)) return;
+        const lng = Number(place.lng);
+        const lat = Number(place.lat);
+        clearSearchMarker();
         const el = document.createElement('div');
         el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;';
         el.textContent = '📍';
+        const popup = new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`);
+        popup.on('close', clearSearchMarker);
         searchMarkerRef.current = new maplibregl.Marker({ element: el })
             .setLngLat([lng, lat])
-            .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`))
+            .setPopup(popup)
             .addTo(mapRef.current);
         searchMarkerRef.current.togglePopup();
         mapRef.current.flyTo({ center: [lng, lat], zoom: 15, duration: 800 });
@@ -669,6 +675,7 @@ export default function CollectionsView() {
                         <div className="absolute top-3 right-3 left-3 sm:left-auto z-10 sm:w-72">
                             <MapPlaceSearchBox
                                 onSelectPlace={handlePreviewSearchResult}
+                                onClear={clearSearchMarker}
                                 onActionPlace={handleSaveSearchResult}
                                 actionLabel={t('collections.mapSaveSpot')}
                                 className="w-full"

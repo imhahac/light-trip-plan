@@ -329,14 +329,19 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
     const targetTrip = selectedTripId && itinerary.length > 0 ? itinerary[0] : null;
 
+    const clearSearchMarker = () => {
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.setMap(null);
+            searchMarkerRef.current = null;
+        }
+    };
+
     const handleSelectSearchPlace = (place) => {
         if (!mapInstance || !window.google?.maps) return;
         const lat = Number(place?.lat);
         const lng = Number(place?.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
-        if (searchMarkerRef.current) {
-            searchMarkerRef.current.setMap(null);
-        }
+        clearSearchMarker();
         const pos = { lat, lng };
         const marker = new window.google.maps.Marker({
             position: pos,
@@ -347,6 +352,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
         const info = new window.google.maps.InfoWindow({
             content: `<div style="font-size:12px;max-width:220px;"><strong>${String(place.name || '').replace(/</g, '&lt;')}</strong><div style="color:#64748b;margin-top:2px;">${String(place.address || '').replace(/</g, '&lt;')}</div></div>`,
         });
+        info.addListener('closeclick', clearSearchMarker);
         info.open(mapInstance, marker);
         searchMarkerRef.current = marker;
         mapInstance.panTo(pos);
@@ -415,6 +421,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
                     <div className="absolute top-3 left-3 right-3 sm:left-auto z-20 sm:w-72">
                         <MapPlaceSearchBox
                             onSelectPlace={handleSelectSearchPlace}
+                            onClear={clearSearchMarker}
                             className="w-full"
                         />
                     </div>

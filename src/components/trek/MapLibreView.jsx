@@ -607,21 +607,27 @@ export default function MapLibreView({
         setIsFetchingPoi(false);
     };
 
+    const clearSearchMarker = () => {
+        if (searchMarkerRef.current) {
+            searchMarkerRef.current.remove();
+            searchMarkerRef.current = null;
+        }
+    };
+
     const handleSelectSearchPlace = (place) => {
         const map = mapRef.current;
         if (!map || !Number.isFinite(Number(place?.lat)) || !Number.isFinite(Number(place?.lng))) return;
         const lng = Number(place.lng);
         const lat = Number(place.lat);
-        if (searchMarkerRef.current) {
-            searchMarkerRef.current.remove();
-            searchMarkerRef.current = null;
-        }
+        clearSearchMarker();
         const el = document.createElement('div');
         el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;';
         el.textContent = '📍';
+        const popup = new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`);
+        popup.on('close', clearSearchMarker);
         searchMarkerRef.current = new maplibregl.Marker({ element: el })
             .setLngLat([lng, lat])
-            .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`))
+            .setPopup(popup)
             .addTo(map);
         searchMarkerRef.current.togglePopup();
         map.flyTo({ center: [lng, lat], zoom: 15, duration: 800 });
@@ -650,6 +656,7 @@ export default function MapLibreView({
                 <div className="pointer-events-auto max-w-xs">
                     <MapPlaceSearchBox
                         onSelectPlace={handleSelectSearchPlace}
+                        onClear={clearSearchMarker}
                         onActionPlace={onAddPoiToDay ? handleAddSearchPlaceToDay : null}
                         actionLabel={t('map.addToDay', '加入行程')}
                         className="w-full"
