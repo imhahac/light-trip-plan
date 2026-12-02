@@ -762,11 +762,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                             <button
                                 key={tab.key}
                                 onClick={() => setActiveTab(tab.key)}
-                                className={`px-3.5 py-2.5 text-xs font-bold rounded-t-xl transition-all border-b-2 whitespace-nowrap ${
-                                    activeTab === tab.key
-                                        ? 'bg-white border-indigo-600 text-indigo-700 shadow-sm'
-                                        : 'border-transparent text-slate-500 hover:text-slate-800'
-                                }`}
+                                className={`px-3.5 py-2.5 text-xs font-bold rounded-t-xl transition-all border-b-2 whitespace-nowrap ${activeTab === tab.key
+                                    ? 'bg-white border-indigo-600 text-indigo-700 shadow-sm'
+                                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                                    }`}
                             >
                                 {tab.label}
                             </button>
@@ -1022,11 +1021,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             </span>
                                             <div className="flex items-center gap-1.5">
                                                 {whoamiInfo.storageEngine && (
-                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${
-                                                        whoamiInfo.storageEngine === 'd1-hybrid'
-                                                            ? 'bg-sky-100 text-sky-800 border border-sky-200'
-                                                            : 'bg-slate-100 text-slate-700 border border-slate-200'
-                                                    }`}>
+                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${whoamiInfo.storageEngine === 'd1-hybrid'
+                                                        ? 'bg-sky-100 text-sky-800 border border-sky-200'
+                                                        : 'bg-slate-100 text-slate-700 border border-slate-200'
+                                                        }`}>
                                                         {whoamiInfo.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'}
                                                         {whoamiInfo.workerVersion ? ` v${whoamiInfo.workerVersion}` : ''}
                                                     </span>
@@ -1050,11 +1048,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                 ].map((mod) => (
                                                     <span
                                                         key={mod.label}
-                                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
-                                                            mod.on
-                                                                ? 'bg-white text-emerald-800 border-emerald-300'
-                                                                : 'bg-slate-100 text-slate-400 border-slate-200 line-through'
-                                                        }`}
+                                                        className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${mod.on
+                                                            ? 'bg-white text-emerald-800 border-emerald-300'
+                                                            : 'bg-slate-100 text-slate-400 border-slate-200 line-through'
+                                                            }`}
                                                     >
                                                         {mod.on ? '✓ ' : ''}{mod.label}
                                                     </span>
@@ -1077,11 +1074,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                     key={cat.key}
                                                     type="button"
                                                     onClick={() => setCurlCategory(cat.key)}
-                                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${
-                                                        curlCategory === cat.key
-                                                            ? 'bg-indigo-600 text-white'
-                                                            : 'bg-white text-slate-600 hover:bg-indigo-50 border border-slate-200'
-                                                    }`}
+                                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold transition ${curlCategory === cat.key
+                                                        ? 'bg-indigo-600 text-white'
+                                                        : 'bg-white text-slate-600 hover:bg-indigo-50 border border-slate-200'
+                                                        }`}
                                                 >
                                                     {cat.label}
                                                 </button>
@@ -1292,8 +1288,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                         />
                                         <Upload className="w-6 h-6 text-indigo-600 mx-auto mb-1.5" />
-                                        <p className="text-xs font-bold text-slate-800">上傳 GPX / KML / KMZ 檔案</p>
-                                        <p className="text-[10px] text-slate-500 mt-0.5">自動抽取航點、景點與經緯度</p>
+                                        <p className="text-xs font-bold text-slate-800">{t('exportModal.uploadGpxTitle')}</p>
+                                        <p className="text-[10px] text-slate-500 mt-0.5">{t('exportModal.uploadGpxDesc')}</p>
                                     </div>
 
                                     {/* 地圖連結貼上框 */}
@@ -1302,7 +1298,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             rows={3}
                                             value={pastedLinks}
                                             onChange={(e) => setPastedLinks(e.target.value)}
-                                            placeholder="貼上 Google Maps (含 maps.app.goo.gl 短網址) / Naver Maps / 經緯度或景點名稱 (支援每行一筆批次匯入)"
+                                            placeholder={t('exportModal.pasteLinksPlaceholder')}
                                             className="w-full border border-gray-200 rounded-xl p-2.5 text-xs focus:outline-none focus:border-indigo-500 resize-none font-mono"
                                         />
                                         <button
@@ -1313,10 +1309,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             {isParsingLinks ? (
                                                 <>
                                                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                                    <span>智慧解析與聯網定位中...</span>
+                                                    <span>{t('exportModal.parsingLinks')}</span>
                                                 </>
                                             ) : (
-                                                <span>智慧解析文字連結或景點</span>
+                                                <span>{t('exportModal.parseLinksBtn')}</span>
                                             )}
                                         </button>
                                     </div>
@@ -1326,9 +1322,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 {parsedPlaces.length > 0 && (
                                     <div className="border border-gray-200 rounded-2xl p-4 space-y-3 bg-slate-50">
                                         <div className="flex items-center justify-between text-xs">
-                                            <span className="font-bold text-slate-800">待匯入景點 ({parsedPlaces.length})</span>
+                                            <span className="font-bold text-slate-800">{t('exportModal.placesToImport', { count: parsedPlaces.length })}</span>
                                             <div className="flex items-center gap-1.5">
-                                                <span className="text-slate-500">匯入至：</span>
+                                                <span className="text-slate-500">{t('exportModal.importToDay')}</span>
                                                 <select
                                                     value={selectedTargetDay}
                                                     onChange={(e) => setSelectedTargetDay(Number(e.target.value))}
@@ -1365,7 +1361,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
                                         >
                                             {isImporting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                                            <span>確認匯入至 Day {selectedTargetDay + 1}</span>
+                                            <span>{t('exportModal.confirmImportToDay', { day: selectedTargetDay + 1 })}</span>
                                         </button>
                                     </div>
                                 )}
@@ -1397,17 +1393,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         <div className="p-4 rounded-2xl border border-gray-200 bg-slate-50 space-y-2">
                                             <div className="flex items-center gap-2 text-indigo-700 font-bold text-xs">
                                                 <Calendar className="w-4 h-4" />
-                                                <span>iCalendar (.ics) 行事曆</span>
+                                                <span>{t('exportModal.icsTitle')}</span>
                                             </div>
                                             <p className="text-[11px] text-slate-500 leading-relaxed">
-                                                包含機票航班、住宿飯店、每日景點參訪時間與行前待辦截止日，相容 Apple Calendar、Google 日曆與 Outlook。
+                                                {t('exportModal.icsDesc')}
                                             </p>
                                             <button
                                                 onClick={handleExportIcs}
                                                 className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
                                             >
                                                 <Download className="w-4 h-4" />
-                                                <span>下載本旅程 .ics</span>
+                                                <span>{t('exportModal.downloadTripIcsBtn')}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -1421,32 +1417,32 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                         ]);
                                                         const ics = generateAllTripsIcs(allTrips, allDays, allRes, allTodos);
                                                         downloadIcsFile('light-trip-plan-all-trips.ics', ics);
-                                                        toast.success(`已匯出全部 ${allTrips.length} 趟旅程合併行事曆 (.ics)`);
+                                                        toast.success(t('exportModal.exportAllIcsSuccess', { count: allTrips.length }));
                                                     } catch (err) {
-                                                        toast.error(`合併匯出失敗：${err.message}`);
+                                                        toast.error(t('exportModal.exportAllIcsError', { message: err.message }));
                                                     }
                                                 }}
                                                 className="w-full py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5"
                                             >
                                                 <Calendar className="w-3.5 h-3.5" />
-                                                <span>匯出全部旅程合併 .ics</span>
+                                                <span>{t('exportModal.exportAllIcsBtn')}</span>
                                             </button>
                                         </div>
 
                                         <div className="p-4 rounded-2xl border border-gray-200 bg-slate-50 space-y-2">
                                             <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs">
                                                 <Compass className="w-4 h-4" />
-                                                <span>GPS 航跡與旅程複製</span>
+                                                <span>{t('exportModal.gpxDupTitle')}</span>
                                             </div>
                                             <p className="text-[11px] text-slate-500 leading-relaxed">
-                                                匯出標準 GPX 1.1 航跡，或一鍵複製當前旅程（含日程、景點與行李範本）作為下次再訪藍圖。
+                                                {t('exportModal.gpxDupDesc')}
                                             </p>
                                             <button
                                                 onClick={handleExportGpx}
                                                 className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
                                             >
                                                 <Download className="w-4 h-4" />
-                                                <span>下載 .gpx 檔案</span>
+                                                <span>{t('exportModal.downloadGpxBtn')}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -1454,16 +1450,16 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                     try {
                                                         const res = await duplicateTrip(activeTrip.id);
                                                         await refreshTrips(res.trip.id);
-                                                        toast.success(`📋 已複製旅程「${res.trip.title}」（含 ${res.copiedPlaces} 個景點）`);
+                                                        toast.success(t('exportModal.duplicateTripSuccess', { title: res.trip.title, count: res.copiedPlaces }));
                                                         onClose();
                                                     } catch (err) {
-                                                        toast.error(`複製旅程失敗：${err.message}`);
+                                                        toast.error(t('exportModal.duplicateTripError', { message: err.message }));
                                                     }
                                                 }}
                                                 className="w-full py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5"
                                             >
                                                 <Copy className="w-3.5 h-3.5" />
-                                                <span>一鍵複製當前旅程 (副本)</span>
+                                                <span>{t('exportModal.duplicateTripBtn')}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -1494,15 +1490,15 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 <div className="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-100 space-y-3">
                                     <div className="text-xs text-indigo-900 font-bold flex items-center gap-1.5">
                                         <Calendar className="w-4 h-4 text-indigo-600" />
-                                        <span>智慧重新錨定旅程日程 (Move Trip Dates)</span>
+                                        <span>{t('exportModal.shiftTitle')}</span>
                                     </div>
                                     <p className="text-[11px] text-indigo-800/80 leading-relaxed">
-                                        出發日期延期或提前時，輸入全新出發日，系統將自動計算天數差，並級聯重新錨定所有每日日程、機票航班時間、住宿入住退房日與待辦事項截止日。
+                                        {t('exportModal.shiftDesc')}
                                     </p>
 
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
                                         <div>
-                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">目前出發日期</label>
+                                            <label className="text-[11px] font-bold text-slate-500 mb-1 block">{t('exportModal.currentStartDate')}</label>
                                             <input
                                                 type="text"
                                                 disabled
@@ -1511,7 +1507,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             />
                                         </div>
                                         <div>
-                                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">設定全新出發日</label>
+                                            <label className="text-[11px] font-bold text-slate-700 mb-1 block">{t('exportModal.newStartDate')}</label>
                                             <input
                                                 type="date"
                                                 value={newStartDate}
@@ -1523,9 +1519,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
 
                                     {dayDiff !== 0 && (
                                         <div className="p-2.5 rounded-xl bg-white border border-indigo-200 text-xs flex items-center justify-between text-indigo-900">
-                                            <span>預估調整幅度：</span>
+                                            <span>{t('exportModal.estimatedShift')}</span>
                                             <span className="font-bold font-mono text-sm text-indigo-600">
-                                                {dayDiff > 0 ? `+${dayDiff}` : dayDiff} 天
+                                                {t('exportModal.shiftDaysCount', { diff: dayDiff > 0 ? `+${dayDiff}` : dayDiff })}
                                             </span>
                                         </div>
                                     )}
@@ -1533,14 +1529,13 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     <button
                                         onClick={handleShiftDates}
                                         disabled={isShifting || dayDiff === 0}
-                                        className={`w-full py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${
-                                            dayDiff === 0
-                                                ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
-                                                : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
-                                        }`}
+                                        className={`w-full py-2.5 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 ${dayDiff === 0
+                                            ? 'bg-slate-200 text-slate-400 cursor-not-allowed'
+                                            : 'bg-indigo-600 hover:bg-indigo-500 text-white shadow-sm'
+                                            }`}
                                     >
                                         {isShifting ? <Loader2 className="w-4 h-4 animate-spin" /> : <ArrowRight className="w-4 h-4" />}
-                                        <span>確認平移並重新錨定全旅程</span>
+                                        <span>{t('exportModal.confirmShiftBtn')}</span>
                                     </button>
                                 </div>
                             </div>
@@ -1552,16 +1547,16 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 <div className="w-14 h-14 rounded-2xl bg-indigo-50 text-indigo-600 mx-auto flex items-center justify-center mb-2 shadow-inner">
                                     <BookOpen className="w-7 h-7" />
                                 </div>
-                                <h4 className="text-base font-bold text-slate-800">專業 A4 旅遊手冊預覽與列印</h4>
+                                <h4 className="text-base font-bold text-slate-800">{t('exportModal.brochureTitle')}</h4>
                                 <p className="text-xs text-slate-500 max-w-md mx-auto leading-relaxed">
-                                    自動彙整封面、機票航班確認碼、住宿憑證、每日詳細景點時間軸、重要行前檢查與費用摘要，隨時列印或另存為高品質 PDF。
+                                    {t('exportModal.brochureDesc')}
                                 </p>
                                 <button
                                     onClick={handleOpenBrochure}
                                     className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-2xl text-xs shadow-md transition inline-flex items-center gap-2"
                                 >
                                     <BookOpen className="w-4 h-4" />
-                                    <span>開啟旅遊手冊排版視窗</span>
+                                    <span>{t('exportModal.openBrochureBtn')}</span>
                                 </button>
                             </div>
                         )}

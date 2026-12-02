@@ -102,7 +102,7 @@ export function useGoogleAuth() {
     }, [setAccessTokenState]);
 
     // ── silentLogin：按需靜默更新（不彈窗，best-effort）────────────────────
-    const silentLogin = useGoogleLogin({
+    const silentLoginRaw = useGoogleLogin({
         prompt: 'none',
         scope: GOOGLE_SCOPE,
         onSuccess: (codeResponse) => {
@@ -118,25 +118,41 @@ export function useGoogleAuth() {
         },
     });
 
-    // ── login：主動登入（彈窗）────────────────────────────────────────────
-    const login = useGoogleLogin({
+    // ── login：主動登入（彈窗，支援選擇性傳入 { hint } 預選 Google 帳號）────
+    const loginRaw = useGoogleLogin({
         scope: GOOGLE_SCOPE,
         onSuccess: (codeResponse) => {
             parseTokenResponse(codeResponse);
-            toast.success('Google 登入成功！');
+            toast.success('Google Drive & 日曆已連結！');
         },
         onError: (error) => {
             logger.error('Login Failed:', error);
             if (error?.error === 'popup_closed_by_user') {
-                toast.error('您已取消 Google 登入', { duration: 4000 });
+                toast.error('您已取消 Google 雲端授權', { duration: 4000 });
             } else {
-                toast.error('Google 登入失敗', {
+                toast.error('Google 雲端授權失敗', {
                     description: `錯誤訊息: ${error?.error_description || error?.error || '未知錯誤'}。請確認 Client ID 與已授權的 JavaScript 來源。`,
                     duration: 8000,
                 });
             }
         },
     });
+
+    const login = useCallback((overrideConfig) => {
+        if (overrideConfig && typeof overrideConfig === 'object' && !('nativeEvent' in overrideConfig)) {
+            loginRaw(overrideConfig);
+        } else {
+            loginRaw();
+        }
+    }, [loginRaw]);
+
+    const silentLogin = useCallback((overrideConfig) => {
+        if (overrideConfig && typeof overrideConfig === 'object') {
+            silentLoginRaw(overrideConfig);
+        } else {
+            silentLoginRaw();
+        }
+    }, [silentLoginRaw]);
 
     // ── logout ────────────────────────────────────────────────────────────
     const logout = useCallback(() => {

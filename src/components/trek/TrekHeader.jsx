@@ -65,7 +65,7 @@ import QuickHelpModal from './QuickHelpModal';
 import TeamAuthModal from './TeamAuthModal';
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
-import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
@@ -736,25 +736,6 @@ export default function TrekHeader() {
                         </div>
                     )}
 
-                    {/* 團隊多租戶登入 / 邀請碼 / RBAC 入口 */}
-                    {!isSharedView && (
-                        <button
-                            type="button"
-                            onClick={() => setIsTeamAuthOpen(true)}
-                            title={teamUser ? t('header.teamSignedInTitle', { user: teamUser.email || teamUser.displayName }) : t('header.teamLoginTitle')}
-                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
-                                teamUser
-                                    ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
-                                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
-                            }`}
-                        >
-                            <Users className={`w-3.5 h-3.5 ${teamUser ? 'text-emerald-600' : 'text-indigo-600'}`} />
-                            <span className="hidden lg:inline max-w-[96px] truncate">
-                                {teamUser ? (teamUser.displayName || teamUser.email) : t('header.teamLogin')}
-                            </span>
-                        </button>
-                    )}
-
                     {/* 匯入匯出與手冊按鈕 */}
                     <button
                         type="button"
@@ -766,87 +747,214 @@ export default function TrekHeader() {
                         <span className="hidden xl:inline">{t('header.exportImport')}</span>
                     </button>
 
-                    {/* Google 帳號與雲端同步中心 (未設定 Client ID 或唯讀分享模式時自動隱藏) */}
-                    {(Boolean(CONFIG.googleClientId) || Boolean(accessToken)) && !isSharedView && (
-                        <div className="flex items-center pl-1 border-l border-slate-200">
-                            {!accessToken ? (
+                    {/* 整合式「帳號與雲端」統一入口（涵蓋團隊多租戶認證 + Google Drive & 日曆漸進授權） */}
+                    {!isSharedView && (() => {
+                        const hasGoogleClient = Boolean(CONFIG.googleClientId) || Boolean(accessToken);
+                        const isAnyConnected = Boolean(teamUser || accessToken);
+                        const googleHintEmail = (teamUser?.email && (teamUser.provider === 'google' || /@(?:gmail|googlemail)\.com$/i.test(teamUser.email)))
+                            ? teamUser.email
+                            : '';
+                        const triggerGoogleCloudConnect = () => {
+                            setIsUserMenuOpen(false);
+                            // 必須在 click handler 同步觸發，避免瀏覽器 Popup Blocker 攔截
+                            login(googleHintEmail ? { hint: googleHintEmail } : undefined);
+                        };
+                        const handleLogoutTeamOnly = async () => {
+                            setIsUserMenuOpen(false);
+                            await logoutTeamSession();
+                            setTeamUser(null);
+                            toast.success(t('header.teamLoggedOut'));
+                        };
+                        const handleLogoutAll = async () => {
+                            setIsUserMenuOpen(false);
+                            await logoutTeamSession();
+                            setTeamUser(null);
+                            logout();
+                            toast.success(t('header.allLoggedOut'));
+                        };
+
+                        return (
+                            <div className="relative pl-1 border-l border-slate-200" ref={userMenuRef}>
                                 <button
                                     type="button"
-                                    onClick={() => login()}
-                                    className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs rounded-xl shadow-2xs transition active:scale-95 border border-slate-200"
-                                    title={t('header.googleLoginTitle')}
+                                    onClick={() => setIsUserMenuOpen((v) => !v)}
+                                    title={
+                                        teamUser
+                                            ? t('header.teamSignedInTitle', { user: teamUser.email || teamUser.displayName })
+                                            : accessToken
+                                                ? t('header.googleConnectedTitle')
+                                                : t('header.accountMenuTitle')
+                                    }
+                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
+                                        isAnyConnected
+                                            ? 'bg-emerald-50/80 hover:bg-emerald-100/80 border-emerald-200 text-emerald-900'
+                                            : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                                    }`}
                                 >
-                                    <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
-                                        <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                                        <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                                        <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
-                                        <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
-                                    </svg>
-                                    <span className="hidden lg:inline">{t('header.googleLoginShort')}</span>
-                                </button>
-                            ) : (
-                                <div className="relative" ref={userMenuRef}>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsUserMenuOpen(!isUserMenuOpen)}
-                                        className="flex items-center gap-1.5 bg-white hover:bg-slate-50 border border-slate-200 px-2.5 py-1.5 rounded-xl text-xs font-bold text-slate-700 transition shadow-2xs"
-                                        title="Google 雲端帳號已連結"
-                                    >
-                                        <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                                        <Cloud className="w-3.5 h-3.5 text-emerald-600" />
-                                        <span className="hidden 2xl:inline">Google</span>
-                                        <ChevronDown className="w-3 h-3 text-slate-400" />
-                                    </button>
-
-                                    {isUserMenuOpen && (
-                                        <div className="absolute right-0 mt-2 w-64 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
-                                            <div className="px-3.5 py-2.5 border-b border-slate-700/80">
-                                                <div className="flex items-center gap-2 text-xs font-bold text-white">
-                                                    <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                                                    <span>Google 雲端帳號已連結</span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-400 mt-0.5">已授權：Google Drive &amp; Calendar</p>
-                                            </div>
-                                            <div className="py-1 px-1">
-                                                <button
-                                                    onClick={() => { handleSyncToDrive(); setIsUserMenuOpen(false); }}
-                                                    disabled={isSyncing}
-                                                    className="w-full text-left px-3 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
-                                                >
-                                                    <span className="flex items-center gap-2">
-                                                        <CloudUpload className="w-4 h-4 text-indigo-400" /> 備份旅程至 Google Drive
-                                                    </span>
-                                                    {isSyncing && <RefreshCw className="w-3 h-3 animate-spin text-amber-400" />}
-                                                </button>
-                                                <button
-                                                    onClick={() => { handleLoadFromDrive(); setIsUserMenuOpen(false); }}
-                                                    disabled={isSyncing}
-                                                    className="w-full text-left px-3 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
-                                                >
-                                                    <CloudDownload className="w-4 h-4 text-emerald-400" /> 從 Google Drive 還原旅程
-                                                </button>
-                                                <button
-                                                    onClick={() => { handleSyncToCalendar(); setIsUserMenuOpen(false); }}
-                                                    disabled={isSyncing}
-                                                    className="w-full text-left px-3 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
-                                                >
-                                                    <Calendar className="w-4 h-4 text-blue-400" /> 一鍵同步至 Google 日曆
-                                                </button>
-                                            </div>
-                                            <div className="border-t border-slate-700/80 pt-1 mt-1 px-1">
-                                                <button
-                                                    onClick={() => { logout(); setIsUserMenuOpen(false); }}
-                                                    className="w-full text-left px-3 py-2 text-xs font-semibold rounded-lg hover:bg-red-500/10 text-red-400 flex items-center gap-2 transition"
-                                                >
-                                                    <LogOut className="w-4 h-4" /> 登出 Google 帳號
-                                                </button>
-                                            </div>
-                                        </div>
+                                    {isAnyConnected ? (
+                                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                    ) : (
+                                        <LogIn className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                                     )}
-                                </div>
-                            )}
-                        </div>
-                    )}
+                                    {teamUser ? (
+                                        <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                    ) : accessToken ? (
+                                        <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                    ) : null}
+                                    <span className="hidden lg:inline max-w-[104px] truncate">
+                                        {teamUser
+                                            ? (teamUser.displayName || teamUser.email)
+                                            : accessToken
+                                                ? 'Google'
+                                                : t('header.accountLogin')}
+                                    </span>
+                                    <ChevronDown className="w-3 h-3 text-slate-400 shrink-0" />
+                                </button>
+
+                                {isUserMenuOpen && (
+                                    <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-100">
+                                        {/* 區塊 1：團隊帳號與權限 (Worker Multi-Tenant Auth) */}
+                                        <div className="px-3.5 py-2 border-b border-slate-700/80">
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                    {t('header.teamAccountSection')}
+                                                </span>
+                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${teamUser ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700 text-slate-400'}`}>
+                                                    {teamUser ? (teamUser.role === 'admin' ? 'Admin' : t('header.signedInBadge')) : t('header.notSignedInBadge')}
+                                                </span>
+                                            </div>
+                                            {teamUser ? (
+                                                <div className="mt-1.5">
+                                                    <div className="text-xs font-bold text-white truncate">
+                                                        {teamUser.displayName || teamUser.email}
+                                                    </div>
+                                                    {teamUser.email && (
+                                                        <div className="text-[11px] text-slate-400 truncate">{teamUser.email}</div>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setIsUserMenuOpen(false); setIsTeamAuthOpen(true); }}
+                                                        className="mt-2 w-full px-2.5 py-1.5 rounded-lg bg-slate-700/70 hover:bg-slate-700 text-left text-xs font-semibold text-indigo-200 flex items-center gap-2 transition"
+                                                    >
+                                                        <Users className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                                        <span>{t('header.manageTeamAuth')}</span>
+                                                    </button>
+                                                </div>
+                                            ) : (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setIsUserMenuOpen(false); setIsTeamAuthOpen(true); }}
+                                                    className="mt-2 w-full px-2.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-2 transition"
+                                                >
+                                                    <Users className="w-3.5 h-3.5" />
+                                                    <span>{t('header.signInTeamAccount')}</span>
+                                                </button>
+                                            )}
+                                        </div>
+
+                                        {/* 區塊 2：Google Drive & 日曆 (漸進授權) */}
+                                        {hasGoogleClient && (
+                                            <div className="px-3.5 py-2 border-b border-slate-700/80">
+                                                <div className="flex items-center justify-between gap-2 mb-1.5">
+                                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                        Google Drive &amp; Calendar
+                                                    </span>
+                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${accessToken ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700 text-slate-400'}`}>
+                                                        {accessToken ? t('header.connectedBadge') : t('header.optionalBadge')}
+                                                    </span>
+                                                </div>
+
+                                                {!accessToken ? (
+                                                    <div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={triggerGoogleCloudConnect}
+                                                            className="w-full px-2.5 py-2 rounded-lg bg-slate-700/80 hover:bg-slate-700 text-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition border border-slate-600/80"
+                                                        >
+                                                            <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
+                                                                <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                                                                <path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                                                                <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
+                                                                <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
+                                                            </svg>
+                                                            <span>{t('header.connectGoogleCloud')}</span>
+                                                        </button>
+                                                        {googleHintEmail && (
+                                                            <p className="text-[10px] text-slate-400 mt-1 truncate">
+                                                                {t('header.autoHintEmail', { email: googleHintEmail })}
+                                                            </p>
+                                                        )}
+                                                    </div>
+                                                ) : (
+                                                    <div className="space-y-0.5 -mx-1">
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { handleSyncToDrive(); setIsUserMenuOpen(false); }}
+                                                            disabled={isSyncing}
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
+                                                        >
+                                                            <span className="flex items-center gap-2">
+                                                                <CloudUpload className="w-4 h-4 text-indigo-400" /> {t('header.backupToDrive')}
+                                                            </span>
+                                                            {isSyncing && <RefreshCw className="w-3 h-3 animate-spin text-amber-400" />}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { handleLoadFromDrive(); setIsUserMenuOpen(false); }}
+                                                            disabled={isSyncing}
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
+                                                        >
+                                                            <CloudDownload className="w-4 h-4 text-emerald-400" /> {t('header.restoreFromDrive')}
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { handleSyncToCalendar(); setIsUserMenuOpen(false); }}
+                                                            disabled={isSyncing}
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
+                                                        >
+                                                            <Calendar className="w-4 h-4 text-blue-400" /> {t('header.syncToCalendar')}
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        )}
+
+                                        {/* 區塊 3：登出操作（依登入狀態顯示精準選項，不誤傷另一邊） */}
+                                        {isAnyConnected && (
+                                            <div className="pt-1 px-2 space-y-0.5">
+                                                {accessToken && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { logout(); setIsUserMenuOpen(false); }}
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-slate-700/70 text-slate-300 flex items-center gap-2 transition"
+                                                    >
+                                                        <LogOut className="w-3.5 h-3.5 text-slate-400" /> {t('header.disconnectGoogleCloud')}
+                                                    </button>
+                                                )}
+                                                {teamUser && accessToken ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleLogoutAll}
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-red-500/10 text-red-400 flex items-center gap-2 transition"
+                                                    >
+                                                        <LogOut className="w-3.5 h-3.5" /> {t('header.logoutAll')}
+                                                    </button>
+                                                ) : teamUser ? (
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleLogoutTeamOnly}
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-red-500/10 text-red-400 flex items-center gap-2 transition"
+                                                    >
+                                                        <LogOut className="w-3.5 h-3.5" /> {t('header.logoutTeam')}
+                                                    </button>
+                                                ) : null}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        );
+                    })()}
                 </div>
             </div>
 
@@ -856,7 +964,7 @@ export default function TrekHeader() {
                     <div className="bg-slate-800 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-100 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-700">
                             <h3 className="text-base font-bold flex items-center gap-2 text-white">
-                                <ShieldCheck className="w-5 h-5 text-indigo-400" /> 系統運行環境與就緒狀態
+                                <ShieldCheck className="w-5 h-5 text-indigo-400" /> {t('statusModal.title')}
                             </h3>
                             <button onClick={() => setIsStatusModalOpen(false)} className="text-slate-400 hover:text-white">
                                 <X className="w-4 h-4" />
@@ -865,37 +973,37 @@ export default function TrekHeader() {
                         <div className="space-y-3 text-xs">
                             <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
                                 <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
-                                    <span>本地沙盒離線存儲</span>
-                                    <span className="text-emerald-400 font-bold">100% 離線就緒</span>
+                                    <span>{t('statusModal.offlineStorage')}</span>
+                                    <span className="text-emerald-400 font-bold">{t('statusModal.offlineReady')}</span>
                                 </div>
                                 <p className="text-slate-400 text-[11px] leading-relaxed">
-                                    資料優先持久化至本地 IndexedDB 與 LocalStorage，無網路亦可順暢規劃。
+                                    {t('statusModal.offlineDesc')}
                                 </p>
                             </div>
                             <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
                                 <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
-                                    <span>向量圖資引擎 (MapLibre GL)</span>
-                                    <span className="text-emerald-400 font-bold">免 Token 正常運作</span>
+                                    <span>{t('statusModal.mapEngine')}</span>
+                                    <span className="text-emerald-400 font-bold">{t('statusModal.mapReady')}</span>
                                 </div>
                                 <p className="text-slate-400 text-[11px] leading-relaxed">
-                                    支援 OSM 標準底圖、Carto Voyager 商業街圖與 OpenFreeMap 向量圖資。
+                                    {t('statusModal.mapDesc')}
                                 </p>
                             </div>
                             <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
                                 <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
-                                    <span>Google 雲端同步與備份</span>
+                                    <span>{t('statusModal.googleSync')}</span>
                                     <span className={accessToken ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
-                                        {accessToken ? '已連線' : '未登入 (可選)'}
+                                        {accessToken ? t('statusModal.connected') : t('statusModal.notSignedIn')}
                                     </span>
                                 </div>
                                 <p className="text-slate-400 text-[11px] leading-relaxed">
-                                    登入 Google 帳號後，可手動將所有行程備份至 Google Drive 或同步至 Google Calendar。
+                                    {t('statusModal.googleDesc')}
                                 </p>
                             </div>
                             {configWarnings && configWarnings.length > 0 && (
                                 <div className="bg-amber-950/30 p-3 rounded-xl border border-amber-500/30 text-amber-200">
                                     <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-300">
-                                        <Info className="w-3.5 h-3.5" /> 系統配置提示
+                                        <Info className="w-3.5 h-3.5" /> {t('statusModal.configNotices')}
                                     </div>
                                     <ul className="list-disc pl-4 space-y-1 text-[11px]">
                                         {configWarnings.map((warn, i) => (
@@ -910,7 +1018,7 @@ export default function TrekHeader() {
                                 onClick={() => setIsStatusModalOpen(false)}
                                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs transition"
                             >
-                                關閉
+                                {t('common.close')}
                             </button>
                         </div>
                     </div>
