@@ -5,13 +5,13 @@
 
 ---
 
-## 1. 運作流程架構（v4.0 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
+## 1. 運作流程架構（v4.1.0 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
 
 ```mermaid
 sequenceDiagram
     participant Auth as Google OAuth / Resend Email
     participant Editor as 編輯者瀏覽器 (Auto-Push 800ms)
-    participant Worker as Cloudflare Worker v4.0 (trip-api.domain)
+    participant Worker as Cloudflare Worker v4.1.0 (trip-api.domain)
     participant D1 as Cloudflare D1 (trip_items / users / trip_members)
     participant DO as Durable Objects (TripRoomDO)
     participant Viewer as 唯讀即時觀看者 (?live=token)
@@ -20,7 +20,7 @@ sequenceDiagram
     Editor->>Worker: POST /api/v1/auth/google 或 /magic-link/verify (+ inviteCode)
     Worker->>Auth: 驗證 Google RS256 JWKS (6h Edge快取) 或原子核銷 Magic Link
     Worker->>D1: 寫入 users / 核銷 invite_codes
-    Worker-->>Editor: Set-Cookie: ltp_session (HttpOnly; Secure; SameSite=Lax)
+    Worker-->>Editor: Set-Cookie ltp_session (HttpOnly, Secure, SameSite=Lax)
 
     Note over Editor,Viewer: 2. Hibernatable WebSocket 連線 (ping/pong 零喚醒)
     Editor->>Worker: POST /api/v1/realtime/ticket → GET /api/v1/realtime?ticket=
