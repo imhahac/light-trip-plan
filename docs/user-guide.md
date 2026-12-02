@@ -117,12 +117,60 @@
   - **出版級 A4 PDF 旅遊手冊**（可自訂勾選章節，含每日行程、飯店大字資訊、預算與旅途日誌回憶錄）
   - **`.ics` 行事曆**（匯入 Apple / Google Calendar）
   - **`.gpx` 軌跡航點** / **`.csv` 財務報表** / **完整 `.json` 備份檔**
-- **Google Drive 雲端加密備份**：可授權連結個人 Google Drive（僅 `drive.file` 最小權限），支援一鍵備份與最高 500MB 大檔斷點續傳。
-- **確認是否為最新版本**：滑動至首頁最下方頁腳，即可檢視目前版本號（如 `v4.0.0`）與遠端建置比對狀態；若顯示有新版，點一下按鈕即可自動清除 PWA 快取並更新。
+- **Google Drive 雲端加密備份**：可透過右上角整合式 **「帳號與雲端」** 選單授權連結個人 Google Drive（僅 `drive.file` 最小權限，已登入 Gmail 團隊帳號時會自動帶入該信箱），支援一鍵備份與最高 500MB 大檔斷點續傳。
+- **確認是否為最新版本**：滑動至首頁最下方頁腳，即可檢視目前版本號（如 `v4.1.0`）與遠端建置比對狀態；若顯示有新版，點一下按鈕即可自動清除 PWA 快取並更新。
 
 ---
 
-## 7. 常用快捷鍵與故障排解 (Shortcuts & FAQ)
+## 7. 連接外部 AI 助理（Claude / Cursor MCP 與 ChatGPT OpenAPI）
+
+除了內建的 AI 規劃助手外，Light Trip Plan v4.1.0 也支援讓外部 AI 直接讀取或協助整理你的旅遊行程。為了確保帳號安全，**請務必使用限權子金鑰，切勿將 Master Admin Token 交給任何外部 AI**。
+
+### 步驟一：簽發外部 AI 專用「子金鑰 (`ltp_sk_...`)」
+1. 點擊右上角 **「匯入匯出 & 手冊」** → 切換至 **`🔌 API 同步`** → 滑到底部 **「子金鑰管理」**。
+2. 於記憶體暫存欄位輸入 Master Admin Token（關閉視窗即清空，不會寫入瀏覽器）。
+3. 新增一把外部 AI 專用子金鑰：
+   - **名稱**：例如 `Claude MCP` 或 `ChatGPT Action`
+   - **授權權限**：需寫入行程選 **`讀寫 (read + write)`**；僅查詢建議選 **`唯讀 (read-only)`**
+   - **允許通道**：建議**只填入單一頻道**（例如 `tokyo-2026`），防止 AI 誤動到其他趟旅程
+   - **效期**：建議設定 `30 天` 或 `90 天`（隨時可一鍵撤銷）
+4. 立即複製只會顯示一次的子金鑰明文。
+
+### 步驟二：選擇對應的 AI 平台接法
+
+#### A. 支援 MCP 的 AI（推薦：Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity）
+將以下設定貼入 MCP 設定檔，即可直接使用 **13 個原生旅遊工具**（查詢行程、增刪改景點與費用、搜尋 R2 憑證 `search_trip_docs`、匯出 `.ics` 等）：
+
+```json
+{
+  "mcpServers": {
+    "light-trip-plan": {
+      "type": "http",
+      "url": "https://<YOUR_WORKER_DOMAIN>/mcp",
+      "headers": {
+        "Authorization": "Bearer <貼上你的子金鑰>"
+      }
+    }
+  }
+}
+```
+
+#### B. 支援 OpenAPI Actions 的 AI（ChatGPT Custom GPT / Dify / n8n / Make）
+1. 在平台的 Actions / OpenAPI 設定直接匯入：
+   `https://<YOUR_WORKER_DOMAIN>/api/v1/openapi.json`
+2. 認證方式選擇 **API Key → Bearer**（或 Header `X-API-Key`），貼入你的子金鑰。
+3. 建議在 AI 系統提示詞中加上：**「修改行程一律使用 `PATCH` 合併模式，不要使用 `PUT` 覆蓋整份行程，且寫入前先請我確認。」**
+
+### 步驟三：測試與隨時撤銷
+- 終端機驗證子金鑰權限：
+  ```bash
+  curl -H "Authorization: Bearer <你的子金鑰>" https://<YOUR_WORKER_DOMAIN>/api/v1/whoami
+  ```
+- 若不再使用或懷疑外洩，回到 **「子金鑰管理」** 點擊 **「撤銷」**，金鑰會在 Cloudflare 邊緣立即失效。
+
+---
+
+## 8. 常用快捷鍵與故障排解 (Shortcuts & FAQ)
 
 ### 常用快捷鍵
 | 快捷鍵 | 功能 |

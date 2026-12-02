@@ -1,6 +1,6 @@
-# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v4.0 Full-Stack Cloudflare)
+# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v4.1.0 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker v4.0 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI + Analytics Engine + MCP Server + Email Workers + Durable Objects (`TripRoomDO`)** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識與聊天助手、Streamable HTTP MCP Server（12 組工具）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+本系統透過 **Cloudflare Worker v4.1.0 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server + Email Workers + Durable Objects (`TripRoomDO`)** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識與聊天助手、Streamable HTTP MCP Server（13 組工具含 `search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
 
 ---
@@ -322,7 +322,22 @@ print(resp.status_code, resp.json())
 ```
 
 ### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-Worker v4.0 內建零依賴 MCP Server（12 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`），完整套用 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
+Worker v4.1.0 內建零依賴 MCP Server（13 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`、`search_trip_docs`），完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
+
+**Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
+```json
+{
+  "mcpServers": {
+    "light-trip-plan": {
+      "type": "http",
+      "url": "https://<YOUR_WORKER_URL>/mcp",
+      "headers": {
+        "Authorization": "Bearer <YOUR_SUB_KEY>"
+      }
+    }
+  }
+}
+```
 ```bash
 # 列出 MCP 工具清單
 curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
