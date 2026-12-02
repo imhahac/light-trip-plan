@@ -39,7 +39,8 @@ import {
     Compass,
     Copy,
     GripVertical,
-    AlertTriangle
+    AlertTriangle,
+    Clock
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -56,6 +57,7 @@ import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/pl
 import { getDayWeather } from '../../services/weather/weatherService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES } from '../../utils/geoUtils';
 import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
+import { hasTimeInversion, sortPlacesByTime, insertPlaceByTime } from '../../utils/placeTimeSort';
 import { copyToClipboard } from '../../utils/clipboard';
 import { TaxiCardModal } from './TaxiCardModal';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
@@ -137,9 +139,10 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         });
     }, [activeTrip?.id, setSelectedDayByTrip]);
 
-    // 景點修改狀態 (支援改名、備註、星等評分、安全自訂照片與更換所屬日程)
+    // 景點修改狀態 (支援改名、時間、備註、星等評分、安全自訂照片與更換所屬日程)
     const [editingPlace, setEditingPlace] = useState(null);
     const [editPlaceName, setEditPlaceName] = useState('');
+    const [editPlaceTime, setEditPlaceTime] = useState('');
     const [editPlaceAddress, setEditPlaceAddress] = useState('');
     const [editPlaceDayIndex, setEditPlaceDayIndex] = useState(0);
     const [editPlaceRating, setEditPlaceRating] = useState(0);
@@ -164,6 +167,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     const handleOpenEditPlace = (place) => {
         setEditingPlace(place);
         setEditPlaceName(place.name || '');
+        setEditPlaceTime(place.time || '');
         setEditPlaceAddress(place.address || '');
         setEditPlaceDayIndex(place.dayIndex ?? selectedDayIndex);
         setEditPlaceRating(Number(place.rating) || 0);
@@ -215,11 +219,14 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         const originDayIndex = editingPlace.dayIndex ?? selectedDayIndex;
         const targetDayIndex = Number(editPlaceDayIndex);
         const isDayChanged = targetDayIndex !== originDayIndex;
+        const trimmedTime = editPlaceTime.trim();
+        const isTimeChanged = trimmedTime !== String(editingPlace.time || '').trim();
 
         const targetPlaces = dayPlacesMap[targetDayIndex] || [];
         const updated = {
             ...editingPlace,
             name: editPlaceName.trim(),
+            time: trimmedTime,
             address: editPlaceAddress.trim(),
             rating: Number(editPlaceRating) || 0,
             customPhotoUrl: safePhoto || null,
@@ -227,63 +234,76 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             orderIndex: isDayChanged ? targetPlaces.length : (editingPlace.orderIndex || 0)
         };
 
-        await placeItemRepo.save(updated);
+        const shouldAutoPosition = (isDayChanged && parseTimeToMinutes(trimmedTime) !== null)
+            || (!isDayChanged && isTimeChanged && parseTimeToMinutes(trimmedTime) !== null);
 
-        setDayPlacesMap(prev => {
-            if (isDayChanged) {
-                const updatedOrigin = (prev[originDayIndex] || []).filter(p => p.id !== updated.id);
-                const updatedTarget = [...(prev[targetDayIndex] || []), updated];
-                return {
-                    ...prev,
-                    [originDayIndex]: updatedOrigin,
-                    [targetDayIndex]: updatedTarget
-                };
-            } else {
-                return {
-                    ...prev,
-                    [originDayIndex]: (prev[originDayIndex] || []).map(p => p.id === updated.id ? updated : p)
-                };
-            }
-        });
+        if (isDayChanged) {
+            const updatedTarget = shouldAutoPosition
+                ? insertPlaceByTime(targetPlaces, updated)
+                : [...targetPlaces.filter((p) => p.id !== updated.id), updated].map((p, idx) => ({ ...p, orderIndex: idx }));
+            await placeItemRepo.saveBatch(updatedTarget);
+            setDayPlacesMap((prev) => ({
+                ...prev,
+                [originDayIndex]: (prev[originDayIndex] || []).filter((p) => p.id !== updated.id),
+                [targetDayIndex]: updatedTarget,
+            }));
+        } else if (shouldAutoPosition) {
+            const reordered = insertPlaceByTime(targetPlaces, updated);
+            await placeItemRepo.saveBatch(reordered);
+            setDayPlacesMap((prev) => ({
+                ...prev,
+                [originDayIndex]: reordered,
+            }));
+        } else {
+            await placeItemRepo.save(updated);
+            setDayPlacesMap((prev) => ({
+                ...prev,
+                [originDayIndex]: (prev[originDayIndex] || []).map((p) => (p.id === updated.id ? updated : p)),
+            }));
+        }
 
         setEditingPlace(null);
         if (isDayChanged) {
             const targetDayInfo = tripDays[targetDayIndex];
             const dayLabel = targetDayInfo ? `Day ${targetDayInfo.dayIndex} (${targetDayInfo.date})` : `Day ${targetDayIndex + 1}`;
             toast.success(`已將「${updated.name}」移至 ${dayLabel}`);
+        } else if (shouldAutoPosition) {
+            toast.success(`已更新景點並依時間排入順序：${updated.name}`);
         } else {
             toast.success(`已更新景點：${updated.name}`);
         }
     };
 
-    // 快速換日（直接由卡片選取，支援 Ctrl+Z 復原）
+    // 快速換日（直接由卡片選取，若有時間則自動依時間插入，支援 Ctrl+Z 復原）
     const handleQuickMoveDay = async (place, targetDayIndex) => {
         const originDayIndex = place.dayIndex ?? selectedDayIndex;
         if (targetDayIndex === originDayIndex) return;
 
         const targetPlaces = dayPlacesMap[targetDayIndex] || [];
         const beforePlace = { ...place, dayIndex: originDayIndex };
-        const updated = {
+        const beforeTargetSnapshot = targetPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const movedPlace = {
             ...place,
             dayIndex: targetDayIndex,
             orderIndex: targetPlaces.length
         };
+        const afterTargetSnapshot = insertPlaceByTime(beforeTargetSnapshot, movedPlace);
 
         await undoManagerRef.current.push({
             label: `跨天移動 (${place.name})`,
             execute: async () => {
-                await placeItemRepo.save(updated);
+                await placeItemRepo.saveBatch(afterTargetSnapshot);
                 setDayPlacesMap((prev) => ({
                     ...prev,
                     [originDayIndex]: (prev[originDayIndex] || []).filter((p) => p.id !== place.id),
-                    [targetDayIndex]: [...(prev[targetDayIndex] || []).filter((p) => p.id !== place.id), updated],
+                    [targetDayIndex]: afterTargetSnapshot,
                 }));
             },
             undo: async () => {
-                await placeItemRepo.save(beforePlace);
+                await placeItemRepo.saveBatch([beforePlace, ...beforeTargetSnapshot]);
                 setDayPlacesMap((prev) => ({
                     ...prev,
-                    [targetDayIndex]: (prev[targetDayIndex] || []).filter((p) => p.id !== place.id),
+                    [targetDayIndex]: beforeTargetSnapshot,
                     [originDayIndex]: [...(prev[originDayIndex] || []).filter((p) => p.id !== place.id), beforePlace]
                         .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0)),
                 }));
@@ -583,6 +603,38 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     }, [roadTripEnabled, activeDayPlaces, roadTripStart, roadTripEnd, roadTripDwell]);
 
     const dayNavLinks = useMemo(() => getDayNavigationLinks(activeDayPlaces, 'driving'), [activeDayPlaces]);
+    const hasDayTimeInversion = useMemo(() => hasTimeInversion(activeDayPlaces), [activeDayPlaces]);
+
+    // ── 一鍵依預計時間排序（支援 Ctrl+Z 復原）──────────────────────────────
+    const handleSortByTime = async () => {
+        if (activeDayPlaces.length < 2) return;
+        const dayIdx = selectedDayIndex;
+        const beforeSnapshot = activeDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const afterSnapshot = sortPlacesByTime(beforeSnapshot);
+        const changed = afterSnapshot.some((p, idx) => p.id !== beforeSnapshot[idx]?.id);
+        if (!changed) {
+            toast.info('目前景點已依時間順序排列');
+            return;
+        }
+
+        setRouteStats(null);
+        setLegStatsMap({});
+        if (onRouteCalculated) onRouteCalculated(null);
+
+        await undoManagerRef.current.push({
+            label: '依時間排序',
+            execute: async () => {
+                await placeItemRepo.saveBatch(afterSnapshot);
+                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
+            },
+            undo: async () => {
+                await placeItemRepo.saveBatch(beforeSnapshot);
+                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
+            },
+        }, true);
+
+        toast.success('⏱️ 已依時間順序重新排列（可按 Ctrl+Z 復原）');
+    };
 
     // ── 智慧 2-opt TSP 排程最佳化 ──────────────────────────────────────────
 
@@ -611,7 +663,14 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 },
             }, true);
 
-            if (improvedKm > 0) {
+            const invertedAfter = hasTimeInversion(afterSnapshot);
+            if (invertedAfter) {
+                toast.warning(
+                    improvedKm > 0
+                        ? `路徑已最佳化（省 ${improvedKm} km），但產生時間順序倒掛，可點「依時間排序」或按 Ctrl+Z 復原`
+                        : '路徑重排後產生時間順序倒掛，可點「依時間排序」或按 Ctrl+Z 復原'
+                );
+            } else if (improvedKm > 0) {
                 toast.success(`✨ 最佳化完成！預估減少 ${improvedKm} km 繞路距離（可按 Ctrl+Z 復原）`);
             } else {
                 toast.success('當前順序已是最優路徑！');
@@ -1106,6 +1165,21 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                     </button>
 
                     <button
+                        type="button"
+                        onClick={handleSortByTime}
+                        disabled={activeDayPlaces.length < 2}
+                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 border disabled:opacity-50 ${
+                            hasDayTimeInversion
+                                ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700 shadow-xs animate-pulse'
+                                : 'bg-white hover:bg-slate-50 border-gray-200 text-slate-700'
+                        }`}
+                        title="依景點預計時間（HH:mm）由早到晚重新排序，支援 Ctrl+Z 復原"
+                    >
+                        <Clock className={`w-3.5 h-3.5 ${hasDayTimeInversion ? 'text-rose-600' : 'text-indigo-600'}`} />
+                        <span>依時間排序</span>
+                    </button>
+
+                    <button
                         onClick={() => handleCalculateOSRM()}
                         disabled={activeDayPlaces.length < 2}
                         className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
@@ -1517,10 +1591,15 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                         </a>
                                     )}
                                     {isTimeInverted && (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-600 dark:text-rose-300">
+                                        <button
+                                            type="button"
+                                            onClick={handleSortByTime}
+                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-600 dark:text-rose-300 transition cursor-pointer"
+                                            title="點擊一鍵依時間順序重新排列（支援 Ctrl+Z 復原）"
+                                        >
                                             <AlertTriangle className="w-3 h-3" />
-                                            時間順序倒掛 ({place.time} → {nextPlace.time})
-                                        </span>
+                                            <span>時間順序倒掛 ({place.time} → {nextPlace.time}) · 點擊排順</span>
+                                        </button>
                                     )}
                                     {isTransferTight && (
                                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
@@ -1650,22 +1729,36 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                             </button>
                         </div>
                         <form onSubmit={handleSaveEditPlace} className="space-y-3.5">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                                    <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                                    <span>所屬日程 (更換日期)</span>
-                                </label>
-                                <select
-                                    value={editPlaceDayIndex}
-                                    onChange={(e) => setEditPlaceDayIndex(Number(e.target.value))}
-                                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 bg-white"
-                                >
-                                    {tripDays.map((d, dIdx) => (
-                                        <option key={d.date} value={dIdx}>
-                                            Day {d.dayIndex} ({d.date})
-                                        </option>
-                                    ))}
-                                </select>
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                                        <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                                        <span>所屬日程 (更換日期)</span>
+                                    </label>
+                                    <select
+                                        value={editPlaceDayIndex}
+                                        onChange={(e) => setEditPlaceDayIndex(Number(e.target.value))}
+                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 bg-white"
+                                    >
+                                        {tripDays.map((d, dIdx) => (
+                                            <option key={d.date} value={dIdx}>
+                                                Day {d.dayIndex} ({d.date})
+                                            </option>
+                                        ))}
+                                    </select>
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
+                                        <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                                        <span>預計時間 (HH:mm)</span>
+                                    </label>
+                                    <input
+                                        type="time"
+                                        value={editPlaceTime}
+                                        onChange={(e) => setEditPlaceTime(e.target.value)}
+                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-mono font-semibold text-slate-700 focus:outline-none focus:border-indigo-500 bg-white"
+                                    />
+                                </div>
                             </div>
                             <div>
                                 <label className="block text-xs font-bold text-slate-700 mb-1">景點名稱</label>

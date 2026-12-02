@@ -8,6 +8,7 @@
 
 import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
+import { insertPlaceByTime } from '../../utils/placeTimeSort';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
@@ -203,11 +204,14 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
         if (!activeTrip || dayPlans.length === 0) throw new Error('目前無作用中旅程日程');
         const idx = Math.max(0, Math.min(dayPlans.length - 1, Number(payload.dayIndex) || 0));
         const day = dayPlans[idx];
-        const existing = await placeItemRepo.getByDayPlan(day.id).catch(() => []);
+        const allTripPlaces = await placeItemRepo.getByTrip(activeTrip.id).catch(() => []);
+        const existing = allTripPlaces.filter((p) => (p.dayIndex ?? -1) === idx || p.dayPlanId === day.id);
+        const beforeSnapshot = existing.map((p, i) => ({ ...p, orderIndex: p.orderIndex ?? i }));
         const id = `place_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
-        await placeItemRepo.save({
+        const newPlace = {
             id,
             tripId: activeTrip.id,
+            dayIndex: idx,
             dayPlanId: day.id,
             name: String(payload.name).trim(),
             address: String(payload.address || '').trim(),
@@ -215,10 +219,15 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
             notes: String(payload.notes || '').trim(),
             orderIndex: existing.length,
             isLocked: false,
-        });
+        };
+        const updatedList = insertPlaceByTime(beforeSnapshot, newPlace);
+        await placeItemRepo.saveBatch(updatedList);
         await refreshTrips?.(activeTrip.id);
         return async () => {
             await placeItemRepo.delete(id);
+            if (beforeSnapshot.length > 0) {
+                await placeItemRepo.saveBatch(beforeSnapshot);
+            }
             await refreshTrips?.(activeTrip.id);
         };
     }

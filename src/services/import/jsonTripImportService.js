@@ -18,6 +18,7 @@ import {
     exportAllIndexedDBData,
 } from '../db';
 import { assembleTripDays } from '../trips/tripExportAssembler';
+import { insertPlaceByTime } from '../../utils/placeTimeSort';
 
 const makeId = (prefix, idx = 0) =>
     `${prefix}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
@@ -704,29 +705,53 @@ export async function executeUnifiedJsonImport({
             await repos.dayPlanRepo.saveBatch(plansToSave);
         }
 
-        // 3. 寫入 PlaceItems（合併模式自動接續各日 orderIndex，若 ID 已存在則原地更新避免重複偏移）
+        // 3. 寫入 PlaceItems（合併模式自動依預計時間插入對應位置，無時間則接續尾端；若 ID 已存在則原地更新）
         if (normalized.places.length > 0) {
-            const existingPlaces = mode === 'merge'
-                ? await repos.placeItemRepo.getByTrip(targetTripId).catch(() => [])
-                : [];
-            const existingPlaceMap = new Map(existingPlaces.map((p) => [p.id, p]));
-            const dayOffsetMap = new Map();
-            existingPlaces.forEach((p) => {
-                const d = p.dayIndex ?? 0;
-                dayOffsetMap.set(d, (dayOffsetMap.get(d) || 0) + 1);
-            });
+            if (mode === 'merge' && tripTarget !== 'new') {
+                const existingPlaces = await repos.placeItemRepo.getByTrip(targetTripId).catch(() => []);
+                const existingPlaceMap = new Map(existingPlaces.map((p) => [p.id, p]));
+                const dayListMap = new Map();
+                existingPlaces.forEach((p) => {
+                    const d = p.dayIndex ?? 0;
+                    if (!dayListMap.has(d)) dayListMap.set(d, []);
+                    dayListMap.get(d).push(p);
+                });
+                const touchedDays = new Set();
 
-            const placesToSave = normalized.places.map((p, idx) => {
-                const existing = tripTarget !== 'new' ? existingPlaceMap.get(p.id) : null;
-                const offset = (mode === 'merge' && !existing) ? (dayOffsetMap.get(p.dayIndex) || 0) : 0;
-                return {
+                normalized.places.forEach((p) => {
+                    const d = p.dayIndex ?? 0;
+                    touchedDays.add(d);
+                    const existing = existingPlaceMap.get(p.id);
+                    const incoming = {
+                        ...p,
+                        tripId: targetTripId,
+                        orderIndex: existing ? existing.orderIndex : p.orderIndex,
+                    };
+                    if (existing) {
+                        const list = dayListMap.get(d) || [];
+                        const replaced = list.map((item) => (item.id === incoming.id ? incoming : item));
+                        dayListMap.set(d, replaced);
+                    } else {
+                        const nextList = insertPlaceByTime(dayListMap.get(d) || [], incoming);
+                        dayListMap.set(d, nextList);
+                    }
+                });
+
+                const placesToSave = [];
+                touchedDays.forEach((d) => {
+                    const list = dayListMap.get(d) || [];
+                    placesToSave.push(...list);
+                });
+                await repos.placeItemRepo.saveBatch(placesToSave);
+            } else {
+                const placesToSave = normalized.places.map((p, idx) => ({
                     ...p,
                     id: tripTarget === 'new' ? makeId('place', idx) : p.id,
                     tripId: targetTripId,
-                    orderIndex: existing ? existing.orderIndex : (offset + p.orderIndex),
-                };
-            });
-            await repos.placeItemRepo.saveBatch(placesToSave);
+                    orderIndex: p.orderIndex,
+                }));
+                await repos.placeItemRepo.saveBatch(placesToSave);
+            }
         }
 
         // 4. 寫入 Reservations
