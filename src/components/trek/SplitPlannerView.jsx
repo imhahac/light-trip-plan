@@ -52,7 +52,7 @@ import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHe
 import { useI18n } from '../../i18n';
 
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
-    const { lang } = useI18n();
+    const { t, lang } = useI18n();
     const { 
         activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
@@ -280,8 +280,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         return (
             <div className="p-16 flex flex-col items-center justify-center min-h-[400px] text-slate-400">
                 <div className="w-9 h-9 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mb-4" />
-                <p className="text-sm font-semibold text-slate-600">正在準備旅程資訊...</p>
-                <p className="text-xs text-slate-400 mt-1">讀取離線資料庫中</p>
+                <p className="text-sm font-semibold text-slate-600">{t('planner.loadingTitle')}</p>
+                <p className="text-xs text-slate-400 mt-1">{t('planner.loadingSubtitle')}</p>
             </div>
         );
     }
@@ -290,8 +290,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         return (
             <div className="p-12 text-center text-slate-500">
                 <Calendar className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-                <p className="text-base font-semibold">尚未選擇旅程</p>
-                <p className="text-xs text-slate-400 mt-1">請於上方導航列選擇或建立一趟新旅程</p>
+                <p className="text-base font-semibold">{t('planner.noTripTitle')}</p>
+                <p className="text-xs text-slate-400 mt-1">{t('planner.noTripSubtitle')}</p>
             </div>
         );
     }

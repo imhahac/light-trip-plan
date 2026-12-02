@@ -9,8 +9,10 @@ import React, { useState } from 'react';
 import PropTypes from 'prop-types';
 import { ArrowRight } from 'lucide-react';
 import { buildReadableTripLabel } from '../hooks/useItinerary';
+import { useI18n } from '../i18n';
 
 export default function TripCalendar({ trips = [], tripLabels = {} }) {
+    const { t } = useI18n();
     const [currentMonth, setCurrentMonth] = useState(new Date());
 
     // 展平所有航段與住宿
@@ -77,22 +79,27 @@ export default function TripCalendar({ trips = [], tripLabels = {} }) {
         })
         .map(w => `⚠️ ${w}`);
 
-    // 週日起始的表頭
-    const dayNames = ['日', '一', '二', '三', '四', '五', '六'];
-    const monthNames = ['一月','二月','三月','四月','五月','六月',
-                        '七月','八月','九月','十月','十一月','十二月'];
+    // 週日起始的表頭（依語系自動切換，將週一起始之 vacay.weekdays 旋轉為週日起始）
+    const monFirstDays = t('vacay.weekdays');
+    const dayNames = Array.isArray(monFirstDays) && monFirstDays.length === 7
+        ? [monFirstDays[6], ...monFirstDays.slice(0, 6)]
+        : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const localeMonths = t('vacay.months');
+    const monthNames = Array.isArray(localeMonths) && localeMonths.length === 12
+        ? localeMonths
+        : ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
     return (
         <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
             <div className="flex items-center justify-between p-4 bg-slate-50 border-b border-slate-100">
                 <button onClick={prevMonth}
                     className="px-4 py-2 hover:bg-slate-200 rounded text-slate-600 font-bold transition">
-                    ◀ 上個月
+                    {t('calendar.prevMonth')}
                 </button>
-                <h3 className="text-xl font-black text-slate-800">{year}年 {monthNames[month]}</h3>
+                <h3 className="text-xl font-black text-slate-800">{t('calendar.monthTitle', { year, month: monthNames[month] })}</h3>
                 <button onClick={nextMonth}
                     className="px-4 py-2 hover:bg-slate-200 rounded text-slate-600 font-bold transition">
-                    下個月 ▶
+                    {t('calendar.nextMonth')}
                 </button>
             </div>
 
@@ -108,16 +115,16 @@ export default function TripCalendar({ trips = [], tripLabels = {} }) {
             <div className="flex items-center gap-4 px-4 py-2 bg-slate-50 border-b border-slate-100
                 text-[11px] font-bold text-slate-500">
                 <span className="flex items-center gap-1">
-                    <span className="w-3 h-3 rounded-sm bg-indigo-200 inline-block" />航班
+                    <span className="w-3 h-3 rounded-sm bg-indigo-200 inline-block" />{t('calendar.legendFlight')}
                 </span>
                 <span className="flex items-center gap-1">
-                    <span className="w-3 h-3 rounded-sm bg-teal-100 border border-teal-300 inline-block" />住宿中
+                    <span className="w-3 h-3 rounded-sm bg-teal-100 border border-teal-300 inline-block" />{t('calendar.legendStay')}
                 </span>
                 <span className="flex items-center gap-1">
-                    <span className="w-3 h-3 rounded-sm bg-teal-300 inline-block" />Check-in/out
+                    <span className="w-3 h-3 rounded-sm bg-teal-300 inline-block" />{t('calendar.legendCheckInOut')}
                 </span>
                 <span className="flex items-center gap-1">
-                    <span className="w-3 h-3 rounded-sm bg-orange-100 border border-orange-300 inline-block" />活動/票卷
+                    <span className="w-3 h-3 rounded-sm bg-orange-100 border border-orange-300 inline-block" />{t('calendar.legendActivity')}
                 </span>
             </div>
 

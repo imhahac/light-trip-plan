@@ -67,6 +67,7 @@ import {
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
 import { assembleTripDays } from '../../services/trips/tripExportAssembler';
 import TripBrochureModal from './TripBrochureModal';
+import { useI18n } from '../../i18n';
 
 function triggerJsonDownload(filename, payload) {
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
@@ -79,6 +80,7 @@ function triggerJsonDownload(filename, payload) {
 }
 
 export default function ExportImportModal({ isOpen, onClose }) {
+    const { t } = useI18n();
     const { activeTrip, dayPlans, reservations, refreshTrips } = useTrek();
 
     // 整合機票、飯店、活動與覆寫資料
@@ -710,12 +712,12 @@ export default function ExportImportModal({ isOpen, onClose }) {
     };
 
     const tabs = [
-        { key: 'json_import', label: '📦 JSON 整包匯入' },
-        { key: 'api_sync', label: '🔌 API 寫入接口' },
-        ...(activeTrip ? [{ key: 'import', label: '📥 景點匯入' }] : []),
-        { key: 'export', label: '📤 資料匯出' },
-        ...(activeTrip ? [{ key: 'shift', label: '🗓️ 日期平移' }] : []),
-        ...(activeTrip ? [{ key: 'brochure', label: '📖 旅遊手冊' }] : []),
+        { key: 'json_import', label: t('exportModal.tabJsonImport') },
+        { key: 'api_sync', label: t('exportModal.tabApiSync') },
+        ...(activeTrip ? [{ key: 'import', label: t('exportModal.tabPlaceImport') }] : []),
+        { key: 'export', label: t('exportModal.tabExport') },
+        ...(activeTrip ? [{ key: 'shift', label: t('exportModal.tabShift') }] : []),
+        ...(activeTrip ? [{ key: 'brochure', label: t('exportModal.tabBrochure') }] : []),
     ];
 
     const summaryBadges = parsedJson
@@ -743,9 +745,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 <Share2 className="w-4 h-4" />
                             </div>
                             <div>
-                                <h3 className="text-sm font-bold">匯入匯出與工具中心</h3>
+                                <h3 className="text-sm font-bold">{t('exportModal.title')}</h3>
                                 <p className="text-[11px] text-slate-400 font-medium">
-                                    {activeTrip ? activeTrip.title : '尚未選擇旅程（可直接匯入建立新旅程）'}
+                                    {activeTrip ? activeTrip.title : t('exportModal.noTripSubtitle')}
                                 </p>
                             </div>
                         </div>
@@ -778,7 +780,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                             <div className="space-y-4">
                                 <div className="flex flex-wrap items-center justify-between gap-2 bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3">
                                     <p className="text-[11px] text-indigo-900 leading-relaxed flex-1">
-                                        支援一次匯入完整多日行程（<code className="font-mono font-bold">trip / days / places / reservations / expenses / packingItems / todos</code>）及機票住宿活動（<code className="font-mono font-bold">tickets / hotels / activities</code>）。
+                                        {t('exportModal.jsonIntro')}
                                     </p>
                                     <div className="flex items-center gap-1.5 shrink-0">
                                         <button
@@ -787,7 +789,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="px-2.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition"
                                         >
                                             <Copy className="w-3 h-3" />
-                                            <span>複製範本</span>
+                                            <span>{t('exportModal.copyTemplate')}</span>
                                         </button>
                                         <button
                                             type="button"
@@ -795,7 +797,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="px-2.5 py-1.5 bg-white hover:bg-indigo-100 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition"
                                         >
                                             <Download className="w-3 h-3" />
-                                            <span>下載範本</span>
+                                            <span>{t('exportModal.downloadTemplate')}</span>
                                         </button>
                                     </div>
                                 </div>
@@ -810,8 +812,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                         />
                                         <FileJson className="w-6 h-6 text-indigo-600 mb-1.5" />
-                                        <p className="text-xs font-bold text-slate-800">上傳 .json 檔案</p>
-                                        <p className="text-[10px] text-slate-500 mt-0.5">支援完整行程包與 reverse-tickets.json</p>
+                                        <p className="text-xs font-bold text-slate-800">{t('exportModal.uploadJsonTitle')}</p>
+                                        <p className="text-[10px] text-slate-500 mt-0.5">{t('exportModal.uploadJsonSub')}</p>
                                     </div>
 
                                     {/* 直接貼上 JSON */}
@@ -820,7 +822,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             rows={4}
                                             value={jsonText}
                                             onChange={(e) => setJsonText(e.target.value)}
-                                            placeholder='直接貼上 JSON 內容（支援 ```json 區塊）'
+                                            placeholder={t('exportModal.pasteJsonPlaceholder')}
                                             className="w-full border border-gray-200 rounded-xl p-2.5 text-[11px] focus:outline-none focus:border-indigo-500 resize-none font-mono"
                                         />
                                         <button
@@ -829,7 +831,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             disabled={!jsonText.trim()}
                                             className="w-full py-2 bg-indigo-50 hover:bg-indigo-100 disabled:opacity-50 text-indigo-700 border border-indigo-200 rounded-xl text-xs font-bold transition"
                                         >
-                                            解析並預覽 JSON 內容
+                                            {t('exportModal.parseJsonBtn')}
                                         </button>
                                     </div>
                                 </div>
@@ -867,7 +869,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                                             {parsedJson.summary.hasTripScopedData && (
                                                 <div>
-                                                    <label className="block text-[11px] font-bold text-slate-600 mb-1">目標旅程</label>
+                                                    <label className="block text-[11px] font-bold text-slate-600 mb-1">{t('exportModal.targetTrip')}</label>
                                                     <select
                                                         value={activeTrip ? tripTarget : 'new'}
                                                         onChange={(e) => setTripTarget(e.target.value)}
@@ -875,22 +877,22 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                         className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-bold text-slate-800"
                                                     >
                                                         {activeTrip && (
-                                                            <option value="current">匯入至目前旅程（{activeTrip.title}）</option>
+                                                            <option value="current">{t('exportModal.targetCurrent', { title: activeTrip.title })}</option>
                                                         )}
-                                                        <option value="new">建立為全新旅程</option>
+                                                        <option value="new">{t('exportModal.targetNew')}</option>
                                                     </select>
                                                 </div>
                                             )}
 
                                             <div>
-                                                <label className="block text-[11px] font-bold text-slate-600 mb-1">寫入策略</label>
+                                                <label className="block text-[11px] font-bold text-slate-600 mb-1">{t('exportModal.writeStrategy')}</label>
                                                 <select
                                                     value={importMode}
                                                     onChange={(e) => setImportMode(e.target.value)}
                                                     className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs bg-white font-bold text-slate-800"
                                                 >
-                                                    <option value="merge">合併寫入（保留既有資料）</option>
-                                                    <option value="replace">覆寫取代（清除對應舊資料）</option>
+                                                    <option value="merge">{t('exportModal.strategyMerge')}</option>
+                                                    <option value="replace">{t('exportModal.strategyReplace')}</option>
                                                 </select>
                                             </div>
                                         </div>
@@ -902,7 +904,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
                                         >
                                             {isImportingJson ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                                            <span>確認一次性匯入全部資料</span>
+                                            <span>{t('exportModal.confirmImportAll')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -913,34 +915,34 @@ export default function ExportImportModal({ isOpen, onClose }) {
                         {activeTab === 'api_sync' && (
                             <div className="space-y-4">
                                 <div className="bg-indigo-50/70 border border-indigo-100 rounded-2xl p-3 text-[11px] text-indigo-900 leading-relaxed">
-                                    透過 Cloudflare Worker <code className="font-mono font-bold">/api/v1/ingest</code> 接口，外部腳本、AI 工具或 <code className="font-mono font-bold">curl</code> 可帶入 <code className="font-mono font-bold">Authorization: Bearer &lt;TOKEN&gt;</code> 或 <code className="font-mono font-bold">X-API-Key</code> 直接寫入單筆機票／飯店／活動或整包行程，網頁重新整理時將自動拉取最新版本。
+                                    {t('exportModal.apiIntro')}
                                 </div>
 
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     <div className="sm:col-span-2">
-                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">Worker API 端點網址 (Endpoint URL)</label>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">{t('exportModal.endpointLabel')}</label>
                                         <input
                                             type="url"
                                             value={apiConfig.endpointUrl}
                                             onChange={(e) => setApiConfig((p) => ({ ...p, endpointUrl: e.target.value }))}
-                                            placeholder="https://flight-api-proxy.your-account.workers.dev"
+                                            placeholder="https://trip-api.imcloud.dev"
                                             className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-indigo-500"
                                         />
                                     </div>
 
                                     <div>
-                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">日常同步子金鑰 (建議使用受限 ltp_sk_...)</label>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">{t('exportModal.subKeyLabel')}</label>
                                         <input
                                             type="password"
                                             value={apiConfig.apiToken}
                                             onChange={(e) => setApiConfig((p) => ({ ...p, apiToken: e.target.value }))}
-                                            placeholder="建議填入唯讀或單通道子金鑰，勿存 Master Token"
+                                            placeholder={t('exportModal.subKeyPlaceholder')}
                                             className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-mono focus:outline-none focus:border-indigo-500"
                                         />
                                     </div>
 
                                     <div>
-                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">雲端通道名稱 (Channel)</label>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">{t('exportModal.channelLabel')}</label>
                                         <input
                                             type="text"
                                             value={apiConfig.channel}
@@ -951,14 +953,14 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     </div>
 
                                     <div>
-                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">拉取後本地寫入策略</label>
+                                        <label className="block text-[11px] font-bold text-slate-700 mb-1">{t('exportModal.pullStrategyLabel')}</label>
                                         <select
                                             value={apiConfig.importMode || 'replace'}
                                             onChange={(e) => setApiConfig((p) => ({ ...p, importMode: e.target.value }))}
                                             className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs bg-white font-bold text-slate-800"
                                         >
-                                            <option value="replace">覆寫同步（以雲端最新完整狀態為主）</option>
-                                            <option value="merge">合併同步（保留本地其他項目）</option>
+                                            <option value="replace">{t('exportModal.pullReplace')}</option>
+                                            <option value="merge">{t('exportModal.pullMerge')}</option>
                                         </select>
                                     </div>
 
@@ -970,7 +972,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                 onChange={(e) => setApiConfig((p) => ({ ...p, autoPullOnLoad: e.target.checked }))}
                                                 className="rounded border-gray-300 text-indigo-600 focus:ring-indigo-500"
                                             />
-                                            <span>每次開頁／重新整理自動拉取最新寫入</span>
+                                            <span>{t('exportModal.autoPullLabel')}</span>
                                         </label>
                                     </div>
                                 </div>
@@ -981,7 +983,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         onClick={handleSaveApiConfig}
                                         className="px-3.5 py-2 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition"
                                     >
-                                        💾 儲存設定
+                                        {t('exportModal.saveSettings')}
                                     </button>
                                     <button
                                         type="button"
@@ -990,7 +992,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
                                     >
                                         {isSyncingApi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                                        <span>立即從 API 拉取同步</span>
+                                        <span>{t('exportModal.pullNow')}</span>
                                     </button>
                                     <button
                                         type="button"
@@ -999,7 +1001,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         className="px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
                                     >
                                         {isSyncingApi ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
-                                        <span>將目前行程推送至 API 通道</span>
+                                        <span>{t('exportModal.pushNow')}</span>
                                     </button>
                                     <button
                                         type="button"
@@ -1008,7 +1010,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         className="px-3.5 py-2 bg-white hover:bg-slate-50 border border-slate-300 text-slate-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
                                     >
                                         {isCheckingWhoami ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5 text-emerald-600" />}
-                                        <span>測試連線 & 檢查金鑰 (whoami)</span>
+                                        <span>{t('exportModal.testWhoami')}</span>
                                     </button>
                                 </div>
 
@@ -1066,10 +1068,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     <div className="bg-slate-100 px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-200">
                                         <div className="flex flex-wrap items-center gap-1">
                                             {[
-                                                { key: 'quick_write', label: '⚡ 快速追加' },
-                                                { key: 'patch_delete', label: '✏️ PATCH / 單筆刪除' },
-                                                { key: 'query_export', label: '🔍 篩選 / 匯出' },
-                                                { key: 'admin_diag', label: '🔑 診斷 / OpenAPI' },
+                                                { key: 'quick_write', label: t('exportModal.curlQuick') },
+                                                { key: 'patch_delete', label: t('exportModal.curlPatch') },
+                                                { key: 'query_export', label: t('exportModal.curlQuery') },
+                                                { key: 'admin_diag', label: t('exportModal.curlAdmin') },
                                             ].map((cat) => (
                                                 <button
                                                     key={cat.key}
@@ -1091,7 +1093,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="px-2 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-slate-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition"
                                         >
                                             <Copy className="w-3 h-3" />
-                                            <span>複製指令</span>
+                                            <span>{t('exportModal.copyCmd')}</span>
                                         </button>
                                     </div>
                                     <pre className="p-3 bg-slate-950 text-slate-200 text-[10px] font-mono overflow-x-auto leading-relaxed max-h-56">
@@ -1105,7 +1107,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         <div className="flex items-center gap-1.5">
                                             <Key className="w-4 h-4 text-indigo-600" />
                                             <h4 className="text-xs font-bold text-slate-800">
-                                                🔑 多組子金鑰管理介面（分發給旅伴／腳本／AI，可單獨限權與撤銷）
+                                                {t('exportModal.subKeySectionTitle')}
                                             </h4>
                                         </div>
                                         <button
@@ -1115,7 +1117,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             className="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition"
                                         >
                                             <RefreshCw className={`w-3 h-3 ${isLoadingSubKeys ? 'animate-spin' : ''}`} />
-                                            <span>重新載入清單</span>
+                                            <span>{t('exportModal.reloadList')}</span>
                                         </button>
                                     </div>
 
@@ -1376,17 +1378,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-2">
                                     <div className="flex items-center gap-2 text-indigo-800 font-bold text-xs">
                                         <FileJson className="w-4 h-4 text-indigo-600" />
-                                        <span>完整旅程與票券備份 (.json)</span>
+                                        <span>{t('exportModal.exportBackupTitle')}</span>
                                     </div>
                                     <p className="text-[11px] text-indigo-900/80 leading-relaxed">
-                                        匯出當前旅程全部日程、景點、預訂、費用、行李與待辦，以及全域機票、住宿、活動資料。此檔案可直接於「JSON 整包匯入」無損還原。
+                                        {t('exportModal.exportBackupDesc')}
                                     </p>
                                     <button
                                         onClick={handleExportFullJson}
                                         className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
                                     >
                                         <Download className="w-4 h-4" />
-                                        <span>下載完整備份 (.json)</span>
+                                        <span>{t('exportModal.downloadBackupBtn')}</span>
                                     </button>
                                 </div>
 
@@ -1470,17 +1472,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/50 space-y-2">
                                     <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
                                         <Bug className="w-4 h-4 text-amber-600" />
-                                        <span>系統除錯診斷包 (Diagnostic Dump)</span>
+                                        <span>{t('exportModal.diagTitle')}</span>
                                     </div>
                                     <p className="text-[11px] text-amber-900/80 leading-relaxed">
-                                        零成本客戶端診斷報告。一鍵匯出瀏覽器環境、IndexedDB 儲存庫健康狀態與記錄統計（不含敏感個資），供排查資料異常或離線同步疑難問題。
+                                        {t('exportModal.diagDesc')}
                                     </p>
                                     <button
                                         onClick={handleExportDiagnostic}
                                         className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
                                     >
                                         <Download className="w-4 h-4" />
-                                        <span>下載系統診斷報告 (.json)</span>
+                                        <span>{t('exportModal.downloadDiagBtn')}</span>
                                     </button>
                                 </div>
                             </div>

@@ -43,8 +43,10 @@ import {
     removeTripMember,
 } from '../../services/auth/teamAuthService';
 import { copyToClipboard } from '../../utils/clipboard';
+import { useI18n } from '../../i18n';
 
 export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserChange }) {
+    const { t } = useI18n();
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
     const [apiUrl, setApiUrl] = useState(() => resolveTeamApiBaseUrl());
     const [inviteCode, setInviteCode] = useState('');
@@ -268,15 +270,15 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                             <Users className="w-4 h-4" />
                         </div>
                         <div>
-                            <h2 className="text-sm font-black text-slate-900 dark:text-white">團隊帳號登入與權限管理</h2>
-                            <p className="text-[11px] text-slate-500 dark:text-slate-400">v4.0 多租戶認證 · Google / Magic Link · 邀請碼 &amp; RBAC</p>
+                            <h2 className="text-sm font-black text-slate-900 dark:text-white">{t('teamAuth.title')}</h2>
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">{t('teamAuth.subtitle')}</p>
                         </div>
                     </div>
                     <button
                         type="button"
                         onClick={onClose}
                         className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition"
-                        aria-label="關閉視窗"
+                        aria-label={t('teamAuth.closeAria')}
                     >
                         <X className="w-4 h-4" />
                     </button>
@@ -285,9 +287,9 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                 {/* 分頁切換列 */}
                 <div className="flex items-center gap-1 px-5 pt-3 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900">
                     {[
-                        { id: 'login', label: teamUser ? '目前帳號' : '團隊登入', icon: ShieldCheck },
-                        { id: 'invites', label: '邀請碼管理', icon: Ticket },
-                        { id: 'members', label: '行程成員 RBAC', icon: Users },
+                        { id: 'login', label: teamUser ? t('teamAuth.tabAccount') : t('teamAuth.tabLogin'), icon: ShieldCheck },
+                        { id: 'invites', label: t('teamAuth.tabInvites'), icon: Ticket },
+                        { id: 'members', label: t('teamAuth.tabMembers'), icon: Users },
                     ].map((tab) => {
                         const Icon = tab.icon;
                         const active = activeTab === tab.id;
@@ -313,7 +315,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                 <div className="p-5 overflow-y-auto space-y-4 text-xs">
                     {/* API 端點提示 */}
                     <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2">
-                        <span className="text-[11px] font-bold text-slate-500 shrink-0">API 端點</span>
+                        <span className="text-[11px] font-bold text-slate-500 shrink-0">{t('teamAuth.apiEndpoint')}</span>
                         <input
                             type="url"
                             value={apiUrl}
@@ -351,14 +353,14 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                         onClick={handleRefreshMe}
                                         disabled={isSubmitting}
                                         className="p-2 rounded-lg border border-emerald-200 bg-white hover:bg-emerald-50 text-emerald-700 transition"
-                                        title="重新檢查登入狀態"
+                                        title={t('teamAuth.refreshStatusTitle')}
                                     >
                                         <RefreshCw className={`w-3.5 h-3.5 ${isSubmitting ? 'animate-spin' : ''}`} />
                                     </button>
                                 </div>
 
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                                    已透過 First-Party Session Cookie 驗證團隊身分。您在被授權的行程頻道中可即時同步變更，個人口袋庫與特休假單亦會自動隔離於個人空間。
+                                    {t('teamAuth.signedInHint')}
                                 </p>
 
                                 <div className="flex justify-end">
@@ -368,7 +370,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                         className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold flex items-center gap-1.5 transition"
                                     >
                                         <LogOut className="w-3.5 h-3.5" />
-                                        <span>登出團隊帳號</span>
+                                        <span>{t('teamAuth.logout')}</span>
                                     </button>
                                 </div>
                             </div>
@@ -378,14 +380,14 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                 <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 space-y-1.5">
                                     <label className="block font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                                         <Ticket className="w-3.5 h-3.5 text-indigo-600" />
-                                        <span>團隊邀請碼 (Invite Code)</span>
-                                        <span className="text-[10px] font-normal text-slate-500">（首次註冊必填；已註冊成員可留空）</span>
+                                        <span>{t('teamAuth.inviteCodeLabel')}</span>
+                                        <span className="text-[10px] font-normal text-slate-500">{t('teamAuth.inviteCodeHint')}</span>
                                     </label>
                                     <input
                                         type="text"
                                         value={inviteCode}
                                         onChange={(e) => setInviteCode(e.target.value)}
-                                        placeholder="例如：LTP-TOKYO26"
+                                        placeholder={t('teamAuth.inviteCodePlaceholder')}
                                         className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-mono font-bold focus:outline-none focus:border-indigo-500"
                                     />
                                 </div>
@@ -394,7 +396,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                 <div className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-2.5">
                                     <div className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                                         <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                                        <span>方式 1：Google 帳號快速登入</span>
+                                        <span>{t('teamAuth.methodGoogle')}</span>
                                     </div>
                                     {CONFIG.googleClientId ? (
                                         <div className="flex items-center justify-center py-1">
@@ -410,7 +412,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                         </div>
                                     ) : (
                                         <p className="text-[11px] text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-lg px-3 py-2">
-                                            尚未設定前端 <code>VITE_GOOGLE_CLIENT_ID</code>，請使用下方 Email Magic Link 登入，或聯繫管理員設定 Google OAuth Client ID。
+                                            {t('teamAuth.googleNotConfigured')}
                                         </p>
                                     )}
                                 </div>
@@ -419,7 +421,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                 <form onSubmit={handleSendMagicLink} className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
                                     <div className="font-black text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
                                         <Mail className="w-4 h-4 text-indigo-600" />
-                                        <span>方式 2：Email 免密碼登入 (Magic Link)</span>
+                                        <span>{t('teamAuth.methodMagicLink')}</span>
                                     </div>
                                     <div className="flex gap-2">
                                         <input
@@ -436,11 +438,11 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                             className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1.5 transition disabled:opacity-50 shrink-0"
                                         >
                                             {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5" />}
-                                            <span>寄送登入連結</span>
+                                            <span>{t('teamAuth.sendMagicLink')}</span>
                                         </button>
                                     </div>
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                        系統將寄出 15 分鐘有效、限用一次的登入連結（同一信箱 15 分鐘內最多寄出 2 封）。
+                                        {t('teamAuth.magicLinkHint')}
                                     </p>
 
                                     {magicLinkSentMsg && (
@@ -456,7 +458,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                                     disabled={isSubmitting}
                                                     className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold transition"
                                                 >
-                                                    開發模式：直接核銷登入
+                                                    {t('teamAuth.devVerifyBtn')}
                                                 </button>
                                             )}
                                         </div>
@@ -475,7 +477,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     type="password"
                                     value={adminToken}
                                     onChange={(e) => setAdminToken(e.target.value)}
-                                    placeholder="管理員 Master Token（若已於 API 設定填入會自動帶入）"
+                                    placeholder={t('teamAuth.adminTokenPlaceholder')}
                                     className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-indigo-500"
                                 />
                                 <button
@@ -485,7 +487,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold flex items-center gap-1"
                                 >
                                     <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInvites ? 'animate-spin' : ''}`} />
-                                    <span>載入</span>
+                                    <span>{t('teamAuth.loadBtn')}</span>
                                 </button>
                             </div>
 
@@ -494,7 +496,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     type="text"
                                     value={newInviteCustomCode}
                                     onChange={(e) => setNewInviteCustomCode(e.target.value)}
-                                    placeholder="自訂碼 (留空自動產生)"
+                                    placeholder={t('teamAuth.customCodePlaceholder')}
                                     className="sm:col-span-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-mono"
                                 />
                                 <input
@@ -503,9 +505,9 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     max="500"
                                     value={newInviteMaxUses}
                                     onChange={(e) => setNewInviteMaxUses(Number(e.target.value))}
-                                    title="人數上限"
+                                    title={t('teamAuth.maxUsesTitle')}
                                     className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
-                                    placeholder="上限"
+                                    placeholder={t('teamAuth.maxUsesPlaceholder')}
                                 />
                                 <button
                                     type="submit"
@@ -513,10 +515,10 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center justify-center gap-1 disabled:opacity-50"
                                 >
                                     <Plus className="w-3.5 h-3.5" />
-                                    <span>產生邀請碼</span>
+                                    <span>{t('teamAuth.createInviteBtn')}</span>
                                 </button>
                                 <div className="sm:col-span-4 flex items-center gap-2 text-[11px] text-slate-500">
-                                    <span>有效天數：</span>
+                                    <span>{t('teamAuth.validDays')}</span>
                                     <input
                                         type="number"
                                         min="1"
@@ -525,13 +527,13 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                         onChange={(e) => setNewInviteExpireDays(Number(e.target.value))}
                                         className="w-16 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-1.5 py-0.5 text-xs"
                                     />
-                                    <span>天</span>
+                                    <span>{t('teamAuth.daysUnit')}</span>
                                 </div>
                             </form>
 
                             <div className="space-y-2 max-h-56 overflow-y-auto">
                                 {invites.length === 0 ? (
-                                    <div className="text-center py-6 text-slate-400">尚無邀請碼或尚未載入</div>
+                                    <div className="text-center py-6 text-slate-400">{t('teamAuth.noInvites')}</div>
                                 ) : invites.map((inv) => {
                                     const isRevoked = Number(inv.revoked) === 1;
                                     return (
@@ -540,22 +542,22 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                                 <div className="flex items-center gap-2">
                                                     <span className="font-mono font-black text-indigo-700 dark:text-indigo-300">{inv.code}</span>
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 font-bold">
-                                                        {inv.used_count} / {inv.max_uses} 人
+                                                        {t('teamAuth.usesCount', { used: inv.used_count, max: inv.max_uses })}
                                                     </span>
                                                     {isRevoked && (
-                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">已撤銷</span>
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">{t('teamAuth.revoked')}</span>
                                                     )}
                                                 </div>
                                                 {inv.expires_at && (
-                                                    <div className="text-[10px] text-slate-400 mt-0.5">到期：{inv.expires_at.slice(0, 10)}</div>
+                                                    <div className="text-[10px] text-slate-400 mt-0.5">{t('teamAuth.expiresAt', { date: inv.expires_at.slice(0, 10) })}</div>
                                                 )}
                                             </div>
                                             <div className="flex items-center gap-1 shrink-0">
                                                 <button
                                                     type="button"
-                                                    onClick={() => copyToClipboard(inv.code, '邀請碼')}
+                                                    onClick={() => copyToClipboard(inv.code, t('teamAuth.inviteCodeLabel'))}
                                                     className="p-1.5 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300"
-                                                    title="複製邀請碼"
+                                                    title={t('teamAuth.copyInviteTitle')}
                                                 >
                                                     <Copy className="w-3.5 h-3.5" />
                                                 </button>
@@ -564,7 +566,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                                         type="button"
                                                         onClick={() => handleRevokeInvite(inv.code)}
                                                         className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
-                                                        title="撤銷邀請碼"
+                                                        title={t('teamAuth.revokeInviteTitle')}
                                                     >
                                                         <Trash2 className="w-3.5 h-3.5" />
                                                     </button>
@@ -585,7 +587,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     type="text"
                                     value={memberChannel}
                                     onChange={(e) => setMemberChannel(e.target.value)}
-                                    placeholder="行程頻道名稱 (如 tokyo2026)"
+                                    placeholder={t('teamAuth.channelPlaceholder')}
                                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono"
                                 />
                                 <div className="flex gap-1.5">
@@ -593,7 +595,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                         type="password"
                                         value={adminToken}
                                         onChange={(e) => setAdminToken(e.target.value)}
-                                        placeholder="Owner Session 或 Master Token"
+                                        placeholder={t('teamAuth.ownerTokenPlaceholder')}
                                         className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono"
                                     />
                                     <button
@@ -613,7 +615,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     required
                                     value={newMemberEmail}
                                     onChange={(e) => setNewMemberEmail(e.target.value)}
-                                    placeholder="已註冊成員 Email"
+                                    placeholder={t('teamAuth.memberEmailPlaceholder')}
                                     className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs"
                                 />
                                 <select
@@ -621,9 +623,9 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     onChange={(e) => setNewMemberRole(e.target.value)}
                                     className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-xs font-bold"
                                 >
-                                    <option value="editor">editor (可編輯)</option>
-                                    <option value="viewer">viewer (僅觀看)</option>
-                                    <option value="owner">owner (主辦人)</option>
+                                    <option value="editor">{t('teamAuth.roleEditor')}</option>
+                                    <option value="viewer">{t('teamAuth.roleViewer')}</option>
+                                    <option value="owner">{t('teamAuth.roleOwner')}</option>
                                 </select>
                                 <button
                                     type="submit"
@@ -631,13 +633,13 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold flex items-center gap-1 disabled:opacity-50"
                                 >
                                     <Plus className="w-3.5 h-3.5" />
-                                    <span>指派</span>
+                                    <span>{t('teamAuth.assignBtn')}</span>
                                 </button>
                             </form>
 
                             <div className="space-y-2 max-h-56 overflow-y-auto">
                                 {members.length === 0 ? (
-                                    <div className="text-center py-6 text-slate-400">此頻道尚無指定成員或尚未載入</div>
+                                    <div className="text-center py-6 text-slate-400">{t('teamAuth.noMembers')}</div>
                                 ) : members.map((m) => (
                                     <div key={m.user_id || m.email} className="flex items-center justify-between gap-2 p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800">
                                         <div className="min-w-0">
@@ -658,7 +660,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                                 type="button"
                                                 onClick={() => handleRemoveMember(m.email)}
                                                 className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
-                                                title="移除成員"
+                                                title={t('teamAuth.removeMemberTitle')}
                                             >
                                                 <Trash2 className="w-3.5 h-3.5" />
                                             </button>

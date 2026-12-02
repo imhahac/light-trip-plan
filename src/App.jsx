@@ -406,20 +406,20 @@ function AppContent() {
                     <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 shadow-2xs">
                         <div className="flex items-center gap-2 font-bold">
                             <span className={`w-2 h-2 rounded-full ${liveViewerState.status === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
-                            <span>📡 即時觀看中 (唯讀) · 頻道 {liveViewerState.channel} (v{liveViewerState.revision})</span>
+                            <span>{t('liveViewer.banner', { channel: liveViewerState.channel, revision: liveViewerState.revision })}</span>
                             {!liveViewerState.includeCosts && (
                                 <span className="px-2 py-0.5 rounded-full bg-white/80 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
-                                    🔒 已由後端隱藏費用與預算
+                                    {t('liveViewer.costsHidden')}
                                 </span>
                             )}
                         </div>
                         <span className="text-[11px] font-semibold text-emerald-700">
-                            {liveViewerState.onlineCount} 人在線 · 編輯端更新將自動同步
+                            {t('liveViewer.onlineHint', { count: liveViewerState.onlineCount })}
                         </span>
                     </div>
                 )}
                 {isTrekHub ? (
-                    <Suspense fallback={<div className="py-16 text-center text-xs font-bold text-slate-400">載入視圖中...</div>}>
+                    <Suspense fallback={<div className="py-16 text-center text-xs font-bold text-slate-400">{t('app.loadingView')}</div>}>
                         <ActiveContent />
                     </Suspense>
                 ) : (

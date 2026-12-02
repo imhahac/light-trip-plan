@@ -730,7 +730,7 @@ export default function TrekHeader() {
                         <button
                             type="button"
                             onClick={() => setIsTeamAuthOpen(true)}
-                            title={teamUser ? `已登入團隊帳號：${teamUser.email || teamUser.displayName}` : '團隊帳號登入（Google / Email Magic Link）、邀請碼與成員權限管理'}
+                            title={teamUser ? t('header.teamSignedInTitle', { user: teamUser.email || teamUser.displayName }) : t('header.teamLoginTitle')}
                             className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
                                 teamUser
                                     ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
@@ -739,7 +739,7 @@ export default function TrekHeader() {
                         >
                             <Users className={`w-3.5 h-3.5 ${teamUser ? 'text-emerald-600' : 'text-indigo-600'}`} />
                             <span className="hidden lg:inline max-w-[96px] truncate">
-                                {teamUser ? (teamUser.displayName || teamUser.email) : '團隊登入'}
+                                {teamUser ? (teamUser.displayName || teamUser.email) : t('header.teamLogin')}
                             </span>
                         </button>
                     )}
@@ -748,11 +748,11 @@ export default function TrekHeader() {
                     <button
                         type="button"
                         onClick={() => setIsExportModalOpen(true)}
-                        title="JSON 整包匯入、景點匯入、行事曆/航跡匯出、日期平移與手冊"
+                        title={t('header.exportImportTitle')}
                         className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-bold text-white transition shadow-xs"
                     >
                         <Share2 className="w-3.5 h-3.5" />
-                        <span className="hidden xl:inline">{t('header.exportImport', '匯入匯出')}</span>
+                        <span className="hidden xl:inline">{t('header.exportImport')}</span>
                     </button>
 
                     {/* Google 帳號與雲端同步中心 (未設定 Client ID 或唯讀分享模式時自動隱藏) */}
@@ -763,7 +763,7 @@ export default function TrekHeader() {
                                     type="button"
                                     onClick={() => login()}
                                     className="flex items-center gap-1.5 px-2.5 py-1.5 bg-white hover:bg-slate-50 text-slate-800 font-bold text-xs rounded-xl shadow-2xs transition active:scale-95 border border-slate-200"
-                                    title="登入 Google 帳號以啟用雲端備份與日曆同步"
+                                    title={t('header.googleLoginTitle')}
                                 >
                                     <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
                                         <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -771,7 +771,7 @@ export default function TrekHeader() {
                                         <path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/>
                                         <path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/>
                                     </svg>
-                                    <span className="hidden lg:inline">登入</span>
+                                    <span className="hidden lg:inline">{t('header.googleLoginShort')}</span>
                                 </button>
                             ) : (
                                 <div className="relative" ref={userMenuRef}>

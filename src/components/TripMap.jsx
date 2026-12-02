@@ -5,8 +5,10 @@ import { logger } from '../utils/logger';
 import { MAP } from '../constants/config';
 import { HotelForMapPropType, TripForMapPropType } from '../types/propTypes';
 import MapPlaceSearchBox from './trek/MapPlaceSearchBox';
+import { useI18n } from '../i18n';
 
 export default function TripMap({ itinerary, hotels, onClearSelectedTrip, selectedTripId, selectedHotelId }) {
+    const { t } = useI18n();
     const mapRef = useRef(null);
     const [mapInstance, setMapInstance] = useState(null);
     const [error, setError] = useState(null);
@@ -356,12 +358,12 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
             <div className="flex items-center justify-between px-2">
                 <h2 className="text-lg font-extrabold text-slate-800 flex items-center">
                     <span className="mr-2">🗺️</span>
-                    {selectedTripId ? '單一行程地圖檢視' : '旅程分佈地圖'}
+                    {selectedTripId ? t('tripMap.singleTitle') : t('tripMap.allTitle')}
                 </h2>
                 <div className="flex space-x-3 text-xs font-bold text-slate-500">
-                    <span className="flex items-center"><span className="w-3 h-3 bg-blue-500 rounded-full mr-1"></span> 機場</span>
-                    <span className="flex items-center"><span className="w-3 h-3 bg-red-500 rounded-full mr-1"></span> 飯店</span>
-                    <span className="flex items-center"><span className="w-3 h-3 bg-orange-500 rounded-full mr-1"></span> 活動</span>
+                    <span className="flex items-center"><span className="w-3 h-3 bg-blue-500 rounded-full mr-1"></span> {t('tripMap.legendAirport')}</span>
+                    <span className="flex items-center"><span className="w-3 h-3 bg-red-500 rounded-full mr-1"></span> {t('tripMap.legendHotel')}</span>
+                    <span className="flex items-center"><span className="w-3 h-3 bg-orange-500 rounded-full mr-1"></span> {t('tripMap.legendActivity')}</span>
                 </div>
             </div>
 
@@ -373,7 +375,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
                             onClick={() => setSelectedDay(null)}
                             className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${selectedDay === null ? 'bg-indigo-600 text-white' : 'bg-white text-slate-600 hover:bg-indigo-50 border border-slate-200'}`}
                         >
-                            全部天數
+                            {t('tripMap.allDays')}
                         </button>
                         {Array.from({ length: targetTrip.tripDays }).map((_, i) => (
                             <button
@@ -389,22 +391,22 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
                     <div className="flex items-center gap-2">
                         {selectedDay !== null && (
                             <div className="flex bg-white rounded-md border border-slate-200 p-0.5 overflow-hidden">
-                                <button onClick={() => setTravelMode('TRANSIT')} className={`px-2 py-1 text-xs font-bold rounded-sm ${travelMode === 'TRANSIT' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>🚆 大眾運輸</button>
-                                <button onClick={() => setTravelMode('DRIVING')} className={`px-2 py-1 text-xs font-bold rounded-sm ${travelMode === 'DRIVING' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>🚗 開車</button>
+                                <button onClick={() => setTravelMode('TRANSIT')} className={`px-2 py-1 text-xs font-bold rounded-sm ${travelMode === 'TRANSIT' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>{t('tripMap.transit')}</button>
+                                <button onClick={() => setTravelMode('DRIVING')} className={`px-2 py-1 text-xs font-bold rounded-sm ${travelMode === 'DRIVING' ? 'bg-slate-800 text-white' : 'text-slate-500 hover:bg-slate-100'}`}>{t('tripMap.driving')}</button>
                             </div>
                         )}
                         <button
                             onClick={onClearSelectedTrip}
                             className="px-3 py-1.5 bg-slate-200 text-slate-700 text-xs font-bold rounded-md hover:bg-slate-300 transition-colors"
                         >
-                            顯示所有行程
+                            {t('tripMap.showAllTrips')}
                         </button>
                     </div>
                 </div>
             )}
             {selectedDay !== null && travelTimeInfo && (
                 <div className="bg-indigo-50 border border-indigo-100 text-indigo-800 text-xs font-bold px-3 py-2 rounded-lg flex items-center shadow-sm">
-                    ⏱️ 預估總交通時間：<span className="font-mono ml-1 bg-white px-2 py-0.5 rounded text-indigo-600 border border-indigo-200">{travelTimeInfo}</span>
+                    {t('tripMap.estTravelTime')}<span className="font-mono ml-1 bg-white px-2 py-0.5 rounded text-indigo-600 border border-indigo-200">{travelTimeInfo}</span>
                 </div>
             )}
 

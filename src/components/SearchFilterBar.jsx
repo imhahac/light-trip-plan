@@ -3,8 +3,10 @@ import { Search } from 'lucide-react';
 import { useUIContext } from '../contexts/UIContext';
 import { useDebounce } from '../hooks/useDebounce';
 import { TIMING } from '../constants/timing';
+import { useI18n } from '../i18n';
 
 export default function SearchFilterBar() {
+    const { t } = useI18n();
     const { searchTerm, setSearchTerm, filterStatus, setFilterStatus } = useUIContext();
     // 本地 state 控制 input 即時顯示，debounce 後才寫入 context
     const [inputValue, setInputValue] = useState(searchTerm);
@@ -25,7 +27,7 @@ export default function SearchFilterBar() {
                 <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
                 <input 
                     type="text" 
-                    placeholder="搜尋航班代號、機場代碼、飯店名稱或活動憑證..."
+                    placeholder={t('searchFilter.placeholder')}
                     className="w-full pl-9 pr-4 py-2 bg-white border border-slate-200 rounded-lg text-xs md:text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition-all font-medium text-slate-800 placeholder:text-slate-400 shadow-2xs"
                     value={inputValue}
                     onChange={(e) => setInputValue(e.target.value)}
@@ -35,9 +37,9 @@ export default function SearchFilterBar() {
                 {/* 狀態篩選 (全部 / 未來 / 警告) */}
                 <div className="flex gap-1 bg-slate-200/70 p-1 rounded-lg">
                     {[
-                        { key: 'all', label: '全部' },
-                        { key: 'upcoming', label: '未來' },
-                        { key: 'warning', label: '⚠️ 警告' }
+                        { key: 'all', label: t('searchFilter.all') },
+                        { key: 'upcoming', label: t('searchFilter.upcoming') },
+                        { key: 'warning', label: t('searchFilter.warning') }
                     ].map(opt => (
                         <button
                             key={opt.key}
