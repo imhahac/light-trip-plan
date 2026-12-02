@@ -16,6 +16,11 @@ import {
     patchTripOps,
     setLastSyncedRevision,
 } from '../api/ingestApiService';
+import {
+    getStoredTeamJwt,
+    getStoredTeamUser,
+    resolveTeamApiBaseUrl,
+} from '../auth/teamAuthService';
 import { isEffectivelyOffline } from './offlineModeService';
 
 const STORE_TO_OP_TYPE = {
@@ -44,10 +49,24 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
     let flushTimer = null;
     let isFlushing = false;
 
+    const resolveSyncAuth = () => {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const apiToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(getStoredTeamUser());
+        const channel = (cfg?.channel || 'default').trim() || 'default';
+        return {
+            canSync: Boolean(endpointUrl && (apiToken || hasTeamSession)),
+            endpointUrl,
+            apiToken,
+            channel,
+        };
+    };
+
     const flush = async () => {
         if (isFlushing || pendingOps.size === 0 || isEffectivelyOffline()) return;
-        const cfg = getStoredApiSyncConfig();
-        if (!cfg?.endpointUrl || !cfg?.apiToken || !cfg?.channel) return;
+        const syncAuth = resolveSyncAuth();
+        if (!syncAuth.canSync) return;
 
         isFlushing = true;
         const batchEntries = Array.from(pendingOps.entries());
@@ -57,13 +76,13 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
 
         try {
             const res = await patchTripOps({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
-                channel: cfg.channel,
+                endpointUrl: syncAuth.endpointUrl,
+                apiToken: syncAuth.apiToken,
+                channel: syncAuth.channel,
                 ops,
             });
             if (res?.revision) {
-                setLastSyncedRevision(cfg.channel, res.revision);
+                setLastSyncedRevision(syncAuth.channel, res.revision);
                 onRevisionSynced?.(res.revision);
             }
         } catch {
@@ -82,8 +101,8 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
         const opType = STORE_TO_OP_TYPE[detail.storeName];
         if (!opType) return; // 非行程內同步項目（如 sync_outbox）略過
 
-        const cfg = getStoredApiSyncConfig();
-        if (!cfg?.endpointUrl || !cfg?.apiToken) return;
+        const syncAuth = resolveSyncAuth();
+        if (!syncAuth.canSync) return;
 
         const key = `${opType}:${detail.id}`;
         pendingOps.set(key, {

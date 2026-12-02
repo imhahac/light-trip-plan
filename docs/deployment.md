@@ -176,7 +176,7 @@ flowchart TD
 
 1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
 2. **語法與代碼風格門禁**：`npm run lint`（強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **32 個測試套件** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores、標準三語 i18n Key 對齊、時間順序排序、2-opt TSP、台灣連假規劃、世界足跡統計與 Worker API v4.0 全棧 D1/列級 CAS/多租戶 Auth/RBAC/R2/AI/MCP/Email/DO/Turnstile 整合測試）。
+3. **單元測試全數門禁**：`npm test`（強制 **33 個測試套件** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores、標準三語 i18n Key 對齊、時間順序排序、2-opt TSP、台灣連假規劃、世界足跡統計、多租戶團隊認證服務與 Worker API v4.0 全棧 D1/列級 CAS/多租戶 Auth/RBAC/R2/AI/MCP/Email/DO/Turnstile 整合測試）。
 4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker 與 `version.json`）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
 6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0005`）。

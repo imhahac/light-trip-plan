@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import {
     MapPin, Globe, Columns, LayoutList, Maximize2,
 } from 'lucide-react';
@@ -19,11 +19,15 @@ import {
     getLastSyncedRevision,
     setLastSyncedRevision,
     pullFromIngestApi,
+    fetchLiveTripOps,
+    connectLiveViewerRealtime,
 } from './services/api/ingestApiService';
 import {
     parseUnifiedJsonInput,
     executeUnifiedJsonImport,
 } from './services/import/jsonTripImportService';
+import { verifyEmailMagicLink, resolveTeamApiBaseUrl } from './services/auth/teamAuthService';
+import { STORES, getDB, withRemoteSyncGuard } from './services/db';
 
 import TicketForm from './components/TicketForm';
 import HotelForm from './features/hotels/components/HotelForm';
@@ -137,6 +141,105 @@ function AppContent() {
     const overrideContext = useOverrideDataContext?.() || {};
 
     const hasAutoPulledRef = useRef(false);
+    const hasVerifiedMagicRef = useRef(false);
+    const [liveViewerState, setLiveViewerState] = useState(null); // { channel, revision, onlineCount, includeCosts, status }
+
+    // v4.0 Phase 3：唯讀即時觀看模式 (?live=<liveToken>&ch=<channel>)
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const params = new URLSearchParams(window.location.search);
+        const liveToken = params.get('live');
+        if (!liveToken) return undefined;
+        const liveChannel = params.get('ch') || 'default';
+        const endpointUrl = resolveTeamApiBaseUrl();
+        if (!endpointUrl) return undefined;
+
+        const TYPE_TO_STORE = {
+            places: STORES.PLACE_ITEMS,
+            dayPlans: STORES.DAY_PLANS,
+            expenses: STORES.EXPENSES,
+            todos: STORES.TODOS,
+            packing: STORES.PACKING_ITEMS,
+            reservations: STORES.RESERVATIONS,
+            journals: STORES.JOURNAL_ENTRIES,
+            collabItems: STORES.COLLAB_ITEMS,
+            settlementLogs: STORES.SETTLEMENT_LOGS,
+        };
+
+        let lastRev = 0;
+        const syncLiveOps = async () => {
+            try {
+                const res = await fetchLiveTripOps({
+                    endpointUrl,
+                    channel: liveChannel,
+                    token: liveToken,
+                    sinceRevision: lastRev,
+                });
+                if (!res?.success) return;
+                lastRev = Number(res.revision || lastRev);
+                if (Array.isArray(res.items) && res.items.length > 0) {
+                    await withRemoteSyncGuard(async () => {
+                        const db = await getDB();
+                        for (const item of res.items) {
+                            const storeName = TYPE_TO_STORE[item.type];
+                            if (!storeName || !item.data) continue;
+                            await db.put(storeName, { ...item.data, id: item.id });
+                        }
+                    });
+                    await refreshTrips?.(activeTrip?.id || null);
+                }
+                setLiveViewerState((prev) => ({
+                    channel: liveChannel,
+                    revision: lastRev,
+                    includeCosts: Boolean(res.includeCosts),
+                    onlineCount: prev?.onlineCount || 1,
+                    status: prev?.status || 'connected',
+                }));
+            } catch (err) {
+                toast.error(`即時觀看連線失敗：${err.message}`);
+            }
+        };
+
+        syncLiveOps();
+        const disconnect = connectLiveViewerRealtime({
+            endpointUrl,
+            channel: liveChannel,
+            token: liveToken,
+            onUpdate: () => {
+                syncLiveOps();
+            },
+            onPresence: (count) => {
+                setLiveViewerState((prev) => (prev ? { ...prev, onlineCount: count } : prev));
+            },
+            onStatusChange: (status) => {
+                setLiveViewerState((prev) => (prev ? { ...prev, status } : prev));
+            },
+        });
+        return () => disconnect();
+    }, [activeTrip?.id, refreshTrips]);
+
+    // v4.0 Email Magic Link 自動核銷（點擊信箱 ?magicToken=mlk_... 連結開啟時自動登入）
+    useEffect(() => {
+        if (hasVerifiedMagicRef.current || typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const magicToken = params.get('magicToken');
+        if (!magicToken) return;
+        hasVerifiedMagicRef.current = true;
+
+        // 立刻移除網址列單次 Token，避免重新整理重複核銷
+        params.delete('magicToken');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', nextUrl);
+
+        verifyEmailMagicLink({ token: magicToken })
+            .then((res) => {
+                toast.success(`🔐 團隊帳號登入成功：${res.user?.displayName || res.user?.email || '歡迎回來'}`);
+            })
+            .catch((err) => {
+                toast.error(`登入連結驗證失敗：${err.message}`);
+            });
+    }, []);
 
     // 監聽全站 TREK Hub 導航事件（從頂部下拉、手機底部列或地圖探索直接切至全頁視圖）
     useEffect(() => {
@@ -299,6 +402,22 @@ function AppContent() {
             <TrekHeader />
 
             <div className="mx-auto p-4 md:p-6 max-w-[1600px] w-full">
+                {liveViewerState && (
+                    <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 shadow-2xs">
+                        <div className="flex items-center gap-2 font-bold">
+                            <span className={`w-2 h-2 rounded-full ${liveViewerState.status === 'connected' ? 'bg-emerald-500 animate-pulse' : 'bg-amber-400'}`} />
+                            <span>📡 即時觀看中 (唯讀) · 頻道 {liveViewerState.channel} (v{liveViewerState.revision})</span>
+                            {!liveViewerState.includeCosts && (
+                                <span className="px-2 py-0.5 rounded-full bg-white/80 border border-emerald-200 text-[10px] font-semibold text-emerald-700">
+                                    🔒 已由後端隱藏費用與預算
+                                </span>
+                            )}
+                        </div>
+                        <span className="text-[11px] font-semibold text-emerald-700">
+                            {liveViewerState.onlineCount} 人在線 · 編輯端更新將自動同步
+                        </span>
+                    </div>
+                )}
                 {isTrekHub ? (
                     <Suspense fallback={<div className="py-16 text-center text-xs font-bold text-slate-400">載入視圖中...</div>}>
                         <ActiveContent />

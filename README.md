@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-32%20Test%20Suites-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-33%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Worker API](https://img.shields.io/badge/Worker%20API-v4.0%20Multi--Tenant%20%2B%20Realtime%20%2B%20MCP-cyan)](./docs/api-guide.md)
@@ -129,7 +129,7 @@ npm run build
 # 靜態代碼檢查 (強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (32 個測試套件)
+# 單元與整合測試 (33 個測試套件)
 npm test
 
 # Worker 腳本語法檢查

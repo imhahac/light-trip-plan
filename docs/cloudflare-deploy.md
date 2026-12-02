@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest (32 Suites) + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest (33 Suites) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]

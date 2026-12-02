@@ -564,15 +564,16 @@ export async function parseReceiptWithWorkersAI({
  */
 export async function requestRealtimeTicket({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     channel = 'default',
 }) {
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
-    if (!base || !apiToken) throw new Error('尚未設定 Worker 端點或金鑰');
+    if (!base) throw new Error('尚未設定 Worker 端點網址');
     const cleanChannel = String(channel || 'default').trim() || 'default';
     const res = await fetch(`${base}/api/v1/realtime/ticket?channel=${encodeURIComponent(cleanChannel)}`, {
         method: 'POST',
-        headers: buildAuthHeaders(apiToken),
+        credentials: 'include',
+        headers: apiToken ? buildAuthHeaders(apiToken) : {},
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -585,7 +586,7 @@ export async function requestRealtimeTicket({
 
 /**
  * Phase CF-4：建立 Durable Objects Hibernatable WebSocket 即時同步連線
- * - 先透過 Bearer Token 換取一次性 Ticket，再以 wss:// 連線（不在 URL 暴露長效密鑰）
+ * - 先透過 Bearer Token 或 First-Party Cookie 換取一次性 Ticket，再以 wss:// 連線（不在 URL 暴露長效密鑰）
  * - 具備心跳保活、斷線指數退避重連，以及遇 401/503 自動停止機制
  */
 /**
@@ -593,20 +594,22 @@ export async function requestRealtimeTicket({
  */
 export async function pullTripOps({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     channel = 'default',
     sinceRevision = 0,
     type = null,
 }) {
-    if (!apiToken) throw new Error('請先設定 API 存取金鑰');
     if (isEffectivelyOffline()) throw new Error('目前為離線模式，無法拉取雲端項目變更');
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     const ch = encodeURIComponent(channel || 'default');
     const qs = new URLSearchParams({ sinceRevision: String(Math.max(0, Number(sinceRevision) || 0)) });
     if (type) qs.set('type', type);
+    const headers = {};
+    if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
     const res = await fetch(`${base}/api/v1/trips/${ch}/ops?${qs.toString()}`, {
         method: 'GET',
-        headers: { Authorization: `Bearer ${apiToken.trim()}` },
+        credentials: 'include',
+        headers,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `項目拉取失敗 (HTTP ${res.status})`);
@@ -618,21 +621,20 @@ export async function pullTripOps({
  */
 export async function patchTripOps({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     channel = 'default',
     ops = [],
 }) {
-    if (!apiToken) throw new Error('請先設定 API 存取金鑰');
     if (!Array.isArray(ops) || ops.length === 0) return { success: true, appliedCount: 0 };
     if (isEffectivelyOffline()) return { queuedOffline: true, appliedCount: 0 };
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     const ch = encodeURIComponent(channel || 'default');
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
     const res = await fetch(`${base}/api/v1/trips/${ch}/ops`, {
         method: 'PATCH',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiToken.trim()}`,
-        },
+        credentials: 'include',
+        headers,
         body: JSON.stringify({ ops }),
     });
     const data = await res.json().catch(() => ({}));
@@ -762,5 +764,137 @@ export function connectTripRealtime({
         }
         cleanupSocket();
         onStatusChange?.('disconnected');
+    };
+}
+
+/**
+ * v4.0 Phase 3：建立或撤銷唯讀即時觀看連結 (`POST /api/v1/trips/:channel/live-share`)
+ */
+export async function createLiveShareLink({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken = '',
+    channel = 'default',
+    enabled = true,
+    includeCosts = false,
+}) {
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) throw new Error('尚未設定 Worker 端點網址');
+    const ch = encodeURIComponent(String(channel || 'default').trim() || 'default');
+    const headers = { 'Content-Type': 'application/json' };
+    if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
+    const res = await fetch(`${base}/api/v1/trips/${ch}/live-share`, {
+        method: 'POST',
+        credentials: 'include',
+        headers,
+        body: JSON.stringify({ enabled, includeCosts: Boolean(includeCosts) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `建立即時觀看連結失敗 (HTTP ${res.status})`);
+    return data;
+}
+
+/**
+ * v4.0 Phase 3：唯讀即時觀看者拉取最新項目 (`GET /api/v1/trips/:channel/live-ops?token=...`)
+ */
+export async function fetchLiveTripOps({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    channel = 'default',
+    token,
+    sinceRevision = 0,
+}) {
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base || !token) throw new Error('缺少即時觀看參數');
+    const ch = encodeURIComponent(String(channel || 'default').trim() || 'default');
+    const qs = new URLSearchParams({
+        token: String(token).trim(),
+        sinceRevision: String(Math.max(0, Number(sinceRevision) || 0)),
+    });
+    const res = await fetch(`${base}/api/v1/trips/${ch}/live-ops?${qs.toString()}`, { method: 'GET' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `讀取即時行程失敗 (HTTP ${res.status})`);
+    return data;
+}
+
+/**
+ * v4.0 Phase 3：唯讀觀看者 WebSocket 連線 (`GET /api/v1/realtime/viewer-ticket?channel=&token=`)
+ */
+export function connectLiveViewerRealtime({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    channel = 'default',
+    token,
+    onUpdate,
+    onPresence,
+    onStatusChange,
+}) {
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base || !token || typeof WebSocket === 'undefined') return () => {};
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+    let ws = null;
+    let closed = false;
+    let heartbeatTimer = null;
+    let reconnectTimer = null;
+    let backoffMs = 2000;
+
+    const cleanup = () => {
+        if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+        if (ws) {
+            try { ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null; ws.close(); } catch { /* noop */ }
+            ws = null;
+        }
+    };
+
+    const connect = async () => {
+        if (closed || isEffectivelyOffline()) return;
+        try {
+            const qs = new URLSearchParams({ channel: cleanChannel, token: String(token).trim() });
+            const res = await fetch(`${base}/api/v1/realtime/viewer-ticket?${qs.toString()}`);
+            const ticketData = await res.json().catch(() => ({}));
+            if (!res.ok || !ticketData?.ticket || closed) {
+                if (res.status === 401 || res.status === 403 || res.status === 503) closed = true;
+                return;
+            }
+            const wsBase = base.replace(/^https:\/\//i, 'wss://').replace(/^http:\/\//i, 'ws://');
+            ws = new WebSocket(`${wsBase}/api/v1/realtime?ticket=${encodeURIComponent(ticketData.ticket)}`);
+            ws.onopen = () => {
+                backoffMs = 2000;
+                onStatusChange?.('connected');
+                heartbeatTimer = setInterval(() => {
+                    if (ws && ws.readyState === WebSocket.OPEN) ws.send('ping');
+                }, 45000);
+            };
+            ws.onmessage = (event) => {
+                if (event.data === 'pong') return;
+                try {
+                    const msg = JSON.parse(event.data);
+                    if (msg?.type === 'presence' && typeof msg.count === 'number') {
+                        onPresence?.(msg.count);
+                    } else if (msg?.type === 'op_applied' || msg?.type === 'revision_bumped') {
+                        onUpdate?.(msg);
+                    }
+                } catch { /* ignore */ }
+            };
+            ws.onclose = () => {
+                cleanup();
+                onStatusChange?.('disconnected');
+                if (!closed) {
+                    const delay = backoffMs;
+                    backoffMs = Math.min(30000, backoffMs * 2);
+                    reconnectTimer = setTimeout(connect, delay);
+                }
+            };
+        } catch {
+            if (!closed) {
+                const delay = backoffMs;
+                backoffMs = Math.min(30000, backoffMs * 2);
+                reconnectTimer = setTimeout(connect, delay);
+            }
+        }
+    };
+
+    connect();
+    return () => {
+        closed = true;
+        if (reconnectTimer) clearTimeout(reconnectTimer);
+        cleanup();
     };
 }

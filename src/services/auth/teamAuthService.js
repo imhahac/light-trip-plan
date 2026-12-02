@@ -1,0 +1,306 @@
+/**
+ * teamAuthService.js
+ * Light Trip Plan v4.0 多租戶團隊認證、邀請碼與行程成員 RBAC 前端服務
+ * - 優先使用 First-Party HttpOnly Cookie (`credentials: 'include'`)
+ * - 跨網域（如 localhost / GitHub Pages）自動回退使用 sessionStorage JWT Bearer
+ * - 同時相容既有 Master Token / Sub-Key（供管理員產生邀請碼與指派成員）
+ */
+
+import { CONFIG } from '../../constants/config';
+import { getStoredApiSyncConfig } from '../api/ingestApiService';
+
+const SESSION_JWT_KEY = 'ltp_team_session_jwt_v4';
+const SESSION_USER_KEY = 'ltp_team_session_user_v4';
+
+export function resolveTeamApiBaseUrl(explicitUrl = '') {
+    const stored = getStoredApiSyncConfig();
+    const raw = (explicitUrl || stored.endpointUrl || CONFIG.flightProxyUrl || '').trim();
+    return raw.replace(/\/+$/, '');
+}
+
+export function getStoredTeamJwt() {
+    try {
+        if (typeof sessionStorage === 'undefined') return '';
+        return sessionStorage.getItem(SESSION_JWT_KEY) || '';
+    } catch {
+        return '';
+    }
+}
+
+export function getStoredTeamUser() {
+    try {
+        if (typeof sessionStorage === 'undefined') return null;
+        const raw = sessionStorage.getItem(SESSION_USER_KEY);
+        return raw ? JSON.parse(raw) : null;
+    } catch {
+        return null;
+    }
+}
+
+export function setStoredTeamSession({ accessToken = '', user = null } = {}) {
+    try {
+        if (typeof sessionStorage === 'undefined') return;
+        if (accessToken) {
+            sessionStorage.setItem(SESSION_JWT_KEY, accessToken);
+        } else {
+            sessionStorage.removeItem(SESSION_JWT_KEY);
+        }
+        if (user) {
+            sessionStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+        } else {
+            sessionStorage.removeItem(SESSION_USER_KEY);
+        }
+    } catch {
+        // ignore storage errors
+    }
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('treklite:team-auth-changed', { detail: { user } }));
+    }
+}
+
+export function clearStoredTeamSession() {
+    setStoredTeamSession({ accessToken: '', user: null });
+}
+
+function buildAuthHeaders({ adminToken = '', includeJson = false } = {}) {
+    const headers = {};
+    if (includeJson) headers['Content-Type'] = 'application/json';
+    const token = (adminToken || getStoredTeamJwt() || '').trim();
+    if (token) {
+        headers.Authorization = `Bearer ${token}`;
+    }
+    return headers;
+}
+
+async function parseJsonSafe(res) {
+    try {
+        return await res.json();
+    } catch {
+        return {};
+    }
+}
+
+/**
+ * 查詢目前團隊登入狀態 (`GET /api/v1/auth/me`)
+ */
+export async function fetchTeamAuthMe({ endpointUrl = '', adminToken = '' } = {}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) return { authenticated: false, user: null, unconfigured: true };
+    const res = await fetch(`${base}/api/v1/auth/me`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+        return { authenticated: false, user: null, error: data.error || `HTTP ${res.status}` };
+    }
+    if (data.authenticated && data.user) {
+        setStoredTeamSession({ accessToken: getStoredTeamJwt(), user: data.user });
+    }
+    return {
+        authenticated: Boolean(data.authenticated),
+        user: data.user || null,
+    };
+}
+
+/**
+ * Google ID Token (RS256) 登入 (`POST /api/v1/auth/google`)
+ */
+export async function loginWithGoogleIdToken({ idToken, inviteCode = '', endpointUrl = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    if (!idToken) throw new Error('缺少 Google 身分憑證 (ID Token)');
+
+    const res = await fetch(`${base}/api/v1/auth/google`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            idToken,
+            inviteCode: String(inviteCode || '').trim(),
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+        throw new Error(data.error || `Google 登入失敗 (HTTP ${res.status})`);
+    }
+    setStoredTeamSession({ accessToken: data.accessToken || '', user: data.user || null });
+    return data;
+}
+
+/**
+ * 寄送 Email Magic Link (`POST /api/v1/auth/magic-link`)
+ */
+export async function requestEmailMagicLink({ email, inviteCode = '', turnstileToken = '', endpointUrl = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const normalizedEmail = String(email || '').trim().toLowerCase();
+    if (!normalizedEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
+        throw new Error('請輸入有效的 Email 信箱');
+    }
+
+    const basePath = (import.meta?.env?.BASE_URL || '/').replace(/\/+$/, '');
+    const redirectOrigin = typeof window !== 'undefined'
+        ? `${window.location.origin}${basePath}`
+        : 'https://trip.imcloud.dev';
+
+    const res = await fetch(`${base}/api/v1/auth/magic-link`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            email: normalizedEmail,
+            inviteCode: String(inviteCode || '').trim(),
+            redirectOrigin,
+            ...(turnstileToken ? { turnstileToken } : {}),
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+        throw new Error(data.error || `寄送登入連結失敗 (HTTP ${res.status})`);
+    }
+    return data;
+}
+
+/**
+ * 核銷 Email Magic Link (`POST /api/v1/auth/magic-link/verify`)
+ */
+export async function verifyEmailMagicLink({ token, inviteCode = '', displayName = '', endpointUrl = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const cleanToken = String(token || '').trim();
+    if (!cleanToken) throw new Error('缺少登入連結 Token');
+
+    const res = await fetch(`${base}/api/v1/auth/magic-link/verify`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            token: cleanToken,
+            ...(inviteCode ? { inviteCode: String(inviteCode).trim() } : {}),
+            ...(displayName ? { displayName: String(displayName).trim() } : {}),
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+        throw new Error(data.error || `登入連結驗證失敗 (HTTP ${res.status})`);
+    }
+    setStoredTeamSession({ accessToken: data.accessToken || '', user: data.user || null });
+    return data;
+}
+
+/**
+ * 登出並清除 First-Party Cookie (`POST /api/v1/auth/logout`)
+ */
+export async function logoutTeamSession({ endpointUrl = '' } = {}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    clearStoredTeamSession();
+    if (!base) return { success: true };
+    try {
+        await fetch(`${base}/api/v1/auth/logout`, {
+            method: 'POST',
+            credentials: 'include',
+        });
+    } catch {
+        // local session already cleared
+    }
+    return { success: true };
+}
+
+/**
+ * 邀請碼管理（僅 Admin / Master Token）
+ */
+export async function listInviteCodes({ endpointUrl = '', adminToken = '' } = {}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const res = await fetch(`${base}/api/v1/invites`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `讀取邀請碼失敗 (HTTP ${res.status})`);
+    return data.invites || [];
+}
+
+export async function createInviteCode({ code = '', maxUses = 10, expiresInDays = 30, endpointUrl = '', adminToken = '' } = {}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const res = await fetch(`${base}/api/v1/invites`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken, includeJson: true }),
+        body: JSON.stringify({
+            ...(code.trim() ? { code: code.trim() } : {}),
+            maxUses: Number(maxUses) || 10,
+            ...(expiresInDays ? { expiresInDays: Number(expiresInDays) } : {}),
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `建立邀請碼失敗 (HTTP ${res.status})`);
+    return data.invite;
+}
+
+export async function revokeInviteCode({ code, endpointUrl = '', adminToken = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const res = await fetch(`${base}/api/v1/invites/${encodeURIComponent(code)}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `撤銷邀請碼失敗 (HTTP ${res.status})`);
+    return data;
+}
+
+/**
+ * 行程成員 RBAC 管理 (`/api/v1/trips/:channel/members`)
+ */
+export async function listTripMembers({ channel, endpointUrl = '', adminToken = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const safeChannel = encodeURIComponent(String(channel || 'default').trim());
+    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+        method: 'GET',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `讀取成員名單失敗 (HTTP ${res.status})`);
+    return data.members || [];
+}
+
+export async function upsertTripMember({ channel, email, role = 'editor', endpointUrl = '', adminToken = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const safeChannel = encodeURIComponent(String(channel || 'default').trim());
+    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken, includeJson: true }),
+        body: JSON.stringify({
+            email: String(email || '').trim().toLowerCase(),
+            role,
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `設定成員權限失敗 (HTTP ${res.status})`);
+    return data.member;
+}
+
+export async function removeTripMember({ channel, email, endpointUrl = '', adminToken = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const safeChannel = encodeURIComponent(String(channel || 'default').trim());
+    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken, includeJson: true }),
+        body: JSON.stringify({ email: String(email || '').trim().toLowerCase() }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `移除成員失敗 (HTTP ${res.status})`);
+    return data;
+}

@@ -29,6 +29,7 @@ import {
     CalendarDays,
     Globe,
     Bookmark,
+    Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -61,8 +62,10 @@ import ExportImportModal from './ExportImportModal';
 import ConflictResolutionModal from './ConflictResolutionModal';
 import AppearanceSettingsModal from './AppearanceSettingsModal';
 import QuickHelpModal from './QuickHelpModal';
+import TeamAuthModal from './TeamAuthModal';
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
+import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
@@ -102,6 +105,8 @@ export default function TrekHeader() {
     const [isResolvingConflict, setIsResolvingConflict] = useState(false);
     const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
+    const [isTeamAuthOpen, setIsTeamAuthOpen] = useState(false);
+    const [teamUser, setTeamUser] = useState(() => getStoredTeamUser());
     const [isKvMenuOpen, setIsKvMenuOpen] = useState(false);
     const [isKvSyncing, setIsKvSyncing] = useState(false);
     const [kvSyncMeta, setKvSyncMeta] = useState(() => {
@@ -172,9 +177,17 @@ export default function TrekHeader() {
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onSyncUpdated = () => refreshKvMeta();
+        const onTeamAuthChanged = (ev) => setTeamUser(ev?.detail?.user ?? getStoredTeamUser());
         window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
+        window.addEventListener('treklite:team-auth-changed', onTeamAuthChanged);
+        if (!isEffectivelyOffline() && resolveTeamApiBaseUrl()) {
+            fetchTeamAuthMe().then((res) => {
+                if (res?.authenticated && res.user) setTeamUser(res.user);
+            }).catch(() => {});
+        }
         return () => {
             window.removeEventListener('treklite:sync-revision-updated', onSyncUpdated);
+            window.removeEventListener('treklite:team-auth-changed', onTeamAuthChanged);
         };
     }, []);
 
@@ -223,13 +236,16 @@ export default function TrekHeader() {
 
     // Phase CF-4 + v4.0 Phase 3：建立 Hibernatable WebSocket 即時廣播室連線 + 800ms Auto-Push 細粒度同步
     useEffect(() => {
-        if (!kvSyncMeta.configured || !kvSyncMeta.doBound || isSharedView || manualOffline || isEffectivelyOffline()) {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasAuth = Boolean(effectiveToken || teamUser);
+        if (!endpointUrl || !hasAuth || isSharedView || manualOffline || isEffectivelyOffline()) {
             setOnlineCount(0);
             setOnlineMembers([]);
             return undefined;
         }
-        const cfg = getStoredApiSyncConfig();
-        if (!cfg.endpointUrl || !cfg.apiToken) return undefined;
+        const activeChannel = (cfg?.channel || 'default').trim() || 'default';
 
         const autoPush = createAutoPushController({
             onRevisionSynced: (rev) => {
@@ -247,28 +263,30 @@ export default function TrekHeader() {
             },
         });
 
-        const disconnect = connectTripRealtime({
-            endpointUrl: cfg.endpointUrl,
-            apiToken: cfg.apiToken,
-            channel: cfg.channel || 'default',
-            onPresence: (count, members = []) => {
-                setOnlineCount(Number(count) || 0);
-                setOnlineMembers(Array.isArray(members) ? members : []);
-            },
-            onOpApplied: (msg) => {
-                autoPush.applyRemoteOps(msg);
-            },
-            onRevisionBumped: (msg) => {
-                realtimePullRef.current?.(Number(msg?.revision) || 0);
-            },
-        });
+        const disconnect = (kvSyncMeta.doBound || Boolean(teamUser))
+            ? connectTripRealtime({
+                endpointUrl,
+                apiToken: effectiveToken,
+                channel: activeChannel,
+                onPresence: (count, members = []) => {
+                    setOnlineCount(Number(count) || 0);
+                    setOnlineMembers(Array.isArray(members) ? members : []);
+                },
+                onOpApplied: (msg) => {
+                    autoPush.applyRemoteOps(msg);
+                },
+                onRevisionBumped: (msg) => {
+                    realtimePullRef.current?.(Number(msg?.revision) || 0);
+                },
+            })
+            : () => {};
         return () => {
             autoPush.stop();
             disconnect();
             setOnlineCount(0);
             setOnlineMembers([]);
         };
-    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
+    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, teamUser, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
 
     // 點擊氣泡選單外部或按 Esc 自動收合雲端同步與 Google 帳號選單
     useEffect(() => {
@@ -707,6 +725,25 @@ export default function TrekHeader() {
                         </div>
                     )}
 
+                    {/* 團隊多租戶登入 / 邀請碼 / RBAC 入口 */}
+                    {!isSharedView && (
+                        <button
+                            type="button"
+                            onClick={() => setIsTeamAuthOpen(true)}
+                            title={teamUser ? `已登入團隊帳號：${teamUser.email || teamUser.displayName}` : '團隊帳號登入（Google / Email Magic Link）、邀請碼與成員權限管理'}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
+                                teamUser
+                                    ? 'bg-emerald-50 hover:bg-emerald-100 border-emerald-200 text-emerald-800'
+                                    : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
+                            }`}
+                        >
+                            <Users className={`w-3.5 h-3.5 ${teamUser ? 'text-emerald-600' : 'text-indigo-600'}`} />
+                            <span className="hidden lg:inline max-w-[96px] truncate">
+                                {teamUser ? (teamUser.displayName || teamUser.email) : '團隊登入'}
+                            </span>
+                        </button>
+                    )}
+
                     {/* 匯入匯出與手冊按鈕 */}
                     <button
                         type="button"
@@ -883,6 +920,12 @@ export default function TrekHeader() {
             />
             <AppearanceSettingsModal isOpen={isAppearanceOpen} onClose={() => setIsAppearanceOpen(false)} />
             <QuickHelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
+            <TeamAuthModal
+                isOpen={isTeamAuthOpen}
+                onClose={() => setIsTeamAuthOpen(false)}
+                teamUser={teamUser}
+                onTeamUserChange={setTeamUser}
+            />
         </header>
     );
 }

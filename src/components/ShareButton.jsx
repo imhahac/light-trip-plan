@@ -6,9 +6,11 @@
  */
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Share2, Check, Loader2, SlidersHorizontal, X } from 'lucide-react';
+import { Share2, Check, Loader2, SlidersHorizontal, X, Radio } from 'lucide-react';
 import { toast } from 'sonner';
 import { createShareSnapshot, buildFilteredShareSnapshot } from '../services/shareService';
+import { getStoredApiSyncConfig, createLiveShareLink } from '../services/api/ingestApiService';
+import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../services/auth/teamAuthService';
 import { packingRepo, expenseRepo } from '../services/db';
 import { useFilterContext } from '../contexts/FilterContext';
 import { useTicketDataContext } from '../contexts/DataContext';
@@ -18,6 +20,7 @@ const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api
 
 export default function ShareButton({ variant = 'default', className = '' }) {
     const [isSharing, setIsSharing] = useState(false);
+    const [isCreatingLive, setIsCreatingLive] = useState(false);
     const [copied, setCopied] = useState(false);
     const [showOptions, setShowOptions] = useState(false);
     const [shareScopes, setShareScopes] = useState({
@@ -29,6 +32,42 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     const { filteredItinerary, safeHotels, safeActivities } = useFilterContext();
     const { tripLabels } = useTicketDataContext();
     const { activeTrip, dayPlans, reservations } = useTrek();
+
+    const handleCreateLiveShare = async () => {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const apiToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(getStoredTeamUser());
+        if (!endpointUrl || (!apiToken && !hasTeamSession)) {
+            toast.error('請先登入「👥 團隊登入」或設定 API 同步金鑰後再建立即時觀看連結');
+            return;
+        }
+        const channel = (cfg?.channel || 'default').trim() || 'default';
+        setIsCreatingLive(true);
+        try {
+            const res = await createLiveShareLink({
+                endpointUrl,
+                apiToken,
+                channel,
+                enabled: true,
+                includeCosts: shareScopes.includeCosts,
+            });
+            if (!res?.liveShareToken) throw new Error('未取得即時觀看金鑰');
+            const baseUrl = `${window.location.origin}${window.location.pathname}`;
+            const liveUrl = `${baseUrl}?live=${encodeURIComponent(res.liveShareToken)}&ch=${encodeURIComponent(channel)}`;
+            await navigator.clipboard.writeText(liveUrl);
+            toast.success(
+                shareScopes.includeCosts
+                    ? '📡 已複製「即時觀看連結」（他人可即時同步觀看）'
+                    : '📡 已複製「即時觀看連結」（後端已自動隱藏費用與預算）'
+            );
+            setShowOptions(false);
+        } catch (err) {
+            toast.error(err.message || '建立即時觀看連結失敗');
+        } finally {
+            setIsCreatingLive(false);
+        }
+    };
 
     const handleShare = async () => {
         setIsSharing(true);
@@ -227,21 +266,33 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                     <span className="font-semibold text-slate-800">💰 費用與預算總覽</span>
                                 </label>
                             </div>
-                            <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                            <div className="space-y-2 pt-2 border-t border-slate-100">
+                                <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowOptions(false)}
+                                        className="px-3 py-2 rounded-xl text-slate-500 hover:bg-slate-100 font-bold"
+                                    >
+                                        取消
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={handleShare}
+                                        disabled={isSharing}
+                                        className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold disabled:opacity-50"
+                                    >
+                                        {isSharing ? '建立中...' : '建立 30 天靜態快照'}
+                                    </button>
+                                </div>
                                 <button
                                     type="button"
-                                    onClick={() => setShowOptions(false)}
-                                    className="px-3 py-2 rounded-xl text-slate-500 hover:bg-slate-100 font-bold"
+                                    onClick={handleCreateLiveShare}
+                                    disabled={isCreatingLive}
+                                    className="w-full py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                                    title="v4.0 即時同步觀看連結：親友免登入即可即時看到您的行程更新，未勾選費用時由後端自動剝離價格"
                                 >
-                                    取消
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleShare}
-                                    disabled={isSharing}
-                                    className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold disabled:opacity-50"
-                                >
-                                    {isSharing ? '建立中...' : '建立並複製分享連結'}
+                                    {isCreatingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5 text-emerald-600" />}
+                                    <span>{isCreatingLive ? '建立中...' : '建立即時同步觀看連結 (Live)'}</span>
                                 </button>
                             </div>
                         </div>

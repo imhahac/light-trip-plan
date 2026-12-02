@@ -13,7 +13,7 @@
   - `MINOR`：向下相容之新功能模組或 API 端點擴充。
   - `PATCH`：缺陷修復、安全修補與效能微調。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（32 Suites 100% 通過）、`npm run build` 與 `wrangler deploy --dry-run`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（33 Suites 100% 通過）、`npm run build` 與 `wrangler deploy --dry-run`。
 
 ---
 
