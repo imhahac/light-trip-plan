@@ -1,32 +1,36 @@
 # 🛠️ Light Trip Plan 生產環境部署與 API 安全設定指南
 
-**Light Trip Plan (v3.0)** 採用現代化 **Jamstack + Cloudflare 全棧 Serverless (Worker v2.5)** 架構：
-* **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
-* **邊緣全棧閘道 (Cloudflare Worker v2.5 · `trip-api.<domain>`)**：整合 **D1** 強一致行程同步（含 `_global` 全域隔離頻道）、**KV** 30 天唯讀快照、**R2** HMAC 單筆與批次簽名媒體憑證 (`/api/v1/media/sign-batch`)、**Workers AI** 免 Key 收據／訂房辨識與 AI 旅遊規劃助手 (`/api/v1/ai/chat`)、**Streamable HTTP MCP Server (`POST /mcp`, 12 Tools)**、**Email Workers**（`trip-in.<domain>`）防偽轉寄入庫、**Durable Objects (`TripRoomDO`)** 即時廣播室、**Turnstile** 匿名分享防護、短網址 SSRF 防禦與航班代理（所有進階綁定皆支援條件式開關與優雅降級）。
+> 🚀 版本升級檢查清單與回滾 Runbook 請見 **[Release Notes (docs/release-notes.md)](./release-notes.md)**；最終使用者操作手冊請見 **[使用者手冊 (docs/user-guide.md)](./user-guide.md)**。
+
+**Light Trip Plan (v4.0)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v4.0)** 架構：
+* **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
+* **邊緣全棧閘道 (Cloudflare Worker v4.0 · `trip-api.<domain>`)**：整合 6 大 Bindings — **D1**（`0001` ～ `0005` 列級 `trip_items` CAS 與多租戶 `users`/`trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽）、**AI Gateway (`default`) → Workers AI**（免 Key 辨識與聊天 + 每戶每日額度）、**Durable Objects (`TripRoomDO`)**（即時廣播、Presence、軟鎖與唯讀即時觀看）、**Workers Analytics Engine (`light_trip_metrics`) + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 12 Tools)**、**Google RS256 / Resend Magic Link 認證**、**Email Workers** 防偽轉寄入庫與 **Turnstile** 防護（所有進階綁定皆支援條件式開關與優雅降級）。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
-* **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程讀取 D1 並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；亦保留 GitHub Actions Google Drive 備援排程。
+* **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程讀取 D1（單次上限 20 頻道防逾時）並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；每週日 11:00 TW 自動清理過期 D1 紀錄與 `auth_sessions`；亦保留 GitHub Actions Google Drive 備援排程。
 
 ---
 
-## 🏗️ 系統拓撲與資料流向 (App v3.0 / Worker v2.5 Full-Stack)
+## 🏗️ 系統拓撲與資料流向 (App v4.0 / Worker v4.0 Full-Stack)
 
 ```mermaid
 flowchart TD
-    Browser["使用者瀏覽器 / PWA (IndexedDB v5 - 23 Stores + MapLibre 3D + v3.0 Modules)"]
+    Browser["使用者瀏覽器 / PWA (IndexedDB v5 + Auto-Push 800ms + 全地圖搜尋 + i18n JSON)"]
     Browser -->|"靜態託管 雙軌"| Pages["Cloudflare Pages (trip.domain) / GitHub Pages (/light-trip-plan/)"]
     Browser -->|"OAuth 2.0 直連"| GDrive["Google Cloud Drive API (加密備份 / 500MB 續傳)"]
-    Browser -->|"REST / _global / R2 批次續簽 / AI Chat / Ticket WS"| Worker["Cloudflare Worker v2.5 (trip-api.domain)"]
+    Browser -->|"First-Party Cookie JWT / 列級 /ops / R2 批次續簽 / Ticket WS"| Worker["Cloudflare Worker v4.0 (trip-api.domain)"]
+    Viewer["唯讀即時觀看者 (?live=token)"] -->|"viewer-ticket WS + /live-ops (剝離費用)"| Worker
     MCP["MCP Clients (Claude / Cursor / Windsurf)"] -->|"POST /mcp JSON-RPC 2.0"| Worker
 
-    Worker --> D1[("Cloudflare D1 TRIPS_DB - 強一致同步 / _global")]
+    Worker --> D1[("Cloudflare D1 TRIPS_DB - 5 Migrations: trip_items / users / trip_members")]
     Worker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天快照")]
-    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 簽名憑證 / ETag 304")]
-    Worker --> AI["Workers AI - 收據 / 訂房解析 / AI 規劃助手 (50次/日)"]
-    Worker --> DO["Durable Objects TripRoomDO - 即時廣播"]
+    Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 簽名憑證 / ETag 304")]
+    Worker --> AIGW["AI Gateway (default) → Workers AI (每戶每日額度 + 直連回退)"]
+    Worker --> DO["Durable Objects TripRoomDO - Hibernatable WS / Presence / 軟鎖"]
+    Worker --> AE["Analytics Engine (light_trip_metrics) + Traces (10%)"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
-    Worker -->|"雙 Cron: 每日 08:15 推播 + 週日 11:00 D1 清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
-    Worker -->|"匿名 /share 驗證"| Turnstile["Cloudflare Turnstile"]
+    Worker -->|"雙 Cron: 每日 08:15 推播 (上限20頻道) + 週日 11:00 清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    Worker -->|"匿名 /share 與 Magic Link 驗證"| Turnstile["Cloudflare Turnstile"]
     Worker -->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
 ```
 
@@ -155,13 +159,14 @@ flowchart TD
 
 | Variable 名稱 | 必填 | 說明 | 範例值 |
 | :--- | :---: | :--- | :--- |
-| `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址 | `https://trip-api.<domain>` 或 `https://flight-api-proxy.xxx.workers.dev` |
+| `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址（**建議使用 `https://trip-api.<domain>`** 與前端同 eTLD+1，原生啟用 Safari iOS First-Party Cookie） | `https://trip-api.<domain>` |
 | `SHARED_TRIPS_KV_ID` | 🟢 推薦 | Cloudflare KV 命名空間 ID (唯讀分享快照與回退用) | `a1b2c3d4e5f6...` |
-| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致模式與自動 Migrations) | `xxxxxxxx-xxxx-...` |
-| `TRIPS_R2_BUCKET_NAME` | ⚪ 選配 | Cloudflare R2 Bucket 名稱（啟用 CF-2 HMAC 簽名媒體憑證儲存） | `light-trip-media` |
-| `ENABLE_WORKERS_AI` | ⚪ 選配 | 設為 `true` 動態注入 `[ai]` 綁定（啟用 CF-2 Workers AI 免 Key 收據／訂房辨識） | `true` |
+| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致、列級 `trip_items` 與自動 Migrations `0001` ～ `0005`) | `xxxxxxxx-xxxx-...` |
+| `TRIPS_R2_BUCKET_NAME` | ⚪ 選配 | Cloudflare R2 Bucket 名稱（啟用 HMAC 簽名媒體與 50MB/頻道配額） | `light-trip-media` |
+| `ENABLE_WORKERS_AI` | ⚪ 選配 | 設為 `true` 動態注入 `[ai]` 綁定（經 AI Gateway `default` 路由 + 自動直連回退） | `true` |
 | `CF_PAGES_PROJECT_NAME` | ⚪ 選配 | Cloudflare Pages 專案名稱（啟用 CI 自動以 `VITE_BASE_PATH=/` 雙軌部署至 `trip.<domain>`） | `light-trip-plan` |
-| `ENABLE_DURABLE_OBJECTS` | ⚪ 選配 | 設為 `true` 動態注入 `TripRoomDO` SQLite DO 綁定（啟用 CF-4 即時廣播室） | `true` |
+| `ENABLE_DURABLE_OBJECTS` | ⚪ 選配 | 設為 `true` 動態注入 `TripRoomDO` SQLite DO 綁定（啟用即時廣播、Presence、軟鎖與唯讀觀看） | `true` |
+| `ENABLE_ANALYTICS_ENGINE` | ⚪ 選配 | 設為 `true` 動態注入 `ANALYTICS` (`light_trip_metrics`) 綁定（需先於 Cloudflare Dashboard 建立同名 Dataset） | `true` |
 
 ---
 
@@ -171,11 +176,11 @@ flowchart TD
 
 1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
 2. **語法與代碼風格門禁**：`npm run lint`（強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **30 個測試套件** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores 級聯刪除、2-opt TSP、台灣連假規劃、世界足跡統計與 Worker API v2.5 全棧 D1/R2/AI/MCP/Email/DO/Turnstile 整合測試）。
-4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker）。
+3. **單元測試全數門禁**：`npm test`（強制 **32 個測試套件** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores、標準三語 i18n Key 對齊、時間順序排序、2-opt TSP、台灣連假規劃、世界足跡統計與 Worker API v4.0 全棧 D1/列級 CAS/多租戶 Auth/RBAC/R2/AI/MCP/Email/DO/Turnstile 整合測試）。
+4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker 與 `version.json`）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
-6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects 綁定並執行 `wrangler d1 migrations apply --remote`。
-7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v2.5。
+6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0005`）。
+7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v4.0（保留既有 Vars/Secrets）。
 
 ---
 

@@ -1,6 +1,37 @@
 # 📜 版本升級紀錄 (Upgrade History · `docs/history.md`)
 
-本文件集中記錄 **Light Trip Plan** 之重大架構演進與功能升級里程碑；最新操作與部署規格請一律以 [README.md](../README.md)、[deployment.md](./deployment.md)、[api-guide.md](./api-guide.md) 與 [cloudflare-deploy.md](./cloudflare-deploy.md) 為準。
+本文件集中記錄 **Light Trip Plan** 之重大架構演進與功能升級里程碑；正式版本發布說明、升級／回滾檢查清單與最終使用者操作指引請參閱 [release-notes.md](./release-notes.md) 與 [user-guide.md](./user-guide.md)，最新部署與 API 規格請以 [README.md](../README.md)、[deployment.md](./deployment.md)、[api-guide.md](./api-guide.md) 與 [cloudflare-deploy.md](./cloudflare-deploy.md) 為準。
+
+---
+
+## v4.0.0 — 多租戶即時協作架構升級 (Phase 1 ～ 4)、標準三語 i18n、全地圖搜尋與時間順序防呆 · 2026-12-02
+
+全面升級至支援 **100+ 成員與 20 人並發即時編輯／同步觀看** 的 Cloudflare 全棧多租戶架構（6 Bindings + 5 D1 Migrations），並同步完成前端國際化、全地圖搜尋與行程時間排序防呆：
+
+### Phase 4：多租戶身分認證、邀請碼控管與 `trip_members` RBAC
+- **D1 Migration `0005_multi_tenant_auth.sql`**：新增 `users`、`invite_codes`、`auth_sessions`、`trip_members` 四張表與索引。
+- **Google OAuth (Web Crypto RS256 JWKS) + Resend Email Magic Link**：新增 `/api/v1/auth/google`（Edge 快取 Google JWKS 6 小時）、`/api/v1/auth/magic-link`（Turnstile + 15 分鐘 2 封速率限制）與 `/api/v1/auth/magic-link/verify`（原子單次核銷、重放回 `401`），核發 First-Party `HttpOnly; Secure; SameSite=Lax` Session Cookie (`ltp_session`) 與 HS256 JWT，100% 向下相容 Master Token 與 Sub-Keys。
+- **邀請碼、RBAC 與個人全域隔離**：新增 `/api/v1/invites`、`/api/v1/trips/:channel/members`（`owner` / `editor` / `viewer`）並套用於 `/trips/:channel/ops` 與 `/live-share`；新增 `/api/v1/user/global` 嚴格依 `user_id` 隔離個人全域資料。
+- **Cron 批次保護**：設定 `MAX_CRON_CHANNELS_PER_RUN = 20` 防止大量頻道逾時，每週排程同步清理過期 `auth_sessions`。
+
+### Phase 3：Durable Objects 即時協作、唯讀同步觀看與 800ms Auto-Push
+- **`TripRoomDO` 即時協作升級**：新增 `setWebSocketAutoResponse("ping", "pong")` 零喚醒心跳、防休眠 `serializeAttachment` 成員 Presence 與編輯欄位軟鎖 (`focus`)。
+- **唯讀即時觀看（後端隱私剝離）**：新增 `POST /api/v1/trips/:channel/live-share`、`GET /api/v1/realtime/viewer-ticket` 與 `GET /api/v1/trips/:channel/live-ops`，後端強制剝離費用與預算欄位。
+- **前端 800ms 自動推送 (`autoPushSyncService.js`)**：於 `db/index.js` 單點派發 `treklite:local-mutation` 並以 `withRemoteSyncGuard()` 防止遠端回寫死循環，內建 Local Dirty Guard 保護未推送變更，整合至 `TrekHeader.jsx`。
+
+### Phase 2：D1 項目列正規化 (`trip_items`) 與 20 人零衝突併發
+- **D1 Migration `0004_item_rows_v4.sql`**：新增 `trips`、`trip_items`、`user_global_items` 三張正規化表。
+- **列級 CAS 端點 (`GET / PATCH /api/v1/trips/:channel/ops`)**：透過 `db.batch()` 從舊版 `channels` 單格 JSON 原子懶遷移至項目列，徹底突破 900KB 上限並實現 20 人同時編輯不同景點零 `409` 互蓋。
+
+### Phase 1：AI Gateway、配額安全防護、Traces 與 Analytics Engine
+- **AI Gateway (`default`) + 自動直連回退**：Workers AI 優先經 Cloudflare AI Gateway 路由，異常時無縫回退直連；新增 `0003_phase1_quotas.sql` (`ai_user_daily_usage`) 實施每戶每日 AI 額度控管，並修正 Workers AI 回應之 `\'` 跳脫與預解析物件處理。
+- **R2 頻道配額與 CORS 加固**：R2 強制每頻道 `50 MB` 上限（超限回 `413`）；僅對白名單精確來源回傳 `Access-Control-Allow-Credentials: true`。
+- **可觀測性與遙測**：啟用 `[observability.traces]`（`head_sampling_rate = 0.1`）與 Workers Analytics Engine（Dataset `light_trip_metrics` / Binding `ANALYTICS`，CI 條件開關 `ENABLE_ANALYTICS_ENGINE=true`）。
+
+### 前端體驗升級：標準三語 i18n、全地圖搜尋與時間順序防呆
+- **業界標準 JSON 三語系重構 (`src/i18n/locales/zh-TW.json` / `en.json` / `ja.json`)**：10 個核心元件全面改用 `t('namespace.key', params)`，同步更新 `document.documentElement.lang`，並新增 `locales.test.js` 守門（100% Key 與佔位符對齊）；順手修復 `VacayView.jsx` 之 `sug.totalDaysOff` 顯示錯漏與 AI 模型下拉選單名稱。
+- **全地圖通用地點搜尋 (`MapPlaceSearchBox.jsx`)**：統一接入 4 大地圖視圖（`MapLibreView`、`CollectionsView`、`AtlasView`、`TripMap`），支援 OSM Nominatim 即時搜尋定位。
+- **行程時間順序防呆 (`placeTimeSort.js` + `DayPlanTimeline.jsx`)**：工具列新增「依時間排序」按鈕（支援 `Ctrl+Z` 復原）、`⚠️ 時間順序倒掛` 警示膠囊可直接點擊一鍵排順、「修改景點資訊」補上預計時間 (`HH:mm`) 欄位；跨天移動、修改時間、JSON 合併匯入與 AI 新增景點皆自動依時間插入正確順位，2-opt 最佳化產生倒掛時亦主動提示。
 
 ---
 

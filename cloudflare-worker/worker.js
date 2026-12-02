@@ -334,17 +334,18 @@ function buildOpenApiSpec(origin) {
     openapi: "3.1.0",
     info: {
       title: "Light Trip Plan Worker API",
-      version: "2.5.0",
-      description: "Cloudflare Full-Stack Travel API (D1 Hybrid + KV + R2 HMAC + Workers AI + Streamable HTTP MCP + Durable Objects + Dual Cron + Edge Cache). Max JSON payload: 900KB UTF-8.",
+      version: "4.0.0",
+      description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP + Dual Cron + Edge Cache).",
     },
     servers: [{ url: origin }],
     components: {
       securitySchemes: {
         bearerAuth: { type: "http", scheme: "bearer" },
         apiKeyAuth: { type: "apiKey", in: "header", name: "X-API-Key" },
+        cookieAuth: { type: "apiKey", in: "cookie", name: "ltp_session" },
       },
     },
-    security: [{ bearerAuth: [] }, { apiKeyAuth: [] }],
+    security: [{ bearerAuth: [] }, { apiKeyAuth: [] }, { cookieAuth: [] }],
     paths: {
       "/api/v1/health": { get: { summary: "Health check & binding status (public)", security: [] } },
       "/api/v1/whoami": { get: { summary: "Inspect current Master Token or Sub-Key permissions" } },
@@ -388,8 +389,50 @@ function buildOpenApiSpec(origin) {
       "/api/v1/realtime/ticket": {
         post: { summary: "Issue 60s single-use WebSocket ticket for TripRoomDO" },
       },
+      "/api/v1/realtime/viewer-ticket": {
+        get: { summary: "Issue 60s single-use read-only viewer WebSocket ticket via ?liveToken=", security: [] },
+      },
       "/api/v1/realtime": {
         get: { summary: "Upgrade to Durable Objects Hibernatable WebSocket (?ticket=wst_...)" },
+      },
+      "/api/v1/trips/{channel}/ops": {
+        get: { summary: "Read normalized item-row trip data (supports ?sinceRevision=; lazy-migrates legacy channels)" },
+        patch: { summary: "Item-level optimistic CAS upsert/delete for 20+ concurrent editors (requires owner/editor RBAC)" },
+      },
+      "/api/v1/trips/{channel}/live-share": {
+        post: { summary: "Create or revoke read-only live-share token for a trip channel" },
+      },
+      "/api/v1/trips/{channel}/live-ops": {
+        get: { summary: "Read live trip items via ?liveToken= with server-side price/budget stripping", security: [] },
+      },
+      "/api/v1/trips/{channel}/members": {
+        get: { summary: "List trip members and RBAC roles (owner/editor/viewer)" },
+        post: { summary: "Add or update a trip member role (owner/Admin only)" },
+        delete: { summary: "Remove a trip member (owner/Admin only)" },
+      },
+      "/api/v1/auth/google": {
+        post: { summary: "Verify Google RS256 ID token (+ inviteCode on first login) and set First-Party ltp_session cookie", security: [] },
+      },
+      "/api/v1/auth/magic-link": {
+        post: { summary: "Send 15m single-use Resend magic link (Turnstile + 2 emails/15m rate limit)", security: [] },
+      },
+      "/api/v1/auth/magic-link/verify": {
+        post: { summary: "Atomically consume single-use magic link token and set First-Party ltp_session cookie", security: [] },
+      },
+      "/api/v1/auth/me": {
+        get: { summary: "Inspect current multi-tenant session user", security: [] },
+      },
+      "/api/v1/auth/logout": {
+        post: { summary: "Clear ltp_session cookie", security: [] },
+      },
+      "/api/v1/invites": {
+        get: { summary: "List invite codes (Master Admin only)" },
+        post: { summary: "Create invite code with maxUses and expiry (Master Admin only)" },
+        delete: { summary: "Revoke invite code (Master Admin only)" },
+      },
+      "/api/v1/user/global": {
+        get: { summary: "Read per-user isolated global items (collections, vacayLeaves, atlasBucket)" },
+        patch: { summary: "Upsert/delete per-user isolated global items" },
       },
       "/mcp": {
         post: { summary: "Streamable HTTP MCP Server (JSON-RPC 2.0, 12 travel tools, rate-limited & Sub-Key RBAC)" },
@@ -2745,7 +2788,7 @@ export default {
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "2.5.0",
+        version: "4.0.0",
         storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
         d1Bound: Boolean(env.TRIPS_DB),
         kvBound: Boolean(env.SHARED_TRIPS),

@@ -120,10 +120,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     };
   });
 
-  it("reports v2.5.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
+  it("reports v4.0.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("2.5.0");
+    expect(health.version).toBe("4.0.0");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);

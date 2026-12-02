@@ -1,27 +1,27 @@
-# Cloudflare Worker 全棧架構 (v2.5 · D1 + KV + R2 + AI + MCP + Email + DO + Turnstile) — 部署與驗證手冊
+# Cloudflare Worker 全棧架構 (v4.0 · D1 + KV + R2 + AI Gateway + Analytics + DO + Multi-Tenant Auth + MCP) — 部署與驗證手冊
 
-> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/media`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*`、`/api/v1/notify/test`、匯出 (`CSV/ICS/GPX`) 與子金鑰管理之完整規格，請參閱 **[外部寫入、MCP 與雲端自動同步 API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
+> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
-### 架構分工（v2.5 全棧條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道（含 `_global` 全域隔離頻道）、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`media_files` 與 `ws_tickets`（**強一致 ACID、寫完立刻可讀、10 萬行/天免費寫入**）。未設定 D1 時自動無縫回退 KV。
+### 架構分工（v4.0 全棧 6 Bindings 條件式架構）
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、**v4.0 項目列正規化 (`trips`, `trip_items`, `user_global_items`)**、**多租戶認證與 RBAC (`users`, `invite_codes`, `auth_sessions`, `trip_members`)**、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`，強一致 ACID、寫完立刻可讀）。未設定 D1 時自動無縫回退 KV。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
-- **Cloudflare R2 (`TRIP_MEDIA` · 選配 CF-2)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；`/api/v1/media/sign-batch` 採單次 SQL `IN (...)` 與 HMAC Key 複用（1 Subrequest），讀取支援 `ETag` / `304 Not Modified`（未綁定時前端自動回退 Base64）。
-- **Workers AI (`AI` · 選配 CF-2)**：免填金鑰辨識收據／訂房文字與 AI 旅遊規劃助手（`/api/v1/ai/chat`，內建 D1 每日 50 次預設額度保護，未綁定時維持 BYOK）。
-- **Streamable HTTP MCP Server (`POST /mcp` · v2.5 內建)**：零外部依賴 JSON-RPC 2.0 實作（`lib/mcpHandler.js`），開放 12 組旅遊工具給 Claude Desktop / Cursor / Windsurf，完整整合 `429` 限流與 Master / Sub-Key 權限隔離。
-- **Email Workers & 雙 Cron Triggers (`trip-in.domain` / `15 0 * * *` + `0 3 * * SUN`)**：白名單 + DKIM/SPF 防偽轉寄入庫；每日 08:15 TW 推播 LINE + Resend 摘要（自動排除 `_global`），每週日 11:00 TW 自動批次清理過期 D1 紀錄；短網址 (`24h`) 與航班查詢 (`5m`) 內建免費 Edge Cache (`X-Edge-Cache: HIT|MISS`)。
-- **Durable Objects (`TripRoomDO` · 選配 CF-4)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets 即時旅伴廣播室與在線人數；搭配選配 **Turnstile** 防護匿名 `/share`。
+- **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用、讀取支援 `ETag` / `304 Not Modified`（未綁定時前端自動回退 Base64）。
+- **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），提供免 Key 收據／訂房解析與 AI 旅遊規劃助手（含全站與每戶每日額度保護 `ai_user_daily_usage`）。
+- **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
+- **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
+- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron Triggers**：內建 12 組旅遊 MCP Tools；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 08:15 TW 推播 LINE + Resend（單次上限 20 頻道防逾時），每週日 11:00 TW 自動批次清理過期 D1 紀錄與 `auth_sessions`。
 
 ### CI/CD 自動化部署與條件式綁定流程
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest (32 Suites) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
-    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO"]
-    Inject --> Migrate["D1 Remote Migrations (0001 + 0002)"]
+    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]
+    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0005)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署 Worker v2.5 (trip-api.domain)"]
+    DryRun --> Deploy["部署 Worker v4.0 (trip-api.domain, --keep-vars)"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -100,9 +100,9 @@ npx wrangler secret put AIRLABS_API_KEY
   1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint` → `npm test` → `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
-     - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`) 與 Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 綁定。
-     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`。
-     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy` 上線。
+     - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
+     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0005`）。
+     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數）。
 
 ---
 
@@ -120,19 +120,25 @@ npx wrangler deploy
 
 ---
 
-## 🔍 部署後驗證 SOP (API v2.5)
+## 🔍 部署後驗證 SOP (API v4.0)
 
 部署完成後，請先在終端機設定變數（不寫入檔案）：
 ```bash
-export WORKER_URL="https://flight-api-proxy.<your-subdomain>.workers.dev"
+export WORKER_URL="https://trip-api.<your-domain>"
 export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
 ```
 
-### 1. 健康檢查與全棧綁定確認（免認證）
+### 1. 健康檢查與全棧 6 Bindings 確認（免認證）
 ```bash
 curl -sS "$WORKER_URL/api/v1/health"
 ```
-預期回傳包含 `"ok": true`、`"version": "2.5.0"`、`"mcpEnabled": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
+預期回傳包含 `"ok": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`aiGatewayId: "default"`、`analyticsBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
+
+### 1.5 多租戶登入狀態檢查（免認證）
+```bash
+curl -sS "$WORKER_URL/api/v1/auth/me"
+```
+預期回傳 HTTP `200`：`{"authenticated":false,"user":null}`。
 
 ### 2. OpenAPI 3.1 規格書確認（免認證）
 ```bash
@@ -228,30 +234,32 @@ curl -sS -X POST "$WORKER_URL/mcp" \
 
 ---
 
-## 🚀 Cloudflare 全棧升級設定總覽（v2.5.0 · Phase CF-1 ～ CF-4 + TREK v3.0 Parity）
+## 🚀 Cloudflare 全棧升級設定總覽（v4.0 · 6 Bindings + 多租戶 + 即時協作）
 
-所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
+所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX、支援 Safari iOS First-Party `SameSite=Lax` Cookie 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
 
 ### 1. 子網域規劃
 | 子網域 | 用途 | 對應服務 |
 | :--- | :--- | :--- |
 | `trip.<domain>` | 雙軌主站前端（`VITE_BASE_PATH=/`） | Cloudflare Pages |
-| `trip-api.<domain>` | Worker REST / AI / R2 / WS API | Cloudflare Workers Custom Domain |
+| `trip-api.<domain>` | Worker v4.0 REST / Ops / Auth / AI / R2 / WS API（與前端同 eTLD+1，原生支援 First-Party Cookie） | Cloudflare Workers Custom Domain |
 | `trip-in.<domain>` | 轉寄確認信自動入庫（`import@trip-in.<domain>`） | Cloudflare Email Routing Subdomain |
-| `trip-mail.<domain>` | 每日摘要與入庫確認寄信（`noreply@trip-mail.<domain>`） | Resend Verified Subdomain |
+| `trip-mail.<domain>` | 每日摘要、入庫確認與 Magic Link 寄信（`noreply@trip-mail.<domain>`） | Resend Verified Subdomain |
 
 ### 2. GitHub Actions Variables 條件式開關 (`.github/workflows/deploy.yml`)
 | GitHub Variable | 對應階段 | 說明（未設定時自動跳過） |
 | :--- | :---: | :--- |
+| `VITE_FLIGHT_PROXY_URL` | 基礎 | Worker API 端點網址（**強烈建議設為 `https://trip-api.<domain>`** 以啟用 Safari iOS First-Party Cookie） |
 | `SHARED_TRIPS_KV_ID` | 基礎 | KV Namespace ID（`/share` 快照與回退儲存） |
-| `TRIPS_D1_DATABASE_ID` | D1 Hybrid | D1 Database ID（啟用 D1 強一致與自動 Migrations） |
-| `TRIPS_R2_BUCKET_NAME` | CF-2 | R2 Bucket 名稱（啟用 `/api/v1/media` HMAC 簽名媒體儲存） |
-| `ENABLE_WORKERS_AI` | CF-2 | 設為 `true` 啟用 `[ai]` 綁定（免 Key 收據／訂房辨識） |
+| `TRIPS_D1_DATABASE_ID` | D1 Hybrid / v4.0 | D1 Database ID（啟用 D1 強一致、列級 `trip_items`、多租戶表與自動 Migrations `0001` ～ `0005`） |
+| `TRIPS_R2_BUCKET_NAME` | CF-2 / v4.0 | R2 Bucket 名稱（啟用 `/api/v1/media` HMAC 簽名媒體與 50MB/頻道配額） |
+| `ENABLE_WORKERS_AI` | CF-2 / v4.0 | 設為 `true` 啟用 `[ai]` 綁定（透過 AI Gateway `default` 路由 + 自動直連回退） |
 | `CF_PAGES_PROJECT_NAME` | CF-3 | Cloudflare Pages 專案名稱（如 `light-trip-plan`，啟用 CI 以 `VITE_BASE_PATH=/` 自動雙軌發布） |
-| `ENABLE_DURABLE_OBJECTS` | CF-4 | 設為 `true` 啟用 `TripRoomDO`（SQLite `new_sqlite_classes` + Hibernatable WS 即時廣播室） |
+| `ENABLE_DURABLE_OBJECTS` | CF-4 / v4.0 | 設為 `true` 啟用 `TripRoomDO`（Hibernatable WS、Presence、軟鎖與唯讀即時觀看） |
+| `ENABLE_ANALYTICS_ENGINE` | v4.0 | 設為 `true` 啟用 `ANALYTICS` 綁定（需先於 Dashboard → Analytics Engine 建立 Dataset `light_trip_metrics`、Binding `ANALYTICS`） |
 
 ### 3. Cloudflare Worker Secrets / Vars（依需設定）
-- **CF-1 每日 08:15 推播**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`
-- **CF-2 媒體與 AI**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `50`）
-- **CF-3 Email Workers 防偽收信**：`ALLOWED_EMAIL_SENDERS`（必填白名單，逗號分隔）、`EMAIL_INGEST_PIN`（選填通關碼）、`CRON_DEFAULT_CHANNEL`
-- **CF-4 公開分享防護**：`TURNSTILE_SECRET_KEY`（選填，僅驗證匿名 `POST /share`）
+- **每日 08:15 推播（單次上限 20 頻道）**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`
+- **媒體、AI Gateway 與配額**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `50`）、`AI_GATEWAY_ID`（預設 `default`）
+- **Email Workers 防偽收信**：`ALLOWED_EMAIL_SENDERS`（必填白名單，逗號分隔）、`EMAIL_INGEST_PIN`（選填通關碼）、`CRON_DEFAULT_CHANNEL`
+- **v4.0 多租戶認證與防護**：`GOOGLE_CLIENT_ID`（啟用 Google OAuth 嚴格 `aud` 驗證）、`JWT_SECRET`（選填，未設時回退 `MEDIA_SIGNING_SECRET` / `API_SECRET_TOKEN`）、`TURNSTILE_SECRET_KEY`（選填，防護匿名 `POST /share` 與 Magic Link）

@@ -1,4 +1,5 @@
 import dns from 'node:dns'
+import { readFileSync } from 'node:fs'
 import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -23,7 +24,8 @@ function resolveBuildSha() {
     }
 }
 
-const APP_VERSION = '3.0.0'
+const pkgJson = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'))
+const APP_VERSION = pkgJson.version || '4.0.0'
 const BUILD_SHA = resolveBuildSha()
 const BUILD_TIME = new Date().toISOString()
 
