@@ -588,12 +588,70 @@ export async function requestRealtimeTicket({
  * - 先透過 Bearer Token 換取一次性 Ticket，再以 wss:// 連線（不在 URL 暴露長效密鑰）
  * - 具備心跳保活、斷線指數退避重連，以及遇 401/503 自動停止機制
  */
+/**
+ * Phase 2/3：項目列級細粒度增量拉取 (GET /api/v1/trips/:channel/ops?sinceRevision=...)
+ */
+export async function pullTripOps({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken,
+    channel = 'default',
+    sinceRevision = 0,
+    type = null,
+}) {
+    if (!apiToken) throw new Error('請先設定 API 存取金鑰');
+    if (isEffectivelyOffline()) throw new Error('目前為離線模式，無法拉取雲端項目變更');
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    const ch = encodeURIComponent(channel || 'default');
+    const qs = new URLSearchParams({ sinceRevision: String(Math.max(0, Number(sinceRevision) || 0)) });
+    if (type) qs.set('type', type);
+    const res = await fetch(`${base}/api/v1/trips/${ch}/ops?${qs.toString()}`, {
+        method: 'GET',
+        headers: { Authorization: `Bearer ${apiToken.trim()}` },
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || `項目拉取失敗 (HTTP ${res.status})`);
+    return data;
+}
+
+/**
+ * Phase 2/3：項目列級細粒度寫入 (PATCH /api/v1/trips/:channel/ops)
+ */
+export async function patchTripOps({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken,
+    channel = 'default',
+    ops = [],
+}) {
+    if (!apiToken) throw new Error('請先設定 API 存取金鑰');
+    if (!Array.isArray(ops) || ops.length === 0) return { success: true, appliedCount: 0 };
+    if (isEffectivelyOffline()) return { queuedOffline: true, appliedCount: 0 };
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    const ch = encodeURIComponent(channel || 'default');
+    const res = await fetch(`${base}/api/v1/trips/${ch}/ops`, {
+        method: 'PATCH',
+        headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${apiToken.trim()}`,
+        },
+        body: JSON.stringify({ ops }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const err = new Error(data.error || `項目同步失敗 (HTTP ${res.status})`);
+        err.status = res.status;
+        err.conflict = data.conflict || null;
+        throw err;
+    }
+    return data;
+}
+
 export function connectTripRealtime({
     endpointUrl = DEFAULT_WORKER_BASE,
     apiToken,
     channel = 'default',
     onPresence,
     onRevisionBumped,
+    onOpApplied,
     onStatusChange,
 }) {
     let closed = false;
@@ -651,7 +709,8 @@ export function connectTripRealtime({
                 pingTimer = setInterval(() => {
                     if (ws && ws.readyState === WebSocket.OPEN) {
                         try {
-                            ws.send(JSON.stringify({ type: 'ping' }));
+                            // 配合 TripRoomDO setWebSocketAutoResponse("ping", "pong")：Edge 零喚醒回應
+                            ws.send('ping');
                         } catch {
                             // ignore
                         }
@@ -659,10 +718,13 @@ export function connectTripRealtime({
                 }, 45000);
             };
             ws.onmessage = (event) => {
+                if (event.data === 'pong') return;
                 try {
                     const msg = JSON.parse(event.data);
                     if (msg?.type === 'presence' && typeof msg.count === 'number') {
-                        onPresence?.(msg.count);
+                        onPresence?.(msg.count, Array.isArray(msg.members) ? msg.members : []);
+                    } else if (msg?.type === 'op_applied') {
+                        onOpApplied?.(msg);
                     } else if (msg?.type === 'revision_bumped') {
                         onRevisionBumped?.(msg);
                     }
@@ -673,7 +735,7 @@ export function connectTripRealtime({
             ws.onclose = () => {
                 cleanupSocket();
                 onStatusChange?.('disconnected');
-                onPresence?.(0);
+                onPresence?.(0, []);
                 scheduleReconnect();
             };
             ws.onerror = () => {

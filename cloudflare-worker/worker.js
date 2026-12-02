@@ -1389,49 +1389,450 @@ const DEFAULT_AI_VISION_MODELS = [
   "@cf/moondream/moondream3.1-9B-A2B",
 ];
 
+const DEFAULT_AI_GATEWAY_ID = "default";
+const DEFAULT_MEDIA_QUOTA_BYTES = 50 * 1024 * 1024; // 每通道預設 50 MB R2 媒體配額防護
+
+function resolveAiGatewayId(env) {
+  const raw = String(env?.AI_GATEWAY_ID ?? DEFAULT_AI_GATEWAY_ID).trim();
+  if (!raw || raw.toLowerCase() === "off" || raw.toLowerCase() === "none" || raw === "false") {
+    return null;
+  }
+  return raw;
+}
+
 /**
- * 統一呼叫 Workers AI 並內建多模型自動降級（防範 Cloudflare 模型淘汰 5028 錯誤）
- * 亦可隨時於 Dashboard 設定 AI_TEXT_MODEL / AI_VISION_MODEL 覆寫主模型，免重新部署。
+ * Workers Analytics Engine 統一非同步遙測（R-06 強制規範：嚴格 1 個 index ≤ 96 bytes，絕不拋錯）
  */
-async function runWorkersAiWithFallback(env, { kind = "text", payload }) {
+function trackMetric(env, {
+  event = "request",
+  route = "/",
+  method = "GET",
+  status = 200,
+  latencyMs = 0,
+  bytes = 0,
+  subjectId = "anon",
+  extra = "",
+} = {}) {
+  if (!env?.ANALYTICS || typeof env.ANALYTICS.writeDataPoint !== "function") return;
+  try {
+    env.ANALYTICS.writeDataPoint({
+      blobs: [
+        String(event).slice(0, 64),
+        String(route).slice(0, 128),
+        String(method).slice(0, 16),
+        `${Math.floor(Number(status || 200) / 100)}xx`,
+        String(extra || "").slice(0, 128),
+      ],
+      doubles: [
+        Math.max(0, Number(latencyMs) || 0),
+        Math.max(0, Number(bytes) || 0),
+        1,
+      ],
+      indexes: [String(subjectId || "anon").slice(0, 90)],
+    });
+  } catch {
+    // 遙測寫入永不影響主流程
+  }
+}
+
+/**
+ * 統一呼叫 Workers AI：
+ * 1. 優先經由 Cloudflare AI Gateway（預設 "default" 自動建立，支援 cacheTtl / skipCache）
+ * 2. R-09 雙層防護：若 Gateway 層偶發異常（如 7003 / 403 / gateway），自動降級直連 env.AI.run()
+ * 3. 多模型自動降級（防範 Cloudflare 模型淘汰 5028 錯誤）
+ */
+async function runWorkersAiWithFallback(env, { kind = "text", payload, skipCache = false, cacheTtl = 300 }) {
   const custom = kind === "vision" ? env.AI_VISION_MODEL : env.AI_TEXT_MODEL;
   const baseList = kind === "vision" ? DEFAULT_AI_VISION_MODELS : DEFAULT_AI_TEXT_MODELS;
   const candidates = Array.from(new Set([custom, ...baseList].filter((m) => typeof m === "string" && m.trim())));
+  const gatewayId = resolveAiGatewayId(env);
+  const aiOptions = gatewayId
+    ? {
+        gateway: {
+          id: gatewayId,
+          skipCache: Boolean(skipCache),
+          ...(skipCache ? {} : { cacheTtl: Math.max(0, Number(cacheTtl) || 300) }),
+        },
+      }
+    : undefined;
+
   let lastErr = null;
   for (const model of candidates) {
     try {
-      const resp = await env.AI.run(model, payload);
-      return { resp, model };
+      const resp = aiOptions ? await env.AI.run(model, payload, aiOptions) : await env.AI.run(model, payload);
+      return { resp, model, viaGateway: Boolean(aiOptions) };
     } catch (err) {
+      const msg = err?.message || String(err);
+      // R-09：若是 AI Gateway 層錯誤，立即同模型降級直連 Workers AI
+      if (aiOptions && /gateway|7003|403|unauthorized|forbidden/i.test(msg)) {
+        auditLog("ai_gateway_fallback_direct", { kind, model, gatewayId, error: msg });
+        try {
+          const directResp = await env.AI.run(model, payload);
+          return { resp: directResp, model, viaGateway: false };
+        } catch (directErr) {
+          lastErr = directErr;
+          auditLog("workers_ai_model_fallback", { kind, model, error: directErr?.message || String(directErr) });
+          continue;
+        }
+      }
       lastErr = err;
-      auditLog("workers_ai_model_fallback", { kind, model, error: err?.message || String(err) });
+      auditLog("workers_ai_model_fallback", { kind, model, error: msg });
     }
   }
   throw lastErr || new Error("所有 Workers AI 候選模型皆無法回應");
 }
 
-async function consumeAiDailyQuota(env) {
-  const limit = Math.max(1, Number(env.AI_DAILY_LIMIT) || 50);
+/**
+ * 雙層 AI 每日配額防護（全站保護上限 + 每金鑰/用戶獨立上限，避免單一用戶耗盡全站額度）
+ */
+async function consumeAiDailyQuota(env, subjectId = "master", isAdmin = true) {
+  const globalLimit = Math.max(1, Number(env.AI_DAILY_LIMIT) || 50);
+  const perUserLimit = isAdmin
+    ? globalLimit
+    : Math.max(1, Math.min(globalLimit, Number(env.AI_PER_USER_DAILY_LIMIT) || 15));
   if (!env.TRIPS_DB) {
-    return { allowed: true, used: 0, limit, remaining: limit };
+    return { allowed: true, used: 0, limit: perUserLimit, remaining: perUserLimit, scope: "none" };
   }
   const today = getTaipeiDateStr();
+  const safeSubject = String(subjectId || "master").slice(0, 90);
   try {
-    const row = await env.TRIPS_DB.prepare(
+    const globalRow = await env.TRIPS_DB.prepare(
       "SELECT count FROM ai_daily_usage WHERE usage_date = ?"
     ).bind(today).first();
-    const cur = Number(row?.count || 0);
-    if (cur >= limit) {
-      return { allowed: false, used: cur, limit, remaining: 0 };
+    const globalCur = Number(globalRow?.count || 0);
+    if (globalCur >= globalLimit) {
+      return { allowed: false, used: globalCur, limit: globalLimit, remaining: 0, scope: "global" };
     }
-    await env.TRIPS_DB.prepare(
-      `INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, 1)
-       ON CONFLICT(usage_date) DO UPDATE SET count = count + 1`
-    ).bind(today).run();
-    return { allowed: true, used: cur + 1, limit, remaining: Math.max(0, limit - (cur + 1)) };
+
+    let userCur = 0;
+    let hasPerUserTable = true;
+    try {
+      const userRow = await env.TRIPS_DB.prepare(
+        "SELECT count FROM ai_user_daily_usage WHERE usage_date = ? AND subject_id = ?"
+      ).bind(today, safeSubject).first();
+      userCur = Number(userRow?.count || 0);
+      if (userCur >= perUserLimit) {
+        return { allowed: false, used: userCur, limit: perUserLimit, remaining: 0, scope: "user" };
+      }
+    } catch {
+      // 尚未套用 0003_phase1_quotas.sql 時優雅降級為僅全站配額
+      hasPerUserTable = false;
+    }
+
+    const stmts = [
+      env.TRIPS_DB.prepare(
+        `INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, 1)
+         ON CONFLICT(usage_date) DO UPDATE SET count = count + 1`
+      ).bind(today),
+    ];
+    if (hasPerUserTable) {
+      stmts.push(
+        env.TRIPS_DB.prepare(
+          `INSERT INTO ai_user_daily_usage (usage_date, subject_id, count) VALUES (?, ?, 1)
+           ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1`
+        ).bind(today, safeSubject)
+      );
+    }
+    await env.TRIPS_DB.batch(stmts);
+
+    const nextUser = userCur + 1;
+    const nextGlobal = globalCur + 1;
+    const effectiveLimit = hasPerUserTable && !isAdmin ? perUserLimit : globalLimit;
+    const effectiveUsed = hasPerUserTable && !isAdmin ? nextUser : nextGlobal;
+    return {
+      allowed: true,
+      used: effectiveUsed,
+      limit: effectiveLimit,
+      remaining: Math.max(0, Math.min(globalLimit - nextGlobal, perUserLimit - nextUser)),
+      scope: hasPerUserTable && !isAdmin ? "user" : "global",
+    };
   } catch {
-    return { allowed: true, used: 0, limit, remaining: limit };
+    return { allowed: true, used: 0, limit: perUserLimit, remaining: perUserLimit, scope: "fallback" };
   }
+}
+
+// ── v4.0 Phase 4：多租戶 JWT Session、Google OAuth RS256 驗簽與邀請碼控管 ────
+const USER_SESSION_TTL_SEC = 30 * 24 * 60 * 60; // 30 天
+const MAGIC_LINK_TTL_MS = 15 * 60 * 1000;       // 15 分鐘單次有效
+const MAGIC_LINK_MAX_PER_15M = 2;               // R-03：防 Resend 100 封/天配額被刷爆
+const MAX_CRON_CHANNELS_PER_RUN = 20;           // R-04：安全低於 Workers Free 50 subrequests 上限
+
+function base64UrlEncodeBytes(bytes) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+function base64UrlEncodeStr(str) {
+  return base64UrlEncodeBytes(new TextEncoder().encode(str));
+}
+
+function base64UrlDecodeToBytes(b64u) {
+  const norm = String(b64u || "").replace(/-/g, "+").replace(/_/g, "/");
+  const pad = norm.length % 4 ? "=".repeat(4 - (norm.length % 4)) : "";
+  const bin = atob(norm + pad);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+function extractCookie(request, name) {
+  const cookieHeader = request.headers.get("Cookie") || "";
+  const parts = cookieHeader.split(";");
+  for (const part of parts) {
+    const idx = part.indexOf("=");
+    if (idx === -1) continue;
+    const k = part.slice(0, idx).trim();
+    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+  }
+  return "";
+}
+
+function getJwtSecret(env) {
+  return String(env?.JWT_SECRET || env?.MEDIA_SIGNING_SECRET || getMasterTokens(env)[0] || "").trim();
+}
+
+async function signUserJwt(env, claims, ttlSec = USER_SESSION_TTL_SEC) {
+  const secret = getJwtSecret(env);
+  if (!secret) throw new Error("伺服器尚未設定 JWT 簽章密鑰");
+  const now = Math.floor(Date.now() / 1000);
+  const headerB64 = base64UrlEncodeStr(JSON.stringify({ alg: "HS256", typ: "JWT" }));
+  const payloadB64 = base64UrlEncodeStr(JSON.stringify({ ...claims, iat: now, exp: now + ttlSec }));
+  const data = `${headerB64}.${payloadB64}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(data)));
+  return `${data}.${base64UrlEncodeBytes(sig)}`;
+}
+
+async function verifyUserJwt(env, token) {
+  const secret = getJwtSecret(env);
+  if (!secret || !token) return null;
+  const parts = String(token).split(".");
+  if (parts.length !== 3) return null;
+  try {
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(headerB64)));
+    if (header?.alg !== "HS256") return null;
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"]
+    );
+    const expectedSig = new Uint8Array(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${headerB64}.${payloadB64}`))
+    );
+    if (!timingSafeEqualStr(base64UrlEncodeBytes(expectedSig), sigB64)) return null;
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(payloadB64)));
+    if (!payload?.sub || !payload?.exp || Number(payload.exp) < Math.floor(Date.now() / 1000)) {
+      return null;
+    }
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function buildSessionCookieHeader(jwt, clear = false) {
+  if (clear) {
+    return "ltp_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+  }
+  return `ltp_session=${encodeURIComponent(jwt)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${USER_SESSION_TTL_SEC}`;
+}
+
+/**
+ * R-02：透過 Web Crypto RS256 + Google JWKS 嚴格驗證 Google ID Token
+ */
+async function verifyGoogleIdToken(env, idToken) {
+  const parts = String(idToken || "").split(".");
+  if (parts.length !== 3) return { ok: false, error: "無效的 Google ID Token 格式" };
+  try {
+    const [headerB64, payloadB64, sigB64] = parts;
+    const header = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(headerB64)));
+    const payload = JSON.parse(new TextDecoder().decode(base64UrlDecodeToBytes(payloadB64)));
+    if (header?.alg !== "RS256" || !header?.kid) {
+      return { ok: false, error: "不支援的 Google Token 演算法" };
+    }
+    const now = Math.floor(Date.now() / 1000);
+    if (!payload?.exp || Number(payload.exp) < now) {
+      return { ok: false, error: "Google ID Token 已過期" };
+    }
+    if (!["https://accounts.google.com", "accounts.google.com"].includes(payload.iss)) {
+      return { ok: false, error: "無效的 Google Token 簽發者 (iss)" };
+    }
+    if (env.GOOGLE_CLIENT_ID && payload.aud !== env.GOOGLE_CLIENT_ID) {
+      return { ok: false, error: "Google Token aud 與本系統 Client ID 不符" };
+    }
+    if (payload.email_verified !== true || !payload.email) {
+      return { ok: false, error: "Google 帳號 Email 尚未通過驗證" };
+    }
+
+    // 抓取並快取 Google JWKS（6 小時）
+    const jwksUrl = "https://www.googleapis.com/oauth2/v3/certs";
+    let jwks = null;
+    try {
+      const cache = typeof caches !== "undefined" ? caches.default : null;
+      const cacheReq = new Request(jwksUrl);
+      const cached = cache ? await cache.match(cacheReq) : null;
+      if (cached) {
+        jwks = await cached.json();
+      } else {
+        const res = await fetch(jwksUrl);
+        if (!res.ok) return { ok: false, error: "無法取得 Google 公鑰 (JWKS)" };
+        const text = await res.text();
+        jwks = JSON.parse(text);
+        if (cache) {
+          await cache.put(cacheReq, new Response(text, {
+            headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=21600" },
+          }));
+        }
+      }
+    } catch {
+      return { ok: false, error: "Google 公鑰載入失敗" };
+    }
+
+    const jwk = (jwks?.keys || []).find((k) => k.kid === header.kid);
+    if (!jwk) return { ok: false, error: "找不到對應的 Google 公鑰 kid" };
+
+    const pubKey = await crypto.subtle.importKey(
+      "jwk",
+      jwk,
+      { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+      false,
+      ["verify"]
+    );
+    const valid = await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5",
+      pubKey,
+      base64UrlDecodeToBytes(sigB64),
+      new TextEncoder().encode(`${headerB64}.${payloadB64}`)
+    );
+    if (!valid) return { ok: false, error: "Google ID Token 簽章驗證失敗" };
+
+    return {
+      ok: true,
+      email: String(payload.email).toLowerCase(),
+      displayName: String(payload.name || payload.email.split("@")[0]).slice(0, 60),
+      avatarUrl: String(payload.picture || "").slice(0, 300),
+    };
+  } catch (err) {
+    return { ok: false, error: `Google Token 驗證例外：${err?.message || String(err)}` };
+  }
+}
+
+async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authProvider = "google", inviteCode = "" }) {
+  const normEmail = String(email || "").trim().toLowerCase();
+  if (!normEmail || !normEmail.includes("@")) {
+    return { ok: false, status: 400, error: "無效的 Email 格式" };
+  }
+  const nowIso = new Date().toISOString();
+  const existing = await env.TRIPS_DB.prepare(
+    "SELECT id, email, display_name, avatar_url, auth_provider, role, storage_used_bytes, created_at FROM users WHERE email = ?"
+  ).bind(normEmail).first();
+
+  if (existing) {
+    await env.TRIPS_DB.prepare(
+      "UPDATE users SET last_login_at = ?, display_name = COALESCE(NULLIF(?, ''), display_name), avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?"
+    ).bind(nowIso, displayName || "", avatarUrl || "", existing.id).run();
+    return {
+      ok: true,
+      isNew: false,
+      user: {
+        id: existing.id,
+        email: existing.email,
+        displayName: displayName || existing.display_name,
+        avatarUrl: avatarUrl || existing.avatar_url || "",
+        role: existing.role,
+      },
+    };
+  }
+
+  // 新註冊用戶：必須提供有效且未額滿之邀請碼
+  const code = String(inviteCode || "").trim();
+  if (!code) {
+    return { ok: false, status: 403, error: "本系統採邀請制註冊，請輸入有效邀請碼 (403)" };
+  }
+  const invRes = await env.TRIPS_DB.prepare(
+    `UPDATE invite_codes
+     SET used_count = used_count + 1
+     WHERE code = ? AND revoked = 0 AND used_count < max_uses
+       AND (expires_at IS NULL OR expires_at > ?)`
+  ).bind(code, nowIso).run();
+  if (Number(invRes?.meta?.changes || 0) < 1) {
+    return { ok: false, status: 403, error: "邀請碼無效、已過期、已撤銷或名額已滿 (403)" };
+  }
+
+  const userId = `usr_${uuid().replace(/-/g, "").slice(0, 16)}`;
+  const safeName = String(displayName || normEmail.split("@")[0]).slice(0, 60);
+  await env.TRIPS_DB.prepare(
+    `INSERT INTO users (id, email, display_name, avatar_url, auth_provider, role, storage_used_bytes, created_at, last_login_at)
+     VALUES (?, ?, ?, ?, ?, 'user', 0, ?, ?)`
+  ).bind(userId, normEmail, safeName, String(avatarUrl || "").slice(0, 300), authProvider, nowIso, nowIso).run();
+
+  return {
+    ok: true,
+    isNew: true,
+    user: { id: userId, email: normEmail, displayName: safeName, avatarUrl: avatarUrl || "", role: "user" },
+  };
+}
+
+/**
+ * 檢查多租戶旅程成員權限（Admin 與既有 Sub-Key 走原有邏輯；一般用戶嚴格查 trip_members / owner_id）
+ */
+async function checkTripMemberAccess(env, auth, channel, requiredPermission = "read") {
+  if (!auth?.ok) return { allowed: false, status: 401, error: "未授權存取" };
+  if (auth.role === "admin") return { allowed: true, memberRole: "owner" };
+  if (auth.role === "subkey") return checkKeyAuthorization(auth, requiredPermission, channel);
+
+  if (!env?.TRIPS_DB || !auth.userId) {
+    return { allowed: false, status: 403, error: "權限不足 (403)" };
+  }
+  const trip = await env.TRIPS_DB.prepare(
+    "SELECT id, owner_id FROM trips WHERE id = ?"
+  ).bind(channel).first();
+
+  // 若為全新旅程且要求寫入，自動由當前登入用戶建立並設為 owner
+  if (!trip) {
+    if (requiredPermission === "write") {
+      const nowIso = new Date().toISOString();
+      await env.TRIPS_DB.prepare(
+        `INSERT OR IGNORE INTO trips (id, legacy_channel, title, revision, owner_id, created_at, updated_at)
+         VALUES (?, ?, ?, 0, ?, ?, ?)`
+      ).bind(channel, channel, channel, auth.userId, nowIso, nowIso).run();
+      await env.TRIPS_DB.prepare(
+        `INSERT OR IGNORE INTO trip_members (trip_id, user_id, role, joined_at)
+         VALUES (?, ?, 'owner', ?)`
+      ).bind(channel, auth.userId, nowIso).run();
+      return { allowed: true, memberRole: "owner" };
+    }
+    return { allowed: false, status: 403, error: `權限不足：您尚未加入旅程「${channel}」(403)` };
+  }
+
+  if (trip.owner_id === auth.userId) {
+    return { allowed: true, memberRole: "owner" };
+  }
+  const member = await env.TRIPS_DB.prepare(
+    "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ?"
+  ).bind(channel, auth.userId).first();
+  if (!member) {
+    return { allowed: false, status: 403, error: `權限不足：您無權存取旅程「${channel}」(403)` };
+  }
+  const role = member.role || "viewer";
+  if (requiredPermission === "read") return { allowed: true, memberRole: role };
+  if ((requiredPermission === "write" || requiredPermission === "delete") && (role === "owner" || role === "editor")) {
+    return { allowed: true, memberRole: role };
+  }
+  if (requiredPermission === "admin" && role === "owner") {
+    return { allowed: true, memberRole: role };
+  }
+  return { allowed: false, status: 403, error: `權限不足：您的角色 (${role}) 無法執行「${requiredPermission}」(403)` };
 }
 
 /**
@@ -1458,12 +1859,12 @@ async function authenticateApiRequest(request, env) {
     };
   }
 
-  const providedToken = extractAuthToken(request);
+  const providedToken = extractAuthToken(request) || extractCookie(request, "ltp_session");
   if (!providedToken) {
     return {
       ok: false,
       status: 401,
-      error: "未授權存取 (401 Unauthorized)：請於 Authorization: Bearer <TOKEN> 或 X-API-Key 提供有效金鑰",
+      error: "未授權存取 (401 Unauthorized)：請於 Authorization: Bearer <TOKEN>、X-API-Key 或登入 Session 提供有效憑證",
     };
   }
 
@@ -1510,6 +1911,23 @@ async function authenticateApiRequest(request, env) {
           ? matched.allowedChannels
           : ["*"],
         expiresAt: matched.expiresAt || null,
+      };
+    }
+  }
+
+  // 3. Phase 4 多租戶 User Session JWT（支援 Authorization: Bearer 或 First-Party Cookie ltp_session）
+  if (providedToken.split(".").length === 3) {
+    const jwtPayload = await verifyUserJwt(env, providedToken);
+    if (jwtPayload?.sub) {
+      return {
+        ok: true,
+        role: jwtPayload.role === "admin" ? "admin" : "user",
+        keyId: jwtPayload.sub,
+        userId: jwtPayload.sub,
+        email: jwtPayload.email || "",
+        label: jwtPayload.name || jwtPayload.email || jwtPayload.sub,
+        permissions: ["read", "write", "delete"],
+        allowedChannels: ["*"],
       };
     }
   }
@@ -1701,6 +2119,314 @@ const WS_TICKET_TTL_MS = 60 * 1000;
 /**
  * Phase CF-4：透過 Durable Objects (TripRoomDO) 非同步廣播頻道版本異動
  */
+async function notifyTripRoomOps(env, ctx, channel, revision, ops = [], actor = null) {
+  if (!env?.TRIP_ROOMS || !channel || !revision) return;
+  const doTask = async () => {
+    try {
+      const id = env.TRIP_ROOMS.idFromName(channel);
+      const stub = env.TRIP_ROOMS.get(id);
+      await stub.fetch(new Request("https://trip-room.internal/broadcast", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          type: "op_applied",
+          channel,
+          revision,
+          ops,
+          actor: actor || null,
+          ts: new Date().toISOString(),
+        }),
+      }));
+    } catch (err) {
+      auditLog("realtime_ops_broadcast_error", { channel, revision, error: err?.message || String(err) });
+    }
+  };
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(doTask());
+  } else {
+    await doTask();
+  }
+}
+
+// ── v4.0 Phase 2：D1 項目列正規化引擎 (trips + trip_items) 與舊 channels 雙讀懶遷移 ──
+const ALLOWED_TRIP_ITEM_TYPES = new Set([
+  "tickets", "hotels", "activities", "places", "dayPlans", "expenses",
+  "todos", "packing", "reservations", "journals", "collabItems",
+  "collections", "vacayLeaves", "atlasBucket", "journalEntries",
+  "settlementLogs", "overrides", "meta",
+]);
+const MAX_SINGLE_ITEM_BYTES = 90 * 1024; // 安全低於 D1 單句 100 KB 上限
+const MAX_OPS_PER_BATCH = 100;
+
+async function ensureTripItemsInitialized(env, channel) {
+  if (!env?.TRIPS_DB) return { ok: false, error: "D1 (TRIPS_DB) 尚未綁定" };
+  const existing = await env.TRIPS_DB.prepare(
+    "SELECT id, legacy_channel, title, revision, live_share_token, live_share_include_costs, owner_id, created_at, updated_at FROM trips WHERE id = ?"
+  ).bind(channel).first();
+  if (existing) {
+    return { ok: true, trip: existing, lazyMigrated: false };
+  }
+
+  const nowIso = new Date().toISOString();
+  // 檢查舊 channels 表（及 KV 懶遷移資料）是否存在既有行程資料
+  const legacyRow = await env.TRIPS_DB.prepare(
+    "SELECT revision, payload_json, updated_at FROM channels WHERE channel = ?"
+  ).bind(channel).first();
+
+  let legacyRev = Number(legacyRow?.revision || 0);
+  let legacyPayload = null;
+  if (legacyRow?.payload_json) {
+    try {
+      legacyPayload = JSON.parse(legacyRow.payload_json);
+    } catch {
+      legacyPayload = null;
+    }
+  }
+
+  const tripTitle = String(legacyPayload?.trip?.title || legacyPayload?.title || channel).slice(0, 120);
+  const updatedAt = legacyRow?.updated_at || nowIso;
+
+  // 建立 trips 主列（INSERT OR IGNORE 防止併發首次讀取競態）
+  await env.TRIPS_DB.prepare(
+    `INSERT OR IGNORE INTO trips (id, legacy_channel, title, revision, owner_id, created_at, updated_at)
+     VALUES (?, ?, ?, ?, 'master', ?, ?)`
+  ).bind(channel, channel, tripTitle, legacyRev, updatedAt, updatedAt).run();
+
+  let migratedCount = 0;
+  if (legacyPayload && typeof legacyPayload === "object") {
+    const insertStmts = [];
+    for (const [key, val] of Object.entries(legacyPayload)) {
+      if (!ALLOWED_TRIP_ITEM_TYPES.has(key)) continue;
+      if (Array.isArray(val)) {
+        for (let idx = 0; idx < val.length; idx++) {
+          const item = val[idx];
+          if (!item || typeof item !== "object") continue;
+          const itemId = String(item.id || `${key}_${idx}`).slice(0, 128);
+          const dataJson = JSON.stringify(item);
+          if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) continue;
+          insertStmts.push(
+            env.TRIPS_DB.prepare(
+              `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+               VALUES (?, ?, ?, 1, ?, ?, 0, 'legacy_migration', ?)`
+            ).bind(channel, key, itemId, Math.max(1, legacyRev), dataJson, updatedAt)
+          );
+          migratedCount += 1;
+        }
+      } else if (val && typeof val === "object" && key === "meta") {
+        const dataJson = JSON.stringify(val);
+        if (new TextEncoder().encode(dataJson).byteLength <= MAX_SINGLE_ITEM_BYTES) {
+          insertStmts.push(
+            env.TRIPS_DB.prepare(
+              `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+               VALUES (?, 'meta', 'default', 1, ?, ?, 0, 'legacy_migration', ?)`
+            ).bind(channel, Math.max(1, legacyRev), dataJson, updatedAt)
+          );
+          migratedCount += 1;
+        }
+      }
+    }
+    // 依官方文件：db.batch() 整批僅計 1 次 Worker subrequest，每 80 句分批確保安全
+    for (let i = 0; i < insertStmts.length; i += 80) {
+      await env.TRIPS_DB.batch(insertStmts.slice(i, i + 80));
+    }
+    if (migratedCount > 0) {
+      auditLog("d1_trip_items_lazy_migrated", { channel, legacyRev, migratedCount });
+    }
+  }
+
+  const trip = await env.TRIPS_DB.prepare(
+    "SELECT id, legacy_channel, title, revision, live_share_token, live_share_include_costs, owner_id, created_at, updated_at FROM trips WHERE id = ?"
+  ).bind(channel).first();
+  return { ok: true, trip, lazyMigrated: migratedCount > 0, migratedCount };
+}
+
+async function d1ReadTripOps(env, channel, { sinceRevision = 0, itemType = null } = {}) {
+  const init = await ensureTripItemsInitialized(env, channel);
+  if (!init.ok) return init;
+  const rev = Number(init.trip?.revision || 0);
+  const since = Math.max(0, Number(sinceRevision) || 0);
+
+  let rowsRes;
+  if (itemType && ALLOWED_TRIP_ITEM_TYPES.has(itemType)) {
+    rowsRes = await env.TRIPS_DB.prepare(
+      `SELECT item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at
+       FROM trip_items
+       WHERE trip_id = ? AND trip_revision > ? AND item_type = ?
+       ORDER BY trip_revision ASC`
+    ).bind(channel, since, itemType).all();
+  } else {
+    rowsRes = await env.TRIPS_DB.prepare(
+      `SELECT item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at
+       FROM trip_items
+       WHERE trip_id = ? AND trip_revision > ?
+       ORDER BY trip_revision ASC`
+    ).bind(channel, since).all();
+  }
+
+  const items = [];
+  const deletedItems = [];
+  for (const r of rowsRes?.results || []) {
+    if (Number(r.deleted) === 1) {
+      deletedItems.push({
+        type: r.item_type,
+        id: r.item_id,
+        version: Number(r.version),
+        tripRevision: Number(r.trip_revision),
+        updatedBy: r.updated_by,
+        updatedAt: r.updated_at,
+      });
+    } else {
+      let data = {};
+      try { data = JSON.parse(r.data_json); } catch { data = {}; }
+      items.push({
+        type: r.item_type,
+        id: r.item_id,
+        version: Number(r.version),
+        tripRevision: Number(r.trip_revision),
+        updatedBy: r.updated_by,
+        updatedAt: r.updated_at,
+        data,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    channel,
+    revision: rev,
+    incremental: since > 0,
+    lazyMigrated: init.lazyMigrated,
+    items,
+    deletedItems,
+  };
+}
+
+async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
+  if (!Array.isArray(rawOps) || rawOps.length === 0 || rawOps.length > MAX_OPS_PER_BATCH) {
+    return { ok: false, status: 400, error: `ops 必須為 1 至 ${MAX_OPS_PER_BATCH} 筆的非空陣列` };
+  }
+  const init = await ensureTripItemsInitialized(env, channel);
+  if (!init.ok) return { ok: false, status: 500, error: init.error };
+
+  const normalized = [];
+  for (const raw of rawOps) {
+    const op = raw?.op === "delete" ? "delete" : "upsert";
+    const type = String(raw?.type || "").trim();
+    const id = String(raw?.id || raw?.data?.id || "").trim();
+    if (!ALLOWED_TRIP_ITEM_TYPES.has(type)) {
+      return { ok: false, status: 400, error: `不支援的 item type: ${type}` };
+    }
+    if (!id || id.length > 128) {
+      return { ok: false, status: 400, error: "每筆 op 皆須提供長度 1~128 字元的 id" };
+    }
+    let dataJson = "{}";
+    if (op === "upsert") {
+      if (!raw?.data || typeof raw.data !== "object" || Array.isArray(raw.data)) {
+        return { ok: false, status: 400, error: `upsert (${type}:${id}) 缺少有效的 data 物件` };
+      }
+      dataJson = JSON.stringify({ ...raw.data, id });
+      if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) {
+        return { ok: false, status: 413, error: `單筆項目 (${type}:${id}) 超過 90KB 上限` };
+      }
+    }
+    const baseVersion = raw?.baseVersion !== undefined && raw?.baseVersion !== null
+      ? Number(raw.baseVersion)
+      : null;
+    normalized.push({ op, type, id, baseVersion, dataJson, data: op === "upsert" ? { ...raw.data, id } : null });
+  }
+
+  // 檢查單筆樂觀鎖（僅比對該 (item_type, item_id) 的 version，不同項目併發永不互撞 409！）
+  const existingMap = new Map();
+  for (const item of normalized) {
+    const row = await env.TRIPS_DB.prepare(
+      "SELECT version, data_json, deleted FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+    ).bind(channel, item.type, item.id).first();
+    existingMap.set(`${item.type}:${item.id}`, row || null);
+    if (item.baseVersion !== null) {
+      const currentVer = row ? Number(row.version) : 0;
+      if (currentVer !== item.baseVersion) {
+        let currentData = null;
+        if (row?.data_json) {
+          try { currentData = JSON.parse(row.data_json); } catch { currentData = null; }
+        }
+        return {
+          ok: false,
+          status: 409,
+          error: `單筆版本衝突 (${item.type}:${item.id})：預期 v${item.baseVersion}，雲端目前為 v${currentVer}`,
+          conflict: {
+            type: item.type,
+            id: item.id,
+            expectedVersion: item.baseVersion,
+            currentVersion: currentVer,
+            deleted: Boolean(row?.deleted),
+            currentData,
+          },
+        };
+      }
+    }
+  }
+
+  const nowIso = new Date().toISOString();
+  // 原子遞增 trips.revision
+  await env.TRIPS_DB.prepare(
+    "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ?"
+  ).bind(nowIso, channel).run();
+  const revRow = await env.TRIPS_DB.prepare(
+    "SELECT revision FROM trips WHERE id = ?"
+  ).bind(channel).first();
+  const nextRevision = Number(revRow?.revision || 1);
+
+  const stmts = [];
+  const appliedOps = [];
+  for (const item of normalized) {
+    const prev = existingMap.get(`${item.type}:${item.id}`);
+    const nextVersion = prev ? Number(prev.version) + 1 : 1;
+    if (item.op === "delete") {
+      stmts.push(
+        env.TRIPS_DB.prepare(
+          `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, '{}', 1, ?, ?)
+           ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+             version = version + 1,
+             trip_revision = excluded.trip_revision,
+             deleted = 1,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`
+        ).bind(channel, item.type, item.id, nextVersion, nextRevision, actor, nowIso)
+      );
+      appliedOps.push({ op: "delete", type: item.type, id: item.id, version: nextVersion, tripRevision: nextRevision });
+    } else {
+      stmts.push(
+        env.TRIPS_DB.prepare(
+          `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?)
+           ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+             version = version + 1,
+             trip_revision = excluded.trip_revision,
+             data_json = excluded.data_json,
+             deleted = 0,
+             updated_by = excluded.updated_by,
+             updated_at = excluded.updated_at`
+        ).bind(channel, item.type, item.id, nextVersion, nextRevision, item.dataJson, actor, nowIso)
+      );
+      appliedOps.push({ op: "upsert", type: item.type, id: item.id, version: nextVersion, tripRevision: nextRevision, data: item.data });
+    }
+  }
+
+  for (let i = 0; i < stmts.length; i += 80) {
+    await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
+  }
+
+  return {
+    ok: true,
+    channel,
+    revision: nextRevision,
+    appliedCount: appliedOps.length,
+    ops: appliedOps,
+    updatedAt: nowIso,
+  };
+}
+
 async function notifyTripRoomRevision(env, ctx, channel, revision, actor = null) {
   if (!env?.TRIP_ROOMS || !channel || !revision) return;
   const doTask = async () => {
@@ -1773,20 +2499,71 @@ async function verifyTurnstileToken(token, remoteIp, env) {
  * - 支援多裝置連線 Presence 計數與 revision_bumped 即時廣播
  * - 使用 ctx.acceptWebSocket(server) 達成 Hibernation（待機零 CPU 耗時，完全相容 Free Plan）
  */
+const SENSITIVE_PRICE_KEYS = ["price", "priceTWD", "priceTotal", "totalCostTWD", "cost", "budget"];
+
+function stripSensitivePricesFromObject(obj) {
+  if (!obj || typeof obj !== "object") return obj;
+  if (Array.isArray(obj)) return obj.map(stripSensitivePricesFromObject);
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (SENSITIVE_PRICE_KEYS.includes(k)) continue;
+    out[k] = typeof v === "object" && v !== null ? stripSensitivePricesFromObject(v) : v;
+  }
+  return out;
+}
+
+function sanitizeOpsForViewer(ops, includeCosts) {
+  if (!Array.isArray(ops)) return [];
+  if (includeCosts) return ops;
+  return ops
+    .filter((o) => o?.type !== "expenses" && o?.type !== "settlementLogs")
+    .map((o) => (o?.data ? { ...o, data: stripSensitivePricesFromObject(o.data) } : o));
+}
+
 export class TripRoomDO {
   constructor(ctx, env) {
     this.ctx = ctx;
     this.env = env;
+    // Phase 3：Edge 自動回應 "ping" -> "pong"，完全不喚醒 DO、0 耗時、0 計費
+    if (
+      typeof this.ctx?.setWebSocketAutoResponse === "function" &&
+      typeof globalThis.WebSocketRequestResponsePair === "function"
+    ) {
+      try {
+        this.ctx.setWebSocketAutoResponse(new globalThis.WebSocketRequestResponsePair("ping", "pong"));
+      } catch {
+        // ignore in mock/test environments
+      }
+    }
+  }
+
+  _getSocketMeta(ws) {
+    try {
+      return typeof ws.deserializeAttachment === "function" ? ws.deserializeAttachment() : null;
+    } catch {
+      return null;
+    }
   }
 
   _broadcastJson(payload, excludeWs = null) {
     const sockets = typeof this.ctx?.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
-    const serialized = JSON.stringify(payload);
+    const defaultSerialized = JSON.stringify(payload);
     let delivered = 0;
     for (const ws of sockets) {
       if (excludeWs && ws === excludeWs) continue;
       try {
-        ws.send(serialized);
+        // Phase 3 + F-02：對未授權金額之 Live 唯讀觀看者，於 DO 端強制過濾費用與價格欄位
+        if (payload?.type === "op_applied") {
+          const meta = this._getSocketMeta(ws);
+          if (meta?.role === "viewer" && !meta?.includeCosts) {
+            const filteredOps = sanitizeOpsForViewer(payload.ops, false);
+            if (filteredOps.length === 0) continue;
+            ws.send(JSON.stringify({ ...payload, ops: filteredOps }));
+            delivered += 1;
+            continue;
+          }
+        }
+        ws.send(defaultSerialized);
         delivered += 1;
       } catch {
         // 忽略已斷線的 socket
@@ -1795,13 +2572,28 @@ export class TripRoomDO {
     return delivered;
   }
 
-  _broadcastPresence(channel, excludeWs = null) {
+  _collectMembers(excludeWs = null) {
     const sockets = typeof this.ctx?.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
-    const activeCount = excludeWs ? sockets.filter((s) => s !== excludeWs).length : sockets.length;
+    const active = excludeWs ? sockets.filter((s) => s !== excludeWs) : sockets;
+    const members = active.slice(0, 50).map((s) => {
+      const m = this._getSocketMeta(s) || {};
+      return {
+        label: String(m.label || "member").slice(0, 40),
+        role: m.role === "viewer" ? "viewer" : "editor",
+        activeDay: m.activeDay ?? null,
+        editingKey: m.editingKey || null,
+      };
+    });
+    return { count: active.length, members };
+  }
+
+  _broadcastPresence(channel, excludeWs = null) {
+    const { count, members } = this._collectMembers(excludeWs);
     return this._broadcastJson({
       type: "presence",
       channel: channel || "default",
-      count: activeCount,
+      count,
+      members,
       ts: new Date().toISOString(),
     }, excludeWs);
   }
@@ -1810,8 +2602,8 @@ export class TripRoomDO {
     const url = new URL(request.url);
 
     if (url.pathname === "/presence" && request.method === "GET") {
-      const sockets = typeof this.ctx?.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
-      return new Response(JSON.stringify({ ok: true, count: sockets.length }), {
+      const { count, members } = this._collectMembers();
+      return new Response(JSON.stringify({ ok: true, count, members }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -1839,13 +2631,24 @@ export class TripRoomDO {
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const label = (url.searchParams.get("label") || "member").slice(0, 60);
       const keyId = (url.searchParams.get("keyId") || "master").slice(0, 60);
+      const role = url.searchParams.get("role") === "viewer" ? "viewer" : "editor";
+      const includeCosts = url.searchParams.get("includeCosts") === "1";
 
       // globalThis.WebSocketPair 為 Cloudflare Workers 內建 API
       const pair = new globalThis.WebSocketPair();
       const [client, server] = Object.values(pair);
 
       if (typeof server.serializeAttachment === "function") {
-        server.serializeAttachment({ channel, label, keyId, connectedAt: Date.now() });
+        server.serializeAttachment({
+          channel,
+          label,
+          keyId,
+          role,
+          includeCosts,
+          activeDay: null,
+          editingKey: null,
+          connectedAt: Date.now(),
+        });
       }
       this.ctx.acceptWebSocket(server);
       this._broadcastPresence(channel);
@@ -1866,9 +2669,23 @@ export class TripRoomDO {
       const parsed = JSON.parse(text);
       if (parsed?.type === "ping") {
         ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
+        return;
+      }
+      if (parsed?.type === "focus") {
+        const meta = this._getSocketMeta(ws) || { channel: "default", label: "member", role: "editor" };
+        // 唯讀觀看者僅可回報 activeDay，不可宣告 editingKey 軟鎖定
+        const nextMeta = {
+          ...meta,
+          activeDay: Number.isInteger(Number(parsed.activeDay)) ? Number(parsed.activeDay) : null,
+          editingKey: meta.role === "viewer" ? null : (parsed.editingKey ? String(parsed.editingKey).slice(0, 140) : null),
+        };
+        if (typeof ws.serializeAttachment === "function") {
+          ws.serializeAttachment(nextMeta);
+        }
+        this._broadcastPresence(nextMeta.channel);
       }
     } catch {
-      // 忽略無法解析之心跳訊號
+      // 忽略無法解析之心跳或訊息
     }
   }
 
@@ -1901,9 +2718,10 @@ export default {
     const apiType = url.searchParams.get("api");
     const rawFlightNo = url.searchParams.get("flight");
 
-    // 嚴格 CORS 標頭控制（依據 ALLOWED_ORIGINS 白名單，同步放行 PATCH、If-Match、Turnstile 與 X-Idempotency-Key）
+    // 嚴格 CORS 標頭控制（R-08：僅在精確命中白名單非 "*"/"null" 時才附加 Allow-Credentials，避免瀏覽器拒收）
     const corsHeaders = {
       "Access-Control-Allow-Origin": allowedOrigin,
+      ...(allowedOrigin && allowedOrigin !== "*" && allowedOrigin !== "null" ? { "Access-Control-Allow-Credentials": "true" } : {}),
       "Vary": "Origin",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Share-Token, X-Idempotency-Key, If-Match, CF-Turnstile-Response",
@@ -1933,6 +2751,8 @@ export default {
         kvBound: Boolean(env.SHARED_TRIPS),
         r2Bound: Boolean(env.TRIP_MEDIA),
         aiBound: Boolean(env.AI),
+        aiGatewayId: resolveAiGatewayId(env),
+        analyticsBound: Boolean(env.ANALYTICS),
         doBound: Boolean(env.TRIP_ROOMS),
         mcpEnabled: true,
         turnstileEnabled: Boolean(env.TURNSTILE_SECRET_KEY),
@@ -2141,14 +2961,52 @@ export default {
       }
 
       const channel = sanitizeChannel(ticketRow.channel);
+      const isViewer = String(ticketRow.key_id || "").startsWith("viewer:");
+      const viewerIncludeCosts = ticketRow.key_id === "viewer:1" ? "1" : "0";
       const id = env.TRIP_ROOMS.idFromName(channel);
       const stub = env.TRIP_ROOMS.get(id);
-      const connectUrl = `https://trip-room.internal/connect?channel=${encodeURIComponent(channel)}&label=${encodeURIComponent(ticketRow.label || "member")}&keyId=${encodeURIComponent(ticketRow.key_id || "master")}`;
+      const connectUrl = `https://trip-room.internal/connect?channel=${encodeURIComponent(channel)}&label=${encodeURIComponent(ticketRow.label || "member")}&keyId=${encodeURIComponent(ticketRow.key_id || "master")}&role=${isViewer ? "viewer" : "editor"}&includeCosts=${isViewer ? viewerIncludeCosts : "1"}`;
       const doReq = new Request(connectUrl, {
         method: "GET",
         headers: request.headers,
       });
       return stub.fetch(doReq);
+    }
+
+    // ── Phase 3 路由：公開 Live 唯讀觀看者一次性 WS 票券 (GET /api/v1/realtime/viewer-ticket) ──
+    if (url.pathname === "/api/v1/realtime/viewer-ticket" && request.method === "GET") {
+      if (!env.TRIP_ROOMS || !env.TRIPS_DB) {
+        return json({ error: "D1 或 Durable Objects 尚未綁定啟用" }, 503);
+      }
+      const channel = sanitizeChannel(url.searchParams.get("channel"));
+      const liveToken = String(url.searchParams.get("token") || "").trim();
+      if (!liveToken || liveToken.length < 16) {
+        return json({ error: "缺少有效的 Live 觀看金鑰 (401)" }, 401);
+      }
+      const tripRow = await env.TRIPS_DB.prepare(
+        "SELECT id, revision, live_share_token, live_share_include_costs FROM trips WHERE id = ?"
+      ).bind(channel).first();
+      if (!tripRow?.live_share_token || !timingSafeEqualStr(tripRow.live_share_token, liveToken)) {
+        return json({ error: "Live 觀看連結無效或已撤銷 (403)" }, 403);
+      }
+      const ticket = `wst_${uuid().replace(/-/g, "")}`;
+      const expiresAt = Date.now() + WS_TICKET_TTL_MS;
+      const includeCosts = Number(tripRow.live_share_include_costs) === 1;
+      const viewerLabel = String(url.searchParams.get("name") || "旅伴觀看中").slice(0, 32);
+      await env.TRIPS_DB.prepare(
+        `INSERT INTO ws_tickets (ticket, channel, key_id, label, expires_at)
+         VALUES (?, ?, ?, ?, ?)`
+      ).bind(ticket, channel, includeCosts ? "viewer:1" : "viewer:0", viewerLabel, expiresAt).run();
+      return json({
+        success: true,
+        ticket,
+        channel,
+        role: "viewer",
+        includeCosts,
+        revision: Number(tripRow.revision || 0),
+        expiresAt,
+        wsPath: `/api/v1/realtime?ticket=${encodeURIComponent(ticket)}`,
+      });
     }
 
     // ── Phase CF-2 路由：R2 媒體與憑證儲存 (/api/v1/media) ────────────────────
@@ -2195,6 +3053,27 @@ export default {
         return json({ error: "檔案內容特徵與宣告的媒體格式不符，或包含不安全標記 (415)" }, 415);
       }
 
+      // Phase 1 R2 通道儲存容量配額防護（預設 50 MB / 通道，可透過 MEDIA_QUOTA_BYTES 覆寫）
+      const mediaQuotaBytes = Math.max(1024 * 1024, Number(env.MEDIA_QUOTA_BYTES) || DEFAULT_MEDIA_QUOTA_BYTES);
+      if (env.TRIPS_DB) {
+        try {
+          const sumRow = await env.TRIPS_DB.prepare(
+            "SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_files WHERE channel = ?"
+          ).bind(channel).first();
+          const currentTotal = Number(sumRow?.total_bytes || 0);
+          if (currentTotal + bytes.byteLength > mediaQuotaBytes) {
+            trackMetric(env, { event: "media_quota_exceeded", route: url.pathname, method: "POST", status: 413, bytes: bytes.byteLength, subjectId: auth.keyId || "master", extra: channel });
+            return json({
+              error: `此頻道 R2 媒體容量已達上限 (${Math.round(mediaQuotaBytes / (1024 * 1024))} MB)，請先清理舊檔案再上傳`,
+              usedBytes: currentTotal,
+              quotaBytes: mediaQuotaBytes,
+            }, 413);
+          }
+        } catch {
+          // 尚未套用 media_files 表時優雅略過
+        }
+      }
+
       const ext = ALLOWED_MEDIA_MIME.get(contentType);
       const id = `med_${uuid().replace(/-/g, "").slice(0, 16)}`;
       const r2Key = `media/${channel}/${id}.${ext}`;
@@ -2218,6 +3097,7 @@ export default {
 
       const signed = await signMediaUrl(url.origin, id, env);
       auditLog("media_uploaded", { id, channel, contentType, sizeBytes: bytes.byteLength, keyId: auth.keyId });
+      trackMetric(env, { event: "media_uploaded", route: url.pathname, method: "POST", status: 200, bytes: bytes.byteLength, subjectId: auth.keyId || "master", extra: contentType });
 
       return json({
         success: true,
@@ -2438,8 +3318,9 @@ export default {
         return json({ error: "無效的 Base64 圖片資料" }, 400);
       }
 
-      const quota = await consumeAiDailyQuota(env);
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
         return json({
           error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK 或明日再試`,
           quota,
@@ -2448,9 +3329,11 @@ export default {
 
       let aiResp;
       let aiModelUsed = null;
+      const aiStart = Date.now();
       try {
         ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
           kind: "vision",
+          skipCache: true,
           payload: {
             prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
             image: Array.from(imageBytes),
@@ -2476,7 +3359,8 @@ export default {
           : "other",
       };
 
-      auditLog("ai_parse_receipt", { keyId: auth.keyId, currency: receipt.currency, amount: receipt.amount, remaining: quota.remaining });
+      auditLog("ai_parse_receipt", { keyId: auth.keyId, model: aiModelUsed, currency: receipt.currency, amount: receipt.amount, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_parse_receipt", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
       return json({
         success: true,
         provider: "workers-ai",
@@ -2509,16 +3393,19 @@ export default {
         return json({ error: "text 內容不可為空且上限為 64KB" }, 400);
       }
 
-      const quota = await consumeAiDailyQuota(env);
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
         return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
       }
 
       let aiResp;
       let aiModelUsed = null;
+      const aiStart = Date.now();
       try {
         ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
           kind: "text",
+          skipCache: true,
           payload: {
             messages: [
               {
@@ -2541,7 +3428,8 @@ export default {
         return json({ error: "AI 無法從文字中萃取出結構化預訂資料", rawPreview: String(rawText).slice(0, 200) }, 422);
       }
 
-      auditLog("ai_parse_booking", { keyId: auth.keyId, channel, remaining: quota.remaining });
+      auditLog("ai_parse_booking", { keyId: auth.keyId, channel, model: aiModelUsed, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_parse_booking", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || channel });
       return json({
         success: true,
         provider: "workers-ai",
@@ -2577,16 +3465,21 @@ export default {
       }
       const tripContext = String(body.tripContext || "").slice(0, 10000);
 
-      const quota = await consumeAiDailyQuota(env);
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
         return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK`, quota }, 429);
       }
 
       let aiResp;
       let aiModelUsed = null;
+      let viaGateway = false;
+      const aiStart = Date.now();
       try {
-        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+        ({ resp: aiResp, model: aiModelUsed, viaGateway } = await runWorkersAiWithFallback(env, {
           kind: "text",
+          skipCache: false,
+          cacheTtl: 300,
           payload: {
             messages: [
               {
@@ -2621,11 +3514,13 @@ export default {
         : (typeof rawText === "string" ? rawText.trim() : JSON.stringify(rawText));
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
-      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, proposalCount: proposals.length, remaining: quota.remaining });
+      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_chat", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
       return json({
         success: true,
         provider: "workers-ai",
         model: aiModelUsed,
+        viaGateway,
         reply,
         proposals,
         remainingToday: quota.remaining,
@@ -2650,6 +3545,406 @@ export default {
       const force = url.searchParams.get("force") === "true";
       const result = await dispatchDailyNotifyForChannel(env, channel, { targetDate, dryRun, force });
       return json({ success: true, ...result });
+    }
+
+    // ── v4.0 Phase 4 路由：多租戶認證 (Google OAuth / Magic Link / Invites / Members / User Global) ──
+    if (url.pathname === "/api/v1/auth/google" && request.method === "POST") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const verified = await verifyGoogleIdToken(env, body.idToken || body.credential);
+      if (!verified.ok) {
+        recordAuthFailure(request);
+        return json({ error: verified.error }, 401);
+      }
+      const userRes = await upsertAuthUser(env, {
+        email: verified.email,
+        displayName: verified.displayName,
+        avatarUrl: verified.avatarUrl,
+        authProvider: "google",
+        inviteCode: body.inviteCode || "",
+      });
+      if (!userRes.ok) return json({ error: userRes.error }, userRes.status || 403);
+      const jwt = await signUserJwt(env, {
+        sub: userRes.user.id,
+        email: userRes.user.email,
+        name: userRes.user.displayName,
+        role: userRes.user.role,
+      });
+      auditLog("auth_google_login", { userId: userRes.user.id, isNew: userRes.isNew });
+      trackMetric(env, { event: "auth_google_login", route: url.pathname, method: "POST", status: 200, subjectId: userRes.user.id });
+      return json(
+        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew },
+        200,
+        { "Set-Cookie": buildSessionCookieHeader(jwt) }
+      );
+    }
+
+    if (url.pathname === "/api/v1/auth/magic-link" && request.method === "POST") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const turnstileCheck = await verifyTurnstileToken(request, body, env);
+      if (!turnstileCheck.ok) return json({ error: turnstileCheck.error }, turnstileCheck.status || 403);
+
+      const email = String(body.email || "").trim().toLowerCase();
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return json({ error: "請輸入有效的 Email 信箱" }, 400);
+      }
+      // R-03：防 Resend 100 封/天配額被刷爆 — 同一 Email 15 分鐘內最多寄 2 封
+      const windowStart = Date.now() - MAGIC_LINK_TTL_MS;
+      const recentRow = await env.TRIPS_DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM auth_sessions WHERE email = ? AND token_type = 'magic_link' AND created_at > ?"
+      ).bind(email, windowStart).first();
+      if (Number(recentRow?.cnt || 0) >= MAGIC_LINK_MAX_PER_15M) {
+        return json({ error: "寄信頻率過高，請於 15 分鐘後再試 (429)" }, 429, { "Retry-After": "900" });
+      }
+
+      const rawToken = `mlk_${uuid().replace(/-/g, "")}${uuid().replace(/-/g, "").slice(0, 16)}`;
+      const tokenHash = await sha256Hex(rawToken);
+      const nowMs = Date.now();
+      const expiresAt = nowMs + MAGIC_LINK_TTL_MS;
+      const inviteCode = String(body.inviteCode || "").trim().slice(0, 64);
+
+      await env.TRIPS_DB.prepare(
+        `INSERT INTO auth_sessions (token_hash, user_id, email, token_type, invite_code, expires_at, consumed, created_at)
+         VALUES (?, '', ?, 'magic_link', ?, ?, 0, ?)`
+      ).bind(tokenHash, email, inviteCode, expiresAt, nowMs).run();
+
+      const appBase = String(body.redirectOrigin || "https://trip.imcloud.dev").replace(/\/+$/, "");
+      const verifyUrl = `${appBase}/?magicToken=${encodeURIComponent(rawToken)}`;
+      if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
+        await sendResendEmail(env, {
+          to: email,
+          subject: "🔐 [Light Trip Plan] 您的免密碼登入連結（15 分鐘內有效）",
+          html: `<p>您好！請點擊下方連結登入 Light Trip Plan（單次有效，15 分鐘後自動失效）：</p><p><a href="${verifyUrl}">立即登入 Light Trip Plan</a></p>`,
+        });
+      }
+      auditLog("auth_magic_link_sent", { email });
+      return json({
+        success: true,
+        message: "登入連結已寄出，請檢查您的信箱（15 分鐘內有效）",
+        // 僅於未設定 RESEND_API_KEY 的測試/本地開發模式回傳 debugToken
+        ...(!env.RESEND_API_KEY ? { debugToken: rawToken } : {}),
+      });
+    }
+
+    if (url.pathname === "/api/v1/auth/magic-link/verify" && request.method === "POST") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const rawToken = String(body.token || "").trim();
+      if (!rawToken || !rawToken.startsWith("mlk_")) {
+        return json({ error: "無效的登入連結 Token (401)" }, 401);
+      }
+      const tokenHash = await sha256Hex(rawToken);
+      const nowMs = Date.now();
+      const row = await env.TRIPS_DB.prepare(
+        "SELECT token_hash, email, invite_code, expires_at, consumed FROM auth_sessions WHERE token_hash = ? AND token_type = 'magic_link'"
+      ).bind(tokenHash).first();
+      if (!row || Number(row.consumed) === 1 || Number(row.expires_at) < nowMs) {
+        return json({ error: "登入連結無效、已使用或已過期 (401)" }, 401);
+      }
+      const consumeRes = await env.TRIPS_DB.prepare(
+        "UPDATE auth_sessions SET consumed = 1 WHERE token_hash = ? AND consumed = 0"
+      ).bind(tokenHash).run();
+      if (Number(consumeRes?.meta?.changes || 0) < 1) {
+        return json({ error: "登入連結已被使用 (401)" }, 401);
+      }
+
+      const userRes = await upsertAuthUser(env, {
+        email: row.email,
+        displayName: body.displayName || row.email.split("@")[0],
+        authProvider: "magic_link",
+        inviteCode: body.inviteCode || row.invite_code || "",
+      });
+      if (!userRes.ok) return json({ error: userRes.error }, userRes.status || 403);
+
+      const jwt = await signUserJwt(env, {
+        sub: userRes.user.id,
+        email: userRes.user.email,
+        name: userRes.user.displayName,
+        role: userRes.user.role,
+      });
+      auditLog("auth_magic_link_verified", { userId: userRes.user.id, isNew: userRes.isNew });
+      return json(
+        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew },
+        200,
+        { "Set-Cookie": buildSessionCookieHeader(jwt) }
+      );
+    }
+
+    if (url.pathname === "/api/v1/auth/me" && request.method === "GET") {
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ authenticated: false, user: null }, 200);
+      return json({
+        authenticated: true,
+        user: {
+          id: auth.userId || auth.keyId,
+          email: auth.email || "",
+          displayName: auth.label,
+          role: auth.role,
+        },
+      });
+    }
+
+    if (url.pathname === "/api/v1/auth/logout" && request.method === "POST") {
+      return json({ success: true }, 200, { "Set-Cookie": buildSessionCookieHeader("", true) });
+    }
+
+    // ── 邀請碼管理（僅限 Admin） ──
+    if (url.pathname === "/api/v1/invites" && (request.method === "GET" || request.method === "POST")) {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (auth.role !== "admin") return json({ error: "僅管理員可管理邀請碼 (403)" }, 403);
+
+      if (request.method === "GET") {
+        const res = await env.TRIPS_DB.prepare(
+          "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at FROM invite_codes ORDER BY created_at DESC LIMIT 100"
+        ).all();
+        return json({ success: true, invites: res?.results || [] });
+      }
+      let body = {};
+      try { body = await request.json(); } catch { body = {}; }
+      const code = String(body.code || `LTP-${uuid().replace(/-/g, "").slice(0, 8).toUpperCase()}`).trim().slice(0, 40);
+      const maxUses = Math.max(1, Math.min(500, Number(body.maxUses) || 10));
+      const expiresAt = body.expiresInDays
+        ? new Date(Date.now() + Number(body.expiresInDays) * 86400000).toISOString()
+        : null;
+      const nowIso = new Date().toISOString();
+      await env.TRIPS_DB.prepare(
+        `INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at)
+         VALUES (?, ?, ?, 0, ?, 0, ?)`
+      ).bind(code, auth.keyId || "master", maxUses, expiresAt, nowIso).run();
+      return json({ success: true, invite: { code, maxUses, usedCount: 0, expiresAt } }, 201);
+    }
+
+    const inviteDelMatch = url.pathname.match(/^\/api\/v1\/invites\/([^/]+)$/);
+    if (inviteDelMatch && request.method === "DELETE") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (auth.role !== "admin") return json({ error: "僅管理員可撤銷邀請碼 (403)" }, 403);
+      const code = decodeURIComponent(inviteDelMatch[1]);
+      await env.TRIPS_DB.prepare("UPDATE invite_codes SET revoked = 1 WHERE code = ?").bind(code).run();
+      return json({ success: true, revokedCode: code });
+    }
+
+    // ── 旅程成員 RBAC 管理 (/api/v1/trips/:channel/members) ──
+    const membersMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/members$/);
+    if (membersMatch && (request.method === "GET" || request.method === "POST" || request.method === "DELETE")) {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const channel = sanitizeChannel(decodeURIComponent(membersMatch[1]));
+      const needed = request.method === "GET" ? "read" : "admin";
+      const access = await checkTripMemberAccess(env, auth, channel, needed);
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      if (request.method === "GET") {
+        const rows = await env.TRIPS_DB.prepare(
+          `SELECT tm.user_id, tm.role, tm.joined_at, u.email, u.display_name, u.avatar_url
+           FROM trip_members tm LEFT JOIN users u ON tm.user_id = u.id
+           WHERE tm.trip_id = ?`
+        ).bind(channel).all();
+        return json({ success: true, channel, members: rows?.results || [] });
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
+      const targetEmail = String(body.email || "").trim().toLowerCase();
+      const targetUser = await env.TRIPS_DB.prepare("SELECT id, email, display_name FROM users WHERE email = ?").bind(targetEmail).first();
+      if (!targetUser) return json({ error: "找不到該 Email 對應之已註冊用戶" }, 404);
+
+      if (request.method === "DELETE") {
+        await env.TRIPS_DB.prepare("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?").bind(channel, targetUser.id).run();
+        return json({ success: true, removedUserId: targetUser.id });
+      }
+      const role = ["owner", "editor", "viewer"].includes(body.role) ? body.role : "editor";
+      await env.TRIPS_DB.prepare(
+        `INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)
+         ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`
+      ).bind(channel, targetUser.id, role, new Date().toISOString()).run();
+      return json({ success: true, channel, member: { userId: targetUser.id, email: targetUser.email, role } });
+    }
+
+    // ── 個人全域資料嚴格隔離 (/api/v1/user/global — 取代共用 _global) ──
+    if (url.pathname === "/api/v1/user/global" && (request.method === "GET" || request.method === "PATCH")) {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const userId = auth.userId || auth.keyId || "master";
+
+      if (request.method === "GET") {
+        const res = await env.TRIPS_DB.prepare(
+          "SELECT item_type, item_id, version, data_json, updated_at FROM user_global_items WHERE user_id = ? AND deleted = 0"
+        ).bind(userId).all();
+        const grouped = { collections: [], vacayLeaves: [], atlasBucket: [], journalEntries: [] };
+        for (const r of res?.results || []) {
+          if (!grouped[r.item_type]) grouped[r.item_type] = [];
+          try {
+            grouped[r.item_type].push({ ...JSON.parse(r.data_json), id: r.item_id, _version: Number(r.version) });
+          } catch {
+            // ignore corrupted row
+          }
+        }
+        return json({ success: true, userId, data: grouped });
+      }
+
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
+      const ops = Array.isArray(body.ops) ? body.ops : [];
+      if (ops.length === 0 || ops.length > MAX_OPS_PER_BATCH) {
+        return json({ error: `ops 必須為 1 至 ${MAX_OPS_PER_BATCH} 筆` }, 400);
+      }
+      const allowedGlobalTypes = new Set(["collections", "vacayLeaves", "atlasBucket", "journalEntries"]);
+      const nowIso = new Date().toISOString();
+      const stmts = [];
+      for (const op of ops) {
+        const type = String(op?.type || "");
+        const id = String(op?.id || op?.data?.id || "").trim();
+        if (!allowedGlobalTypes.has(type) || !id) continue;
+        if (op.op === "delete") {
+          stmts.push(
+            env.TRIPS_DB.prepare(
+              `INSERT INTO user_global_items (user_id, item_type, item_id, version, data_json, deleted, updated_at)
+               VALUES (?, ?, ?, 1, '{}', 1, ?)
+               ON CONFLICT(user_id, item_type, item_id) DO UPDATE SET version = version + 1, deleted = 1, updated_at = excluded.updated_at`
+            ).bind(userId, type, id, nowIso)
+          );
+        } else if (op.data && typeof op.data === "object") {
+          stmts.push(
+            env.TRIPS_DB.prepare(
+              `INSERT INTO user_global_items (user_id, item_type, item_id, version, data_json, deleted, updated_at)
+               VALUES (?, ?, ?, 1, ?, 0, ?)
+               ON CONFLICT(user_id, item_type, item_id) DO UPDATE SET version = version + 1, data_json = excluded.data_json, deleted = 0, updated_at = excluded.updated_at`
+            ).bind(userId, type, id, JSON.stringify({ ...op.data, id }), nowIso)
+          );
+        }
+      }
+      if (stmts.length > 0) await env.TRIPS_DB.batch(stmts);
+      return json({ success: true, userId, appliedCount: stmts.length });
+    }
+
+    // ── v4.0 Phase 2 路由：/api/v1/trips/:channel/ops — 項目列級增量拉取與單筆 CAS 寫入 ──
+    const tripOpsMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/ops$/);
+    if (tripOpsMatch && (request.method === "GET" || request.method === "PATCH" || request.method === "POST")) {
+      if (!env.TRIPS_DB) {
+        return json({ error: "D1 (TRIPS_DB) 尚未綁定，無法使用項目列同步 API" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const channel = sanitizeChannel(decodeURIComponent(tripOpsMatch[1]));
+      const reqPerm = request.method === "GET" ? "read" : "write";
+      const access = await checkTripMemberAccess(env, auth, channel, reqPerm);
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const startedAt = Date.now();
+      if (request.method === "GET") {
+        const sinceRevision = Number(url.searchParams.get("sinceRevision") || 0);
+        const itemType = url.searchParams.get("type") || null;
+        const readRes = await d1ReadTripOps(env, channel, { sinceRevision, itemType });
+        if (!readRes.ok) return json({ error: readRes.error }, 500);
+        trackMetric(env, {
+          event: "trip_ops_get",
+          route: "/api/v1/trips/:channel/ops",
+          method: "GET",
+          status: 200,
+          latencyMs: Date.now() - startedAt,
+          subjectId: auth.keyId || "master",
+          extra: channel,
+        });
+        return json({ success: true, ...readRes });
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "無效的 JSON 請求內容" }, 400);
+      }
+      const actor = auth.label || auth.keyId || "master";
+      const applyRes = await d1ApplyTripOps(env, channel, body.ops, actor);
+      if (!applyRes.ok) {
+        return json({ error: applyRes.error, ...(applyRes.conflict ? { conflict: applyRes.conflict } : {}) }, applyRes.status || 400);
+      }
+      auditLog("trip_ops_applied", { channel, revision: applyRes.revision, count: applyRes.appliedCount, keyId: auth.keyId });
+      trackMetric(env, {
+        event: "trip_ops_patch",
+        route: "/api/v1/trips/:channel/ops",
+        method: request.method,
+        status: 200,
+        latencyMs: Date.now() - startedAt,
+        subjectId: auth.keyId || "master",
+        extra: channel,
+      });
+      await notifyTripRoomOps(env, ctx, channel, applyRes.revision, applyRes.ops, actor);
+      return json({ success: true, ...applyRes });
+    }
+
+    // ── Phase 3 路由：啟用/撤銷 Live 唯讀分享連結 (POST /api/v1/trips/:channel/live-share) ──
+    const liveShareMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/live-share$/);
+    if (liveShareMatch && request.method === "POST") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const channel = sanitizeChannel(decodeURIComponent(liveShareMatch[1]));
+      const access = await checkTripMemberAccess(env, auth, channel, "write");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      let body = {};
+      try { body = await request.json(); } catch { body = {}; }
+      await ensureTripItemsInitialized(env, channel);
+      const enabled = body.enabled !== false;
+      const includeCosts = body.includeCosts === true ? 1 : 0;
+      const nextToken = enabled ? `live_${uuid().replace(/-/g, "")}` : null;
+      await env.TRIPS_DB.prepare(
+        "UPDATE trips SET live_share_token = ?, live_share_include_costs = ?, updated_at = ? WHERE id = ?"
+      ).bind(nextToken, includeCosts, new Date().toISOString(), channel).run();
+      auditLog("live_share_updated", { channel, enabled, includeCosts: Boolean(includeCosts), keyId: auth.keyId });
+      return json({ success: true, channel, enabled, includeCosts: Boolean(includeCosts), liveShareToken: nextToken });
+    }
+
+    // ── Phase 3 路由：公開 Live 唯讀增量拉取 (GET /api/v1/trips/:channel/live-ops?token=...) ──
+    const liveOpsMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/live-ops$/);
+    if (liveOpsMatch && request.method === "GET") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const channel = sanitizeChannel(decodeURIComponent(liveOpsMatch[1]));
+      const liveToken = String(url.searchParams.get("token") || "").trim();
+      if (!liveToken || liveToken.length < 16) {
+        return json({ error: "缺少有效的 Live 觀看金鑰 (401)" }, 401);
+      }
+      const tripRow = await env.TRIPS_DB.prepare(
+        "SELECT id, live_share_token, live_share_include_costs FROM trips WHERE id = ?"
+      ).bind(channel).first();
+      if (!tripRow?.live_share_token || !timingSafeEqualStr(tripRow.live_share_token, liveToken)) {
+        return json({ error: "Live 觀看連結無效或已撤銷 (403)" }, 403);
+      }
+      const sinceRevision = Number(url.searchParams.get("sinceRevision") || 0);
+      const readRes = await d1ReadTripOps(env, channel, { sinceRevision });
+      if (!readRes.ok) return json({ error: readRes.error }, 500);
+      const includeCosts = Number(tripRow.live_share_include_costs) === 1;
+      const safeItems = includeCosts
+        ? readRes.items
+        : readRes.items
+            .filter((it) => it.type !== "expenses" && it.type !== "settlementLogs")
+            .map((it) => ({ ...it, data: stripSensitivePricesFromObject(it.data) }));
+      return json({
+        success: true,
+        channel,
+        role: "viewer",
+        includeCosts,
+        revision: readRes.revision,
+        incremental: readRes.incremental,
+        items: safeItems,
+        deletedItems: readRes.deletedItems,
+      });
     }
 
     // ── 路由 /api/v1/channels — 列出活躍同步通道 (僅 Master Token，嚴格排除系統鍵) ──
@@ -3515,12 +4810,19 @@ export default {
             const nowMs = Date.now();
             const aiCutoffDate = new Date(nowMs - 30 * 86400000).toISOString().slice(0, 10);
             const cronCutoffDate = new Date(nowMs - 90 * 86400000).toISOString().slice(0, 10);
-            await env.TRIPS_DB.batch([
+            const cleanupStmts = [
               env.TRIPS_DB.prepare("DELETE FROM idempotency_keys WHERE created_at < ?").bind(nowMs - IDEM_TTL_MS),
               env.TRIPS_DB.prepare("DELETE FROM ws_tickets WHERE expires_at < ?").bind(nowMs),
               env.TRIPS_DB.prepare("DELETE FROM ai_daily_usage WHERE usage_date < ?").bind(aiCutoffDate),
               env.TRIPS_DB.prepare("DELETE FROM cron_runs WHERE run_date < ?").bind(cronCutoffDate),
-            ]);
+            ];
+            await env.TRIPS_DB.batch(cleanupStmts);
+            try {
+              await env.TRIPS_DB.prepare("DELETE FROM ai_user_daily_usage WHERE usage_date < ?").bind(aiCutoffDate).run();
+              await env.TRIPS_DB.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").bind(nowMs).run();
+            } catch {
+              // 尚未套用 0003/0005 migration 時優雅略過
+            }
             auditLog("cron_weekly_cleanup_done", { aiCutoffDate, cronCutoffDate });
           } catch (err) {
             auditLog("cron_weekly_cleanup_error", { error: err?.message || String(err) });
@@ -3531,7 +4833,7 @@ export default {
 
       const targetDate = getTaipeiDateStr();
 
-      // 每日行程推播：決定要推播的頻道清單（CRON_NOTIFY_CHANNELS 優先，未設定時自動掃描 D1 活躍頻道）
+      // 每日行程推播：R-04 分批保護（單次最多處理 20 頻道，避開 Workers Free 50 subrequests 上限）
       let targetChannels = [];
       if (env.CRON_NOTIFY_CHANNELS) {
         targetChannels = String(env.CRON_NOTIFY_CHANNELS)
@@ -3542,7 +4844,8 @@ export default {
         targetChannels = await d1ListChannels(env);
       }
 
-      for (const ch of targetChannels) {
+      const batchChannels = targetChannels.slice(0, MAX_CRON_CHANNELS_PER_RUN);
+      for (const ch of batchChannels) {
         try {
           await dispatchDailyNotifyForChannel(env, ch, { targetDate, dryRun: false, force: false });
         } catch (err) {
@@ -3624,7 +4927,7 @@ export default {
         return;
       }
 
-      const quota = await consumeAiDailyQuota(env);
+      const quota = await consumeAiDailyQuota(env, `email:${sender}`, false);
       if (!quota.allowed) {
         await sendResendEmail(env, {
           to: sender,
@@ -3637,6 +4940,7 @@ export default {
 
       const { resp: aiResp } = await runWorkersAiWithFallback(env, {
         kind: "text",
+        skipCache: true,
         payload: {
           messages: [
             {

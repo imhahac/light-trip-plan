@@ -62,6 +62,7 @@ import ConflictResolutionModal from './ConflictResolutionModal';
 import AppearanceSettingsModal from './AppearanceSettingsModal';
 import QuickHelpModal from './QuickHelpModal';
 import { useI18n } from '../../i18n';
+import { createAutoPushController } from '../../services/sync/autoPushSyncService';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
@@ -118,6 +119,7 @@ export default function TrekHeader() {
         };
     });
     const [onlineCount, setOnlineCount] = useState(0);
+    const [onlineMembers, setOnlineMembers] = useState([]);
     const [isSendingNotifyTest, setIsSendingNotifyTest] = useState(false);
 
     const ticketContext = useTicketDataContext();
@@ -219,29 +221,54 @@ export default function TrekHeader() {
         }
     };
 
-    // Phase CF-4：若 Worker 已綁定 Durable Objects (doBound: true)，建立 Hibernatable WebSocket 即時廣播室連線
+    // Phase CF-4 + v4.0 Phase 3：建立 Hibernatable WebSocket 即時廣播室連線 + 800ms Auto-Push 細粒度同步
     useEffect(() => {
         if (!kvSyncMeta.configured || !kvSyncMeta.doBound || isSharedView || manualOffline || isEffectivelyOffline()) {
             setOnlineCount(0);
+            setOnlineMembers([]);
             return undefined;
         }
         const cfg = getStoredApiSyncConfig();
         if (!cfg.endpointUrl || !cfg.apiToken) return undefined;
 
+        const autoPush = createAutoPushController({
+            onRevisionSynced: (rev) => {
+                setKvSyncMeta((prev) => ({
+                    ...prev,
+                    revision: Math.max(prev.revision || 0, rev),
+                    lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+                }));
+            },
+            onRemoteApplied: (msg) => {
+                refreshTrips?.(activeTrip?.id || null);
+                if (msg?.actor) {
+                    toast.info(`⚡ ${msg.actor} 剛剛同步了 ${msg.ops?.length || 1} 筆行程變更`);
+                }
+            },
+        });
+
         const disconnect = connectTripRealtime({
             endpointUrl: cfg.endpointUrl,
             apiToken: cfg.apiToken,
             channel: cfg.channel || 'default',
-            onPresence: (count) => setOnlineCount(Number(count) || 0),
+            onPresence: (count, members = []) => {
+                setOnlineCount(Number(count) || 0);
+                setOnlineMembers(Array.isArray(members) ? members : []);
+            },
+            onOpApplied: (msg) => {
+                autoPush.applyRemoteOps(msg);
+            },
             onRevisionBumped: (msg) => {
                 realtimePullRef.current?.(Number(msg?.revision) || 0);
             },
         });
         return () => {
+            autoPush.stop();
             disconnect();
             setOnlineCount(0);
+            setOnlineMembers([]);
         };
-    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, isSharedView, manualOffline]);
+    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
 
     // 點擊氣泡選單外部或按 Esc 自動收合雲端同步與 Google 帳號選單
     useEffect(() => {
@@ -541,7 +568,10 @@ export default function TrekHeader() {
                                     <span className="hidden 2xl:inline font-mono text-[10px] text-emerald-700/80">v{kvSyncMeta.revision}</span>
                                 )}
                                 {onlineCount > 0 && (
-                                    <span className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-200/70 text-[10px] font-bold text-emerald-900">
+                                    <span
+                                        title={onlineMembers.map((m) => `${m.label}${m.role === 'viewer' ? ' (觀看中)' : ''}`).join('、') || undefined}
+                                        className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-200/70 text-[10px] font-bold text-emerald-900"
+                                    >
                                         {t('header.onlineCount', { count: onlineCount })}
                                     </span>
                                 )}

@@ -114,6 +114,7 @@ jobs:
           R2_BUCKET: ${{ vars.TRIPS_R2_BUCKET_NAME }}
           ENABLE_AI: ${{ vars.ENABLE_WORKERS_AI }}
           ENABLE_DO: ${{ vars.ENABLE_DURABLE_OBJECTS }}
+          ENABLE_ANALYTICS: ${{ vars.ENABLE_ANALYTICS_ENGINE }}
         run: |
           # 將 wrangler.toml 中的 __KV_ID__ 替換為 GitHub Variables 中的值
           sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
@@ -136,6 +137,11 @@ jobs:
           # 若有設定 ENABLE_DURABLE_OBJECTS=true，動態附加 [durable_objects] 與 SQLite migration（相容 Free Plan）
           if [ "$ENABLE_DO" = "true" ]; then
             printf '\n[durable_objects]\nbindings = [{ name = "TRIP_ROOMS", class_name = "TripRoomDO" }]\n\n[[migrations]]\ntag = "v1"\nnew_sqlite_classes = ["TripRoomDO"]\n' >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若已於 Cloudflare Dashboard 啟用 Analytics Engine 並設定 ENABLE_ANALYTICS_ENGINE=true，自動附加綁定
+          if [ "$ENABLE_ANALYTICS" = "true" ]; then
+            printf '\n[[analytics_engine_datasets]]\nbinding = "ANALYTICS"\ndataset = "light_trip_metrics"\n' >> cloudflare-worker/wrangler.toml
           fi
 
       - name: Validate Cloudflare Worker (Dry Run)

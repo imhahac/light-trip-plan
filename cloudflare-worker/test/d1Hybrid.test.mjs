@@ -14,6 +14,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const migrationSql = [
   fs.readFileSync(path.resolve(__dirname, "../migrations/0001_init.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0002_ops_and_media.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0003_phase1_quotas.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0004_item_rows_v4.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0005_multi_tenant_auth.sql"), "utf8"),
 ].join("\n");
 
 function createRealSqliteD1() {
@@ -975,5 +978,452 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${delToken}` },
     });
     expect(singleOk.status).toBe(200);
+  });
+
+  it("v4.0 Phase 1: AI Gateway + R-09 direct fallback, Analytics Engine (1 index), per-subject AI quota, CORS credentials (R-08), and R2 channel quota", async () => {
+    const metrics = [];
+    const aiCalls = [];
+    const mockAnalytics = {
+      writeDataPoint(pt) {
+        metrics.push(pt);
+      },
+    };
+    const r2Store = new Map();
+    const mockR2 = {
+      async put(k, v) { r2Store.set(k, v); },
+      async get(k) { return r2Store.has(k) ? { body: r2Store.get(k), httpMetadata: { contentType: "image/png" }, size: r2Store.get(k).byteLength } : null; },
+      async delete(k) { r2Store.delete(k); },
+    };
+
+    const p1Env = {
+      ...env,
+      ALLOWED_ORIGINS: "https://trip.imcloud.dev",
+      AI_DAILY_LIMIT: "10",
+      AI_PER_USER_DAILY_LIMIT: "1",
+      MEDIA_QUOTA_BYTES: String(1024 * 1024), // 1 MB
+      ANALYTICS: mockAnalytics,
+      TRIP_MEDIA: mockR2,
+      AI: {
+        async run(model, payload, options) {
+          aiCalls.push({ model, options });
+          // 模擬首次透過 AI Gateway 觸發 7003 錯誤，驗證 R-09 自動同模型降級直連
+          if (aiCalls.length === 1 && options?.gateway?.id === "default") {
+            throw new Error("7003: AI Gateway temporary unavailable");
+          }
+          return { response: JSON.stringify({ reply: "Phase 1 OK", proposals: [] }) };
+        },
+      },
+    };
+
+    // 1. Health check reports aiGatewayId + analyticsBound, and CORS Allow-Credentials ONLY for whitelisted origin (R-08)
+    const healthWhitelisted = await req("/api/v1/health", {
+      headers: { Origin: "https://trip.imcloud.dev" },
+    }, p1Env);
+    expect(healthWhitelisted.headers.get("Access-Control-Allow-Origin")).toBe("https://trip.imcloud.dev");
+    expect(healthWhitelisted.headers.get("Access-Control-Allow-Credentials")).toBe("true");
+    const healthJson = await healthWhitelisted.json();
+    expect(healthJson.aiGatewayId).toBe("default");
+    expect(healthJson.analyticsBound).toBe(true);
+
+    const healthUnmatched = await req("/api/v1/health", {
+      headers: { Origin: "https://evil.example" },
+    }, p1Env);
+    expect(healthUnmatched.headers.get("Access-Control-Allow-Origin")).toBe("null");
+    expect(healthUnmatched.headers.get("Access-Control-Allow-Credentials")).toBeNull();
+
+    // 2. Create two sub-keys (A and B) to verify per-subject AI quota isolation
+    const keyARes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { label: "UserA", permissions: ["read", "write"], allowedChannels: ["tokyo"] },
+    }, p1Env);
+    const tokenA = (await keyARes.json()).key.token;
+
+    const keyBRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { label: "UserB", permissions: ["read", "write"], allowedChannels: ["tokyo"] },
+    }, p1Env);
+    const tokenB = (await keyBRes.json()).key.token;
+
+    // User A call #1: hits Gateway 7003 -> R-09 falls back direct -> succeeds!
+    const chatA1 = await req("/api/v1/ai/chat?channel=tokyo", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json" },
+      body: { message: "hello" },
+    }, p1Env);
+    expect(chatA1.status).toBe(200);
+    const bodyA1 = await chatA1.json();
+    expect(bodyA1.viaGateway).toBe(false);
+    expect(aiCalls[0].options?.gateway?.id).toBe("default");
+    expect(aiCalls[1].options).toBeUndefined();
+
+    // User A call #2: hits per-user limit (1/1) -> 429
+    const chatA2 = await req("/api/v1/ai/chat?channel=tokyo", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json" },
+      body: { message: "second" },
+    }, p1Env);
+    expect(chatA2.status).toBe(429);
+
+    // User B call #1: NOT blocked by User A -> succeeds via Gateway!
+    const chatB1 = await req("/api/v1/ai/chat?channel=tokyo", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${tokenB}`, "Content-Type": "application/json" },
+      body: { message: "hi from B" },
+    }, p1Env);
+    expect(chatB1.status).toBe(200);
+    expect((await chatB1.json()).viaGateway).toBe(true);
+
+    // 3. Analytics Engine strictly adheres to 1 index <= 96 bytes (R-06)
+    expect(metrics.length).toBeGreaterThanOrEqual(3);
+    for (const pt of metrics) {
+      expect(Array.isArray(pt.indexes)).toBe(true);
+      expect(pt.indexes.length).toBe(1);
+      expect(pt.indexes[0].length).toBeLessThanOrEqual(96);
+    }
+
+    // 4. R2 channel media quota guard (413 when existing + new > 1MB)
+    await d1.prepare(
+      `INSERT INTO media_files (id, channel, r2_key, content_type, size_bytes, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`
+    ).bind("med_existing", "tokyo", "media/tokyo/med_existing.png", "image/png", 1024 * 1024 - 10, new Date().toISOString()).run();
+
+    const pngHeader = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+    const uploadBlocked = await req("/api/v1/media?channel=tokyo", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "image/png" },
+      body: pngHeader,
+    }, p1Env);
+    expect(uploadBlocked.status).toBe(413);
+  });
+
+  it("v4.0 Phase 2: lazy-migrates legacy channels to trip_items, handles 20 concurrent writers with 0 409s, detects same-item CAS 409, delta pull, and >900KB trips", async () => {
+    // 1. Seed legacy channel via existing POST /api/v1/ingest
+    const seedRes = await req("/api/v1/ingest?channel=tokyo-2026&mode=merge", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        ticket: { id: "tk-1", airline: "JX", flightNo: "JX800" },
+        hotel: { id: "ht-1", name: "Shinjuku Prince" },
+        activity: { id: "act-1", title: "Senso-ji" },
+      },
+    });
+    expect(seedRes.status).toBe(200);
+
+    // 2. First GET /api/v1/trips/tokyo-2026/ops triggers atomic db.batch() lazy migration
+    const firstOpsRes = await req("/api/v1/trips/tokyo-2026/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    expect(firstOpsRes.status).toBe(200);
+    const firstOps = await firstOpsRes.json();
+    expect(firstOps.lazyMigrated).toBe(true);
+    expect(firstOps.items.length).toBeGreaterThanOrEqual(3);
+    expect(firstOps.items.some((i) => i.type === "tickets" && i.id === "tk-1")).toBe(true);
+    expect(firstOps.items.some((i) => i.type === "hotels" && i.id === "ht-1")).toBe(true);
+    expect(firstOps.items.some((i) => i.type === "activities" && i.id === "act-1")).toBe(true);
+
+    // 3. 20 concurrent writers updating 20 DIFFERENT places simultaneously -> ALL 20 succeed (ZERO 409!)
+    const concurrentReqs = Array.from({ length: 20 }, (_, idx) =>
+      req("/api/v1/trips/tokyo-2026/ops", {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+        body: {
+          ops: [{
+            op: "upsert",
+            type: "places",
+            id: `p-concurrent-${idx}`,
+            baseVersion: 0,
+            data: { name: `Spot #${idx}`, dayIndex: idx % 5 },
+          }],
+        },
+      })
+    );
+    const concurrentResults = await Promise.all(concurrentReqs);
+    for (const r of concurrentResults) {
+      expect(r.status).toBe(200);
+    }
+    const lastRev = (await concurrentResults[19].json()).revision;
+    expect(lastRev).toBeGreaterThanOrEqual(21);
+
+    // 4. Same-item optimistic lock conflict (stale baseVersion = 0 on p-concurrent-0 which is now v1) -> 409
+    const staleRes = await req("/api/v1/trips/tokyo-2026/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        ops: [{
+          op: "upsert",
+          type: "places",
+          id: "p-concurrent-0",
+          baseVersion: 0,
+          data: { name: "Stale Overwrite" },
+        }],
+      },
+    });
+    expect(staleRes.status).toBe(409);
+    const staleBody = await staleRes.json();
+    expect(staleBody.conflict.currentVersion).toBe(1);
+    expect(staleBody.conflict.currentData.name).toBe("Spot #0");
+
+    // 5. Soft delete + incremental delta pull (sinceRevision = lastRev) returns ONLY the new delete
+    const delRes = await req("/api/v1/trips/tokyo-2026/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        ops: [{ op: "delete", type: "places", id: "p-concurrent-1", baseVersion: 1 }],
+      },
+    });
+    expect(delRes.status).toBe(200);
+
+    const deltaRes = await req(`/api/v1/trips/tokyo-2026/ops?sinceRevision=${lastRev}`, {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    const delta = await deltaRes.json();
+    expect(delta.incremental).toBe(true);
+    expect(delta.items).toHaveLength(0);
+    expect(delta.deletedItems).toHaveLength(1);
+    expect(delta.deletedItems[0].id).toBe("p-concurrent-1");
+
+    // 6. >900KB total trip across 20 items x 50KB = 1MB succeeds with ZERO single-row 900KB ceiling
+    const bigText = "A".repeat(50 * 1024);
+    for (let i = 0; i < 20; i++) {
+      const r = await req("/api/v1/trips/huge-trip/ops", {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+        body: {
+          ops: [{ op: "upsert", type: "journals", id: `j-${i}`, data: { body: bigText } }],
+        },
+      });
+      expect(r.status).toBe(200);
+    }
+    const hugeRead = await (await req("/api/v1/trips/huge-trip/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(hugeRead.items).toHaveLength(20);
+  });
+
+  it("v4.0 Phase 3: TripRoomDO member presence & soft-lock, live read-only share token, and server-side viewer price filtering", async () => {
+    // 1. Seed a trip with both a place (with price) and an expense
+    await req("/api/v1/trips/live-tokyo/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        ops: [
+          { op: "upsert", type: "places", id: "p1", data: { name: "Skytree", price: 3500 } },
+          { op: "upsert", type: "expenses", id: "e1", data: { title: "Ramen", amount: 1200, priceTWD: 260 } },
+        ],
+      },
+    });
+
+    // 2. Enable Live Read-Only Share with includeCosts = false
+    const shareRes = await req("/api/v1/trips/live-tokyo/live-share", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { enabled: true, includeCosts: false },
+    });
+    expect(shareRes.status).toBe(200);
+    const { liveShareToken } = await shareRes.json();
+    expect(liveShareToken).toMatch(/^live_/);
+
+    // 3. Public GET /api/v1/trips/live-tokyo/live-ops strips expenses and price fields!
+    const liveOpsRes = await req(`/api/v1/trips/live-tokyo/live-ops?token=${liveShareToken}`);
+    expect(liveOpsRes.status).toBe(200);
+    const liveOps = await liveOpsRes.json();
+    expect(liveOps.items).toHaveLength(1);
+    expect(liveOps.items[0].id).toBe("p1");
+    expect(liveOps.items[0].data.price).toBeUndefined();
+
+    // 4. Public GET /api/v1/realtime/viewer-ticket issues a viewer ticket (rejects wrong token)
+    const badTicket = await req("/api/v1/realtime/viewer-ticket?channel=live-tokyo&token=live_wrongtoken123456", {}, {
+      ...env,
+      TRIP_ROOMS: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("ok") }) },
+    });
+    expect(badTicket.status).toBe(403);
+
+    const goodTicket = await req(`/api/v1/realtime/viewer-ticket?channel=live-tokyo&token=${liveShareToken}&name=Alice`, {}, {
+      ...env,
+      TRIP_ROOMS: { idFromName: (n) => n, get: () => ({ fetch: async () => new Response("ok") }) },
+    });
+    expect(goodTicket.status).toBe(200);
+    const ticketJson = await goodTicket.json();
+    expect(ticketJson.role).toBe("viewer");
+    expect(ticketJson.includeCosts).toBe(false);
+
+    // 5. TripRoomDO presence + soft-lock + viewer op_applied price stripping
+    const sockets = [];
+    const editorMsgs = [];
+    const viewerMsgs = [];
+    const makeWs = (bucket, initMeta) => {
+      let meta = initMeta;
+      return {
+        send(m) { bucket.push(JSON.parse(m)); },
+        serializeAttachment(v) { meta = v; },
+        deserializeAttachment() { return meta; },
+      };
+    };
+    const editorWs = makeWs(editorMsgs, { channel: "live-tokyo", label: "Owner", role: "editor", includeCosts: true });
+    const viewerWs = makeWs(viewerMsgs, { channel: "live-tokyo", label: "Alice", role: "viewer", includeCosts: false });
+    sockets.push(editorWs, viewerWs);
+
+    const room = new TripRoomDO({ getWebSockets: () => [...sockets] }, {});
+    // Editor sends focus (soft-lock)
+    room.webSocketMessage(editorWs, JSON.stringify({ type: "focus", activeDay: 2, editingKey: "places:p1" }));
+    const presenceMsg = viewerMsgs.find((m) => m.type === "presence");
+    expect(presenceMsg.count).toBe(2);
+    expect(presenceMsg.members.find((m) => m.label === "Owner").editingKey).toBe("places:p1");
+
+    // Viewer attempts soft-lock -> ignored (editingKey forced null)
+    room.webSocketMessage(viewerWs, JSON.stringify({ type: "focus", activeDay: 1, editingKey: "places:p1" }));
+    const lastPresence = editorMsgs[editorMsgs.length - 1];
+    expect(lastPresence.members.find((m) => m.label === "Alice").editingKey).toBeNull();
+
+    // Broadcast op_applied with both place (price) + expense -> Editor gets all, Viewer gets filtered without prices!
+    await room.fetch(new Request("https://trip-room.internal/broadcast", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        type: "op_applied",
+        channel: "live-tokyo",
+        revision: 2,
+        ops: [
+          { op: "upsert", type: "places", id: "p2", data: { name: "Sushi", price: 5000 } },
+          { op: "upsert", type: "expenses", id: "e2", data: { title: "Taxi", cost: 900 } },
+        ],
+      }),
+    }));
+    const editorOp = editorMsgs.find((m) => m.type === "op_applied");
+    const viewerOp = viewerMsgs.find((m) => m.type === "op_applied");
+    expect(editorOp.ops).toHaveLength(2);
+    expect(viewerOp.ops).toHaveLength(1);
+    expect(viewerOp.ops[0].id).toBe("p2");
+    expect(viewerOp.ops[0].data.price).toBeUndefined();
+  });
+
+  it("v4.0 Phase 4: invite-gated Magic Link registration, First-Party Cookie JWT, tampered JWT rejection, cross-tenant /user/global isolation, and trip_members RBAC", async () => {
+    // 1. Admin creates an invite code with maxUses = 2
+    const invRes = await req("/api/v1/invites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { code: "FRIENDS-2026", maxUses: 2 },
+    });
+    expect(invRes.status).toBe(201);
+
+    // Helper: Magic Link request + verify
+    const loginViaMagicLink = async (email, inviteCode) => {
+      const reqRes = await req("/api/v1/auth/magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: { email, inviteCode },
+      });
+      expect(reqRes.status).toBe(200);
+      const { debugToken } = await reqRes.json();
+      const verRes = await req("/api/v1/auth/magic-link/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: { token: debugToken },
+      });
+      return { debugToken, verRes };
+    };
+
+    // 2. Alice registers with FRIENDS-2026 (1/2) -> receives HttpOnly Secure SameSite=Lax Cookie + JWT
+    const alice = await loginViaMagicLink("alice@example.com", "FRIENDS-2026");
+    expect(alice.verRes.status).toBe(200);
+    const setCookie = alice.verRes.headers.get("Set-Cookie") || "";
+    expect(setCookie).toContain("ltp_session=");
+    expect(setCookie).toContain("HttpOnly");
+    expect(setCookie).toContain("Secure");
+    expect(setCookie).toContain("SameSite=Lax");
+    const aliceData = await alice.verRes.json();
+    const aliceJwt = aliceData.accessToken;
+
+    // Replay of same single-use Magic Link -> 401
+    const replayRes = await req("/api/v1/auth/magic-link/verify", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: { token: alice.debugToken },
+    });
+    expect(replayRes.status).toBe(401);
+
+    // 3. Bob registers with FRIENDS-2026 (2/2) -> 200
+    const bob = await loginViaMagicLink("bob@example.com", "FRIENDS-2026");
+    expect(bob.verRes.status).toBe(200);
+    const bobJwt = (await bob.verRes.json()).accessToken;
+
+    // 4. Charlie tries exhausted FRIENDS-2026 (3rd user) -> 403
+    const charlie = await loginViaMagicLink("charlie@example.com", "FRIENDS-2026");
+    expect(charlie.verRes.status).toBe(403);
+
+    // 5. Cookie-based auth (/api/v1/auth/me) works & tampered JWT is rejected
+    const meRes = await req("/api/v1/auth/me", {
+      headers: { Cookie: `ltp_session=${encodeURIComponent(aliceJwt)}` },
+    });
+    const meBody = await meRes.json();
+    expect(meBody.authenticated).toBe(true);
+    expect(meBody.user.email).toBe("alice@example.com");
+
+    const tamperedJwt = `${aliceJwt.slice(0, -4)}AAAA`;
+    const tamperedMe = await (await req("/api/v1/auth/me", {
+      headers: { Authorization: `Bearer ${tamperedJwt}` },
+    })).json();
+    expect(tamperedMe.authenticated).toBe(false);
+
+    // 6. Strict /api/v1/user/global cross-tenant isolation
+    const aliceGlobalWrite = await req("/api/v1/user/global", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${aliceJwt}`, "Content-Type": "application/json" },
+      body: { ops: [{ op: "upsert", type: "collections", id: "col-1", data: { name: "Alice Secret Cafe" } }] },
+    });
+    expect(aliceGlobalWrite.status).toBe(200);
+
+    const bobGlobalRead = await (await req("/api/v1/user/global", {
+      headers: { Authorization: `Bearer ${bobJwt}` },
+    })).json();
+    expect(bobGlobalRead.data.collections).toHaveLength(0);
+
+    // 7. Cross-tenant trip RBAC: Alice creates private trip -> Bob gets 403 -> viewer (GET ok, PATCH 403) -> editor (PATCH 200)
+    const aliceCreate = await req("/api/v1/trips/alice-kyoto/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${aliceJwt}`, "Content-Type": "application/json" },
+      body: { ops: [{ op: "upsert", type: "places", id: "k1", data: { name: "Kiyomizu-dera" } }] },
+    });
+    expect(aliceCreate.status).toBe(200);
+
+    const bobDenied = await req("/api/v1/trips/alice-kyoto/ops", {
+      headers: { Authorization: `Bearer ${bobJwt}` },
+    });
+    expect(bobDenied.status).toBe(403);
+
+    // Alice invites Bob as viewer
+    const addViewer = await req("/api/v1/trips/alice-kyoto/members", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${aliceJwt}`, "Content-Type": "application/json" },
+      body: { email: "bob@example.com", role: "viewer" },
+    });
+    expect(addViewer.status).toBe(200);
+
+    const bobReadOk = await req("/api/v1/trips/alice-kyoto/ops", {
+      headers: { Authorization: `Bearer ${bobJwt}` },
+    });
+    expect(bobReadOk.status).toBe(200);
+
+    const bobWriteDenied = await req("/api/v1/trips/alice-kyoto/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${bobJwt}`, "Content-Type": "application/json" },
+      body: { ops: [{ op: "upsert", type: "places", id: "k2", data: { name: "Gion" } }] },
+    });
+    expect(bobWriteDenied.status).toBe(403);
+
+    // Alice upgrades Bob to editor -> Bob can PATCH
+    await req("/api/v1/trips/alice-kyoto/members", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${aliceJwt}`, "Content-Type": "application/json" },
+      body: { email: "bob@example.com", role: "editor" },
+    });
+    const bobWriteOk = await req("/api/v1/trips/alice-kyoto/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${bobJwt}`, "Content-Type": "application/json" },
+      body: { ops: [{ op: "upsert", type: "places", id: "k2", data: { name: "Gion" } }] },
+    });
+    expect(bobWriteOk.status).toBe(200);
   });
 });

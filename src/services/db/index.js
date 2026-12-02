@@ -102,6 +102,34 @@ export async function restoreAllIndexedDBData(bundle) {
     return true;
 }
 
+// ── R-11：單點本機異動通知與遠端拉取靜音防迴圈守衛 (Echo-Loop Guard) ──────
+let remoteSyncDepth = 0;
+
+export function isInRemoteSyncGuard() {
+    return remoteSyncDepth > 0;
+}
+
+export async function withRemoteSyncGuard(fn) {
+    remoteSyncDepth += 1;
+    try {
+        return await fn();
+    } finally {
+        remoteSyncDepth = Math.max(0, remoteSyncDepth - 1);
+    }
+}
+
+function emitLocalMutation(storeName, op, id, data = null) {
+    if (remoteSyncDepth > 0) return;
+    if (typeof window === 'undefined' || !id) return;
+    try {
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName, op, id: String(id), data },
+        }));
+    } catch {
+        // ignore in non-browser environments
+    }
+}
+
 // ── Generic Store Operations ──────────────────────────────────────────
 
 async function getAll(storeName) {
@@ -121,12 +149,15 @@ async function putItem(storeName, item) {
         updatedAt: item.updatedAt || Date.now()
     };
     await db.put(storeName, itemWithTimestamp);
+    emitLocalMutation(storeName, 'upsert', itemWithTimestamp.id || itemWithTimestamp.countryCode, itemWithTimestamp);
     return itemWithTimestamp;
 }
 
 async function deleteItem(storeName, id) {
     const db = await getDB();
-    return db.delete(storeName, id);
+    const res = await db.delete(storeName, id);
+    emitLocalMutation(storeName, 'delete', id, null);
+    return res;
 }
 
 async function getByIndex(storeName, indexName, value) {
