@@ -4,6 +4,22 @@
 
 ---
 
+## v4.1.0 — Cloudflare 進階 Bindings 擴充（Version Metadata、原生雙級 Rate Limiter、Workflows、AI Search）與完整三語 i18n · 2026-12-02
+
+### Cloudflare 10 Bindings 全棧升級（100% 相容 Free Plan）
+- **Version Metadata (`CF_VERSION_METADATA`)**：自動注入真實部署 `id` / `timestamp` 至 `/api/v1/health` (`workerDeployment`)，並於頂部雲端狀態面板即時顯示 `Worker v4.1.0 · #<shortId>`。
+- **原生雙級 Rate Limiters (`AUTH_RATE_LIMITER` 20/60s + `API_RATE_LIMITER` 120/60s)**：保護登入端點（明確豁免唯讀 `GET /api/v1/auth/me` 防辦公室 NAT 誤殺）與 `/api/v1/ai/*`、`/mcp`（依 `userId || keyId || ip` 分桶），未綁定時優雅回退並於超限回傳標準 `429` + `Retry-After: 60`。
+- **Cloudflare Workflows (`DailyDigestWorkflow`)**：`scheduled()` 優先派發耐久型批次推播（每步處理 5 頻道 + 3 次指數退避重試 + `cron_runs` 冪等防重 + 安全吞掉 `10405` 重複 ID）；新增 `GET /api/v1/workflows/digest/:id` 與 `POST /api/v1/notify/test?async=true`（CI 條件開關 `ENABLE_WORKFLOWS=true`）。
+- **AI Search (`TRIP_SEARCH` · 條件開關 `AI_SEARCH_INSTANCE_NAME`)**：新增 `POST /api/v1/ai/search`、`/api/v1/ai/chat` `includeDocs` 檢索增強與 MCP 第 13 組工具 **`search_trip_docs`**，強制於後端鎖定 `filters: { type: "eq", key: "folder", value: "media/<channel>/" }` 杜絕跨團資料外洩；前端 `AiAssistantDrawer` 新增「📎 同步檢索本行程憑證與日誌」開關與來源晶片。
+- **部署與測試加固**：`wrangler.toml` 升級 `compatibility_date = "2026-03-27"` 並加上 `deploy.yml` `--keep-vars`；`vite.config.js` 加入 Vitest 專用 `cloudflare:workers` mock alias；`d1Hybrid.test.mjs` 擴充至 18 項整合測試（全倉 **33 Suites / 118 Tests** 通過），OpenAPI 同步升級至 `4.1.0`（31 個端點）。
+
+### 完整多租戶前端 UI、Live Share 與三語 i18n 收尾
+- 新增 `TeamAuthModal.jsx`、`teamAuthService.js`（Google RS256 + Magic Link + 邀請碼管理 + `trip_members` RBAC）與 `App.jsx` `?magicToken=` 自動核銷。
+- 補齊 `ShareButton.jsx` Live Share 建立按鈕與 `App.jsx` `?live=&ch=` 唯讀即時觀看橫幅；`autoPushSyncService`、`globalSyncService` (`/api/v1/user/global`) 與 `TrekHeader` WS 全面支援團隊 Cookie / JWT 登入。
+- 完成 `TrekHeader`、`TeamAuthModal`、`SplitPlannerView`、`ExportImportModal`、`SearchFilterBar`、`TripCalendar`、`TripMap`、`App` 全量三語 JSON 翻譯（`locales.test.js` 100% 對齊）。
+
+---
+
 ## v4.0.0 — 多租戶即時協作架構升級 (Phase 1 ～ 4)、標準三語 i18n、全地圖搜尋與時間順序防呆 · 2026-12-02
 
 全面升級至支援 **100+ 成員與 20 人並發即時編輯／同步觀看** 的 Cloudflare 全棧多租戶架構（6 Bindings + 5 D1 Migrations），並同步完成前端國際化、全地圖搜尋與行程時間排序防呆：

@@ -380,5 +380,8 @@
   "exportModal.downloadBackupBtn": "下載完整備份 (.json)",
   "exportModal.diagTitle": "系統除錯診斷包 (Diagnostic Dump)",
   "exportModal.diagDesc": "零成本客戶端診斷報告。一鍵匯出瀏覽器環境、IndexedDB 儲存庫健康狀態與記錄統計（不含敏感個資），供排查資料異常或離線同步疑難問題。",
-  "exportModal.downloadDiagBtn": "下載系統診斷報告 (.json)"
+  "exportModal.downloadDiagBtn": "下載系統診斷報告 (.json)",
+  "header.workerDeployment": "Worker 部署：v{{version}} · #{{id}}",
+  "ai.includeDocsToggle": "📎 同步檢索本行程憑證與日誌",
+  "ai.docSourcesTitle": "📄 參考憑證來源："
 }

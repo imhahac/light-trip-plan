@@ -15,6 +15,7 @@ import {
     applyAiProposal,
 } from '../../services/ai/tripAssistantService';
 import { placeItemRepo } from '../../services/db';
+import { resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 
@@ -34,6 +35,8 @@ export default function AiAssistantDrawer() {
     const [input, setInput] = useState('');
     const [isSending, setIsSending] = useState(false);
     const [remainingToday, setRemainingToday] = useState(null);
+    const [aiSearchBound, setAiSearchBound] = useState(false);
+    const [includeDocs, setIncludeDocs] = useState(true);
     const welcomeText = t('ai.welcome');
     const [messages, setMessages] = useState([
         {
@@ -52,6 +55,20 @@ export default function AiAssistantDrawer() {
             listRef.current.scrollTop = listRef.current.scrollHeight;
         }
     }, [messages, isOpen]);
+
+    useEffect(() => {
+        if (!isOpen) return undefined;
+        const base = resolveTeamApiBaseUrl();
+        if (!base) return undefined;
+        const controller = new AbortController();
+        fetch(`${base}/api/v1/health`, { signal: controller.signal })
+            .then((r) => (r.ok ? r.json() : null))
+            .then((data) => {
+                if (data) setAiSearchBound(Boolean(data.aiSearchBound));
+            })
+            .catch(() => {});
+        return () => controller.abort();
+    }, [isOpen]);
 
     if (isSharedView) return null;
 
@@ -87,6 +104,7 @@ export default function AiAssistantDrawer() {
                 byokApiKey: byokKey,
                 message: trimmed,
                 tripContext,
+                includeDocs: provider === 'workers-ai' && aiSearchBound && includeDocs,
             });
             if (typeof res.remainingToday === 'number') setRemainingToday(res.remainingToday);
             setMessages((prev) => [
@@ -96,6 +114,7 @@ export default function AiAssistantDrawer() {
                     role: 'assistant',
                     text: res.reply || '已整理建議如下：',
                     proposals: res.proposals || [],
+                    docSources: res.docSources || [],
                 },
             ]);
         } catch (err) {
@@ -206,6 +225,17 @@ export default function AiAssistantDrawer() {
                                     className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
                                 />
                             )}
+                            {provider === 'workers-ai' && aiSearchBound && (
+                                <label className="w-full flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 cursor-pointer pt-0.5">
+                                    <input
+                                        type="checkbox"
+                                        checked={includeDocs}
+                                        onChange={(e) => setIncludeDocs(e.target.checked)}
+                                        className="rounded border-slate-300 text-indigo-600"
+                                    />
+                                    <span>{t('ai.includeDocsToggle')}</span>
+                                </label>
+                            )}
                         </div>
 
                         {/* Privacy Consent Banner */}
@@ -240,6 +270,21 @@ export default function AiAssistantDrawer() {
                                     >
                                         {m.id === 'welcome' ? welcomeText : m.text}
                                     </div>
+
+                                    {Array.isArray(m.docSources) && m.docSources.length > 0 && (
+                                        <div className="mt-1.5 flex flex-wrap items-center gap-1 max-w-[88%]">
+                                            <span className="text-[10px] font-bold text-slate-500">{t('ai.docSourcesTitle')}</span>
+                                            {m.docSources.map((src, sIdx) => (
+                                                <span
+                                                    key={`${src.filename}-${sIdx}`}
+                                                    className="px-2 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[10px] font-mono font-semibold text-indigo-700"
+                                                    title={src.snippet || ''}
+                                                >
+                                                    {src.filename}
+                                                </span>
+                                            ))}
+                                        </div>
+                                    )}
 
                                     {Array.isArray(m.proposals) && m.proposals.length > 0 && (
                                         <div className="w-full mt-2 space-y-2">

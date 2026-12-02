@@ -167,6 +167,8 @@ flowchart TD
 | `CF_PAGES_PROJECT_NAME` | ⚪ 選配 | Cloudflare Pages 專案名稱（啟用 CI 自動以 `VITE_BASE_PATH=/` 雙軌部署至 `trip.<domain>`） | `light-trip-plan` |
 | `ENABLE_DURABLE_OBJECTS` | ⚪ 選配 | 設為 `true` 動態注入 `TripRoomDO` SQLite DO 綁定（啟用即時廣播、Presence、軟鎖與唯讀觀看） | `true` |
 | `ENABLE_ANALYTICS_ENGINE` | ⚪ 選配 | 設為 `true` 動態注入 `ANALYTICS` (`light_trip_metrics`) 綁定（需先於 Cloudflare Dashboard 建立同名 Dataset） | `true` |
+| `ENABLE_WORKFLOWS` | ⚪ 選配 | 設為 `true` 動態注入 `DailyDigestWorkflow`（Cloudflare Workflows 耐久批次每日推播） | `true` |
+| `AI_SEARCH_INSTANCE_NAME` | ⚪ 選配 | 填入於 Dashboard 建立之 AI Search 實例名稱（啟用 R2 單頻道憑證語意檢索與 MCP `search_trip_docs`） | `light-trip-docs` |
 
 ---
 

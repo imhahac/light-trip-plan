@@ -134,8 +134,10 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離） |
 | `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI 免費收據影像辨識（含全站與每戶每日額度保護） |
 | `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON |
-| `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（回傳結構化 Apply / Discard 變更提案） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，12 核心 Tools，嚴格權限與頻道隔離 + 429 限流） |
+| `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
+| `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
+| `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
+| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，13 核心 Tools 含 `search_trip_docs`，嚴格權限與頻道隔離 + 原生限流） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
 

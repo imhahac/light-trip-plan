@@ -7,12 +7,12 @@
 [![Tests](https://img.shields.io/badge/Tests-33%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
-[![Worker API](https://img.shields.io/badge/Worker%20API-v4.0%20Multi--Tenant%20%2B%20Realtime%20%2B%20MCP-cyan)](./docs/api-guide.md)
+[![Worker API](https://img.shields.io/badge/Worker%20API-v4.1%2010--Bindings%20%2B%20Workflows%20%2B%20MCP-cyan)](./docs/api-guide.md)
 
-> **Light Trip Plan (v4.0)** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
-> 全系統預設無中心資料庫依賴，隱私 100% 本地留存，支援標準 JSON 語系檔之 **繁體中文 / English / 日本語** 三語介面，內建 **全地圖通用地點搜尋**、**口袋景點庫 (Collections)**、**周邊景點探索 (Explore Nearby)**、**AI 旅遊規劃助手 (Apply/Discard 變更卡)**、**特休連假規劃器 (Vacay)**、**世界足跡統計 (Atlas)** 與 **旅途日誌 (Journey)**；並提供選配之 **Cloudflare Worker v4.0 全棧多租戶即時協作架構**（支援 100+ 成員與 20 人並發即時編輯、D1 項目列級正規化 `trip_items` 零覆蓋併發、Durable Objects 即時 Presence / 軟鎖與唯讀同步觀看、AI Gateway + Workers AI 免 Key 辨識與聊天、Workers Analytics Engine + Traces 可觀測性、Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC、R2 50MB 頻道配額與批次簽名、**Streamable HTTP MCP Server 12 工具**、Email Workers 防偽轉寄入庫、Cron 每日 LINE/Resend 推播與 Turnstile 防護）。
+> **Light Trip Plan (v4.1)** 是一套專為進階旅人、戶外健行/公路旅行玩家、商務出差與外站機票愛好者打造的 **100% Client-Side 離線優先 (Offline-First)** 智慧旅遊規劃、向量地圖路線求解與多幣別清帳平台。
+> 全系統預設無中心資料庫依賴，隱私 100% 本地留存，支援標準 JSON 語系檔之 **繁體中文 / English / 日本語** 三語介面，內建 **全地圖通用地點搜尋**、**口袋景點庫 (Collections)**、**周邊景點探索 (Explore Nearby)**、**AI 旅遊規劃助手 (Apply/Discard 變更卡 + R2 憑證檢索)**、**特休連假規劃器 (Vacay)**、**世界足跡統計 (Atlas)** 與 **旅途日誌 (Journey)**；並提供選配之 **Cloudflare Worker v4.1 全棧多租戶即時協作架構**（支援 100+ 成員與 20 人並發即時編輯、D1 項目列正規化 `trip_items`、Durable Objects 即時 Presence / 軟鎖與唯讀同步觀看、**原生雙級 Rate Limiters (`20/60s` + `120/60s`)**、**Version Metadata**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**AI Search (`TRIP_SEARCH`) R2 憑證單頻道語意檢索**、AI Gateway + Workers AI、Workers Analytics Engine + Traces、Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC、R2 50MB 頻道配額與 **Streamable HTTP MCP Server 13 工具**）。
 
-🔗 **[線上體驗 Demo](https://imhahac.github.io/light-trip-plan/)** ｜ 📖 **[使用者手冊 (User Guide)](./docs/user-guide.md)** ｜ 🚀 **[Release Notes (v4.0.0)](./docs/release-notes.md)**
+🔗 **[線上體驗 Demo](https://imhahac.github.io/light-trip-plan/)** ｜ 📖 **[使用者手冊 (User Guide)](./docs/user-guide.md)** ｜ 🚀 **[Release Notes (v4.1.0)](./docs/release-notes.md)**
 
 ---
 

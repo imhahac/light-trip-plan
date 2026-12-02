@@ -8,6 +8,7 @@
 
 import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
+import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
@@ -83,6 +84,7 @@ export async function askTripAssistant({
     byokApiKey = '',
     message,
     tripContext,
+    includeDocs = false,
 }) {
     if (!String(message || '').trim()) {
         throw new Error('請輸入問題或規劃需求');
@@ -90,17 +92,19 @@ export async function askTripAssistant({
 
     if (provider === 'workers-ai') {
         const cfg = getStoredApiSyncConfig();
-        if (!cfg?.endpointUrl || !cfg?.apiToken) {
-            throw new Error('使用 Cloudflare Workers AI 請先於「匯入匯出 → API 寫入接口」設定 Worker 端點與金鑰，或切換 BYOK 模式');
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(getStoredTeamUser());
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession)) {
+            throw new Error('使用 Cloudflare Workers AI 請先登入團隊帳號或於「匯入匯出 → API 寫入接口」設定 Worker 端點與金鑰，或切換 BYOK 模式');
         }
-        const base = cfg.endpointUrl.replace(/\/+$/, '');
-        const res = await fetch(`${base}/api/v1/ai/chat?channel=${encodeURIComponent(cfg.channel || 'default')}`, {
+        const headers = { 'Content-Type': 'application/json' };
+        if (effectiveToken) headers.Authorization = `Bearer ${effectiveToken}`;
+        const res = await fetch(`${endpointUrl}/api/v1/ai/chat?channel=${encodeURIComponent(cfg?.channel || 'default')}`, {
             method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${cfg.apiToken}`,
-            },
-            body: JSON.stringify({ message, tripContext }),
+            credentials: 'include',
+            headers,
+            body: JSON.stringify({ message, tripContext, includeDocs: Boolean(includeDocs) }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `Workers AI 對話失敗 (HTTP ${res.status})`);
@@ -108,6 +112,7 @@ export async function askTripAssistant({
             provider: 'workers-ai',
             reply: data.reply || '',
             proposals: sanitizeAiProposals(data.proposals),
+            docSources: Array.isArray(data.docSources) ? data.docSources : [],
             remainingToday: data.remainingToday,
         };
     }

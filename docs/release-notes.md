@@ -17,6 +17,19 @@
 
 ---
 
+## 🎉 v4.1.0 (GA) — Cloudflare 10 Bindings 升級（Version Metadata、Rate Limiter、Workflows、AI Search）與多租戶完整前端
+
+- **發布日期**：2026-12-02
+- **發布類型**：Minor Release（100% 向下相容 v4.0.0，全數支援 Cloudflare Workers Free Plan）
+- **重點交付**：
+  1. **Version Metadata (`CF_VERSION_METADATA`)**：`/api/v1/health` 輸出真實 `workerDeployment` ID 與時間戳，並顯示於前端雲端狀態面板。
+  2. **原生雙級 Rate Limiter (`AUTH_RATE_LIMITER` 20/60s + `API_RATE_LIMITER` 120/60s)**：零 D1/KV 消耗防暴力破解與 AI/MCP 濫用（豁免唯讀 `/api/v1/auth/me` 並依 `userId || keyId || ip` 分桶）。
+  3. **Cloudflare Workflows (`DailyDigestWorkflow`)**：耐久多步驟每日推播（每步 5 頻道 + 3 次指數退避重試 + `10405` 防重 + `GET /api/v1/workflows/digest/:id`，CI 條件開關 `ENABLE_WORKFLOWS=true`）。
+  4. **AI Search (`TRIP_SEARCH`)**：R2 `light-trip-media` 憑證與日誌語意檢索（強制後端 `folder: "media/<channel>/"` 隔離），整合至 `POST /api/v1/ai/search`、`AiAssistantDrawer` 開關與 MCP 第 13 個工具 `search_trip_docs`（CI 條件開關 `AI_SEARCH_INSTANCE_NAME`）。
+  5. **完整前端多租戶 UI & Live Share & 三語 i18n**：補齊 `TeamAuthModal`、`?magicToken=` 自動核銷、`ShareButton` Live Share 連結、`?live=&ch=` 唯讀觀看橫幅、`/api/v1/user/global` 隔離與全站 3 語系完整翻譯（**33 Suites / 118 Tests**、OpenAPI `4.1.0` 31 個端點）。
+
+---
+
 ## 🎉 v4.0.0 (GA) — 多租戶即時協作、列級併發引擎與商業級體驗升級
 
 - **發布日期**：2026-12-02

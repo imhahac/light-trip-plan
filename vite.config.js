@@ -1,5 +1,6 @@
 import dns from 'node:dns'
 import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { execSync } from 'node:child_process'
 import { defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
@@ -48,6 +49,17 @@ function emitVersionJsonPlugin() {
 
 // https://vitejs.dev/config/
 export default defineConfig({
+    ...(process.env.VITEST === 'true'
+        ? {
+            resolve: {
+                alias: {
+                    'cloudflare:workers': fileURLToPath(
+                        new URL('./cloudflare-worker/test/mocks/cloudflareWorkers.mjs', import.meta.url)
+                    ),
+                },
+            },
+        }
+        : {}),
     define: {
         __APP_VERSION__: JSON.stringify(APP_VERSION),
         __BUILD_SHA__: JSON.stringify(BUILD_SHA),

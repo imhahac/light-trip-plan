@@ -1,3 +1,4 @@
+import { WorkflowEntrypoint } from "cloudflare:workers";
 import { parseRawEmail, resolveEmailTargetChannel } from "./lib/mimeParser.js";
 import { handleMcpRpc } from "./lib/mcpHandler.js";
 
@@ -334,8 +335,8 @@ function buildOpenApiSpec(origin) {
     openapi: "3.1.0",
     info: {
       title: "Light Trip Plan Worker API",
-      version: "4.0.0",
-      description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP + Dual Cron + Edge Cache).",
+      version: "4.1.0",
+      description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP 13 Tools + Dual Cron + Edge Cache).",
     },
     servers: [{ url: origin }],
     components: {
@@ -381,10 +382,16 @@ function buildOpenApiSpec(origin) {
         post: { summary: "Workers AI booking/confirmation text extractor (default 50/day D1 quota guard)" },
       },
       "/api/v1/ai/chat": {
-        post: { summary: "Workers AI travel assistant returning structured Apply/Discard proposals (default 50/day D1 quota guard)" },
+        post: { summary: "Workers AI travel assistant returning structured Apply/Discard proposals (optional includeDocs RAG via AI Search)" },
+      },
+      "/api/v1/ai/search": {
+        post: { summary: "Semantic search over channel-isolated R2 PDFs and journal docs via Cloudflare AI Search (folder=media/<ch>/)" },
       },
       "/api/v1/notify/test": {
-        post: { summary: "Preview (?dryRun=true) or dispatch daily LINE + Resend digest (Master Admin only)" },
+        post: { summary: "Preview (?dryRun=true) or dispatch daily LINE + Resend digest (supports ?async=true via DailyDigestWorkflow, Master Admin only)" },
+      },
+      "/api/v1/workflows/digest/{id}": {
+        get: { summary: "Inspect DailyDigestWorkflow execution status (Master Admin only)" },
       },
       "/api/v1/realtime/ticket": {
         post: { summary: "Issue 60s single-use WebSocket ticket for TripRoomDO" },
@@ -2753,6 +2760,123 @@ export class TripRoomDO {
   }
 }
 
+// ── v4.1.0 原生 Rate Limiter 輔助（未綁定時優雅回退，不中斷本地測試） ──────────
+async function checkNativeRateLimit(env, bucketName, key) {
+  const limiter = env?.[bucketName];
+  if (!limiter || typeof limiter.limit !== "function") {
+    return { allowed: true, native: false };
+  }
+  try {
+    const res = await limiter.limit({ key: String(key || "anonymous").slice(0, 128) });
+    return { allowed: Boolean(res?.success), native: true };
+  } catch {
+    return { allowed: true, native: false };
+  }
+}
+
+// ── v4.1.0 Cloudflare AI Search（強制鎖定 R2 media/<channel>/ 防跨團資料外洩） ──
+async function searchChannelR2Docs(env, channel, query, maxResults = 3) {
+  const safeChannel = sanitizeChannel(channel);
+  const cleanQuery = String(query || "").trim().slice(0, 2000);
+  if (!env?.TRIP_SEARCH || typeof env.TRIP_SEARCH.search !== "function") {
+    return { available: false, results: [], folder: `media/${safeChannel}/` };
+  }
+  if (!cleanQuery) {
+    return { available: true, results: [], folder: `media/${safeChannel}/` };
+  }
+  // 官方規範：R2 folder metadata 必須帶結尾斜線 '/'
+  const folderPrefix = `media/${safeChannel}/`;
+  const raw = await env.TRIP_SEARCH.search({
+    query: cleanQuery,
+    max_num_results: Math.max(1, Math.min(10, Number(maxResults) || 3)),
+    filters: {
+      type: "eq",
+      key: "folder",
+      value: folderPrefix,
+    },
+  });
+  const rows = Array.isArray(raw?.data) ? raw.data : (Array.isArray(raw?.results) ? raw.results : []);
+  const results = rows.map((item) => {
+    const snippetParts = Array.isArray(item?.content)
+      ? item.content.map((c) => c?.text || "").filter(Boolean)
+      : [item?.text || item?.snippet || ""].filter(Boolean);
+    return {
+      filename: String(item?.filename || item?.file_id || item?.key || "document"),
+      score: typeof item?.score === "number" ? Number(item.score.toFixed(3)) : null,
+      snippet: snippetParts.join(" ").trim().slice(0, 800),
+    };
+  }).filter((r) => r.snippet);
+
+  return {
+    available: true,
+    folder: folderPrefix,
+    results,
+  };
+}
+
+// ── v4.1.0 Cloudflare Workflows：DailyDigestWorkflow（每步批次 5 頻道 + 指數退避重試） ──
+const WORKFLOW_CHANNELS_PER_STEP = 5;
+const WORKFLOW_MAX_CHANNELS = 200;
+
+export class DailyDigestWorkflow extends WorkflowEntrypoint {
+  async run(event, step) {
+    const params = event?.payload || {};
+    const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(String(params.targetDate || ""))
+      ? String(params.targetDate)
+      : getTaipeiDateStr();
+    const dryRun = Boolean(params.dryRun);
+    const force = Boolean(params.force);
+
+    const channels = await step.do("collect-channels", async () => {
+      if (Array.isArray(params.channels) && params.channels.length > 0) {
+        return params.channels.map((c) => sanitizeChannel(c)).filter(Boolean).slice(0, WORKFLOW_MAX_CHANNELS);
+      }
+      if (this.env?.CRON_NOTIFY_CHANNELS) {
+        return String(this.env.CRON_NOTIFY_CHANNELS)
+          .split(",")
+          .map((c) => sanitizeChannel(c))
+          .filter(Boolean)
+          .slice(0, WORKFLOW_MAX_CHANNELS);
+      }
+      if (this.env?.TRIPS_DB) {
+        const all = await d1ListChannels(this.env);
+        return all.slice(0, WORKFLOW_MAX_CHANNELS);
+      }
+      return [];
+    });
+
+    const summary = { targetDate, totalChannels: channels.length, batches: 0, dispatched: 0, errors: 0 };
+    for (let i = 0; i < channels.length; i += WORKFLOW_CHANNELS_PER_STEP) {
+      const batchIdx = Math.floor(i / WORKFLOW_CHANNELS_PER_STEP);
+      const batch = channels.slice(i, i + WORKFLOW_CHANNELS_PER_STEP);
+      const batchOut = await step.do(
+        `dispatch-batch-${batchIdx}`,
+        { retries: { limit: 3, delay: "10 seconds", backoff: "exponential" } },
+        async () => {
+          let okCount = 0;
+          let errCount = 0;
+          for (const ch of batch) {
+            try {
+              await dispatchDailyNotifyForChannel(this.env, ch, { targetDate, dryRun, force });
+              okCount += 1;
+            } catch (err) {
+              errCount += 1;
+              auditLog("workflow_notify_channel_error", { channel: ch, targetDate, error: err?.message || String(err) });
+            }
+          }
+          return { okCount, errCount };
+        }
+      );
+      summary.batches += 1;
+      summary.dispatched += Number(batchOut?.okCount || 0);
+      summary.errors += Number(batchOut?.errCount || 0);
+    }
+
+    auditLog("workflow_daily_digest_done", summary);
+    return summary;
+  }
+}
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -2785,18 +2909,29 @@ export default {
 
     // ── 公開診斷與規格端點 (零 KV 寫入) ──────────────────────────────────────
     if (url.pathname === "/api/v1/health" && request.method === "GET") {
+      const verMeta = env.CF_VERSION_METADATA
+        ? {
+            id: env.CF_VERSION_METADATA.id || null,
+            tag: env.CF_VERSION_METADATA.tag || null,
+            timestamp: env.CF_VERSION_METADATA.timestamp || null,
+          }
+        : null;
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "4.0.0",
+        version: "4.1.0",
+        workerDeployment: verMeta,
         storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
         d1Bound: Boolean(env.TRIPS_DB),
         kvBound: Boolean(env.SHARED_TRIPS),
         r2Bound: Boolean(env.TRIP_MEDIA),
         aiBound: Boolean(env.AI),
         aiGatewayId: resolveAiGatewayId(env),
+        aiSearchBound: Boolean(env.TRIP_SEARCH),
         analyticsBound: Boolean(env.ANALYTICS),
         doBound: Boolean(env.TRIP_ROOMS),
+        rateLimiterBound: Boolean(env.AUTH_RATE_LIMITER || env.API_RATE_LIMITER),
+        workflowBound: Boolean(env.DIGEST_WORKFLOW),
         mcpEnabled: true,
         turnstileEnabled: Boolean(env.TURNSTILE_SECRET_KEY),
         emailIngestConfigured: Boolean(env.ALLOWED_EMAIL_SENDERS),
@@ -2887,7 +3022,15 @@ export default {
           const replayed = await replayChannelInbox(env.SHARED_TRIPS, ch);
           return { revision: replayed.revision || 1 };
         },
+        searchChannelDocs: (ch, query, maxResults) => searchChannelR2Docs(env, ch, query, maxResults),
       };
+
+      const mcpRlKey = auth.userId || auth.keyId || getClientIp(request);
+      const mcpRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `mcp:${mcpRlKey}`);
+      if (!mcpRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: "/mcp", method: "POST", status: 429, subjectId: mcpRlKey });
+        return json({ error: "MCP 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
 
       const mcpOut = await handleMcpRpc(rpcReq, { auth, env, helpers });
       auditLog("mcp_rpc", { method: rpcReq?.method, tool: rpcReq?.params?.name || null, keyId: auth.keyId, status: mcpOut.status });
@@ -3493,8 +3636,15 @@ export default {
         return json({ error: auth.error }, auth.status);
       }
       const channel = sanitizeChannel(url.searchParams.get("channel"));
-      const access = checkKeyAuthorization(auth, "read", channel);
+      const access = await checkTripMemberAccess(env, auth, channel, "read");
       if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const aiRlKey = auth.userId || auth.keyId || getClientIp(request);
+      const aiRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${aiRlKey}`);
+      if (!aiRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: aiRlKey });
+        return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
 
       let body = {};
       try {
@@ -3507,11 +3657,29 @@ export default {
         return json({ error: "message 不可為空且上限為 8KB" }, 400);
       }
       const tripContext = String(body.tripContext || "").slice(0, 10000);
+      const includeDocs = body.includeDocs === true;
 
       const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
         trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
         return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK`, quota }, 429);
+      }
+
+      // v4.1.0 選配 AI Search：若開啟 includeDocs 且已綁定 TRIP_SEARCH，先以強制 folder 過濾檢索 R2 憑證
+      let docSources = [];
+      let docContextBlock = "";
+      if (includeDocs && env.TRIP_SEARCH) {
+        try {
+          const docRes = await searchChannelR2Docs(env, channel, userMessage, 3);
+          docSources = docRes.results || [];
+          if (docSources.length > 0) {
+            docContextBlock = "\n\nUploaded Trip Documents (from R2):\n" + docSources
+              .map((d, idx) => `[Doc ${idx + 1}: ${d.filename}]\n${d.snippet}`)
+              .join("\n---\n");
+          }
+        } catch (err) {
+          auditLog("ai_search_rag_warn", { channel, error: err?.message || String(err) });
+        }
       }
 
       let aiResp;
@@ -3539,7 +3707,7 @@ export default {
               },
               {
                 role: "user",
-                content: `Trip Context:\n${tripContext || "(none)"}\n\nUser Request:\n${userMessage}`,
+                content: `Trip Context:\n${tripContext || "(none)"}${docContextBlock}\n\nUser Request:\n${userMessage}`,
               },
             ],
             max_tokens: 768,
@@ -3566,6 +3734,75 @@ export default {
         viaGateway,
         reply,
         proposals,
+        docSources,
+        remainingToday: quota.remaining,
+      });
+    }
+
+    // ── v4.1.0 路由：Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索 (/api/v1/ai/search) ──
+    if (url.pathname === "/api/v1/ai/search" && request.method === "POST") {
+      if (!env.TRIP_SEARCH) {
+        return json({ error: "Cloudflare AI Search (TRIP_SEARCH) 尚未綁定啟用" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求內容" }, 400); }
+      const channel = sanitizeChannel(body.channel || url.searchParams.get("channel"));
+      const access = await checkTripMemberAccess(env, auth, channel, "read");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const rlKey = auth.userId || auth.keyId || getClientIp(request);
+      const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai_search:${rlKey}`);
+      if (!rl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: rlKey });
+        return json({ error: "搜尋請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+
+      const query = String(body.query || "").trim();
+      if (!query || query.length > 2000) {
+        return json({ error: "query 不可為空且上限為 2000 字元" }, 400);
+      }
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        return json({ error: `今日 AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
+      }
+
+      const startedAt = Date.now();
+      const searchRes = await searchChannelR2Docs(env, channel, query, Number(body.maxResults) || 5);
+      let answer = null;
+      if (body.generateAnswer !== false && env.AI && searchRes.results.length > 0) {
+        try {
+          const contextText = searchRes.results
+            .map((r, i) => `[${i + 1}] (${r.filename}): ${r.snippet}`)
+            .join("\n");
+          const aiOut = await runWorkersAiWithFallback(env, {
+            kind: "text",
+            skipCache: false,
+            cacheTtl: 180,
+            payload: {
+              messages: [
+                { role: "system", content: "You are a concise travel document assistant. Answer ONLY based on the provided snippets from the user's trip documents." },
+                { role: "user", content: `Documents:\n${contextText}\n\nQuestion: ${query}` },
+              ],
+              max_tokens: 400,
+            },
+          });
+          answer = typeof aiOut.resp?.response === "string" ? aiOut.resp.response.trim() : null;
+        } catch {
+          // 檢索結果仍正常回傳
+        }
+      }
+      trackMetric(env, { event: "ai_search", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - startedAt, subjectId: rlKey, extra: channel });
+      return json({
+        success: true,
+        channel,
+        folder: searchRes.folder,
+        answer,
+        sources: searchRes.results,
         remainingToday: quota.remaining,
       });
     }
@@ -3586,12 +3823,45 @@ export default {
       const targetDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : getTaipeiDateStr();
       const dryRun = url.searchParams.get("dryRun") === "true";
       const force = url.searchParams.get("force") === "true";
+      const runAsync = url.searchParams.get("async") === "true";
+      if (runAsync && env.DIGEST_WORKFLOW && typeof env.DIGEST_WORKFLOW.create === "function") {
+        const instanceId = `digest-test-${targetDate}-${Date.now()}`;
+        const instance = await env.DIGEST_WORKFLOW.create({
+          id: instanceId,
+          params: { targetDate, channels: [channel], dryRun, force },
+        });
+        return json({ success: true, async: true, workflowInstanceId: instance?.id || instanceId, channel, targetDate, dryRun }, 202);
+      }
       const result = await dispatchDailyNotifyForChannel(env, channel, { targetDate, dryRun, force });
       return json({ success: true, ...result });
     }
 
+    // ── v4.1.0 路由：查詢 DailyDigestWorkflow 執行狀態 (僅 Master Admin) ──
+    const wfMatch = url.pathname.match(/^\/api\/v1\/workflows\/digest\/([^/]+)$/);
+    if (wfMatch && request.method === "GET") {
+      if (!env.DIGEST_WORKFLOW || typeof env.DIGEST_WORKFLOW.get !== "function") {
+        return json({ error: "Cloudflare Workflows (DIGEST_WORKFLOW) 尚未綁定啟用" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (auth.role !== "admin") return json({ error: "僅管理員可查詢 Workflow 狀態 (403)" }, 403);
+      const instanceId = decodeURIComponent(wfMatch[1]);
+      try {
+        const inst = await env.DIGEST_WORKFLOW.get(instanceId);
+        const status = await inst.status();
+        return json({ success: true, instanceId, status });
+      } catch (err) {
+        return json({ error: `找不到 Workflow 實例 (${instanceId})：${err?.message || String(err)}` }, 404);
+      }
+    }
+
     // ── v4.0 Phase 4 路由：多租戶認證 (Google OAuth / Magic Link / Invites / Members / User Global) ──
     if (url.pathname === "/api/v1/auth/google" && request.method === "POST") {
+      const authRl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `auth:${getClientIp(request)}`);
+      if (!authRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "登入請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
@@ -3624,6 +3894,11 @@ export default {
     }
 
     if (url.pathname === "/api/v1/auth/magic-link" && request.method === "POST") {
+      const authRl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `auth:${getClientIp(request)}`);
+      if (!authRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "登入請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
@@ -3673,6 +3948,11 @@ export default {
     }
 
     if (url.pathname === "/api/v1/auth/magic-link/verify" && request.method === "POST") {
+      const authRl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `auth:${getClientIp(request)}`);
+      if (!authRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "驗證請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
@@ -4876,7 +5156,27 @@ export default {
 
       const targetDate = getTaipeiDateStr();
 
-      // 每日行程推播：R-04 分批保護（單次最多處理 20 頻道，避開 Workers Free 50 subrequests 上限）
+      // v4.1.0 優先派發 Cloudflare Workflows 耐久批次推播（每步 5 頻道 + 自動重試，10405 重複 ID 安全略過）
+      if (env.DIGEST_WORKFLOW && typeof env.DIGEST_WORKFLOW.create === "function") {
+        const instanceId = `digest-${targetDate}`;
+        try {
+          await env.DIGEST_WORKFLOW.create({
+            id: instanceId,
+            params: { targetDate, dryRun: false, force: false },
+          });
+          auditLog("cron_workflow_dispatched", { instanceId, targetDate });
+        } catch (err) {
+          const msg = String(err?.message || err || "");
+          if (msg.includes("already exists") || err?.code === 10405) {
+            auditLog("cron_workflow_already_exists", { instanceId, targetDate });
+          } else {
+            auditLog("cron_workflow_dispatch_error", { instanceId, targetDate, error: msg });
+          }
+        }
+        return;
+      }
+
+      // 未綁定 Workflows 時優雅回退原 Cron 同步推播（單次最多 20 頻道保護）
       let targetChannels = [];
       if (env.CRON_NOTIFY_CHANNELS) {
         targetChannels = String(env.CRON_NOTIFY_CHANNELS)

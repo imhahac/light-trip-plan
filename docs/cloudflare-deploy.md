@@ -257,6 +257,8 @@ curl -sS -X POST "$WORKER_URL/mcp" \
 | `CF_PAGES_PROJECT_NAME` | CF-3 | Cloudflare Pages 專案名稱（如 `light-trip-plan`，啟用 CI 以 `VITE_BASE_PATH=/` 自動雙軌發布） |
 | `ENABLE_DURABLE_OBJECTS` | CF-4 / v4.0 | 設為 `true` 啟用 `TripRoomDO`（Hibernatable WS、Presence、軟鎖與唯讀即時觀看） |
 | `ENABLE_ANALYTICS_ENGINE` | v4.0 | 設為 `true` 啟用 `ANALYTICS` 綁定（需先於 Dashboard → Analytics Engine 建立 Dataset `light_trip_metrics`、Binding `ANALYTICS`） |
+| `ENABLE_WORKFLOWS` | v4.1 | 設為 `true` 啟用 `DailyDigestWorkflow`（Cloudflare Workflows 每步 5 頻道耐久批次推播 + 自動重試） |
+| `AI_SEARCH_INSTANCE_NAME` | v4.1 | 填入 Dashboard → AI Search 建立之實例名稱（指向 R2 `light-trip-media`），自動啟用 `TRIP_SEARCH` 單頻道憑證語意檢索 |
 
 ### 3. Cloudflare Worker Secrets / Vars（依需設定）
 - **每日 08:15 推播（單次上限 20 頻道）**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`

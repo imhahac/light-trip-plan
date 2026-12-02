@@ -141,6 +141,18 @@ export const MCP_TOOLS = [
       required: ["channel", "type", "id"],
     },
   },
+  {
+    name: "search_trip_docs",
+    description: "Semantic search over uploaded R2 PDFs, booking confirmations, and journal docs strictly scoped to a single trip channel (requires Cloudflare AI Search binding).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string", description: "Target trip channel" },
+        query: { type: "string", description: "Natural language question or keywords to search" },
+      },
+      required: ["channel", "query"],
+    },
+  },
 ];
 
 function rpcOk(id, result) {
@@ -178,7 +190,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       body: rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "light-trip-plan-mcp", version: "4.0.0" },
+        serverInfo: { name: "light-trip-plan-mcp", version: "4.1.0" },
       }),
     };
   }
@@ -309,6 +321,24 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           })),
         };
       }
+    }
+
+    // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
+    if (toolName === "search_trip_docs") {
+      const channel = sanitizeChannel(args.channel);
+      const access = checkKeyAuthorization(auth, "read", channel);
+      if (!access.allowed) {
+        return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+      }
+      const query = String(args.query || "").trim();
+      if (!query) {
+        return { status: 200, body: rpcErr(id, -32602, "query 不可為空") };
+      }
+      if (typeof helpers?.searchChannelDocs !== "function") {
+        return { status: 200, body: rpcOk(id, toolText({ channel, available: false, results: [], message: "AI Search 尚未啟用" })) };
+      }
+      const searchRes = await helpers.searchChannelDocs(channel, query, 5);
+      return { status: 200, body: rpcOk(id, toolText({ channel, ...searchRes })) };
     }
 
     // ── Write tools ──

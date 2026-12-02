@@ -380,5 +380,8 @@
   "exportModal.downloadBackupBtn": "Download Full Backup (.json)",
   "exportModal.diagTitle": "System Diagnostic Dump",
   "exportModal.diagDesc": "Zero-cost client-side health report. Exports browser environment, IndexedDB store health, and counts (no sensitive personal data) for troubleshooting.",
-  "exportModal.downloadDiagBtn": "Download Diagnostic Report (.json)"
+  "exportModal.downloadDiagBtn": "Download Diagnostic Report (.json)",
+  "header.workerDeployment": "Worker Build: v{{version}} · #{{id}}",
+  "ai.includeDocsToggle": "📎 Search uploaded trip docs & PDFs",
+  "ai.docSourcesTitle": "📄 Referenced documents:"
 }

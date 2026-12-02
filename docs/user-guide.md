@@ -1,4 +1,4 @@
-# 📖 Light Trip Plan 使用者手冊 (`docs/user-guide.md` · v4.0.0)
+# 📖 Light Trip Plan 使用者手冊 (`docs/user-guide.md` · v4.1.0)
 
 歡迎使用 **Light Trip Plan v4.0** —— 專為個人旅人、多人自助旅遊團隊與商務差旅打造的 **離線優先 (Offline-First) 智慧旅遊規劃、3D 地圖導航、多幣別清帳與即時協作平台**。
 

@@ -633,6 +633,9 @@ export default function TrekHeader() {
                                                         { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2 媒體', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' },
                                                         { on: kvSyncMeta.cfHealth.aiBound, label: 'Workers AI', cls: 'bg-violet-500/20 text-violet-300 border-violet-400/30' },
                                                         { on: kvSyncMeta.cfHealth.doBound, label: 'DO 即時室', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.rateLimiterBound, label: 'Rate Limit', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.workflowBound, label: 'Workflows', cls: 'bg-violet-500/20 text-violet-300 border-violet-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.aiSearchBound, label: 'AI Search', cls: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-400/30' },
                                                         { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE 推播', cls: 'bg-green-500/20 text-green-300 border-green-400/30' },
                                                         { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Resend 信件', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30' },
                                                     ].map((item) => (
@@ -648,6 +651,14 @@ export default function TrekHeader() {
                                                         </span>
                                                     ))}
                                                 </div>
+                                                {kvSyncMeta.cfHealth.workerDeployment?.id && (
+                                                    <div className="mt-1.5 text-[10px] font-mono text-slate-400 truncate" title={kvSyncMeta.cfHealth.workerDeployment.timestamp || ''}>
+                                                        {t('header.workerDeployment', {
+                                                            version: kvSyncMeta.cfHealth.version || '4.1.0',
+                                                            id: String(kvSyncMeta.cfHealth.workerDeployment.id).slice(0, 8),
+                                                        })}
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </div>

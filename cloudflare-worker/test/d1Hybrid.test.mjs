@@ -7,7 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, expect, beforeEach } from "vitest";
-import worker, { TripRoomDO } from "../worker.js";
+import worker, { TripRoomDO, DailyDigestWorkflow } from "../worker.js";
 import { parseRawEmail, resolveEmailTargetChannel } from "../lib/mimeParser.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -120,10 +120,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     };
   });
 
-  it("reports v4.0.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
+  it("reports v4.1.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("4.0.0");
+    expect(health.version).toBe("4.1.0");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -1425,5 +1425,130 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       body: { ops: [{ op: "upsert", type: "places", id: "k2", data: { name: "Gion" } }] },
     });
     expect(bobWriteOk.status).toBe(200);
+  });
+
+  it("v4.1.0: exposes Version Metadata, enforces Native Rate Limiters (exempting /auth/me), runs DailyDigestWorkflow in batches of 5, and locks AI Search to folder=media/<ch>/", async () => {
+    const capturedSearchArgs = [];
+    const createdWorkflows = [];
+    let authRlAllowed = true;
+
+    const v41Env = {
+      ...env,
+      CF_VERSION_METADATA: { id: "ver-410-abcdef12", tag: "v4.1.0", timestamp: "2026-12-02T05:50:00Z" },
+      AUTH_RATE_LIMITER: {
+        limit: async () => ({ success: authRlAllowed }),
+      },
+      API_RATE_LIMITER: {
+        limit: async ({ key }) => ({ success: !String(key).includes("throttled") }),
+      },
+      TRIP_SEARCH: {
+        search: async (args) => {
+          capturedSearchArgs.push(args);
+          return {
+            data: [
+              { filename: "media/tokyo2026/hotel-conf.pdf", score: 0.92, content: [{ text: "Check-out is 11:00 AM with free breakfast." }] },
+            ],
+          };
+        },
+      },
+      AI: {
+        run: async () => ({ response: "Check-out is at 11:00 AM and breakfast is included." }),
+      },
+      DIGEST_WORKFLOW: {
+        create: async ({ id, params }) => {
+          if (createdWorkflows.some((w) => w.id === id)) {
+            const err = new Error("Workflow instance already exists");
+            err.code = 10405;
+            throw err;
+          }
+          createdWorkflows.push({ id, params });
+          return { id };
+        },
+        get: async (id) => ({
+          status: async () => ({ status: "complete", output: { id, batches: 2 } }),
+        }),
+      },
+    };
+
+    // 1. Version Metadata & Binding flags on /api/v1/health
+    const hRes = await req("/api/v1/health", {}, v41Env);
+    const hBody = await hRes.json();
+    expect(hBody.version).toBe("4.1.0");
+    expect(hBody.workerDeployment.id).toBe("ver-410-abcdef12");
+    expect(hBody.rateLimiterBound).toBe(true);
+    expect(hBody.workflowBound).toBe(true);
+    expect(hBody.aiSearchBound).toBe(true);
+
+    // 2. AUTH_RATE_LIMITER blocks POST /auth/magic-link with 429, while GET /auth/me stays 200
+    authRlAllowed = false;
+    const blockedMagic = await req("/api/v1/auth/magic-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "test@example.com" },
+    }, v41Env);
+    expect(blockedMagic.status).toBe(429);
+    expect(blockedMagic.headers.get("Retry-After")).toBe("60");
+
+    const meStillOk = await req("/api/v1/auth/me", {}, v41Env);
+    expect(meStillOk.status).toBe(200);
+    authRlAllowed = true;
+
+    // 3. AI Search strictly enforces folder = "media/<channel>/" (trailing slash!) and works via MCP 13th tool
+    const searchRes = await req("/api/v1/ai/search", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { channel: "tokyo2026", query: "What time is check-out?", filters: { folder: "media/other/" } },
+    }, v41Env);
+    expect(searchRes.status).toBe(200);
+    const searchJson = await searchRes.json();
+    expect(searchJson.folder).toBe("media/tokyo2026/");
+    expect(searchJson.sources).toHaveLength(1);
+    expect(capturedSearchArgs[0].filters).toEqual({
+      type: "eq",
+      key: "folder",
+      value: "media/tokyo2026/",
+    });
+
+    const mcpList = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} },
+    }, v41Env);
+    const mcpListJson = await mcpList.json();
+    expect(mcpListJson.result.tools.some((t) => t.name === "search_trip_docs")).toBe(true);
+
+    // 4. DailyDigestWorkflow batches 7 channels into 2 unique steps (5 + 2) & scheduled() swallows 10405 duplicate ID
+    const wf = new DailyDigestWorkflow({}, v41Env);
+    const stepNames = [];
+    const mockStep = {
+      do: async (name, optsOrFn, maybeFn) => {
+        stepNames.push(name);
+        const fn = typeof optsOrFn === "function" ? optsOrFn : maybeFn;
+        return await fn();
+      },
+    };
+    const wfOut = await wf.run({
+      payload: {
+        targetDate: "2026-12-24",
+        dryRun: true,
+        channels: ["c1", "c2", "c3", "c4", "c5", "c6", "c7"],
+      },
+    }, mockStep);
+    expect(wfOut.totalChannels).toBe(7);
+    expect(wfOut.batches).toBe(2);
+    expect(stepNames).toEqual(["collect-channels", "dispatch-batch-0", "dispatch-batch-1"]);
+
+    // Cron scheduled() twice on same day -> second 10405 duplicate is safely swallowed
+    await worker.scheduled({ cron: "15 0 * * *" }, v41Env, null);
+    await worker.scheduled({ cron: "15 0 * * *" }, v41Env, null);
+    expect(createdWorkflows).toHaveLength(1);
+
+    // Admin status endpoint
+    const stRes = await req(`/api/v1/workflows/digest/${createdWorkflows[0].id}`, {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    }, v41Env);
+    expect(stRes.status).toBe(200);
+    const stJson = await stRes.json();
+    expect(stJson.status.status).toBe("complete");
   });
 });

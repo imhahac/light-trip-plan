@@ -380,5 +380,8 @@
   "exportModal.downloadBackupBtn": "完全バックアップをダウンロード (.json)",
   "exportModal.diagTitle": "システム診断ダンプ (Diagnostic Dump)",
   "exportModal.diagDesc": "ブラウザ環境・IndexedDB 健全性・件数統計（個人機密を含まない）を出力し、データ異常やオフライン同期の調査に利用できます。",
-  "exportModal.downloadDiagBtn": "診断レポートをダウンロード (.json)"
+  "exportModal.downloadDiagBtn": "診断レポートをダウンロード (.json)",
+  "header.workerDeployment": "Worker デプロイ：v{{version}} · #{{id}}",
+  "ai.includeDocsToggle": "📎 アップロード済みの旅程PDF・日誌を検索",
+  "ai.docSourcesTitle": "📄 参照ドキュメント："
 }

@@ -115,6 +115,8 @@ jobs:
           ENABLE_AI: ${{ vars.ENABLE_WORKERS_AI }}
           ENABLE_DO: ${{ vars.ENABLE_DURABLE_OBJECTS }}
           ENABLE_ANALYTICS: ${{ vars.ENABLE_ANALYTICS_ENGINE }}
+          ENABLE_WORKFLOWS: ${{ vars.ENABLE_WORKFLOWS }}
+          AI_SEARCH_INSTANCE: ${{ vars.AI_SEARCH_INSTANCE_NAME }}
         run: |
           # 將 wrangler.toml 中的 __KV_ID__ 替換為 GitHub Variables 中的值
           sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
@@ -144,6 +146,16 @@ jobs:
             printf '\n[[analytics_engine_datasets]]\nbinding = "ANALYTICS"\ndataset = "light_trip_metrics"\n' >> cloudflare-worker/wrangler.toml
           fi
 
+          # 若已設定 ENABLE_WORKFLOWS=true，自動附加 Cloudflare Workflows 耐久批次推播綁定
+          if [ "$ENABLE_WORKFLOWS" = "true" ]; then
+            printf '\n[[workflows]]\nname = "daily-digest-workflow"\nbinding = "DIGEST_WORKFLOW"\nclass_name = "DailyDigestWorkflow"\n' >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若已於 Dashboard 建立 AI Search 實例並設定 AI_SEARCH_INSTANCE_NAME，自動附加 R2 語意檢索綁定
+          if [ -n "$AI_SEARCH_INSTANCE" ]; then
+            printf '\n[[ai_search]]\nbinding = "TRIP_SEARCH"\ninstance_name = "%s"\n' "$AI_SEARCH_INSTANCE" >> cloudflare-worker/wrangler.toml
+          fi
+
       - name: Validate Cloudflare Worker (Dry Run)
         if: steps.check-config.outputs.configured == 'true'
         uses: cloudflare/wrangler-action@v4
@@ -166,6 +178,7 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare-worker'
+          command: deploy --keep-vars
 
   # 4. 部署 Cloudflare Pages 雙軌主站 (VITE_BASE_PATH=/，條件式啟用：需設定 CF_PAGES_PROJECT_NAME)
   deploy-cf-pages:
