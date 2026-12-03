@@ -644,6 +644,62 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         });
     }, [activeDayInfo?.date, activeReservations, activeDayPlaces]);
 
+    // 尚未轉入當日下方時間軸的活動項目（排除機票與住宿）
+    const unmergedDayActivities = useMemo(
+        () => dayReservations.filter((r) => r.type !== 'flight' && r.type !== 'hotel' && r.type !== 'accommodation'),
+        [dayReservations]
+    );
+
+    const handleSyncDayActivitiesToTimeline = async () => {
+        if (!activeTrip?.id || unmergedDayActivities.length === 0) return;
+        const dayIdx = selectedDayIndex;
+        const currentPlaces = dayPlacesMap[dayIdx] || [];
+        const beforeSnapshot = currentPlaces.map((p) => ({ ...p }));
+
+        const converted = unmergedDayActivities.map((res, idx) => {
+            const rawLat = res.activityDetails?.lat ?? res.lat;
+            const rawLng = res.activityDetails?.lng ?? res.lng;
+            const lat = rawLat !== undefined && rawLat !== null && rawLat !== '' && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
+            const lng = rawLng !== undefined && rawLng !== null && rawLng !== '' && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+            const actTime = res.activityDetails?.time || res.time || (res.startDate && res.startDate.includes('T') ? res.startDate.slice(11, 16) : '');
+            return {
+                id: res.legacyId ? `place_${res.legacyId}` : `place_${res.id || `${Date.now()}_${idx}`}`,
+                activityId: res.legacyId || res.id,
+                tripId: activeTrip.id,
+                dayIndex: dayIdx,
+                name: (res.title || '未命名活動').trim(),
+                lat,
+                lng,
+                address: res.activityDetails?.location || res.location || res.address || '',
+                notes: res.notes || '',
+                time: actTime,
+                category: res.activityDetails?.category || res.category || 'attraction',
+                isLocked: false,
+                orderIndex: currentPlaces.length + idx,
+                createdAt: Date.now(),
+            };
+        });
+
+        const merged = sortPlacesByTime([...currentPlaces, ...converted]);
+        await undoManagerRef.current.push({
+            label: `同步 ${converted.length} 筆活動至時間軸`,
+            do: async () => {
+                await placeItemRepo.saveBatch(merged);
+                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: merged }));
+            },
+            undo: async () => {
+                for (const c of converted) {
+                    await placeItemRepo.delete(c.id);
+                }
+                if (beforeSnapshot.length > 0) {
+                    await placeItemRepo.saveBatch(beforeSnapshot);
+                }
+                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
+            },
+        });
+        toast.success(`已將 ${converted.length} 筆當日活動整合進時間軸（支援停留重算、Plan B 與 Ctrl+Z 復原）`);
+    };
+
     // ── 計算當日天氣代表地區與坐標 ──────────────────────────
     const currentDayLocation = useMemo(() => {
         // 全球動態坐標回退解析：1. 旅程目的地/標題對應城市 2. 機票抵達機場坐標 3. 預設東京
@@ -1375,12 +1431,24 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             {/* 2.5 當日交通、住宿與活動整合時序卡片 */}
             {dayReservations.length > 0 ? (
                 <div className="bg-slate-900 text-white rounded-xl p-3.5 shadow-sm space-y-2.5">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
                             <Plane className="w-3.5 h-3.5 text-indigo-400" />
                             <span>當日交通與住宿排程 ({dayReservations.length})</span>
                         </span>
-                        <span className="text-[10px] text-slate-400 font-medium">已自動整合至時間表</span>
+                        {unmergedDayActivities.length > 0 ? (
+                            <button
+                                type="button"
+                                onClick={handleSyncDayActivitiesToTimeline}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
+                                title="將這些活動正式匯入下方互動時間軸，即可使用停留重算、Plan B、營業預警與路線繪製"
+                            >
+                                <Sparkles className="w-3 h-3 text-amber-200" />
+                                <span>同步 {unmergedDayActivities.length} 筆活動至下方時間軸</span>
+                            </button>
+                        ) : (
+                            <span className="text-[10px] text-emerald-300 font-medium">✅ 已整合至時間表</span>
+                        )}
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
@@ -1687,10 +1755,20 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             {/* 4. 景點列表 (依 orderIndex 排序) */}
             <div className="space-y-2.5">
                 {activeDayPlaces.length === 0 ? (
-                    <div className="bg-white rounded-xl p-8 text-center text-slate-400 border border-gray-200 border-dashed">
-                        <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-                        <p className="text-sm font-semibold">這一天尚未安排任何景點</p>
+                    <div className="bg-white dark:bg-slate-900 rounded-xl p-8 text-center text-slate-400 border border-gray-200 dark:border-slate-700 border-dashed">
+                        <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
+                        <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">這一天尚未安排任何景點</p>
                         <p className="text-xs text-slate-400 mt-1">點擊上方「加入景點」以搜尋並排入行程</p>
+                        {unmergedDayActivities.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={handleSyncDayActivitiesToTimeline}
+                                className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                            >
+                                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                                <span>一鍵將上方 {unmergedDayActivities.length} 筆活動同步至時間軸</span>
+                            </button>
+                        )}
                     </div>
                 ) : (
                     activeDayPlaces.map((place, idx) => {

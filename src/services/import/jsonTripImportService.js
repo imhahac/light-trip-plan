@@ -478,8 +478,9 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         });
     }
 
-    // 若 JSON 未帶入任何顯式景點 (places.length === 0)，但有帶入含日期的 activities，自動將 activities 同步轉為每日排程景點 (places)
-    if (places.length === 0 && Array.isArray(activities) && activities.length > 0 && baseStartDate) {
+    // 針對「尚無顯式 places 的日程」，自動將該日含日期的 activities 同步轉為每日排程景點（不重複塞入已有顯式 places 的日程）
+    if (Array.isArray(activities) && activities.length > 0 && baseStartDate) {
+        const daysWithExplicitPlaces = new Set(places.map((p) => p.dayIndex));
         const sortedActs = [...activities].sort((a, b) =>
             (a.startDate || '').localeCompare(b.startDate || '') ||
             (a.time || '').localeCompare(b.time || '')
@@ -487,6 +488,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         sortedActs.forEach((act, idx) => {
             if (!act.startDate) return;
             const dayIndex = resolveDayIndex({ date: act.startDate }, baseStartDate, 0);
+            if (daysWithExplicitPlaces.has(dayIndex)) return;
             const orderIdx = nextOrderForDay(dayIndex);
             const normalized = normalizePlace(
                 {
@@ -503,7 +505,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
                 },
                 dayIndex,
                 orderIdx,
-                idx
+                places.length + idx
             );
             if (normalized) places.push(normalized);
         });
