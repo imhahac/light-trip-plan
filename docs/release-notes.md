@@ -13,7 +13,19 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（33 Suites / 122 Tests 100% 通過）與 `npm run build`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（34 Suites / 128 Tests 100% 通過）與 `npm run build`。
+
+---
+
+## 🚀 v0.4.2 (Beta) — 旅程與雲端頻道 1:1 自動綁定、雲端旅程探索與 8 項競態安全加固
+
+- **發布日期**：2026-12-03
+- **發布類型**：Pre-1.0 Beta Minor Update（100% 向下相容 `v0.4.1`，既有主旅程自動繼承原同步頻道）
+- **重點交付**：
+  1. **旅程與頻道 1:1 自動綁定 (`Trip.syncChannel`)**：新增 `channelSlug.js`（50+ 熱門城市中→英轉寫、英文／年份推導、碰撞 `-2` 去重）；新建旅程預設勾選雲端同步並自動開通專屬頻道，切換旅程時頂部狀態膠囊、Auto-Push、Durable Object WS 與 RBAC 頻道自動同步切換。
+  2. **純本地草稿安全隔離**：未綁定 `syncChannel` 之草稿旅程自動暫停 Auto-Push 與 WS 連線（顯示「本地模式」膠囊並支援一鍵開啟同步），`App.jsx` 開頁自動拉取亦自動略過草稿，徹底杜絕跨旅程誤覆蓋；複製旅程與匯入分享副本強制清空 `syncChannel`。
+  3. **「☁️ 雲端其他旅程」一鍵拉取與 `GET /api/v1/channels?meta=true`**：後端以 SQLite 原生 `json_extract` 聯集查詢 `channels` 與 `trips` 兩表，並依 `admin` / `subkey` / `user` 嚴格過濾權限；前端展開 `TripSwitcher` 自動按需探索（60 秒快取），點擊以 `merge + new + withRemoteSyncGuard` 安全拉取不覆蓋他趟訂票。
+  4. **MCP `list_channels` 子金鑰安全過濾**：子金鑰透過 Cloudflare MCP Portal（如 Gemini / Claude）呼叫 `list_channels` 時僅回傳已授權頻道，不再回 `403` 且絕不洩漏未授權頻道（**34 Suites / 128 Tests**、OpenAPI `0.4.2` 31 個端點）。
 
 ---
 
@@ -65,7 +77,7 @@
 
 ---
 
-### 3. 升級檢查清單 (Upgrade Checklist · v3.x → v4.0.0)
+### 3. 升級檢查清單 (Upgrade Checklist · v0.3.x → v0.4.2)
 
 1. **D1 資料庫遷移**：確認執行 `0003_phase1_quotas.sql`、`0004_item_rows_v4.sql`、`0005_multi_tenant_auth.sql`（透過 GitHub Actions 部署會自動執行）。
 2. **Analytics Engine（選配）**：若需遙測指標，請於 Cloudflare Dashboard → **Analytics Engine** 建立 Dataset `light_trip_metrics`（Binding `ANALYTICS`），並於 GitHub Repository Variables 設定 `ENABLE_ANALYTICS_ENGINE=true`。
@@ -78,7 +90,7 @@
    - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "4.0.0"` 與預期 Bindings 皆為 `true`。
    - `GET /api/v1/auth/me` → 確認回傳 HTTP `200` (`{"authenticated":false,"user":null}`)。
    - `GET /api/v1/openapi.json` → 確認 `"version": "4.0.0"` 且包含 29 個端點。
-   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v4.0.0` 且狀態為「已為最新版本」。
+   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.4.2` 且狀態為「已為最新版本」。
 
 ---
 

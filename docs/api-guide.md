@@ -1,17 +1,17 @@
-# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.4.1 Full-Stack Cloudflare)
+# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.4.2 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker v0.4.1 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server + Email Workers + Durable Objects (`TripRoomDO`)** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識與聊天助手、Streamable HTTP MCP Server（13 組工具含 `search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+本系統透過 **Cloudflare Worker v0.4.2 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server + Email Workers + Durable Objects (`TripRoomDO`)** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識與聊天助手、Streamable HTTP MCP Server（13 組工具含 `search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
 
 ---
 
-## 1. 運作流程架構（v0.4.1 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
+## 1. 運作流程架構（v0.4.2 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
 
 ```mermaid
 sequenceDiagram
     participant Auth as Google OAuth / Resend Email
     participant Editor as 編輯者瀏覽器 (Auto-Push 800ms)
-    participant Worker as Cloudflare Worker v0.4.1 (trip-api.domain)
+    participant Worker as Cloudflare Worker v0.4.2 (trip-api.domain)
     participant D1 as Cloudflare D1 (trip_items / users / trip_members)
     participant DO as Durable Objects (TripRoomDO)
     participant Viewer as 唯讀即時觀看者 (?live=token)
@@ -102,14 +102,14 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 ---
 
-## 4. 完整 API 端點總覽 (v4.0)
+## 4. 完整 API 端點總覽 (v0.4.2)
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 綁定狀態） |
 | `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
-| `GET` | `/api/v1/channels` | Master Admin | 列出所有活躍同步通道（嚴格排除系統內部鍵） |
+| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳旅程標題／日期／版本摘要，依 `admin` / `subkey` / `user` 嚴格過濾並排除 `_` 系統鍵） |
 | `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
 | `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
 | `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
@@ -322,7 +322,7 @@ print(resp.status_code, resp.json())
 ```
 
 ### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-Worker v0.4.1 內建零依賴 MCP Server（13 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`、`search_trip_docs`），完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
+Worker v0.4.2 內建零依賴 MCP Server（13 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`、`search_trip_docs`），完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
 
 **Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
 ```json
@@ -352,7 +352,7 @@ curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_trip_summary","arguments":{"channel":"tokyo2026"}}}'
 ```
 
-### 範例八：v4.0 列級併發同步 (`/trips/:channel/ops`) 與多租戶邀請碼／RBAC
+### 範例八：列級併發同步 (`/trips/:channel/ops`) 與多租戶邀請碼／RBAC
 ```bash
 # 1. Admin 建立邀請碼（上限 20 人使用）
 curl -s -X POST "https://<YOUR_WORKER_URL>/api/v1/invites" \

@@ -4,6 +4,15 @@
 
 ---
 
+## v0.4.2 (Beta) — 旅程與雲端頻道 1:1 自動綁定、雲端旅程探索與 8 項競態安全加固 · 2026-12-03
+
+- **旅程與頻道 1:1 自動綁定 (`Trip.syncChannel` + `channelSlug.js`)**：新建旅程預設勾選同步並自動依城市／英文／年份推導可編輯頻道代碼（自動 `-2` 去重）；既有主旅程首次升級無感繼承原頻道；切換旅程即時切換頂部雲端膠囊、Auto-Push、Durable Objects WS 與 `TeamAuthModal` RBAC 頻道。
+- **純本地草稿安全隔離與 8 項紅隊防線 (R-01 ～ R-08)**：未綁定草稿暫停 Auto-Push／WS 並顯示「本地模式」膠囊（一鍵開啟同步）；`App.jsx` 開頁自動拉取略過草稿；`autoPushSyncService` 綁定不可變 `tripId + channel` 過濾跨旅程事件；`TrekHeader` WS 拉取防切換競態；複製旅程與分享副本強制清空 `syncChannel`。
+- **「☁️ 雲端其他旅程」一鍵拉取與 `GET /api/v1/channels?meta=true`**：後端以 SQLite 原生 `json_extract` 聯集查詢 `channels` 與 `trips` 兩表並嚴格依 `admin` / `subkey` / `user` 過濾權限；前端 `TripSwitcher` 展開自動按需掃描（60 秒快取），點擊以 `merge + new + withRemoteSyncGuard` 安全拉取。
+- **MCP `list_channels` 子金鑰安全過濾與測試擴充**：支援子金鑰於 Cloudflare MCP Portal 呼叫 `list_channels` 僅回傳已授權頻道；全倉測試擴充至 **34 Suites / 128 Tests**、OpenAPI 升級至 `0.4.2`。
+
+---
+
 ## v0.4.1 (Beta) — Cloudflare 11 Bindings、Workers AI 機票解析、整合帳號選單與完整三語 i18n · 2026-12-03
 
 ### Cloudflare 11 Bindings 全棧升級（100% 相容 Free Plan）

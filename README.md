@@ -4,16 +4,16 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-33%20Test%20Suites-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-34%20Test%20Suites-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
-[![Version](https://img.shields.io/badge/Version-v0.4.1%20(Beta)-blue)](./docs/release-notes.md)
+[![Version](https://img.shields.io/badge/Version-v0.4.2%20(Beta)-blue)](./docs/release-notes.md)
 [![Worker API](https://img.shields.io/badge/Cloudflare%20Worker-11%20Bindings%20%2B%20MCP-cyan)](./docs/api-guide.md)
 
-> **Light Trip Plan (`v0.4.1` Beta)** 是一套 **離線優先（Offline-First）** 的智慧旅遊規劃、3D 向量地圖路線與多幣別分帳平台。
-> 預設 100% 本地隱私儲存，支援 **繁體中文 / English / 日本語** 三語介面、AI 旅遊規劃助手、PDF 機票自動辨識與 A4 旅遊手冊匯出；並可選配 **Cloudflare Worker 全棧後端**，啟用多人即時協作、唯讀直播分享與外部 AI MCP 串接。
+> **Light Trip Plan (`v0.4.2` Beta)** 是一套 **離線優先（Offline-First）** 的智慧旅遊規劃、3D 向量地圖路線與多幣別分帳平台。
+> 預設 100% 本地隱私儲存，支援 **繁體中文 / English / 日本語** 三語介面、旅程與雲端頻道 1:1 自動綁定、AI 旅遊規劃助手、PDF 機票自動辨識與 A4 旅遊手冊匯出；並可選配 **Cloudflare Worker 全棧後端**，啟用多人即時協作、唯讀直播分享與外部 AI MCP 串接。
 
-🔗 **[線上體驗 Demo](https://trip.imcloud.dev/)** ｜ 📖 **[使用者手冊 (User Guide)](./docs/user-guide.md)** ｜ 🚀 **[Release Notes (v0.4.1)](./docs/release-notes.md)**
+🔗 **[線上體驗 Demo](https://trip.imcloud.dev/)** ｜ 📖 **[使用者手冊 (User Guide)](./docs/user-guide.md)** ｜ 🚀 **[Release Notes (v0.4.2)](./docs/release-notes.md)**
 
 ---
 
@@ -68,11 +68,11 @@
 
 ---
 
-## 🏗️ 系統架構概念 (System Architecture · App v4.0 / Worker v4.0)
+## 🏗️ 系統架構概念 (System Architecture · v0.4.2 Beta)
 
 ```mermaid
 flowchart TD
-    UI["Light Trip Plan v4.0 SPA / PWA (CF Pages / GH Pages)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Outbox"]
+    UI["Light Trip Plan v0.4.2 SPA / PWA (CF Pages / GH Pages)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Outbox"]
     UI --> V4Modules["i18n JSON (zh-TW/en/ja) / 全地圖搜尋 / Collections / AI Chat / Vacay / Atlas / Journey"]
     Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
@@ -80,7 +80,7 @@ flowchart TD
     UI --> MapEngine["MapLibre 3D + MapPlaceSearchBox + OSRM + Transitous + 2-opt TSP + 依時間排序"]
     UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK or Workers AI"]
 
-    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS"| CFWorker["Cloudflare Worker v4.0 (trip-api.domain)"]
+    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS"| CFWorker["Cloudflare Worker v0.4.2 (trip-api.domain)"]
     CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 5 Migrations: trip_items 列級 CAS / users / trip_members RBAC")]
     CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 回退")]
     CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 24h HMAC 批次續簽 + ETag 304")]
@@ -139,15 +139,15 @@ node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/m
 
 ---
 
-## 🔐 隱私、資安與 Cloudflare Worker API v4.0
+## 🔐 隱私、資安與 Cloudflare Worker API (v0.4.2)
 
 1. **零追蹤、零中心儲存**：未啟用雲端同步時，旅客之航班、護照、住宿與花費 100% 留存於個人裝置 IndexedDB，BYOK AI 金鑰僅存本機不經中繼。
-2. **Cloudflare Worker 全棧多租戶即時協作閘道 (v4.0)**：
+2. **Cloudflare Worker 全棧多租戶即時協作閘道 (v0.4.2)**：
    * **多租戶認證、邀請碼與 `trip_members` RBAC**：支援 **Google OAuth（Web Crypto RS256 JWKS Edge 快取驗證）** 與 **Resend Email Magic Link（Turnstile + 15 分鐘 2 封限流 + 原子單次核銷）**，核發 First-Party `HttpOnly; Secure; SameSite=Lax` Session Cookie (`ltp_session`) 與 HS256 JWT，完整相容既有 Master Token 與 Sub-Keys；透過 `invite_codes` 控管註冊、`trip_members`（`owner` / `editor` / `viewer`）控管行程權限，並以 `/api/v1/user/global` 嚴格隔離個人全域資料。
    * **D1 項目列正規化 (`trip_items`) 與 20 人零衝突併發**：`GET / PATCH /api/v1/trips/:channel/ops` 採單列樂觀鎖 CAS 與 `db.batch()` 原子懶遷移，突破既有單格 JSON `900 KB` 上限並支援 20 人同時編輯不同景點零 `409` 互蓋；同時保留 `/api/v1/ingest` 完整向下相容與 `_global` 系統隔離頻道。
    * **Durable Objects 即時協作與唯讀直播觀看 (`TripRoomDO`)**：支援 Hibernatable WebSockets、`ping`/`pong` 零喚醒心跳、成員在線 Presence 與欄位軟鎖 (`focus`)；`/api/v1/trips/:channel/live-share` 與 `/live-ops` 讓未登入旅伴秒級同步觀看行程並於後端自動剝離費用與預算欄位。
    * **AI Gateway、Analytics Engine 與 Traces 可觀測性**：Workers AI 經 Cloudflare AI Gateway (`default`) 路由（異常自動直連回退）並具每戶每日額度保護 (`ai_user_daily_usage`)；R2 實施每頻道 `50 MB` 配額保護 (`413`) 與單次 SQL `IN (...)` 批次續簽；整合 Workers Analytics Engine (`light_trip_metrics`) 與 `10%` 取樣 Traces。
-   * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作，內建 12 組旅遊工具供 Claude Desktop / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷，完整套用 `429` 速率限制與 Master / Sub-Key 細粒度權限控管。
+   * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作，內建 13 組旅遊工具（含 `search_trip_docs` 與 `list_channels` 子金鑰安全過濾）供 Claude / Gemini / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷，完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管。
    * **Email Workers 防偽收信與 Cron 批次保護**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF 驗證後自動入庫並透過 Resend 回信；每日 08:15 TW (`15 0 * * *`) 推播 LINE 與 Resend 摘要（單次上限 20 頻道防逾時），每週日 11:00 TW (`0 3 * * SUN`) 自動批次清理過期 D1 紀錄與 `auth_sessions`。
 3. **崩潰自癒與診斷包**：Error Boundary 提供一鍵下載除錯診斷包（含 IndexedDB 健康狀態與錯誤堆疊）與強制清除重設機制。
 
@@ -155,10 +155,10 @@ node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/m
 
 ## 📖 商業文件中心：使用者手冊、Release 說明、部署與 API 規格
 * 👉 **[使用者手冊 (docs/user-guide.md)](./docs/user-guide.md)** — 最終使用者與團隊管理員操作手冊（快速上手、RBAC 權限、即時協作、AI 助手、離線備份與 FAQ）
-* 👉 **[版本發布說明 / Release Notes (docs/release-notes.md)](./docs/release-notes.md)** — SemVer 發布政策、`v4.0.0` GA 商業價值、相容性矩陣、升級檢查清單與回滾 Runbook
+* 👉 **[版本發布說明 / Release Notes (docs/release-notes.md)](./docs/release-notes.md)** — SemVer 發布政策、`v0.4.2 (Beta)` 更新摘要、相容性矩陣、升級檢查清單與回滾 Runbook
 * 👉 **[完整生產環境部署指南 (docs/deployment.md)](./docs/deployment.md)**
-* 👉 **[外部寫入、即時協作、多租戶與 MCP API v4.0 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
-* 👉 **[Cloudflare Worker v4.0 全棧部署與驗證手冊 (docs/cloudflare-deploy.md)](./docs/cloudflare-deploy.md)**
+* 👉 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
+* 👉 **[Cloudflare Worker 全棧部署與驗證手冊 (docs/cloudflare-deploy.md)](./docs/cloudflare-deploy.md)**
 * 👉 **[完整開發演進紀錄 (docs/history.md)](./docs/history.md)**
 
 ---
