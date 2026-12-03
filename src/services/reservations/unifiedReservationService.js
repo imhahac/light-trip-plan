@@ -262,7 +262,10 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             notes: act.notes || (act.location ? `地點: ${act.location}` : ''),
             activityDetails: {
                 location: act.location,
-                time: act.time
+                time: act.time,
+                category: act.category,
+                ...(act.lat !== undefined && act.lat !== null && act.lat !== '' ? { lat: Number(act.lat) } : {}),
+                ...(act.lng !== undefined && act.lng !== null && act.lng !== '' ? { lng: Number(act.lng) } : {}),
             }
         });
     });

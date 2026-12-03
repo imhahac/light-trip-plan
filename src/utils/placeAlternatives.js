@@ -26,6 +26,12 @@ export function resolveVoterId(teamUserEmail = '') {
     return 'dev_anonymous';
 }
 
+function toSafeCoord(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = Number(val);
+    return Number.isFinite(n) ? n : null;
+}
+
 /**
  * 標準化單筆備案物件
  */
@@ -33,12 +39,8 @@ export function createAlternativePlace(input = {}) {
     const name = String(input.name || '').trim();
     if (!name) return null;
 
-    const lat = input.lat !== undefined && input.lat !== null && input.lat !== '' && Number.isFinite(Number(input.lat))
-        ? Number(input.lat)
-        : null;
-    const lng = input.lng !== undefined && input.lng !== null && input.lng !== '' && Number.isFinite(Number(input.lng))
-        ? Number(input.lng)
-        : null;
+    const lat = toSafeCoord(input.lat);
+    const lng = toSafeCoord(input.lng);
 
     return {
         id: String(input.id || `alt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`),
@@ -122,8 +124,8 @@ export function swapPlaceWithAlternative(place, altId) {
     const demotedOriginal = {
         id: `alt_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: String(place.name || '').trim(),
-        lat: Number.isFinite(Number(place.lat)) ? Number(place.lat) : null,
-        lng: Number.isFinite(Number(place.lng)) ? Number(place.lng) : null,
+        lat: toSafeCoord(place.lat),
+        lng: toSafeCoord(place.lng),
         address: String(place.address || '').trim(),
         category: String(place.category || '').trim(),
         notes: String(place.notes || '').trim(),
@@ -131,12 +133,14 @@ export function swapPlaceWithAlternative(place, altId) {
     };
 
     const remainingAlts = existing.filter((a) => a && a.id !== altId);
+    const nextLat = toSafeCoord(target.lat);
+    const nextLng = toSafeCoord(target.lng);
 
     return {
         ...place,
         name: target.name,
-        lat: target.lat !== undefined ? target.lat : place.lat,
-        lng: target.lng !== undefined ? target.lng : place.lng,
+        lat: nextLat,
+        lng: nextLng,
         address: target.address || '',
         category: target.category || place.category || '',
         notes: target.notes || '',

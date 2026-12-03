@@ -381,6 +381,9 @@ function buildOpenApiSpec(origin) {
       "/api/v1/ai/parse-booking": {
         post: { summary: "Workers AI booking/confirmation text extractor (default 50/day D1 quota guard)" },
       },
+      "/api/v1/ai/extract-places": {
+        post: { summary: "Workers AI batch place extractor from article text or public URL (hop-by-hop SSRF guard & 200KB stream cap)" },
+      },
       "/api/v1/ai/chat": {
         post: { summary: "Workers AI travel assistant returning structured Apply/Discard proposals (optional includeDocs RAG via AI Search)" },
       },
@@ -3864,6 +3867,10 @@ export default {
         }
         if (!finalResponse.ok) {
           return json({ error: `目標網頁回傳錯誤 (HTTP ${finalResponse.status})，請直接複製文章內文貼上` }, 422);
+        }
+        const contentType = String(finalResponse.headers.get("content-type") || "").toLowerCase();
+        if (contentType && !contentType.startsWith("text/") && !contentType.includes("xhtml") && !contentType.includes("json")) {
+          return json({ error: "目標網址為非文字檔案（例如圖片、PDF 或壓縮檔），請改貼文章網頁連結或直接貼上文字" }, 422);
         }
 
         // 以串流讀取上限 200KB，避免超大回應耗盡 Worker 記憶體 (R-05)

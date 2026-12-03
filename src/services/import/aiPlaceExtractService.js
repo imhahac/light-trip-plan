@@ -63,6 +63,9 @@ export async function extractPlacesWithAI({ text = '', url = '', channel = '', s
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+        if (res.status === 401) {
+            throw new Error('請先點擊右上角登入團隊帳號，或於「匯入匯出 → API 寫入接口」設定同步金鑰後再使用 AI 抽景點');
+        }
         throw new Error(data?.error || `AI 景點萃取失敗 (HTTP ${res.status})`);
     }
     return {

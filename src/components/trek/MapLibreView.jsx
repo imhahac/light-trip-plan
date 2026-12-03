@@ -141,6 +141,7 @@ export default function MapLibreView({
     activePlaceId = null,
     onPlaceClick = null,
     onAddPoiToDay = null,
+    targetDayLabel = '',
     routeGeometry = null,
     gpxTrackPoints = null,
     isFullTripMode = false,
@@ -454,7 +455,7 @@ export default function MapLibreView({
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 btn.className = 'w-full px-2 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded text-[11px] font-bold';
-                btn.textContent = `＋ ${t('map.addToDay', '加入行程')}`;
+                btn.textContent = targetDayLabel ? `＋ 加入 ${targetDayLabel}` : `＋ ${t('map.addToDay', '加入行程')}`;
                 btn.addEventListener('click', (ev) => {
                     ev.stopPropagation();
                     onAddPoiToDay(poi);
@@ -493,7 +494,7 @@ export default function MapLibreView({
                 .addTo(map);
             poiMarkersRef.current.push(marker);
         });
-    }, [pois, isMapLoaded, styleVersion, onAddPoiToDay, t]);
+    }, [pois, isMapLoaded, styleVersion, onAddPoiToDay, targetDayLabel, t]);
 
     // 3. 繪製 OSRM 道路轉折路線 (GeoJSON LineString) — styleVersion 變動時自動重建
     useEffect(() => {
@@ -658,7 +659,7 @@ export default function MapLibreView({
                         onSelectPlace={handleSelectSearchPlace}
                         onClear={clearSearchMarker}
                         onActionPlace={onAddPoiToDay ? handleAddSearchPlaceToDay : null}
-                        actionLabel={t('map.addToDay', '加入行程')}
+                        actionLabel={targetDayLabel ? `加入 ${targetDayLabel}` : t('map.addToDay', '加入行程')}
                         className="w-full"
                     />
                 </div>

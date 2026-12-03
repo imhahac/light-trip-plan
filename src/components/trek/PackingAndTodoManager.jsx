@@ -410,7 +410,7 @@ export default function PackingAndTodoManager() {
 
                     {/* 行李打包完成度進度條 */}
                     {packingItems.length > 0 && (() => {
-                        const packedCount = packingItems.filter((i) => i.packed).length;
+                        const packedCount = packingItems.filter((i) => Boolean(i.isPacked || i.packed)).length;
                         const totalCount = packingItems.length;
                         const pct = Math.round((packedCount / totalCount) * 100);
                         return (

@@ -308,7 +308,7 @@
   "liveViewer.costsHidden": "🔒 已由後端隱藏費用與預算",
   "liveViewer.onlineHint": "{{count}} 人在線 · 編輯端更新將自動同步",
   "teamAuth.title": "團隊帳號登入與權限管理",
-  "teamAuth.subtitle": "v4.0 多租戶認證 · Google / Magic Link · 邀請碼 & RBAC",
+  "teamAuth.subtitle": "多租戶認證 · Google / Magic Link · 邀請碼 & RBAC",
   "teamAuth.closeAria": "關閉視窗",
   "teamAuth.tabAccount": "目前帳號",
   "teamAuth.tabLogin": "團隊登入",

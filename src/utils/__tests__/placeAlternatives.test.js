@@ -75,4 +75,14 @@ describe('placeAlternatives', () => {
         expect(swapped.alternatives[0].name).toBe('上野恩賜公園');
         expect(swapped.alternatives[1].name).toBe('阿美橫丁商店街');
     });
+
+    it('never turns null coordinates into (0, 0) Null Island when swapping (BUG-01)', () => {
+        const noCoordPlace = { ...basePlace, lat: null, lng: null };
+        const withAlt = addAlternativeToPlace(noCoordPlace, { id: 'alt_no_coord', name: '室內備案' });
+        const swapped = swapPlaceWithAlternative(withAlt, 'alt_no_coord');
+        expect(swapped.lat).toBeNull();
+        expect(swapped.lng).toBeNull();
+        expect(swapped.alternatives[0].lat).toBeNull();
+        expect(swapped.alternatives[0].lng).toBeNull();
+    });
 });

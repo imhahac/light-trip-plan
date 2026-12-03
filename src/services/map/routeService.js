@@ -207,16 +207,22 @@ export async function getMultiLegRoute(places = []) {
  * 產生 Google Maps 外部路徑規劃 URL (支援多中途點 waypoints)
  */
 export function getGoogleMapsRouteUrl(places) {
-    if (!places || places.length === 0) return 'https://www.google.com/maps';
-    if (places.length === 1) {
-        return `https://www.google.com/maps/search/?api=1&query=${places[0].lat},${places[0].lng}`;
+    const valid = (Array.isArray(places) ? places : []).filter(
+        (p) => p && p.lat !== null && p.lat !== undefined && p.lat !== '' &&
+            p.lng !== null && p.lng !== undefined && p.lng !== '' &&
+            Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) &&
+            !(Number(p.lat) === 0 && Number(p.lng) === 0)
+    );
+    if (valid.length === 0) return 'https://www.google.com/maps';
+    if (valid.length === 1) {
+        return `https://www.google.com/maps/search/?api=1&query=${valid[0].lat},${valid[0].lng}`;
     }
 
-    const origin = `${places[0].lat},${places[0].lng}`;
-    const destination = `${places[places.length - 1].lat},${places[places.length - 1].lng}`;
+    const origin = `${valid[0].lat},${valid[0].lng}`;
+    const destination = `${valid[valid.length - 1].lat},${valid[valid.length - 1].lng}`;
     
     // 中途停靠點 (最多 9 個 waypoints)
-    const waypoints = places
+    const waypoints = valid
         .slice(1, -1)
         .slice(0, 9)
         .map(p => `${p.lat},${p.lng}`)

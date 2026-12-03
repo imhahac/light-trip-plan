@@ -308,7 +308,7 @@
   "liveViewer.costsHidden": "🔒 費用・予算はサーバー側で非表示",
   "liveViewer.onlineHint": "{{count}} 人オンライン · 編集内容が自動反映されます",
   "teamAuth.title": "チームログイン・権限管理",
-  "teamAuth.subtitle": "v4.0 マルチテナント認証 · Google / Magic Link · 招待コード & RBAC",
+  "teamAuth.subtitle": "マルチテナント認証 · Google / Magic Link · 招待コード & RBAC",
   "teamAuth.closeAria": "閉じる",
   "teamAuth.tabAccount": "アカウント",
   "teamAuth.tabLogin": "チームログイン",

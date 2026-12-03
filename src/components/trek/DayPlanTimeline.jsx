@@ -187,6 +187,17 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     const [newAltNotes, setNewAltNotes] = useState('');
     const [showOutfitAdvice, setShowOutfitAdvice] = useState(false);
     const [addingPackingName, setAddingPackingName] = useState(null);
+    const [existingPackingItems, setExistingPackingItems] = useState([]);
+
+    // 展開穿搭建議面板時載入既有行李清單，讓按鈕直接顯示「✓ 已在行李」
+    useEffect(() => {
+        if (!showOutfitAdvice || !activeTrip?.id) return;
+        let cancelled = false;
+        packingRepo.getByTrip(activeTrip.id)
+            .then((items) => { if (!cancelled) setExistingPackingItems(items || []); })
+            .catch(() => {});
+        return () => { cancelled = true; };
+    }, [showOutfitAdvice, activeTrip?.id, dataVersion]);
 
     // Phase 5A: 原生 HTML5 拖曳排序與跨天拖放狀態
     const [draggedPlaceId, setDraggedPlaceId] = useState(null);
@@ -515,7 +526,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 toast.info(`行李清單中已有「${suggested.itemName}」`);
                 return;
             }
-            await packingRepo.save({
+            const newPackItem = {
                 id: `pack_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
                 category: suggested.category || 'clothes',
@@ -527,7 +538,9 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 weightGrams: Number(suggested.weightGrams) || 150,
                 bagName: '隨身背包',
                 createdAt: Date.now(),
-            });
+            };
+            await packingRepo.save(newPackItem);
+            setExistingPackingItems((prev) => [...prev, newPackItem]);
             toast.success(`已將「${suggested.itemName}」加入行李清單`);
         } catch (err) {
             toast.error(`加入行李清單失敗：${err?.message || '請稍後再試'}`);
@@ -698,6 +711,62 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             },
         });
         toast.success(`已將 ${converted.length} 筆當日活動整合進時間軸（支援停留重算、Plan B 與 Ctrl+Z 復原）`);
+    };
+
+    // UX-01：一鍵將整趟旅程「所有尚無整合的活動」一次同步進對應日期的時間軸
+    const handleSyncAllTripActivitiesToTimeline = async () => {
+        if (!activeTrip?.id || !Array.isArray(activeReservations) || activeReservations.length === 0) return;
+        const dateToDayIdx = new Map(tripDays.map((d, idx) => [d.date, idx]));
+        const nextMap = { ...dayPlacesMap };
+        const allNewPlaces = [];
+
+        activeReservations.forEach((res, idx) => {
+            if (!res || res.type === 'flight' || res.type === 'hotel' || res.type === 'accommodation') return;
+            const eventDate = res.activityDetails?.date?.slice(0, 10) || res.startDate?.slice(0, 10);
+            if (!eventDate || !dateToDayIdx.has(eventDate)) return;
+            const dayIdx = dateToDayIdx.get(eventDate);
+            const curDayPlaces = nextMap[dayIdx] || [];
+            const nameSet = new Set(curDayPlaces.map((p) => (p.name || '').trim()));
+            const idSet = new Set(curDayPlaces.flatMap((p) => [p.id, p.activityId].filter(Boolean)));
+            if (
+                (res.legacyId && (idSet.has(res.legacyId) || idSet.has(`place_${res.legacyId}`))) ||
+                (res.title && nameSet.has(res.title.trim()))
+            ) {
+                return;
+            }
+            const rawLat = res.activityDetails?.lat ?? res.lat;
+            const rawLng = res.activityDetails?.lng ?? res.lng;
+            const lat = rawLat !== undefined && rawLat !== null && rawLat !== '' && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
+            const lng = rawLng !== undefined && rawLng !== null && rawLng !== '' && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+            const actTime = res.activityDetails?.time || res.time || (res.startDate && res.startDate.includes('T') ? res.startDate.slice(11, 16) : '');
+            const place = {
+                id: res.legacyId ? `place_${res.legacyId}` : `place_${res.id || `${Date.now()}_${idx}`}`,
+                activityId: res.legacyId || res.id,
+                tripId: activeTrip.id,
+                dayIndex: dayIdx,
+                name: (res.title || '未命名活動').trim(),
+                lat,
+                lng,
+                address: res.activityDetails?.location || res.location || res.address || '',
+                notes: res.notes || '',
+                time: actTime,
+                category: res.activityDetails?.category || res.category || 'attraction',
+                isLocked: false,
+                orderIndex: curDayPlaces.length,
+                createdAt: Date.now(),
+            };
+            nextMap[dayIdx] = sortPlacesByTime([...curDayPlaces, place]);
+            allNewPlaces.push(place);
+        });
+
+        if (allNewPlaces.length === 0) {
+            toast.info('整趟旅程所有活動都已整合至時間軸');
+            return;
+        }
+        const affectedPlaces = Object.values(nextMap).flat();
+        await placeItemRepo.saveBatch(affectedPlaces);
+        setDayPlacesMap(nextMap);
+        toast.success(`已一次將整趟旅程 ${allNewPlaces.length} 筆活動全部整合進對應日期時間軸！`);
     };
 
     // ── 計算當日天氣代表地區與坐標 ──────────────────────────
@@ -1338,19 +1407,26 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                     <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1">
                                         🎒 {t('outfit.quickPacking', '一鍵加入行李：')}
                                     </span>
-                                    {outfit.suggestedPacking.map((item) => (
-                                        <button
-                                            key={item.itemName}
-                                            type="button"
-                                            disabled={addingPackingName === item.itemName}
-                                            onClick={() => handleAddOutfitPackingItem(item)}
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 border border-indigo-200/80 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 transition disabled:opacity-50"
-                                            title={item.notes}
-                                        >
-                                            <Plus className="w-3 h-3" />
-                                            <span>{item.itemName}</span>
-                                        </button>
-                                    ))}
+                                    {outfit.suggestedPacking.map((item) => {
+                                        const alreadyInPacking = isPackingItemDuplicate(existingPackingItems, item.itemName);
+                                        return (
+                                            <button
+                                                key={item.itemName}
+                                                type="button"
+                                                disabled={alreadyInPacking || addingPackingName === item.itemName}
+                                                onClick={() => handleAddOutfitPackingItem(item)}
+                                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition ${
+                                                    alreadyInPacking
+                                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 cursor-default'
+                                                        : 'bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 border-indigo-200/80 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 disabled:opacity-50'
+                                                }`}
+                                                title={alreadyInPacking ? '已在行李清單中' : item.notes}
+                                            >
+                                                {alreadyInPacking ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
+                                                <span>{item.itemName}{alreadyInPacking ? ' (已在行李)' : ''}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
@@ -1437,15 +1513,25 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                             <span>當日交通與住宿排程 ({dayReservations.length})</span>
                         </span>
                         {unmergedDayActivities.length > 0 ? (
-                            <button
-                                type="button"
-                                onClick={handleSyncDayActivitiesToTimeline}
-                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
-                                title="將這些活動正式匯入下方互動時間軸，即可使用停留重算、Plan B、營業預警與路線繪製"
-                            >
-                                <Sparkles className="w-3 h-3 text-amber-200" />
-                                <span>同步 {unmergedDayActivities.length} 筆活動至下方時間軸</span>
-                            </button>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                <button
+                                    type="button"
+                                    onClick={handleSyncDayActivitiesToTimeline}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
+                                    title="將當日這些活動正式匯入下方互動時間軸，即可使用停留重算、Plan B、營業預警與路線繪製"
+                                >
+                                    <Sparkles className="w-3 h-3 text-amber-200" />
+                                    <span>同步本日 ({unmergedDayActivities.length}) 至時間軸</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={handleSyncAllTripActivitiesToTimeline}
+                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-bold border border-slate-600 transition cursor-pointer"
+                                    title="一次將整趟旅程所有天數的未整合活動全部同步至對應日期時間軸"
+                                >
+                                    <span>整趟全部同步</span>
+                                </button>
+                            </div>
                         ) : (
                             <span className="text-[10px] text-emerald-300 font-medium">✅ 已整合至時間表</span>
                         )}

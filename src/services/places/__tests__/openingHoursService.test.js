@@ -60,5 +60,14 @@ describe('openingHoursService', () => {
         // Unparseable complex OSM string never false-warns
         const complex = { name: '神社', time: '14:00', openingHours: 'sunrise-sunset' };
         expect(evaluateOpeningHours(complex, '2026-12-24')).toBeNull();
+
+        // BUG-03: 00:00-24:00 is 24h (never false-warns) and split lunch/dinner hours work for dinner
+        const fullDay = { name: '24H超商', time: '15:00', openingHours: 'Mo-Su 00:00-24:00' };
+        expect(evaluateOpeningHours(fullDay, '2026-12-24')).toBeNull();
+
+        const splitRamen = { name: '拉麵名店', time: '19:00', openingHours: 'Mo-Su 11:00-14:30, 17:30-22:00' };
+        expect(evaluateOpeningHours(splitRamen, '2026-12-24')).toBeNull();
+        const splitClosed = { name: '拉麵名店', time: '15:30', openingHours: 'Mo-Su 11:00-14:30, 17:30-22:00' };
+        expect(evaluateOpeningHours(splitClosed, '2026-12-24')?.status).toBe('OUTSIDE_HOURS');
     });
 });

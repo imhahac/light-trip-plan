@@ -289,7 +289,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                     onClick={handleCreateLiveShare}
                                     disabled={isCreatingLive}
                                     className="w-full py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                                    title="v4.0 即時同步觀看連結：親友免登入即可即時看到您的行程更新，未勾選費用時由後端自動剝離價格"
+                                    title="即時同步觀看連結：親友免登入即可即時看到您的行程更新，未勾選費用時由後端自動剝離價格"
                                 >
                                     {isCreatingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5 text-emerald-600" />}
                                     <span>{isCreatingLive ? '建立中...' : '建立即時同步觀看連結 (Live)'}</span>

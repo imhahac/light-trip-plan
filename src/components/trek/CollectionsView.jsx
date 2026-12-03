@@ -315,6 +315,7 @@ export default function CollectionsView() {
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
             dayPlanId: day.id,
+            dayIndex: day.dayIndex ?? 0,
             name: item.name,
             address: item.address || '',
             lat: Number.isFinite(Number(item.lat)) ? Number(item.lat) : undefined,

@@ -55,8 +55,15 @@ export function parseOsmOpeningHours(rawStr) {
     const parts = raw.split(';').map((p) => p.trim()).filter(Boolean);
     const openDays = new Set();
     const closedDays = new Set();
-    let open = '';
-    let close = '';
+    const ranges = [];
+    let is24h = false;
+
+    const padHHmm = (t) => {
+        const [hStr, mStr] = t.split(':');
+        const h = Number(hStr);
+        if (h === 24 && mStr === '00') return '24:00';
+        return `${String(h % 24).padStart(2, '0')}:${mStr}`;
+    };
 
     for (const part of parts) {
         // 偵測 "Mo off" / "Mo,Tu off" / "Mo-Tu off"
@@ -79,21 +86,22 @@ export function parseOsmOpeningHours(rawStr) {
             continue;
         }
 
-        // 偵測 "[days] HH:mm-HH:mm"
-        const timeMatch = part.match(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/);
-        if (!timeMatch) continue;
+        // 支援單日多時段（如日本餐廳午休 "Mo-Su 11:00-14:30, 17:30-22:00"）與 00:00-24:00
+        const allMatches = Array.from(part.matchAll(/(\d{1,2}:\d{2})\s*-\s*(\d{1,2}:\d{2})/g));
+        if (allMatches.length === 0) continue;
 
-        const padHHmm = (t) => {
-            const [h, m] = t.split(':');
-            return `${String(Number(h) % 24).padStart(2, '0')}:${m}`;
-        };
-
-        if (!open) {
-            open = padHHmm(timeMatch[1]);
-            close = padHHmm(timeMatch[2]);
+        for (const m of allMatches) {
+            const o = padHHmm(m[1]);
+            const c = padHHmm(m[2]);
+            if (o === '00:00' && c === '24:00') {
+                is24h = true;
+            }
+            if (!ranges.some((r) => r.open === o && r.close === c)) {
+                ranges.push({ open: o, close: c });
+            }
         }
 
-        const prefix = part.slice(0, timeMatch.index).trim();
+        const prefix = part.slice(0, allMatches[0].index).trim();
         if (!prefix) {
             for (let d = 0; d < 7; d++) openDays.add(d);
         } else {
@@ -121,11 +129,13 @@ export function parseOsmOpeningHours(rawStr) {
         }
     }
 
+    const firstRange = ranges[0] || { open: '', close: '' };
     return {
-        open,
-        close,
+        open: firstRange.open,
+        close: firstRange.close,
+        ...(ranges.length > 1 ? { ranges } : {}),
         closedDays: Array.from(closedDays).sort((a, b) => a - b),
-        is24h: false,
+        is24h: is24h && closedDays.size === 0,
         rawOsm: raw,
     };
 }
@@ -142,15 +152,26 @@ export function normalizeOpeningHours(value) {
         const closedDays = Array.isArray(value.closedDays)
             ? Array.from(new Set(value.closedDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6))).sort((a, b) => a - b)
             : [];
+        const open = String(value.open || '').trim();
+        const close = String(value.close || '').trim();
+        const ranges = Array.isArray(value.ranges)
+            ? value.ranges.filter((r) => r && r.open && r.close)
+            : undefined;
         return {
-            open: String(value.open || '').trim(),
-            close: String(value.close || '').trim(),
+            open,
+            close,
+            ...(ranges && ranges.length > 0 ? { ranges } : {}),
             closedDays,
-            is24h: Boolean(value.is24h),
+            is24h: Boolean(value.is24h || (open === '00:00' && close === '24:00' && closedDays.length === 0)),
             ...(value.rawOsm ? { rawOsm: String(value.rawOsm) } : {}),
         };
     }
     return null;
+}
+
+function parseTimeAllow24(timeStr) {
+    if (String(timeStr || '').trim() === '24:00') return 1440;
+    return parseTimeToMinutes(timeStr);
 }
 
 /**
@@ -165,7 +186,13 @@ export function evaluateOpeningHours(place, dateStr) {
     if (!oh) return null;
     if (oh.is24h) return null;
 
-    const hoursText = oh.open && oh.close ? `${oh.open}–${oh.close}` : (oh.rawOsm || '');
+    const effectiveRanges = Array.isArray(oh.ranges) && oh.ranges.length > 0
+        ? oh.ranges
+        : (oh.open && oh.close ? [{ open: oh.open, close: oh.close }] : []);
+
+    const hoursText = effectiveRanges.length > 0
+        ? effectiveRanges.map((r) => `${r.open}–${r.close}`).join(', ')
+        : (oh.rawOsm || '');
 
     // 1. 檢查公休日
     const weekdayMeta = dateStr ? getWeekdayMeta(dateStr, 'zh-TW') : null;
@@ -178,11 +205,9 @@ export function evaluateOpeningHours(place, dateStr) {
         };
     }
 
-    // 2. 檢查抵達時間與停留結束時間
-    const openMin = parseTimeToMinutes(oh.open);
-    const closeMin = parseTimeToMinutes(oh.close);
+    // 2. 檢查抵達時間與停留結束時間（支援多時段午休與跨夜營業）
     const arrivalMin = parseTimeToMinutes(place?.time);
-    if (openMin === null || closeMin === null || arrivalMin === null) {
+    if (effectiveRanges.length === 0 || arrivalMin === null) {
         return null;
     }
 
@@ -190,35 +215,43 @@ export function evaluateOpeningHours(place, dateStr) {
         ? Number(place.durationMin)
         : 0;
 
-    // R-09：支援跨夜營業（closeMin < openMin，例 18:00-02:00）
-    const isOvernight = closeMin < openMin;
-    const effectiveClose = isOvernight ? closeMin + 1440 : closeMin;
-    const effectiveArrival = isOvernight && arrivalMin < openMin ? arrivalMin + 1440 : arrivalMin;
+    let closingSoonCandidate = null;
+    for (const r of effectiveRanges) {
+        const openMin = parseTimeAllow24(r.open);
+        const closeMin = parseTimeAllow24(r.close);
+        if (openMin === null || closeMin === null) continue;
+        if (openMin === 0 && closeMin === 1440) return null;
 
-    // 抵達時間落在營業區間外
-    if (effectiveArrival < openMin || effectiveArrival >= effectiveClose) {
-        return {
-            status: 'OUTSIDE_HOURS',
-            severity: 'error',
-            hoursText,
-            detail: `預計 ${place.time} 非營業時間 (${hoursText})`,
-        };
+        const isOvernight = closeMin < openMin;
+        const effectiveClose = isOvernight ? closeMin + 1440 : closeMin;
+        const effectiveArrival = isOvernight && arrivalMin < openMin ? arrivalMin + 1440 : arrivalMin;
+
+        if (effectiveArrival >= openMin && effectiveArrival < effectiveClose) {
+            const remainingMin = effectiveClose - effectiveArrival;
+            if (remainingMin <= 30 || (dwellMin > 0 && effectiveArrival + dwellMin > effectiveClose)) {
+                closingSoonCandidate = {
+                    status: 'CLOSING_SOON',
+                    severity: 'warning',
+                    hoursText,
+                    detail: remainingMin <= 30
+                        ? `距打烊僅剩 ${remainingMin} 分 (${r.open}–${r.close})`
+                        : `停留 ${dwellMin} 分將超過打烊時間 (${r.close})`,
+                };
+            } else {
+                // 落在任一營業時段內且時間充裕，直接判定正常營業
+                return null;
+            }
+        }
     }
 
-    // 距離打烊不足 30 分鐘，或停留時間跨過打烊時間
-    const remainingMin = effectiveClose - effectiveArrival;
-    if (remainingMin <= 30 || (dwellMin > 0 && effectiveArrival + dwellMin > effectiveClose)) {
-        return {
-            status: 'CLOSING_SOON',
-            severity: 'warning',
-            hoursText,
-            detail: remainingMin <= 30
-                ? `距打烊僅剩 ${remainingMin} 分 (${hoursText})`
-                : `停留 ${dwellMin} 分將超過打烊時間 (${oh.close})`,
-        };
-    }
+    if (closingSoonCandidate) return closingSoonCandidate;
 
-    return null;
+    return {
+        status: 'OUTSIDE_HOURS',
+        severity: 'error',
+        hoursText,
+        detail: `預計 ${place.time} 非營業時間 (${hoursText})`,
+    };
 }
 
 /**

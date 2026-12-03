@@ -1,16 +1,23 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { logger } from '../utils/logger';
 
+const LS_SYNC_EVENT = 'treklite:ls-sync';
+
 /**
- * useLocalStorage ── 帶持久化的 useState
+ * useLocalStorage ── 帶持久化與同分頁跨元件即時同步的 useState
  *
  * 修正：
  *  - setValue(null) 現在會從 localStorage **移除**該 key，
  *    確保下次初始化能正確回傳 initialValue（不再出現 storedValue 為 null
  *    但 initialValue 為 [] 的不一致狀態）。
  *  - 初始化時，null / undefined 皆 fallback 到 initialValue。
+ *  - 透過 queueMicrotask 派發同分頁 treklite:ls-sync 事件，避免 React 18/19
+ *    自動批次更新時在 updater 執行前就讀到 undefined。
  */
 export function useLocalStorage(key, initialValue) {
+    const initialRef = useRef(initialValue);
+    initialRef.current = initialValue;
+
     const [storedValue, setStoredValue] = useState(() => {
         if (typeof window === "undefined") {
             return initialValue;
@@ -26,6 +33,26 @@ export function useLocalStorage(key, initialValue) {
         }
     });
 
+    useEffect(() => {
+        if (typeof window === "undefined") return undefined;
+        const onSync = (e) => {
+            if (e?.detail?.key !== key) return;
+            const next = e.detail.value;
+            setStoredValue((prev) => {
+                const resolved = (next === null || next === undefined) ? initialRef.current : next;
+                if (Object.is(prev, resolved)) return prev;
+                try {
+                    if (JSON.stringify(prev) === JSON.stringify(resolved)) return prev;
+                } catch {
+                    // ignore non-serializable comparison fallback
+                }
+                return resolved;
+            });
+        };
+        window.addEventListener(LS_SYNC_EVENT, onSync);
+        return () => window.removeEventListener(LS_SYNC_EVENT, onSync);
+    }, [key]);
+
     const setValue = useCallback((value) => {
         try {
             setStoredValue((prevStoredValue) => {
@@ -33,14 +60,15 @@ export function useLocalStorage(key, initialValue) {
 
                 if (typeof window !== "undefined") {
                     if (valueToStore === null || valueToStore === undefined) {
-                        // null 表示「清除」，直接移除 key，
-                        // 下次初始化會乾淨地回傳 initialValue
                         window.localStorage.removeItem(key);
                     } else {
                         window.localStorage.setItem(key, JSON.stringify(valueToStore));
                     }
+                    queueMicrotask(() => {
+                        window.dispatchEvent(new CustomEvent(LS_SYNC_EVENT, { detail: { key, value: valueToStore } }));
+                    });
                 }
-                
+
                 return valueToStore;
             });
         } catch (error) {

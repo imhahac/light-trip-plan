@@ -173,6 +173,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         });
     }, [loadAllTripPlaces]);
 
+    const currentSelectedDayIndex = activeTrip?.id ? (selectedDayByTrip?.[activeTrip.id] ?? 0) : 0;
+
     const handleAddPoiToDay = useCallback(async (poi) => {
         if (!activeTrip || !poi) return;
         const targetDayIndex = selectedDayByTrip?.[activeTrip.id] ?? 0;
@@ -186,7 +188,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             name: poi.name || '未命名地點',
             lat: Number(poi.lat),
             lng: Number(poi.lng),
-            address: poi.openingHours ? `營業時間: ${poi.openingHours}` : '',
+            address: poi.address || (poi.openingHours ? `營業時間: ${poi.openingHours}` : ''),
+            openingHours: poi.openingHours || null,
             category: poi.category || 'sightseeing',
             isLocked: false,
             notes: '',
@@ -617,6 +620,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     isFullTripMode={isFullTripMode}
                                     onToggleFullTrip={handleToggleFullTrip}
                                     onAddPoiToDay={handleAddPoiToDay}
+                                    targetDayLabel={`Day ${currentSelectedDayIndex + 1}`}
                                 />
                             </div>
                             {gpxTrack && (

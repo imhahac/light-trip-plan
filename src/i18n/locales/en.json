@@ -308,7 +308,7 @@
   "liveViewer.costsHidden": "🔒 Costs & budget hidden by server",
   "liveViewer.onlineHint": "{{count}} online · Editor updates sync automatically",
   "teamAuth.title": "Team Account & Access Control",
-  "teamAuth.subtitle": "v4.0 Multi-Tenant Auth · Google / Magic Link · Invites & RBAC",
+  "teamAuth.subtitle": "Multi-Tenant Auth · Google / Magic Link · Invites & RBAC",
   "teamAuth.closeAria": "Close dialog",
   "teamAuth.tabAccount": "Account",
   "teamAuth.tabLogin": "Team Sign In",
