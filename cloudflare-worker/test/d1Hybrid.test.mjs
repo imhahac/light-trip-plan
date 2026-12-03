@@ -120,10 +120,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     };
   });
 
-  it("reports v4.1.0 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
+  it("reports v0.4.1 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("4.1.0");
+    expect(health.version).toBe("0.4.1");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -1427,14 +1427,14 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(bobWriteOk.status).toBe(200);
   });
 
-  it("v4.1.0: exposes Version Metadata, enforces Native Rate Limiters (exempting /auth/me), runs DailyDigestWorkflow in batches of 5, and locks AI Search to folder=media/<ch>/", async () => {
+  it("v0.4.1: exposes Version Metadata, enforces Native Rate Limiters (exempting /auth/me), runs DailyDigestWorkflow in batches of 5, and locks AI Search to folder=media/<ch>/", async () => {
     const capturedSearchArgs = [];
     const createdWorkflows = [];
     let authRlAllowed = true;
 
     const v41Env = {
       ...env,
-      CF_VERSION_METADATA: { id: "ver-410-abcdef12", tag: "v4.1.0", timestamp: "2026-12-02T05:50:00Z" },
+      CF_VERSION_METADATA: { id: "ver-410-abcdef12", tag: "v0.4.1", timestamp: "2026-12-02T05:50:00Z" },
       AUTH_RATE_LIMITER: {
         limit: async () => ({ success: authRlAllowed }),
       },
@@ -1473,7 +1473,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     // 1. Version Metadata & Binding flags on /api/v1/health
     const hRes = await req("/api/v1/health", {}, v41Env);
     const hBody = await hRes.json();
-    expect(hBody.version).toBe("4.1.0");
+    expect(hBody.version).toBe("0.4.1");
     expect(hBody.workerDeployment.id).toBe("ver-410-abcdef12");
     expect(hBody.rateLimiterBound).toBe(true);
     expect(hBody.workflowBound).toBe(true);

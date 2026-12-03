@@ -2,38 +2,37 @@
 
 本文件為 **Light Trip Plan** 商業開發專案之正式版本發布說明（Release Notes），涵蓋版本分級規範、重大新功能、破壞性變更評估、升級與回滾檢查清單（Upgrade & Rollback Runbook）、相容性矩陣與已知限制。
 
-> 📚 相關文件：[使用者手冊 (User Guide)](./user-guide.md) ｜ [完整部署指南 (Deployment)](./deployment.md) ｜ [API v4.0 規格 (API Guide)](./api-guide.md) ｜ [Cloudflare 部署手冊](./cloudflare-deploy.md) ｜ [完整開發歷程 (History)](./history.md)
+> 📚 相關文件：[使用者手冊 (User Guide)](./user-guide.md) ｜ [完整部署指南 (Deployment)](./deployment.md) ｜ [API 規格 (API Guide)](./api-guide.md) ｜ [Cloudflare 部署手冊](./cloudflare-deploy.md) ｜ [完整開發歷程 (History)](./history.md)
 
 ---
 
 ## 📌 版本發布與支援政策 (Release Policy)
 
-- **版本編號規範**：遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`MAJOR.MINOR.PATCH`）。
-  - `MAJOR`：架構級重大升級（資料表正規化、多租戶認證、即時協作協定等）。
-  - `MINOR`：向下相容之新功能模組或 API 端點擴充。
-  - `PATCH`：缺陷修復、安全修補與效能微調。
+- **目前階段**：**Pre-1.0 公開測試版 (`v0.4.x` Beta)**；正式 `v1.0.0 GA` 須經專案負責人最終核准後發布。
+- **版本編號規範**：遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`0.MINOR.PATCH`）。
+  - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
+  - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（33 Suites 100% 通過）、`npm run build` 與 `wrangler deploy --dry-run`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（33 Suites / 122 Tests 100% 通過）與 `npm run build`。
 
 ---
 
-## 🎉 v4.1.0 (GA) — Cloudflare 10 Bindings 升級（Version Metadata、Rate Limiter、Workflows、AI Search）與多租戶完整前端
+## 🚀 v0.4.1 (Beta) — Cloudflare 11 Bindings、Workers AI 機票解析、整合帳號選單與全站三語完成
 
-- **發布日期**：2026-12-02
-- **發布類型**：Minor Release（100% 向下相容 v4.0.0，全數支援 Cloudflare Workers Free Plan）
+- **發布日期**：2026-12-03
+- **發布類型**：Pre-1.0 Beta Minor Update（100% 向下相容 `v0.4.0`，全數支援 Cloudflare Workers Free Plan）
 - **重點交付**：
-  1. **Version Metadata (`CF_VERSION_METADATA`)**：`/api/v1/health` 輸出真實 `workerDeployment` ID 與時間戳，並顯示於前端雲端狀態面板。
-  2. **原生雙級 Rate Limiter (`AUTH_RATE_LIMITER` 20/60s + `API_RATE_LIMITER` 120/60s)**：零 D1/KV 消耗防暴力破解與 AI/MCP 濫用（豁免唯讀 `/api/v1/auth/me` 並依 `userId || keyId || ip` 分桶）。
-  3. **Cloudflare Workflows (`DailyDigestWorkflow`)**：耐久多步驟每日推播（每步 5 頻道 + 3 次指數退避重試 + `10405` 防重 + `GET /api/v1/workflows/digest/:id`，CI 條件開關 `ENABLE_WORKFLOWS=true`）。
-  4. **AI Search (`TRIP_SEARCH`)**：R2 `light-trip-media` 憑證與日誌語意檢索（強制後端 `folder: "media/<channel>/"` 隔離），整合至 `POST /api/v1/ai/search`、`AiAssistantDrawer` 開關與 MCP 第 13 個工具 `search_trip_docs`（CI 條件開關 `AI_SEARCH_INSTANCE_NAME`）。
-  5. **完整前端多租戶 UI & Live Share & 三語 i18n**：補齊 `TeamAuthModal`、`?magicToken=` 自動核銷、`ShareButton` Live Share 連結、`?live=&ch=` 唯讀觀看橫幅、`/api/v1/user/global` 隔離與全站 3 語系完整翻譯（**33 Suites / 118 Tests**、OpenAPI `4.1.0` 31 個端點）。
+  1. **Cloudflare 11 Bindings 全棧升級**：完成 `CF_VERSION_METADATA`、原生雙級 Rate Limiter（`AUTH 20/60s` + `API 120/60s`）、`DailyDigestWorkflow` 耐久推播工作流，以及 `TRIP_SEARCH` AI Search 單頻道 R2 憑證檢索（含 MCP 第 13 個工具 `search_trip_docs`）。
+  2. **票券 PDF 雙層智慧解析**：`pdf.worker.min.mjs` 改為 Vite 本地打包、修正 `check-in` 誤判飯店與多語日期／機場 Regex，並串接 Workers AI `/api/v1/ai/parse-booking` 與審核視窗微調。
+  3. **整合式「帳號與雲端」選單**：將團隊登入（Google RS256 / Magic Link）與 Google Drive & 日曆漸進授權合併為單一下拉入口，自動帶入 Gmail `hint` 並支援精準登出。
+  4. **地圖搜尋體驗與三語 i18n 補齊**：關閉搜尋氣泡自動清除臨時標記；補齊 `ExportImportModal` 全部 6 個分頁與系統狀態視窗之繁中／英／日三語字典（**33 Suites / 122 Tests**、OpenAPI `0.4.1` 31 個端點）。
 
 ---
 
-## 🎉 v4.0.0 (GA) — 多租戶即時協作、列級併發引擎與商業級體驗升級
+## 🧪 v0.4.0 (Beta) — 多租戶即時協作、列級併發引擎與商業級體驗升級
 
 - **發布日期**：2026-12-02
-- **發布類型**：Major Release（向後相容既有資料與 Master / Sub-Key 憑證）
+- **發布類型**：Pre-1.0 Beta Milestone（向後相容既有資料與 Master / Sub-Key 憑證）
 - **適用對象**：個人進階旅人、多人自助旅伴團體（支援 **100+ 註冊成員、單一行程 20 人並發即時編輯**）、企業差旅與外站機票玩家
 
 ### 1. 亮點功能總覽 (What's New)

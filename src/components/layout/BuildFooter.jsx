@@ -9,7 +9,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { RefreshCw, CheckCircle2, ArrowUpCircle, WifiOff } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
-const LOCAL_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '4.1.0';
+const LOCAL_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '0.4.1';
 const LOCAL_SHA = typeof __BUILD_SHA__ !== 'undefined' ? __BUILD_SHA__ : 'dev';
 const LOCAL_BUILT_AT = typeof __BUILD_TIME__ !== 'undefined' ? __BUILD_TIME__ : '';
 

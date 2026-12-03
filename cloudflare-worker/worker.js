@@ -335,7 +335,7 @@ function buildOpenApiSpec(origin) {
     openapi: "3.1.0",
     info: {
       title: "Light Trip Plan Worker API",
-      version: "4.1.0",
+      version: "0.4.1",
       description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP 13 Tools + Dual Cron + Edge Cache).",
     },
     servers: [{ url: origin }],
@@ -2919,7 +2919,7 @@ export default {
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "4.1.0",
+        version: "0.4.1",
         workerDeployment: verMeta,
         storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
         d1Bound: Boolean(env.TRIPS_DB),

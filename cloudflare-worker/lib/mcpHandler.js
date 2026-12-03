@@ -190,7 +190,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       body: rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "light-trip-plan-mcp", version: "4.1.0" },
+        serverInfo: { name: "light-trip-plan-mcp", version: "0.4.1" },
       }),
     };
   }

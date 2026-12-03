@@ -4,23 +4,23 @@
 
 ---
 
-## v4.1.0 — Cloudflare 進階 Bindings 擴充（Version Metadata、原生雙級 Rate Limiter、Workflows、AI Search）與完整三語 i18n · 2026-12-02
+## v0.4.1 (Beta) — Cloudflare 11 Bindings、Workers AI 機票解析、整合帳號選單與完整三語 i18n · 2026-12-03
 
-### Cloudflare 10 Bindings 全棧升級（100% 相容 Free Plan）
-- **Version Metadata (`CF_VERSION_METADATA`)**：自動注入真實部署 `id` / `timestamp` 至 `/api/v1/health` (`workerDeployment`)，並於頂部雲端狀態面板即時顯示 `Worker v4.1.0 · #<shortId>`。
+### Cloudflare 11 Bindings 全棧升級（100% 相容 Free Plan）
+- **Version Metadata (`CF_VERSION_METADATA`)**：自動注入真實部署 `id` / `timestamp` 至 `/api/v1/health` (`workerDeployment`)，並於頂部雲端狀態面板即時顯示 `Worker v0.4.1 · #<shortId>`。
 - **原生雙級 Rate Limiters (`AUTH_RATE_LIMITER` 20/60s + `API_RATE_LIMITER` 120/60s)**：保護登入端點（明確豁免唯讀 `GET /api/v1/auth/me` 防辦公室 NAT 誤殺）與 `/api/v1/ai/*`、`/mcp`（依 `userId || keyId || ip` 分桶），未綁定時優雅回退並於超限回傳標準 `429` + `Retry-After: 60`。
 - **Cloudflare Workflows (`DailyDigestWorkflow`)**：`scheduled()` 優先派發耐久型批次推播（每步處理 5 頻道 + 3 次指數退避重試 + `cron_runs` 冪等防重 + 安全吞掉 `10405` 重複 ID）；新增 `GET /api/v1/workflows/digest/:id` 與 `POST /api/v1/notify/test?async=true`（CI 條件開關 `ENABLE_WORKFLOWS=true`）。
 - **AI Search (`TRIP_SEARCH` · 條件開關 `AI_SEARCH_INSTANCE_NAME`)**：新增 `POST /api/v1/ai/search`、`/api/v1/ai/chat` `includeDocs` 檢索增強與 MCP 第 13 組工具 **`search_trip_docs`**，強制於後端鎖定 `filters: { type: "eq", key: "folder", value: "media/<channel>/" }` 杜絕跨團資料外洩；前端 `AiAssistantDrawer` 新增「📎 同步檢索本行程憑證與日誌」開關與來源晶片。
-- **部署與測試加固**：`wrangler.toml` 升級 `compatibility_date = "2026-03-27"` 並加上 `deploy.yml` `--keep-vars`；`vite.config.js` 加入 Vitest 專用 `cloudflare:workers` mock alias；`d1Hybrid.test.mjs` 擴充至 18 項整合測試（全倉 **33 Suites / 118 Tests** 通過），OpenAPI 同步升級至 `4.1.0`（31 個端點）。
+- **部署與測試加固**：`wrangler.toml` 升級 `compatibility_date = "2026-03-27"` 並加上 `deploy.yml` `--keep-vars`；`vite.config.js` 加入 Vitest 專用 `cloudflare:workers` mock alias；`d1Hybrid.test.mjs` 擴充至 18 項整合測試（全倉 **33 Suites / 122 Tests** 通過），OpenAPI 同步升級至 `0.4.1`（31 個端點）。
 
-### 完整多租戶前端 UI、Live Share 與三語 i18n 收尾
-- 新增 `TeamAuthModal.jsx`、`teamAuthService.js`（Google RS256 + Magic Link + 邀請碼管理 + `trip_members` RBAC）與 `App.jsx` `?magicToken=` 自動核銷。
-- 補齊 `ShareButton.jsx` Live Share 建立按鈕與 `App.jsx` `?live=&ch=` 唯讀即時觀看橫幅；`autoPushSyncService`、`globalSyncService` (`/api/v1/user/global`) 與 `TrekHeader` WS 全面支援團隊 Cookie / JWT 登入。
-- 完成 `TrekHeader`、`TeamAuthModal`、`SplitPlannerView`、`ExportImportModal`、`SearchFilterBar`、`TripCalendar`、`TripMap`、`App` 全量三語 JSON 翻譯（`locales.test.js` 100% 對齊）。
+### 票券 PDF 智慧解析、整合帳號選單與三語收尾
+- **PDF 雙層解析升級**：改用 Vite 本地打包 `pdf.worker.min.mjs?url` 解決跨網域 Worker 錯誤，修正 `check-in` 誤判飯店與多語日期／機場 Regex，並串接 Workers AI `/api/v1/ai/parse-booking` 與審核視窗欄位微調。
+- **整合式「帳號與雲端」選單**：將團隊登入（`TeamAuthModal`）與 Google Drive & 日曆漸進授權合併為單一下拉入口，自動帶入 Gmail `hint` 並提供精準登出選項；補齊 `ShareButton` Live Share 連結與 `?live=&ch=` 唯讀即時觀看橫幅。
+- **地圖搜尋與全站三語 i18n 補齊**：關閉地圖搜尋氣泡自動清除臨時標記；補齊 `ExportImportModal` 全部 6 個分頁與系統狀態視窗之繁中／英／日三語 JSON 翻譯（`locales.test.js` 100% 對齊）。
 
 ---
 
-## v4.0.0 — 多租戶即時協作架構升級 (Phase 1 ～ 4)、標準三語 i18n、全地圖搜尋與時間順序防呆 · 2026-12-02
+## v0.4.0 (Beta) — 多租戶即時協作架構升級 (Phase 1 ～ 4)、標準三語 i18n、全地圖搜尋與時間順序防呆 · 2026-12-02
 
 全面升級至支援 **100+ 成員與 20 人並發即時編輯／同步觀看** 的 Cloudflare 全棧多租戶架構（6 Bindings + 5 D1 Migrations），並同步完成前端國際化、全地圖搜尋與行程時間排序防呆：
 
@@ -51,7 +51,7 @@
 
 ---
 
-## v3.0.1 — TREK 空間介面重構、頁腳版本檢查與 Workers Free 深度優化 · 2026-12-01
+## v0.3.1 (Beta) — TREK 空間介面重構、頁腳版本檢查與 Workers Free 深度優化 · 2026-12-01
 
 ### UI/UX 與空間導覽升級（方案 A 混合版）
 - **單一亮色全域頂部導覽列 (`TrekHeader.jsx` + `TripSwitcher.jsx`)**：將 5 大全域入口（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`）置於頂部置中膠囊，抽出獨立 `TripSwitcher.jsx` 並於 `My Trips` 內與 4 大工作台合併成單一情境列，釋放垂直視野。
@@ -66,7 +66,7 @@
 
 ---
 
-## v3.0.0 — TREK 全方位對標升級 (T1 ～ T3 · Worker v2.5.0 · IndexedDB v5) · 2026-12-01
+## v0.3.0 (Beta) — TREK 全方位對標升級 (T1 ～ T3 · IndexedDB v5) · 2026-12-01
 
 ### T3 梯次：世界足跡與旅途回憶錄
 - **🗺️ Atlas 世界足跡統計 (`AtlasModal.jsx` + `atlasStatsService.js`)**：利用 7,917 離線機場庫自動計算總飛行公里數、繞地球圈數、造訪國家／機場、總出國天數與最常搭航空，支援願望清單 (`atlasBucket`) 與 `_global` 雲端同步。
@@ -84,7 +84,7 @@
 
 ---
 
-## v2.4.0 — Cloudflare 全棧升級 (Phase CF-1 ～ CF-4) · 2026-11-30
+## v0.2.4 (Beta) — Cloudflare 全棧升級 (Phase CF-1 ～ CF-4) · 2026-11-30
 
 全階段採**專案專屬單層子網域**（`trip` / `trip-api` / `trip-in` / `trip-mail`）與 **CI 條件式綁定**（未設定時自動降級，完全相容 Cloudflare Free Plan）。
 
@@ -111,7 +111,7 @@
 
 ---
 
-## v2.2.0 — Hybrid D1 + KV 強一致同步與高質感 UI/UX 升級 · 2026-11-29
+## v0.2.2 (Beta) — Hybrid D1 + KV 強一致同步與高質感 UI/UX 升級 · 2026-11-29
 
 - **Cloudflare D1 Hybrid 引擎 (`0001_init.sql`)**：`/api/v1/*` 寫入改走 D1 SQLite ACID 交易與 `If-Match` 樂觀併發控制；未綁定 D1 時自動回退 KV（並修正同毫秒單調排序鍵 `nextMonotonicInboxKey`），既有 KV 頻道於首次存取自動懶遷移至 D1。
 - **前端同步引擎感知 UI**：頂部狀態膠囊與匯出設定頁自動偵測線上 Worker 實際引擎（`D1 強一致` / `KV`），並透過 `treklite:sync-revision-updated` 事件即時同步全站 `vN` 版本號。
@@ -120,7 +120,7 @@
 
 ---
 
-## v2.1.0 — 外部認證 API、大眾運輸路線與離線核心 · 2026-11-27
+## v0.2.1 (Beta) — 外部認證 API、大眾運輸路線與離線核心 · 2026-11-27
 
 - **Cloudflare Worker REST API**：提供 `/api/v1/ingest`（`POST`/`PUT`/`PATCH`/`DELETE`）、單筆 Tombstone 刪除、`?dryRun=true`、`X-Idempotency-Key` 冪等防重、`/api/v1/keys` 分權子金鑰、`/api/v1/export`（`ics`/`gpx`/`csv`/`json`）與 `/api/v1/openapi.json`（OpenAPI 3.1）。
 - **行程與地圖核心**：IndexedDB v4（19 Stores）離線優先儲存、MapLibre 3D 向量圖資、逐段 OSRM / Transitous 大眾運輸 / 2-opt TSP 路徑最佳化、GPX 坡度與走廊 POI、7,917+ 全球離線機場時區庫。

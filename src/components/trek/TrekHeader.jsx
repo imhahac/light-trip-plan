@@ -654,7 +654,7 @@ export default function TrekHeader() {
                                                 {kvSyncMeta.cfHealth.workerDeployment?.id && (
                                                     <div className="mt-1.5 text-[10px] font-mono text-slate-400 truncate" title={kvSyncMeta.cfHealth.workerDeployment.timestamp || ''}>
                                                         {t('header.workerDeployment', {
-                                                            version: kvSyncMeta.cfHealth.version || '4.1.0',
+                                                            version: kvSyncMeta.cfHealth.version || '0.4.1',
                                                             id: String(kvSyncMeta.cfHealth.workerDeployment.id).slice(0, 8),
                                                         })}
                                                     </div>
