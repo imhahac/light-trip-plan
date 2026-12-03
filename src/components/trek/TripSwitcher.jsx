@@ -7,12 +7,31 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
-    Calendar, Plus, ChevronDown, ChevronRight, Edit2, Archive, ArchiveRestore, Trash2, X,
+    Calendar, Plus, ChevronDown, ChevronRight, Edit2, Archive, ArchiveRestore, Trash2, X, Cloud, CloudDownload, Loader2, RefreshCw,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import {
+    useTicketDataContext,
+    useHotelDataContext,
+    useActivityDataContext,
+    useOverrideDataContext,
+} from '../../contexts/DataContext';
 import { useI18n } from '../../i18n';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
+import { suggestSyncChannel, sanitizeChannelSlug, isValidSyncChannel } from '../../utils/channelSlug';
+import {
+    getStoredApiSyncConfig,
+    listRemoteChannels,
+    pullFromIngestApi,
+    pushToIngestApi,
+    setLastSyncedRevision,
+} from '../../services/api/ingestApiService';
+import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
+import { parseUnifiedJsonInput, executeUnifiedJsonImport, buildFullJsonExport } from '../../services/import/jsonTripImportService';
+import { tripRepo, withRemoteSyncGuard } from '../../services/db';
 
 export default function TripSwitcher() {
     const { lang, t } = useI18n();
@@ -25,14 +44,26 @@ export default function TripSwitcher() {
         updateTrip,
         deleteTrip,
         toggleArchiveTrip,
+        refreshTrips,
         isSharedView,
         isLoading,
     } = useTrek();
+
+    const ticketContext = useTicketDataContext();
+    const hotelContext = useHotelDataContext();
+    const activityContext = useActivityDataContext();
+    const overrideContext = useOverrideDataContext();
 
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
     const [isArchivedExpanded, setIsArchivedExpanded] = useState(true);
     const dropdownRef = useRef(null);
+
+    // 雲端其他旅程探索（展開下拉按需查詢 + 60 秒快取）
+    const [cloudTrips, setCloudTrips] = useState([]);
+    const [isLoadingCloudTrips, setIsLoadingCloudTrips] = useState(false);
+    const [importingChannel, setImportingChannel] = useState('');
+    const cloudCacheRef = useRef({ ts: 0, items: [] });
 
     // Create Trip Form
     const [newTitle, setNewTitle] = useState('');
@@ -43,6 +74,9 @@ export default function TripSwitcher() {
         return d.toISOString().split('T')[0];
     });
     const [newCurrency, setNewCurrency] = useState('TWD');
+    const [newSyncEnabled, setNewSyncEnabled] = useState(true);
+    const [newSyncChannel, setNewSyncChannel] = useState('');
+    const [isChannelManuallyEdited, setIsChannelManuallyEdited] = useState(false);
 
     // Edit Trip Form
     const [editingTrip, setEditingTrip] = useState(null);
@@ -51,6 +85,146 @@ export default function TripSwitcher() {
     const [editEndDate, setEditEndDate] = useState('');
     const [editCurrency, setEditCurrency] = useState('TWD');
     const [editStatus, setEditStatus] = useState('planning');
+    const [editSyncEnabled, setEditSyncEnabled] = useState(false);
+    const [editSyncChannel, setEditSyncChannel] = useState('');
+
+    const existingChannels = useMemo(
+        () => [
+            ...(trips || []).map((tr) => tr.syncChannel).filter(Boolean),
+            ...(cloudTrips || []).map((ct) => ct.channel).filter(Boolean),
+        ],
+        [trips, cloudTrips]
+    );
+
+    // 建立旅程時自動推導 syncChannel（一旦使用者手動改過則不再覆蓋）
+    useEffect(() => {
+        if (!isCreateModalOpen || !newSyncEnabled || isChannelManuallyEdited) return;
+        if (!newTitle.trim()) {
+            setNewSyncChannel('');
+            return;
+        }
+        setNewSyncChannel(suggestSyncChannel({
+            title: newTitle,
+            startDate: newStartDate,
+            existingChannels,
+        }));
+    }, [isCreateModalOpen, newTitle, newStartDate, newSyncEnabled, isChannelManuallyEdited, existingChannels]);
+
+    // 展開下拉選單時按需查詢雲端旅程清單（60 秒快取，離線／未認證時靜默略過）
+    const fetchCloudTrips = async ({ force = false } = {}) => {
+        if (isSharedView || isEffectivelyOffline()) return;
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasAuth = Boolean(effectiveToken || getStoredTeamUser());
+        if (!endpointUrl || !hasAuth) {
+            setCloudTrips([]);
+            return;
+        }
+        const now = Date.now();
+        if (!force && now - cloudCacheRef.current.ts < 60000 && cloudCacheRef.current.items.length > 0) {
+            setCloudTrips(cloudCacheRef.current.items);
+            return;
+        }
+        setIsLoadingCloudTrips(true);
+        try {
+            const res = await listRemoteChannels({ endpointUrl, apiToken: effectiveToken, withMeta: true });
+            const items = Array.isArray(res?.items) ? res.items : [];
+            cloudCacheRef.current = { ts: Date.now(), items };
+            setCloudTrips(items);
+        } catch {
+            // 靜默降級：不干擾本地旅程切換
+        } finally {
+            setIsLoadingCloudTrips(false);
+        }
+    };
+
+    useEffect(() => {
+        if (isDropdownOpen) {
+            fetchCloudTrips();
+        }
+    }, [isDropdownOpen]);
+
+    // 過濾出尚未綁定到任何本機旅程的「☁️ 雲端其他旅程」
+    const unimportedCloudTrips = useMemo(() => {
+        const localChannelSet = new Set(
+            (trips || []).map((tr) => String(tr.syncChannel || '').trim().toLowerCase()).filter(Boolean)
+        );
+        return (cloudTrips || []).filter(
+            (ct) => ct?.channel && !localChannelSet.has(String(ct.channel).trim().toLowerCase())
+        );
+    }, [cloudTrips, trips]);
+
+    // 點擊「☁️ 雲端其他旅程」一鍵拉取建檔（R-02 withRemoteSyncGuard + R-04 強制 merge + new）
+    const handleImportCloudTrip = async (cloudItem) => {
+        const ch = String(cloudItem?.channel || '').trim();
+        if (!ch || importingChannel) return;
+
+        // 防重複建檔：若本機已有相同 syncChannel 直接切換
+        const existingLocal = (trips || []).find(
+            (tr) => String(tr.syncChannel || '').trim().toLowerCase() === ch.toLowerCase()
+        );
+        if (existingLocal) {
+            selectTrip(existingLocal.id);
+            setIsDropdownOpen(false);
+            return;
+        }
+
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        if (!endpointUrl) return;
+
+        setImportingChannel(ch);
+        const toastId = toast.loading(t('tripSwitcher.importingCloudTrip', { channel: ch }));
+        try {
+            const res = await pullFromIngestApi({
+                endpointUrl,
+                apiToken: effectiveToken,
+                channel: ch,
+                sinceRevision: -1,
+            });
+            if (!res?.data) {
+                toast.info(t('tripSwitcher.cloudTripEmpty', { channel: ch }), { id: toastId });
+                return;
+            }
+            const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip: null });
+            const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
+                parsed,
+                activeTrip: null,
+                mode: 'merge',
+                tripTarget: 'new',
+                dataSetters: {
+                    setTickets: ticketContext.setTickets,
+                    setTripLabels: ticketContext.setTripLabels,
+                    setTripBudgets: ticketContext.setTripBudgets,
+                    setHotels: hotelContext.setHotels,
+                    setActivities: activityContext.setActivities,
+                    setOverrides: overrideContext.setOverrides,
+                },
+            }));
+            if (importRes?.targetTripId) {
+                const created = await tripRepo.get(importRes.targetTripId);
+                if (created) {
+                    await withRemoteSyncGuard(() => tripRepo.save({
+                        ...created,
+                        syncChannel: ch,
+                        updatedAt: Date.now(),
+                    }));
+                }
+            }
+            if (res.revision) {
+                setLastSyncedRevision(ch, res.revision);
+            }
+            await refreshTrips(importRes?.targetTripId || null);
+            setIsDropdownOpen(false);
+            toast.success(t('tripSwitcher.importCloudSuccess', { title: cloudItem.title || ch, rev: res.revision || 1 }), { id: toastId });
+        } catch (err) {
+            toast.error(t('tripSwitcher.importCloudError', { message: err.message }), { id: toastId });
+        } finally {
+            setImportingChannel('');
+        }
+    };
 
     useEffect(() => {
         if (!isDropdownOpen) return undefined;
@@ -76,13 +250,46 @@ export default function TripSwitcher() {
     const handleCreateSubmit = async (e) => {
         e.preventDefault();
         if (!newTitle.trim()) return;
-        await createTrip({
-            title: newTitle.trim(),
-            startDate: newStartDate,
-            endDate: newEndDate,
-            baseCurrency: newCurrency,
-        });
+            const resolvedChannel = newSyncEnabled
+                ? (sanitizeChannelSlug(newSyncChannel) || suggestSyncChannel({ title: newTitle, startDate: newStartDate, existingChannels }))
+                : '';
+            const createdTrip = await createTrip({
+                title: newTitle.trim(),
+                startDate: newStartDate,
+                endDate: newEndDate,
+                baseCurrency: newCurrency,
+                syncChannel: resolvedChannel,
+            });
+
+            // 若開啟雲端同步且在線已認證，背景自動首次推送開通新頻道
+            if(resolvedChannel && createdTrip && !isEffectivelyOffline()) {
+            const cfg = getStoredApiSyncConfig();
+            const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+            const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+            if (endpointUrl && (effectiveToken || getStoredTeamUser())) {
+                const payload = buildFullJsonExport({ trip: createdTrip });
+                pushToIngestApi({
+                    endpointUrl,
+                    apiToken: effectiveToken,
+                    channel: resolvedChannel,
+                    payload,
+                    mode: 'merge',
+                }).then((res) => {
+                    if (res?.revision) {
+                        setLastSyncedRevision(resolvedChannel, res.revision);
+                        cloudCacheRef.current.ts = 0;
+                        toast.success(t('tripSwitcher.cloudChannelOpened', { channel: resolvedChannel, rev: res.revision }));
+                    }
+                }).catch(() => {
+                    // 離線或權限不足時不阻斷本地建立
+                });
+            }
+        }
+
         setNewTitle('');
+        setNewSyncEnabled(true);
+        setNewSyncChannel('');
+        setIsChannelManuallyEdited(false);
         setIsCreateModalOpen(false);
         setIsDropdownOpen(false);
     };
@@ -95,12 +302,18 @@ export default function TripSwitcher() {
         setEditEndDate(trip.endDate || '');
         setEditCurrency(trip.baseCurrency || 'TWD');
         setEditStatus(trip.status || 'planning');
+        const hasCh = isValidSyncChannel(trip.syncChannel);
+        setEditSyncEnabled(hasCh);
+        setEditSyncChannel(hasCh ? trip.syncChannel : suggestSyncChannel({ title: trip.title, startDate: trip.startDate, existingChannels }));
         setIsDropdownOpen(false);
     };
 
     const handleEditSubmit = async (e) => {
         e.preventDefault();
         if (!editingTrip || !editTitle.trim()) return;
+        const nextChannel = editSyncEnabled
+            ? (sanitizeChannelSlug(editSyncChannel) || suggestSyncChannel({ title: editTitle, startDate: editStartDate, existingChannels }))
+            : '';
         await updateTrip({
             ...editingTrip,
             title: editTitle.trim(),
@@ -108,6 +321,7 @@ export default function TripSwitcher() {
             endDate: editEndDate,
             baseCurrency: editCurrency,
             status: editStatus,
+            syncChannel: nextChannel,
         });
         setEditingTrip(null);
     };
@@ -172,9 +386,8 @@ export default function TripSwitcher() {
                                     return (
                                         <div
                                             key={trip.id}
-                                            className={`px-3.5 py-2 flex items-center justify-between hover:bg-slate-50 cursor-pointer transition ${
-                                                isActive ? 'bg-indigo-50/70 text-indigo-900 font-bold border-l-2 border-indigo-600' : 'text-slate-700'
-                                            }`}
+                                            className={`px-3.5 py-2 flex items-center justify-between hover:bg-slate-50 cursor-pointer transition ${isActive ? 'bg-indigo-50/70 text-indigo-900 font-bold border-l-2 border-indigo-600' : 'text-slate-700'
+                                                }`}
                                             onClick={() => { selectTrip(trip.id); setIsDropdownOpen(false); }}
                                         >
                                             <div className="truncate pr-2 flex-1">
@@ -247,9 +460,8 @@ export default function TripSwitcher() {
                                             return (
                                                 <div
                                                     key={trip.id}
-                                                    className={`px-3.5 py-2 flex items-center justify-between hover:bg-slate-100/80 cursor-pointer transition ${
-                                                        isActive ? 'bg-indigo-50/70 text-indigo-900 font-bold border-l-2 border-indigo-600' : 'text-slate-500 hover:text-slate-800'
-                                                    }`}
+                                                    className={`px-3.5 py-2 flex items-center justify-between hover:bg-slate-100/80 cursor-pointer transition ${isActive ? 'bg-indigo-50/70 text-indigo-900 font-bold border-l-2 border-indigo-600' : 'text-slate-500 hover:text-slate-800'
+                                                        }`}
                                                     onClick={() => { selectTrip(trip.id); setIsDropdownOpen(false); }}
                                                 >
                                                     <div className="truncate pr-2 flex-1">
@@ -296,6 +508,66 @@ export default function TripSwitcher() {
                                                         </button>
                                                     </div>
                                                 </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+
+                        {/* ☁️ 雲端其他旅程（尚未匯入至本機之頻道，展開自動按需查詢） */}
+                        {(isLoadingCloudTrips || unimportedCloudTrips.length > 0) && (
+                            <div className="pt-1 border-t border-slate-100 bg-indigo-50/30">
+                                <div className="px-3.5 py-1.5 flex items-center justify-between text-[11px] font-bold text-indigo-700">
+                                    <span className="flex items-center gap-1.5">
+                                        <Cloud className="w-3.5 h-3.5 text-indigo-500" />
+                                        <span>{t('tripSwitcher.cloudTripsSection', { count: unimportedCloudTrips.length })}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        onClick={(e) => { e.stopPropagation(); fetchCloudTrips({ force: true }); }}
+                                        disabled={isLoadingCloudTrips}
+                                        className="text-indigo-500 hover:text-indigo-700 p-0.5 rounded transition disabled:opacity-50"
+                                        title={t('tripSwitcher.refreshCloudTrips')}
+                                    >
+                                        <RefreshCw className={`w-3 h-3 ${isLoadingCloudTrips ? 'animate-spin' : ''}`} />
+                                    </button>
+                                </div>
+                                {isLoadingCloudTrips && unimportedCloudTrips.length === 0 ? (
+                                    <div className="px-3.5 py-2 text-[11px] text-slate-400 flex items-center gap-1.5">
+                                        <Loader2 className="w-3 h-3 animate-spin" />
+                                        <span>{t('tripSwitcher.scanningCloudTrips')}</span>
+                                    </div>
+                                ) : (
+                                    <div className="pb-1">
+                                        {unimportedCloudTrips.map((ct) => {
+                                            const isPulling = importingChannel === ct.channel;
+                                            return (
+                                                <button
+                                                    key={ct.channel}
+                                                    type="button"
+                                                    disabled={Boolean(importingChannel)}
+                                                    onClick={(e) => { e.stopPropagation(); handleImportCloudTrip(ct); }}
+                                                    className="w-full px-3.5 py-2 flex items-center justify-between gap-2 text-left hover:bg-indigo-100/60 transition disabled:opacity-60"
+                                                >
+                                                    <div className="min-w-0 flex-1">
+                                                        <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
+                                                            <span className="truncate">{ct.title || ct.channel}</span>
+                                                            {ct.revision > 0 && (
+                                                                <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 shrink-0">
+                                                                    v{ct.revision}
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                        <div className="text-[10px] text-slate-500 font-mono truncate mt-0.5">
+                                                            {ct.channel}{ct.startDate ? ` · ${ct.startDate}` : ''}{ct.endDate ? ` ~ ${ct.endDate}` : ''}
+                                                        </div>
+                                                    </div>
+                                                    <span className="shrink-0 inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 bg-white border border-indigo-200 px-2 py-1 rounded-lg shadow-2xs">
+                                                        {isPulling ? <Loader2 className="w-3 h-3 animate-spin" /> : <CloudDownload className="w-3 h-3" />}
+                                                        <span>{t('tripSwitcher.pullCloudTripBtn')}</span>
+                                                    </span>
+                                                </button>
                                             );
                                         })}
                                     </div>
@@ -361,6 +633,38 @@ export default function TripSwitcher() {
                                     <option value="KRW">KRW - 韓元</option>
                                     <option value="THB">THB - 泰銖</option>
                                 </select>
+                            </div>
+                            <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-100 space-y-2">
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={newSyncEnabled}
+                                        onChange={(e) => setNewSyncEnabled(e.target.checked)}
+                                        className="rounded text-indigo-600"
+                                    />
+                                    <span className="text-xs font-bold text-indigo-900 flex items-center gap-1">
+                                        <Cloud className="w-3.5 h-3.5 text-indigo-600" />
+                                        {t('tripSwitcher.enableCloudSync')}
+                                    </span>
+                                </label>
+                                {newSyncEnabled && (
+                                    <div>
+                                        <label className="block text-[11px] font-semibold text-indigo-700 mb-1">
+                                            {t('tripSwitcher.syncChannelLabel')}
+                                        </label>
+                                        <input
+                                            type="text"
+                                            value={newSyncChannel}
+                                            onChange={(e) => {
+                                                setIsChannelManuallyEdited(true);
+                                                setNewSyncChannel(e.target.value);
+                                            }}
+                                            placeholder="osaka-2027"
+                                            className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                                        />
+                                        <p className="text-[10px] text-indigo-700/80 mt-1">{t('tripSwitcher.syncChannelHint')}</p>
+                                    </div>
+                                )}
                             </div>
                             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button
@@ -456,6 +760,34 @@ export default function TripSwitcher() {
                                     <option value="completed">已結束 (行程結束)</option>
                                     <option value="archived">已封存 (封存收納)</option>
                                 </select>
+                            </div>
+                            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+                                <label className="flex items-center gap-2 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={editSyncEnabled}
+                                        onChange={(e) => setEditSyncEnabled(e.target.checked)}
+                                        className="rounded text-indigo-600"
+                                    />
+                                    <span className="text-xs font-bold text-slate-800 flex items-center gap-1">
+                                        <Cloud className="w-3.5 h-3.5 text-indigo-600" />
+                                        {t('tripSwitcher.enableCloudSync')}
+                                    </span>
+                                </label>
+                                {editSyncEnabled ? (
+                                    <div>
+                                        <input
+                                            type="text"
+                                            value={editSyncChannel}
+                                            onChange={(e) => setEditSyncChannel(e.target.value)}
+                                            placeholder="tokyo-2026"
+                                            className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                                        />
+                                        <p className="text-[10px] text-slate-500 mt-1">{t('tripSwitcher.syncChannelHint')}</p>
+                                    </div>
+                                ) : (
+                                    <p className="text-[10px] text-slate-500">{t('tripSwitcher.localOnlyHint')}</p>
+                                )}
                             </div>
                             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button

@@ -286,27 +286,32 @@ function AppContent() {
         })();
     }, [isLoading, isSharedView]);
 
-    // 開頁／重新整理自動檢查 Cloudflare KV 雲端 API 通道是否有外部新寫入資料
+    // 開頁／重新整理自動檢查雲端 API 通道是否有外部新寫入資料
+    // R-01 防護：若目前 activeTrip 為「純本地未綁定草稿」，直接略過自動拉取，絕不把舊頻道覆蓋進草稿
     useEffect(() => {
         if (isLoading || isSharedView || hasAutoPulledRef.current) return;
         const cfg = getStoredApiSyncConfig();
         if (!cfg.apiToken || cfg.autoPullOnLoad === false) return;
+        const targetChannel = activeTrip
+            ? String(activeTrip.syncChannel || '').trim()
+            : String(cfg.channel || '').trim();
+        if (!targetChannel) return;
 
         hasAutoPulledRef.current = true;
-        const sinceRev = getLastSyncedRevision(cfg.channel);
+        const sinceRev = getLastSyncedRevision(targetChannel);
 
         (async () => {
             try {
                 const res = await pullFromIngestApi({
                     endpointUrl: cfg.endpointUrl,
                     apiToken: cfg.apiToken,
-                    channel: cfg.channel,
+                    channel: targetChannel,
                     sinceRevision: sinceRev,
                 });
                 if (!res?.hasUpdate || !res?.data) return;
 
                 const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
-                const importRes = await executeUnifiedJsonImport({
+                const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                     parsed,
                     activeTrip,
                     mode: cfg.importMode || 'merge',
@@ -319,10 +324,10 @@ function AppContent() {
                         setActivities: activityContext.setActivities,
                         setOverrides: overrideContext.setOverrides,
                     },
-                });
-                setLastSyncedRevision(cfg.channel, res.revision);
+                }));
+                setLastSyncedRevision(targetChannel, res.revision);
                 await refreshTrips(importRes.targetTripId || activeTrip?.id || null);
-                toast.success(`🔄 已自動從 API 通道 (${cfg.channel}) 同步最新寫入資料 (版本 #${res.revision})`);
+                toast.success(`🔄 已自動從 API 通道 (${targetChannel}) 同步最新寫入資料 (版本 #${res.revision})`);
             } catch (err) {
                 logger.warn('[AutoPull] Failed to sync from ingest API:', err?.message || err);
                 if (err?.message && (err.message.includes('401') || err.message.includes('403') || err.message.includes('過期') || err.message.includes('撤銷'))) {

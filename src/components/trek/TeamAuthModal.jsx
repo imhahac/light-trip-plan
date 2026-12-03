@@ -44,9 +44,11 @@ import {
 } from '../../services/auth/teamAuthService';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useI18n } from '../../i18n';
+import { useTrek } from '../../contexts/TrekContext';
 
 export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserChange }) {
     const { t } = useI18n();
+    const { activeTrip } = useTrek();
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
     const [apiUrl, setApiUrl] = useState(() => resolveTeamApiBaseUrl());
     const [inviteCode, setInviteCode] = useState('');
@@ -75,10 +77,11 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         const cfg = getStoredApiSyncConfig();
         setApiUrl(resolveTeamApiBaseUrl());
         if (!adminToken && cfg.apiToken) setAdminToken(cfg.apiToken);
-        if (cfg.channel) setMemberChannel(cfg.channel);
+        const preferredChannel = String(activeTrip?.syncChannel || cfg.channel || '').trim();
+        if (preferredChannel) setMemberChannel(preferredChannel);
         setMagicLinkSentMsg('');
         setDebugMagicToken('');
-    }, [isOpen]);
+    }, [isOpen, activeTrip?.syncChannel]);
 
     const loadInvites = useCallback(async () => {
         if (!apiUrl) return;

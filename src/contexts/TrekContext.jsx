@@ -13,6 +13,8 @@ import { fetchShareSnapshot } from '../services/shareService';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { logger } from '../utils/logger';
+import { getStoredApiSyncConfig, saveApiSyncConfig, getLastSyncedRevision } from '../services/api/ingestApiService';
+import { isValidSyncChannel, sanitizeChannelSlug } from '../utils/channelSlug';
 
 const TrekContext = createContext(null);
 const VALID_VIEW_MODES = new Set(['split', 'planner-only', 'map-only']);
@@ -57,13 +59,47 @@ export function TrekProvider({ children }) {
             // 優先選擇指定旅程或上次記憶的旅程，否則優先選取進行中/即將出發之旅程
             const defaultTarget = activeTrips[0]?.id || sortedTrips[0]?.id || null;
             const candidateId = preferredTripId || activeTripIdRef.current || defaultTarget;
-            const selected = sortedTrips.find(t => t.id === candidateId)
+            let selected = sortedTrips.find(t => t.id === candidateId)
                 || sortedTrips.find(t => t.id === defaultTarget)
                 || sortedTrips[0]
                 || null;
+
+            // v0.4.2 一次性平滑繼承：若既有主旅程尚未寫入 syncChannel，且全域設定已有同步過之頻道（如 tokyo-2026），自動繼承一次
+            if (selected && selected.syncChannel === undefined) {
+                const cfg = getStoredApiSyncConfig();
+                const legacyCh = String(cfg?.channel || '').trim();
+                const alreadyBoundElsewhere = sortedTrips.some(
+                    (t) => t.id !== selected.id && t.syncChannel && t.syncChannel.toLowerCase() === legacyCh.toLowerCase()
+                );
+                if (
+                    isValidSyncChannel(legacyCh)
+                    && !alreadyBoundElsewhere
+                    && (getLastSyncedRevision(legacyCh) > 0 || (legacyCh !== 'default' && Boolean(cfg?.apiToken)))
+                ) {
+                    const migrated = { ...selected, syncChannel: legacyCh, updatedAt: Date.now() };
+                    await tripRepo.save(migrated);
+                    selected = migrated;
+                    setTrips((prev) => prev.map((t) => (t.id === migrated.id ? migrated : t)));
+                }
+            }
+
             const finalTargetId = selected ? selected.id : null;
             setActiveTripId(finalTargetId);
             setActiveTrip(selected);
+
+            // 同步執行期有效頻道：若已綁定 syncChannel 則自動對齊 api_sync_config.channel，純本地草稿則保持不覆蓋舊設定並廣播空頻道
+            const effectiveChannel = isValidSyncChannel(selected?.syncChannel) ? selected.syncChannel.trim() : '';
+            if (effectiveChannel) {
+                const cfg = getStoredApiSyncConfig();
+                if (cfg.channel !== effectiveChannel) {
+                    saveApiSyncConfig({ ...cfg, channel: effectiveChannel });
+                }
+            }
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('treklite:active-channel-changed', {
+                    detail: { tripId: finalTargetId, channel: effectiveChannel },
+                }));
+            }
 
             if (selected) {
                 const resList = await reservationRepo.getByTrip(selected.id);
@@ -160,6 +196,7 @@ export function TrekProvider({ children }) {
                 id: newTripId,
                 title: `${rawTrip.title.replace(/^分享的\s*/, '')} (匯入副本)`,
                 isShared: false,
+                syncChannel: '', // R-07：匯入分享副本一律純本地起步，避免衝突原頻道
                 createdAt: Date.now(),
                 updatedAt: Date.now()
             };
@@ -214,6 +251,7 @@ export function TrekProvider({ children }) {
 
     const createTrip = useCallback(async (tripData) => {
         const id = `trip_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        const cleanChannel = tripData.syncChannel ? sanitizeChannelSlug(tripData.syncChannel) : '';
         const newTrip = {
             id,
             title: tripData.title || '新旅程',
@@ -222,6 +260,7 @@ export function TrekProvider({ children }) {
             baseCurrency: tripData.baseCurrency || 'TWD',
             budget: Number(tripData.budget) || 0,
             status: 'planning',
+            syncChannel: cleanChannel,
             createdAt: Date.now(),
             updatedAt: Date.now()
         };

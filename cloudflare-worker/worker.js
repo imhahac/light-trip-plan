@@ -335,7 +335,7 @@ function buildOpenApiSpec(origin) {
     openapi: "3.1.0",
     info: {
       title: "Light Trip Plan Worker API",
-      version: "0.4.1",
+      version: "0.4.2",
       description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP 13 Tools + Dual Cron + Edge Cache).",
     },
     servers: [{ url: origin }],
@@ -977,6 +977,15 @@ async function d1ListChannels(env) {
   for (const row of res?.results || []) {
     if (row?.channel && !String(row.channel).startsWith("_")) channels.add(row.channel);
   }
+  // R-05: 同步合併 v0.4.0 正規化 trips 表的頻道，避免僅走 /ops 新建之旅程漏列
+  try {
+    const tripRes = await env.TRIPS_DB.prepare("SELECT channel FROM trips ORDER BY channel ASC").all();
+    for (const row of tripRes?.results || []) {
+      if (row?.channel && !String(row.channel).startsWith("_")) channels.add(row.channel);
+    }
+  } catch {
+    // 舊資料庫尚未套用 0004 migration 時安全略過
+  }
   // 合併尚未懶遷移的 KV 頻道名稱，確保清單完整（排除 _ 開頭之全域系統頻道）
   if (env.SHARED_TRIPS && typeof env.SHARED_TRIPS.list === "function") {
     for (const prefix of ["api_sync:", "api_inbox:"]) {
@@ -998,6 +1007,80 @@ async function d1ListChannels(env) {
     }
   }
   return Array.from(channels).sort();
+}
+
+/**
+ * R-05 + R-06：以 SQLite 原生 json_extract 一次取出 channels 與 trips 兩表的輕量旅程摘要
+ * （零 JS 大檔 JSON.parse，確保 Workers Free 10ms CPU 充裕）
+ */
+async function d1ListChannelsWithMeta(env) {
+  const byChannel = new Map();
+
+  // 1. 讀取 channels 表（以 SQLite json_extract 抽輕量欄位）
+  const chRes = await env.TRIPS_DB.prepare(
+    `SELECT channel, revision, updated_at,
+            json_extract(payload_json, '$.trip.title') AS title,
+            json_extract(payload_json, '$.trip.startDate') AS start_date,
+            json_extract(payload_json, '$.trip.endDate') AS end_date
+     FROM channels
+     ORDER BY channel ASC`
+  ).all();
+  for (const row of chRes?.results || []) {
+    const ch = String(row?.channel || "").trim();
+    if (!ch || ch.startsWith("_")) continue;
+    byChannel.set(ch, {
+      channel: ch,
+      title: String(row?.title || "").trim(),
+      startDate: String(row?.start_date || "").trim(),
+      endDate: String(row?.end_date || "").trim(),
+      revision: Number(row?.revision) || 0,
+      updatedAt: row?.updated_at || null,
+    });
+  }
+
+  // 2. 合併 v0.4.0 正規化 trips 表（若 trips 較新或 channels 無紀錄則補上／覆寫摘要）
+  try {
+    const tripRes = await env.TRIPS_DB.prepare(
+      `SELECT channel, title, start_date, end_date, revision, updated_at
+       FROM trips
+       ORDER BY channel ASC`
+    ).all();
+    for (const row of tripRes?.results || []) {
+      const ch = String(row?.channel || "").trim();
+      if (!ch || ch.startsWith("_")) continue;
+      const prev = byChannel.get(ch);
+      const rev = Number(row?.revision) || 0;
+      if (!prev || rev >= prev.revision) {
+        byChannel.set(ch, {
+          channel: ch,
+          title: String(row?.title || prev?.title || "").trim(),
+          startDate: String(row?.start_date || prev?.startDate || "").trim(),
+          endDate: String(row?.end_date || prev?.endDate || "").trim(),
+          revision: Math.max(rev, prev?.revision || 0),
+          updatedAt: row?.updated_at || prev?.updatedAt || null,
+        });
+      }
+    }
+  } catch {
+    // 尚未套用 0004 migration 時安全略過
+  }
+
+  // 3. 補上尚未懶遷移至 D1 的 KV 頻道
+  const allNames = await d1ListChannels(env);
+  for (const ch of allNames) {
+    if (!byChannel.has(ch)) {
+      byChannel.set(ch, {
+        channel: ch,
+        title: "",
+        startDate: "",
+        endDate: "",
+        revision: 0,
+        updatedAt: null,
+      });
+    }
+  }
+
+  return Array.from(byChannel.values()).sort((a, b) => a.channel.localeCompare(b.channel));
 }
 
 async function d1CompactCleanup(env, channel) {
@@ -2919,7 +3002,7 @@ export default {
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "0.4.1",
+        version: "0.4.2",
         workerDeployment: verMeta,
         storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
         d1Bound: Boolean(env.TRIPS_DB),
@@ -4276,7 +4359,7 @@ export default {
       });
     }
 
-    // ── 路由 /api/v1/channels — 列出活躍同步通道 (僅 Master Token，嚴格排除系統鍵) ──
+    // ── 路由 /api/v1/channels — 列出有權限之活躍同步通道（支援 ?meta=true 輕量摘要 + R-08 嚴格分權過濾） ──
     if (url.pathname === "/api/v1/channels" && request.method === "GET") {
       if (!hasApiStorage(env)) return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
       const auth = await authenticateApiRequest(request, env);
@@ -4284,14 +4367,59 @@ export default {
         if (auth.status === 401) recordAuthFailure(request);
         return json({ error: auth.error }, auth.status);
       }
-      if (auth.role !== "admin") {
-        return json({ error: "權限不足 (403 Forbidden)：僅限 Master Admin Token 可查詢通道清單" }, 403);
+
+      // R-08：write-only 子金鑰無 read 權限直接拒絕
+      if (auth.role === "subkey") {
+        const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+        if (!perms.includes("read")) {
+          return json({ error: "權限不足 (403 Forbidden)：此子金鑰未具備 read 權限" }, 403);
+        }
       }
+
+      const includeMeta = url.searchParams.get("meta") === "true" || url.searchParams.get("meta") === "1";
+
+      // 若為 Team User，先查詢 trip_members 授權清單
+      let userAllowedSet = null;
+      if (auth.role === "user") {
+        userAllowedSet = new Set();
+        if (env.TRIPS_DB && auth.userId) {
+          try {
+            const memRes = await env.TRIPS_DB.prepare(
+              "SELECT channel FROM trip_members WHERE user_id = ?"
+            ).bind(auth.userId).all();
+            for (const row of memRes?.results || []) {
+              if (row?.channel) userAllowedSet.add(String(row.channel));
+            }
+          } catch {
+            // trip_members 表尚未建立時回傳空集合（Fail-Closed）
+          }
+        }
+      }
+
+      const isChannelAllowed = (ch) => {
+        if (!ch || String(ch).startsWith("_")) return false;
+        if (auth.role === "admin") return true;
+        if (auth.role === "subkey") return checkKeyAuthorization(auth, "read", ch).allowed;
+        if (auth.role === "user") return Boolean(userAllowedSet?.has(ch));
+        return false;
+      };
+
       if (env.TRIPS_DB) {
-        const list = await d1ListChannels(env);
+        if (includeMeta) {
+          const rawItems = await d1ListChannelsWithMeta(env);
+          const items = rawItems.filter((it) => isChannelAllowed(it.channel));
+          return json({
+            success: true,
+            storageEngine: "d1-hybrid",
+            channels: items.map((it) => it.channel),
+            items,
+          });
+        }
+        const list = (await d1ListChannels(env)).filter(isChannelAllowed);
         return json({ success: true, storageEngine: "d1-hybrid", channels: list });
       }
-      const channels = new Set();
+
+      const kvChannels = new Set();
       if (typeof env.SHARED_TRIPS.list === "function") {
         for (const prefix of ["api_sync:", "api_inbox:"]) {
           let cursor;
@@ -4301,18 +4429,24 @@ export default {
               const name = k.name || "";
               if (name.startsWith("api_sync:")) {
                 const ch = name.slice("api_sync:".length);
-                if (ch) channels.add(ch);
+                if (ch && isChannelAllowed(ch)) kvChannels.add(ch);
               } else if (name.startsWith("api_inbox:")) {
                 const rest = name.slice("api_inbox:".length);
                 const ch = rest.split(":")[0];
-                if (ch) channels.add(ch);
+                if (ch && isChannelAllowed(ch)) kvChannels.add(ch);
               }
             }
             cursor = page?.list_complete ? undefined : page?.cursor;
           } while (cursor);
         }
       }
-      return json({ success: true, storageEngine: "kv", channels: Array.from(channels).sort() });
+      const sortedKv = Array.from(kvChannels).sort();
+      return json({
+        success: true,
+        storageEngine: "kv",
+        channels: sortedKv,
+        ...(includeMeta ? { items: sortedKv.map((channel) => ({ channel, title: "", startDate: "", endDate: "", revision: 0, updatedAt: null })) } : {}),
+      });
     }
 
     // ── 路由 /api/v1/ingest/compact — 手動壓縮指定通道 Inbox（D1 模式下清理過期冪等鍵） ──

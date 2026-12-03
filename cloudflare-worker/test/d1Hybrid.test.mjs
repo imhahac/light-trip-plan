@@ -120,10 +120,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     };
   });
 
-  it("reports v0.4.1 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
+  it("reports v0.4.2 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("0.4.1");
+    expect(health.version).toBe("0.4.2");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -1427,14 +1427,14 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(bobWriteOk.status).toBe(200);
   });
 
-  it("v0.4.1: exposes Version Metadata, enforces Native Rate Limiters (exempting /auth/me), runs DailyDigestWorkflow in batches of 5, and locks AI Search to folder=media/<ch>/", async () => {
+  it("v0.4.2: exposes Version Metadata, enforces Native Rate Limiters (exempting /auth/me), runs DailyDigestWorkflow in batches of 5, and locks AI Search to folder=media/<ch>/", async () => {
     const capturedSearchArgs = [];
     const createdWorkflows = [];
     let authRlAllowed = true;
 
     const v41Env = {
       ...env,
-      CF_VERSION_METADATA: { id: "ver-410-abcdef12", tag: "v0.4.1", timestamp: "2026-12-02T05:50:00Z" },
+      CF_VERSION_METADATA: { id: "ver-410-abcdef12", tag: "v0.4.2", timestamp: "2026-12-02T05:50:00Z" },
       AUTH_RATE_LIMITER: {
         limit: async () => ({ success: authRlAllowed }),
       },
@@ -1473,7 +1473,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     // 1. Version Metadata & Binding flags on /api/v1/health
     const hRes = await req("/api/v1/health", {}, v41Env);
     const hBody = await hRes.json();
-    expect(hBody.version).toBe("0.4.1");
+    expect(hBody.version).toBe("0.4.2");
     expect(hBody.workerDeployment.id).toBe("ver-410-abcdef12");
     expect(hBody.rateLimiterBound).toBe(true);
     expect(hBody.workflowBound).toBe(true);
@@ -1550,5 +1550,80 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(stRes.status).toBe(200);
     const stJson = await stRes.json();
     expect(stJson.status.status).toBe("complete");
+  });
+
+  it("v0.4.2: /api/v1/channels?meta=true returns lightweight metadata and enforces Sub-Key RBAC & MCP list_channels scoping", async () => {
+    // 1. Seed two trip channels via /api/v1/ingest + one _global channel
+    await req("/api/v1/ingest?channel=tokyo-2026&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "2026 Tokyo 聖誕跨年", startDate: "2026-12-23", endDate: "2027-01-03" },
+        activities: [{ id: "a1", title: "淺草寺", startDate: "2026-12-24" }],
+      }),
+    });
+    await req("/api/v1/ingest?channel=osaka-2027&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "2027 大阪賞櫻", startDate: "2027-04-01", endDate: "2027-04-06" },
+        activities: [{ id: "a2", title: "大阪城", startDate: "2027-04-02" }],
+      }),
+    });
+    await req("/api/v1/ingest?channel=_global&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ collections: [{ id: "c1", name: "口袋咖啡" }] }),
+    });
+
+    // 2. Master Admin ?meta=true sees both trip channels with extracted title/dates and excludes _global
+    const adminRes = await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    expect(adminRes.status).toBe(200);
+    const adminData = await adminRes.json();
+    expect(adminData.channels).toEqual(["osaka-2027", "tokyo-2026"]);
+    const tokyoMeta = adminData.items.find((i) => i.channel === "tokyo-2026");
+    expect(tokyoMeta.title).toBe("2026 Tokyo 聖誕跨年");
+    expect(tokyoMeta.startDate).toBe("2026-12-23");
+    expect(tokyoMeta.revision).toBeGreaterThanOrEqual(1);
+
+    // 3. Scoped read+write Sub-Key (only tokyo-2026 + _global) sees ONLY tokyo-2026
+    const keyRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "TokyoOnly", permissions: ["read", "write"], allowedChannels: ["tokyo-2026", "_global"] }),
+    });
+    const scopedToken = (await keyRes.json()).key.token;
+
+    const subRes = await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${scopedToken}` },
+    });
+    expect(subRes.status).toBe(200);
+    const subData = await subRes.json();
+    expect(subData.channels).toEqual(["tokyo-2026"]);
+    expect(subData.items).toHaveLength(1);
+
+    // 4. MCP list_channels with scoped Sub-Key also returns ONLY tokyo-2026
+    const mcpRes = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${scopedToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "list_channels", arguments: {} } }),
+    });
+    expect(mcpRes.status).toBe(200);
+    const mcpPayload = JSON.parse((await mcpRes.json()).result.content[0].text);
+    expect(mcpPayload.channels).toEqual(["tokyo-2026"]);
+
+    // 5. write-only Sub-Key is rejected with 403 on /api/v1/channels
+    const woRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "WriteOnly", permissions: ["write"], allowedChannels: ["*"] }),
+    });
+    const woToken = (await woRes.json()).key.token;
+    const woChRes = await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${woToken}` },
+    });
+    expect(woChRes.status).toBe(403);
   });
 });

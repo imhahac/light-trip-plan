@@ -43,28 +43,32 @@ const DEBOUNCE_MS = 800;
 
 /**
  * 啟動前端 Auto-Push 防抖監聽器，回傳 { stop, applyRemoteOps, isPendingKey }
+ * R-02 防護：綁定不可變 tripId 與 channel，絕不將其他旅程寫入事件推錯頻道；未綁定頻道時自動靜默停用。
  */
-export function createAutoPushController({ onRevisionSynced, onRemoteApplied } = {}) {
+export function createAutoPushController({ tripId = null, channel = '', onRevisionSynced, onRemoteApplied } = {}) {
+    const boundChannel = String(channel || '').trim();
+    const boundTripId = tripId ? String(tripId) : null;
     const pendingOps = new Map(); // "type:id" -> { op, type, id, data }
     let flushTimer = null;
     let isFlushing = false;
+    let stopped = false;
 
     const resolveSyncAuth = () => {
+        if (!boundChannel) return { canSync: false, endpointUrl: '', apiToken: '', channel: '' };
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
         const apiToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const hasTeamSession = Boolean(getStoredTeamUser());
-        const channel = (cfg?.channel || 'default').trim() || 'default';
         return {
             canSync: Boolean(endpointUrl && (apiToken || hasTeamSession)),
             endpointUrl,
             apiToken,
-            channel,
+            channel: boundChannel,
         };
     };
 
     const flush = async () => {
-        if (isFlushing || pendingOps.size === 0 || isEffectivelyOffline()) return;
+        if (stopped || isFlushing || pendingOps.size === 0 || isEffectivelyOffline()) return;
         const syncAuth = resolveSyncAuth();
         if (!syncAuth.canSync) return;
 
@@ -81,7 +85,7 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
                 channel: syncAuth.channel,
                 ops,
             });
-            if (res?.revision) {
+            if (!stopped && res?.revision) {
                 setLastSyncedRevision(syncAuth.channel, res.revision);
                 onRevisionSynced?.(res.revision);
             }
@@ -89,17 +93,22 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
             // 網路異常或 409 時保留本機 IndexedDB 資料，不中斷使用者編輯
         } finally {
             isFlushing = false;
-            if (pendingOps.size > 0) {
+            if (!stopped && pendingOps.size > 0) {
                 flushTimer = setTimeout(flush, DEBOUNCE_MS);
             }
         }
     };
 
     const onLocalMutation = (event) => {
+        if (stopped || !boundChannel) return;
         const detail = event?.detail;
         if (!detail?.storeName || !detail?.id) return;
         const opType = STORE_TO_OP_TYPE[detail.storeName];
         if (!opType) return; // 非行程內同步項目（如 sync_outbox）略過
+
+        // R-02：若變更帶有 tripId 且不屬於目前綁定旅程，立即略過防止跨旅程污染
+        const mutationTripId = detail?.data?.tripId ? String(detail.data.tripId) : null;
+        if (boundTripId && mutationTripId && mutationTripId !== boundTripId) return;
 
         const syncAuth = resolveSyncAuth();
         if (!syncAuth.canSync) return;
@@ -162,7 +171,9 @@ export function createAutoPushController({ onRevisionSynced, onRemoteApplied } =
     };
 
     const stop = () => {
+        stopped = true;
         if (flushTimer) clearTimeout(flushTimer);
+        flushTimer = null;
         if (typeof window !== 'undefined') {
             window.removeEventListener('treklite:local-mutation', onLocalMutation);
         }

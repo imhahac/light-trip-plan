@@ -10,7 +10,7 @@ export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export const MCP_TOOLS = [
   {
     name: "list_channels",
-    description: "List all active trip sync channels (Master Admin only; excludes _global).",
+    description: "List active trip sync channels accessible to the current token (excludes _global).",
     inputSchema: { type: "object", properties: {} },
   },
   {
@@ -190,7 +190,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       body: rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "light-trip-plan-mcp", version: "0.4.1" },
+        serverInfo: { name: "light-trip-plan-mcp", version: "0.4.2" },
       }),
     };
   }
@@ -222,11 +222,22 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
 
   try {
     if (toolName === "list_channels") {
-      if (auth.role !== "admin") {
-        return { status: 403, body: rpcErr(id, -32003, "權限不足：list_channels 僅限 Master Admin Token") };
+      if (auth.role === "admin") {
+        const channels = await listChannels();
+        return { status: 200, body: rpcOk(id, toolText({ channels })) };
       }
-      const channels = await listChannels();
-      return { status: 200, body: rpcOk(id, toolText({ channels })) };
+      // 子金鑰／使用者：須具備 read 權限，且僅回傳其被授權存取之頻道（杜絕洩漏其他頻道）
+      const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+      if (auth.role === "subkey" && !perms.includes("read")) {
+        return { status: 403, body: rpcErr(id, -32003, "權限不足：此子金鑰未具備 read 權限") };
+      }
+      const allChannels = await listChannels();
+      const allowed = (Array.isArray(allChannels) ? allChannels : []).filter((item) => {
+        const chName = typeof item === "string" ? item : String(item?.channel || "");
+        if (!chName || chName.startsWith("_")) return false;
+        return checkKeyAuthorization(auth, "read", chName).allowed;
+      });
+      return { status: 200, body: rpcOk(id, toolText({ channels: allowed })) };
     }
 
     if (toolName === "get_weather_forecast") {

@@ -50,7 +50,8 @@ import {
     executeUnifiedJsonImport,
     buildFullJsonExport,
 } from '../../services/import/jsonTripImportService';
-import { placeItemRepo, packingRepo, expenseRepo, todoRepo } from '../../services/db';
+import { placeItemRepo, packingRepo, expenseRepo, todoRepo, withRemoteSyncGuard } from '../../services/db';
+import { isValidSyncChannel, suggestSyncChannel } from '../../utils/channelSlug';
 import {
     useTicketDataContext,
     useHotelDataContext,
@@ -79,12 +80,19 @@ const TREK_TOP_NAV = [
 export default function TrekHeader() {
     const { t } = useI18n();
     const { 
+        trips = [],
         activeTrip, 
         dayPlans = [],
         reservations = [],
         refreshTrips,
+        updateTrip,
         isSharedView,
     } = useTrek();
+
+    // 目前旅程綁定之專屬雲端頻道（空字串代表純本地未綁定草稿）
+    const boundChannel = isValidSyncChannel(activeTrip?.syncChannel) ? activeTrip.syncChannel.trim() : '';
+    const activeTripIdRef = useRef(activeTrip?.id || null);
+    activeTripIdRef.current = activeTrip?.id || null;
 
     const { activeTab, setActiveTab, workspaceTabs = {}, configWarnings } = useUIContext();
     const { 
@@ -132,21 +140,24 @@ export default function TrekHeader() {
     const activityContext = useActivityDataContext();
     const overrideContext = useOverrideDataContext();
 
-    const refreshKvMeta = () => {
+    const refreshKvMeta = (overrideChannel = null) => {
         const cfg = getStoredApiSyncConfig();
+        const effectiveCh = overrideChannel !== null
+            ? overrideChannel
+            : (isValidSyncChannel(activeTrip?.syncChannel) ? activeTrip.syncChannel.trim() : '');
         setKvSyncMeta((prev) => ({
             ...prev,
             configured: Boolean(cfg.endpointUrl && cfg.apiToken),
             endpointUrl: cfg.endpointUrl || '',
-            channel: cfg.channel || 'default',
+            channel: effectiveCh,
             importMode: cfg.importMode || 'merge',
-            revision: getLastSyncedRevision(cfg.channel || 'default'),
+            revision: effectiveCh ? getLastSyncedRevision(effectiveCh) : 0,
         }));
     };
 
     useEffect(() => {
-        if (!isExportModalOpen) refreshKvMeta();
-    }, [isExportModalOpen]);
+        if (!isExportModalOpen) refreshKvMeta(boundChannel);
+    }, [isExportModalOpen, boundChannel, activeTrip?.id]);
 
     const kvMenuRef = useRef(null);
     const userMenuRef = useRef(null);
@@ -173,12 +184,14 @@ export default function TrekHeader() {
         return () => controller.abort();
     }, [kvSyncMeta.configured, kvSyncMeta.endpointUrl, isKvMenuOpen, manualOffline]);
 
-    // 即時監聽全站同步版本更新事件（App 自動拉取或 ExportImportModal 推拉後立即同步頂部 vN 徽章）
+    // 即時監聽全站同步版本更新事件（App 自動拉取、切換旅程或 ExportImportModal 推拉後立即同步頂部 vN 徽章）
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onSyncUpdated = () => refreshKvMeta();
+        const onActiveChannelChanged = (ev) => refreshKvMeta(ev?.detail?.channel ?? '');
         const onTeamAuthChanged = (ev) => setTeamUser(ev?.detail?.user ?? getStoredTeamUser());
         window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
+        window.addEventListener('treklite:active-channel-changed', onActiveChannelChanged);
         window.addEventListener('treklite:team-auth-changed', onTeamAuthChanged);
         if (!isEffectivelyOffline() && resolveTeamApiBaseUrl()) {
             fetchTeamAuthMe().then((res) => {
@@ -187,6 +200,7 @@ export default function TrekHeader() {
         }
         return () => {
             window.removeEventListener('treklite:sync-revision-updated', onSyncUpdated);
+            window.removeEventListener('treklite:active-channel-changed', onActiveChannelChanged);
             window.removeEventListener('treklite:team-auth-changed', onTeamAuthChanged);
         };
     }, []);
@@ -194,19 +208,23 @@ export default function TrekHeader() {
     const realtimePullRef = useRef(null);
     realtimePullRef.current = async (targetRev) => {
         const cfg = getStoredApiSyncConfig();
-        if (!cfg.endpointUrl || !cfg.apiToken) return;
-        const localRev = getLastSyncedRevision(cfg.channel || 'default');
+        const targetChannel = boundChannel;
+        const targetTripId = activeTrip?.id || null;
+        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel || !targetTripId) return;
+        const localRev = getLastSyncedRevision(targetChannel);
         if (targetRev && targetRev <= localRev) return;
         try {
             const res = await pullFromIngestApi({
                 endpointUrl: cfg.endpointUrl,
                 apiToken: cfg.apiToken,
-                channel: cfg.channel,
+                channel: targetChannel,
                 sinceRevision: localRev,
             });
+            // R-03 競態防護：若非同步拉取期間使用者已切換至別趟旅程，直接捨棄不覆蓋
+            if (activeTripIdRef.current !== targetTripId) return;
             if (!res?.data || res.unchanged) return;
             const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
-            const importRes = await executeUnifiedJsonImport({
+            const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                 parsed,
                 activeTrip,
                 mode: cfg.importMode || 'replace',
@@ -219,10 +237,10 @@ export default function TrekHeader() {
                     setActivities: activityContext.setActivities,
                     setOverrides: overrideContext.setOverrides,
                 },
-            });
+            }));
             const rev = res.revision || targetRev || 1;
-            setLastSyncedRevision(cfg.channel, rev);
-            await refreshTrips?.(importRes.targetTripId || activeTrip?.id || null);
+            setLastSyncedRevision(targetChannel, rev);
+            await refreshTrips?.(importRes.targetTripId || targetTripId);
             setKvSyncMeta((prev) => ({
                 ...prev,
                 revision: rev,
@@ -234,20 +252,23 @@ export default function TrekHeader() {
         }
     };
 
-    // Phase CF-4 + v4.0 Phase 3：建立 Hibernatable WebSocket 即時廣播室連線 + 800ms Auto-Push 細粒度同步
+    // Phase CF-4 + v0.4.2：建立 Hibernatable WebSocket 即時廣播室連線 + 800ms Auto-Push 細粒度同步
+    // D3 + R-02 防護：若目前旅程未綁定 syncChannel（純本地草稿），完全停用 Auto-Push 與 WS 連線
     useEffect(() => {
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
         const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const hasAuth = Boolean(effectiveToken || teamUser);
-        if (!endpointUrl || !hasAuth || isSharedView || manualOffline || isEffectivelyOffline()) {
+        if (!boundChannel || !endpointUrl || !hasAuth || isSharedView || manualOffline || isEffectivelyOffline()) {
             setOnlineCount(0);
             setOnlineMembers([]);
             return undefined;
         }
-        const activeChannel = (cfg?.channel || 'default').trim() || 'default';
+        const activeChannel = boundChannel;
 
         const autoPush = createAutoPushController({
+            tripId: activeTrip?.id || null,
+            channel: activeChannel,
             onRevisionSynced: (rev) => {
                 setKvSyncMeta((prev) => ({
                     ...prev,
@@ -286,7 +307,7 @@ export default function TrekHeader() {
             setOnlineCount(0);
             setOnlineMembers([]);
         };
-    }, [kvSyncMeta.configured, kvSyncMeta.doBound, kvSyncMeta.channel, teamUser, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
+    }, [kvSyncMeta.configured, kvSyncMeta.doBound, boundChannel, teamUser, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
 
     // 點擊氣泡選單外部或按 Esc 自動收合雲端同步與 Google 帳號選單
     useEffect(() => {
@@ -313,9 +334,22 @@ export default function TrekHeader() {
         };
     }, [isKvMenuOpen, isUserMenuOpen]);
 
+    const handleQuickBindCurrentTrip = async () => {
+        if (!activeTrip) return;
+        const suggested = suggestSyncChannel({
+            title: activeTrip.title,
+            startDate: activeTrip.startDate,
+            existingChannels: (trips || []).map((tr) => tr.syncChannel).filter(Boolean),
+        });
+        await updateTrip({ ...activeTrip, syncChannel: suggested });
+        setIsKvMenuOpen(false);
+        toast.success(t('header.boundTripChannelSuccess', { channel: suggested }));
+    };
+
     const handleQuickKvPull = async () => {
         const cfg = getStoredApiSyncConfig();
-        if (!cfg.endpointUrl || !cfg.apiToken) {
+        const targetChannel = boundChannel;
+        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -325,15 +359,15 @@ export default function TrekHeader() {
             const res = await pullFromIngestApi({
                 endpointUrl: cfg.endpointUrl,
                 apiToken: cfg.apiToken,
-                channel: cfg.channel,
+                channel: targetChannel,
                 sinceRevision: -1,
             });
             if (!res?.data) {
-                toast.info(`雲端頻道 (${cfg.channel}) 目前尚無資料`);
+                toast.info(`雲端頻道 (${targetChannel}) 目前尚無資料`);
                 return;
             }
             const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
-            const importRes = await executeUnifiedJsonImport({
+            const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                 parsed,
                 activeTrip,
                 mode: cfg.importMode || 'replace',
@@ -346,12 +380,12 @@ export default function TrekHeader() {
                     setActivities: activityContext.setActivities,
                     setOverrides: overrideContext.setOverrides,
                 },
-            });
+            }));
             const rev = res.revision || 1;
-            setLastSyncedRevision(cfg.channel, rev);
+            setLastSyncedRevision(targetChannel, rev);
             await refreshTrips?.(importRes.targetTripId || activeTrip?.id || null);
             setKvSyncMeta((prev) => ({ ...prev, revision: rev, lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }));
-            toast.success(`已從雲端 (${cfg.channel}) 拉取同步完成 (v${rev})`);
+            toast.success(`已從雲端 (${targetChannel}) 拉取同步完成 (v${rev})`);
             setIsKvMenuOpen(false);
         } catch (err) {
             toast.error(`雲端拉取失敗：${err.message}`);
@@ -362,7 +396,8 @@ export default function TrekHeader() {
 
     const handleQuickKvPush = async () => {
         const cfg = getStoredApiSyncConfig();
-        if (!cfg.endpointUrl || !cfg.apiToken) {
+        const targetChannel = boundChannel;
+        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -396,7 +431,7 @@ export default function TrekHeader() {
             const res = await pushToIngestApi({
                 endpointUrl: cfg.endpointUrl,
                 apiToken: cfg.apiToken,
-                channel: cfg.channel,
+                channel: targetChannel,
                 payload,
                 mode: 'replace',
             });
@@ -565,27 +600,37 @@ export default function TrekHeader() {
                         <HelpCircle className="w-3.5 h-3.5" />
                     </button>
 
-                    {/* Cloudflare 雲端同步安心狀態膠囊 (自動偵測 D1 Hybrid / KV) */}
+                    {/* Cloudflare 雲端同步安心狀態膠囊 (已綁定頻道 vs 純本地未綁定草稿) */}
                     {kvSyncMeta.configured && !isSharedView && (
                         <div className="relative" ref={kvMenuRef}>
                             <button
                                 type="button"
                                 onClick={() => setIsKvMenuOpen((v) => !v)}
                                 disabled={isKvSyncing}
-                                title={`雲端同步頻道：${kvSyncMeta.channel}（${kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'} · 點擊展開拉取 / 推送選單）`}
-                                className="flex items-center gap-1.5 px-2.5 py-1.5 bg-emerald-50/80 hover:bg-emerald-100/80 border border-emerald-200 rounded-xl text-xs font-bold text-emerald-800 transition disabled:opacity-60"
+                                title={
+                                    boundChannel
+                                        ? `雲端同步頻道：${boundChannel}（${kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'} · 點擊展開拉取 / 推送選單）`
+                                        : t('header.localOnlyTitle')
+                                }
+                                className={`flex items-center gap-1.5 px-2.5 py-1.5 border rounded-xl text-xs font-bold transition disabled:opacity-60 ${
+                                    boundChannel
+                                        ? 'bg-emerald-50/80 hover:bg-emerald-100/80 border-emerald-200 text-emerald-800'
+                                        : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200 text-slate-600'
+                                }`}
                             >
                                 {isKvSyncing ? (
                                     <RefreshCw className="w-3.5 h-3.5 animate-spin text-emerald-600" />
                                 ) : (
-                                    <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
+                                    <span className={`w-2 h-2 rounded-full shrink-0 ${boundChannel ? 'bg-emerald-500' : 'bg-slate-400'}`} />
                                 )}
-                                <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                <span className="hidden lg:inline max-w-[88px] truncate">{kvSyncMeta.channel}</span>
-                                {kvSyncMeta.revision > 0 && (
+                                <Cloud className={`w-3.5 h-3.5 shrink-0 ${boundChannel ? 'text-emerald-600' : 'text-slate-500'}`} />
+                                <span className="hidden lg:inline max-w-[88px] truncate">
+                                    {boundChannel || t('header.localOnlyMode')}
+                                </span>
+                                {boundChannel && kvSyncMeta.revision > 0 && (
                                     <span className="hidden 2xl:inline font-mono text-[10px] text-emerald-700/80">v{kvSyncMeta.revision}</span>
                                 )}
-                                {onlineCount > 0 && (
+                                {boundChannel && onlineCount > 0 && (
                                     <span
                                         title={onlineMembers.map((m) => `${m.label}${m.role === 'viewer' ? ' (觀看中)' : ''}`).join('、') || undefined}
                                         className="hidden xl:inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-emerald-200/70 text-[10px] font-bold text-emerald-900"
@@ -593,10 +638,32 @@ export default function TrekHeader() {
                                         {t('header.onlineCount', { count: onlineCount })}
                                     </span>
                                 )}
-                                <ChevronDown className="w-3 h-3 text-emerald-600/70" />
+                                <ChevronDown className={`w-3 h-3 ${boundChannel ? 'text-emerald-600/70' : 'text-slate-400'}`} />
                             </button>
 
-                            {isKvMenuOpen && (
+                            {isKvMenuOpen && !boundChannel && (
+                                <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl p-3.5 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-2.5">
+                                    <div className="flex items-center gap-2 text-xs font-bold text-white">
+                                        <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
+                                        <span>{t('header.localOnlyTitle')}</span>
+                                    </div>
+                                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                                        {t('header.localOnlyDesc')}
+                                    </p>
+                                    {activeTrip && (
+                                        <button
+                                            type="button"
+                                            onClick={handleQuickBindCurrentTrip}
+                                            className="w-full py-2 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition"
+                                        >
+                                            <CloudUpload className="w-3.5 h-3.5" />
+                                            <span>{t('header.enableSyncForTrip')}</span>
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            {isKvMenuOpen && boundChannel && (
                                 <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
                                     <div className="px-3.5 py-2 border-b border-slate-700/80">
                                         <div className="flex items-center justify-between gap-2 text-xs font-bold text-white">
@@ -654,7 +721,7 @@ export default function TrekHeader() {
                                                 {kvSyncMeta.cfHealth.workerDeployment?.id && (
                                                     <div className="mt-1.5 text-[10px] font-mono text-slate-400 truncate" title={kvSyncMeta.cfHealth.workerDeployment.timestamp || ''}>
                                                         {t('header.workerDeployment', {
-                                                            version: kvSyncMeta.cfHealth.version || '0.4.1',
+                                                            version: kvSyncMeta.cfHealth.version || '0.4.2',
                                                             id: String(kvSyncMeta.cfHealth.workerDeployment.id).slice(0, 8),
                                                         })}
                                                     </div>

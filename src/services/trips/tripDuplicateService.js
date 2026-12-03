@@ -20,6 +20,7 @@ export async function duplicateTrip(sourceTripId) {
         title: `${sourceTrip.title} (副本)`,
         status: 'planning',
         isShared: false,
+        syncChannel: '', // R-07：副本一律以純本地起步，絕不與原旅程共用同一雲端頻道
         createdAt: now,
         updatedAt: now,
     };

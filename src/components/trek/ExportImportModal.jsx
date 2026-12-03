@@ -500,9 +500,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const dayDiff = activeTrip ? calculateDayDifference(activeTrip.startDate, newStartDate) : 0;
 
     // ── API 寫入與拉取操作 ──────────────────────────────────────────────────
-    const handleSaveApiConfig = () => {
+    const handleSaveApiConfig = async () => {
         const saved = saveApiSyncConfig(apiConfig);
         setApiConfig(saved);
+        if (activeTrip && saved.channel && !saved.channel.startsWith('_') && activeTrip.syncChannel !== saved.channel) {
+            try {
+                await tripRepo.save({ ...activeTrip, syncChannel: saved.channel, updatedAt: Date.now() });
+                await refreshTrips?.(activeTrip.id);
+            } catch {
+                // ignore
+            }
+        }
         toast.success('已儲存 API 寫入與自動拉取設定！');
     };
 

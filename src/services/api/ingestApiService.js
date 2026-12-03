@@ -221,6 +221,44 @@ export async function listSubKeys({
 }
 
 /**
+ * 查詢目前認證憑證有權限存取之雲端同步頻道（支援 ?meta=true 輕量旅程摘要與 Cookie/JWT/Sub-Key）
+ */
+export async function listRemoteChannels({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken = '',
+    withMeta = true,
+} = {}) {
+    if (isEffectivelyOffline()) {
+        return { channels: [], items: [], offline: true };
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) return { channels: [], items: [] };
+    const headers = apiToken ? buildAuthHeaders(apiToken) : {};
+    const url = `${base}/api/v1/channels${withMeta ? '?meta=true' : ''}`;
+
+    const res = await fetch(url, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const err = new Error(data.error || `讀取雲端旅程清單失敗 (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
+    }
+    const channels = Array.isArray(data.channels) ? data.channels : [];
+    const items = Array.isArray(data.items)
+        ? data.items
+        : channels.map((ch) => ({ channel: ch, title: '', startDate: '', endDate: '', revision: 0, updatedAt: null }));
+    return {
+        storageEngine: data.storageEngine || 'd1-hybrid',
+        channels,
+        items,
+    };
+}
+
+/**
  * 簽發一組新的子金鑰（需使用 Master Admin Token，明文 token 僅回傳一次）
  */
 export async function createSubKey({
