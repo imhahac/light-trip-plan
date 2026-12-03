@@ -2,7 +2,7 @@
     "name": "light-trip-plan",
     "description": "Light Trip Plan - 智能離線旅遊規劃系統",
     "private": true,
-    "version": "0.4.2",
+    "version": "0.5.0",
     "type": "module",
     "scripts": {
         "dev": "vite --host",

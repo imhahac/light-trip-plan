@@ -424,6 +424,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             budget: Number(data.trip.budget) || 0,
             destination: data.trip.destination || '',
             status: data.trip.status || 'planning',
+            ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
         }
         : inferredTripMeta;
 
@@ -642,6 +643,7 @@ export async function executeUnifiedJsonImport({
                 budget: normalized.trip?.budget || 0,
                 destination: normalized.trip?.destination || '',
                 status: normalized.trip?.status || 'planning',
+                ...(Array.isArray(normalized.trip?.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
             };
@@ -657,6 +659,7 @@ export async function executeUnifiedJsonImport({
                 ...(normalized.trip.baseCurrency ? { baseCurrency: normalized.trip.baseCurrency } : {}),
                 ...(normalized.trip.budget ? { budget: normalized.trip.budget } : {}),
                 ...(normalized.trip.destination ? { destination: normalized.trip.destination } : {}),
+                ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 updatedAt: Date.now(),
             });
         }
@@ -871,6 +874,9 @@ export function buildFullJsonExport({
                 address: p.address || '',
                 notes: p.notes || '',
                 time: p.time || '',
+                ...(p.durationMin ? { durationMin: p.durationMin } : {}),
+                ...(p.openingHours ? { openingHours: p.openingHours } : {}),
+                ...(Array.isArray(p.alternatives) && p.alternatives.length > 0 ? { alternatives: p.alternatives } : {}),
                 category: p.category || '',
                 isLocked: Boolean(p.isLocked),
                 orderIndex: p.orderIndex ?? 0,
@@ -891,6 +897,7 @@ export function buildFullJsonExport({
                     budget: trip.budget || 0,
                     destination: trip.destination || '',
                     status: trip.status || 'planning',
+                    ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
                 },
                 days: assembledDays,
                 reservations: reservations.filter((r) => !r.source),

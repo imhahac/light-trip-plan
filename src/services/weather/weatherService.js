@@ -95,6 +95,7 @@ async function fetchMetNoForecastFallback(lat, lng, targetDate) {
             tempMax: Math.round(Math.max(...temps)),
             tempMin: Math.round(Math.min(...temps)),
             rainProb,
+            wmoCode,
             desc: info.label,
             icon: info.icon,
             isHistoricalEstimate: false
@@ -136,6 +137,7 @@ export async function getDayWeather(lat, lng, targetDate) {
                         tempMax: Math.round(data.daily.temperature_2m_max[idx]),
                         tempMin: Math.round(data.daily.temperature_2m_min[idx]),
                         rainProb: data.daily.precipitation_probability_max?.[idx] || 0,
+                        wmoCode: code,
                         desc: info.label,
                         icon: info.icon,
                         isHistoricalEstimate: false
@@ -170,6 +172,7 @@ export async function getDayWeather(lat, lng, targetDate) {
                 tempMax: Math.round(data.daily.temperature_2m_max[0]),
                 tempMin: Math.round(data.daily.temperature_2m_min[0]),
                 rainProb: 20, // 歷史預設
+                wmoCode: code,
                 desc: `${info.label} (歷年氣候預估)`,
                 icon: info.icon,
                 isHistoricalEstimate: true

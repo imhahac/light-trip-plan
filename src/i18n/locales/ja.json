@@ -464,5 +464,15 @@
   "common.close": "閉じる",
   "header.workerDeployment": "Worker デプロイ：v{{version}} · #{{id}}",
   "ai.includeDocsToggle": "📎 アップロード済みの旅程PDF・日誌を検索",
-  "ai.docSourcesTitle": "📄 参照ドキュメント："
+  "ai.docSourcesTitle": "📄 参照ドキュメント：",
+  "timeline.cascadeBtn": "滞在時間で再計算",
+  "timeline.cascadeHint": "滞在時間と移動時間から未ロックのスポット時刻を一括再計算（ロック済みは固定・Ctrl+Z対応）",
+  "outfit.toggleHint": "クリックして服装アドバイスを表示し持ち物リストに追加",
+  "outfit.btnLabel": "服装",
+  "outfit.historicalNotice": "例年気候の参考値（出発16日前からリアルタイム予報に自動切替）",
+  "outfit.quickPacking": "持ち物に追加：",
+  "aiExtract.title": "記事／URLからAIでスポット一括抽出",
+  "aiExtract.btnShort": "AIスポット抽出",
+  "transitPass.title": "周遊パス元取れ計算機",
+  "transitPass.addBtn": "パスを追加"
 }

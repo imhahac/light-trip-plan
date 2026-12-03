@@ -1,0 +1,322 @@
+/**
+ * AiPlaceExtractorPanel.jsx
+ * v0.5.0 功能 #3：貼文章／公開網址「AI 批次抽景點」共用面板
+ * - 內嵌於 ExportImportModal（景點匯入分頁）與 CollectionsView（口袋庫）
+ * - 支援純文字與公開 URL 雙模式、Nominatim 限速進度條與中途取消、未定位項目保留 (UX-03)
+ */
+
+import React, { useState, useRef } from 'react';
+import { Sparkles, Link2, FileText, Loader2, MapPin, Bookmark, Calendar, X, Check } from 'lucide-react';
+import { toast } from 'sonner';
+import { extractPlacesWithAI, geocodeExtractedPlaces } from '../../services/import/aiPlaceExtractService';
+import { useI18n } from '../../i18n';
+
+export default function AiPlaceExtractorPanel({
+    channel = '',
+    tripDays = [],
+    onSaveToCollections = null,
+    onImportToDay = null,
+    defaultListName = 'AI 文章口袋名單',
+}) {
+    const { t } = useI18n();
+    const [inputMode, setInputMode] = useState('text'); // 'text' | 'url'
+    const [articleText, setArticleText] = useState('');
+    const [articleUrl, setArticleUrl] = useState('');
+    const [isExtracting, setIsExtracting] = useState(false);
+    const [geocodeProgress, setGeocodeProgress] = useState(null); // { done, total }
+    const [extractedPlaces, setExtractedPlaces] = useState([]);
+    const [targetDayIndex, setTargetDayIndex] = useState(0);
+    const [targetListName, setTargetListName] = useState(defaultListName);
+    const [isSaving, setIsSaving] = useState(false);
+    const abortRef = useRef(null);
+
+    const handleCancel = () => {
+        if (abortRef.current) {
+            abortRef.current.abort();
+            abortRef.current = null;
+        }
+        setIsExtracting(false);
+        setGeocodeProgress(null);
+        toast.info('已取消 AI 景點萃取／定位');
+    };
+
+    const handleExtract = async () => {
+        const textVal = inputMode === 'text' ? articleText.trim() : '';
+        const urlVal = inputMode === 'url' ? articleUrl.trim() : '';
+        if (!textVal && !urlVal) {
+            toast.error(inputMode === 'text' ? '請先貼上旅遊文章或筆記文字' : '請輸入公開網頁網址 (https://...)');
+            return;
+        }
+
+        const controller = new AbortController();
+        abortRef.current = controller;
+        setIsExtracting(true);
+        setExtractedPlaces([]);
+        setGeocodeProgress(null);
+
+        try {
+            const { places, fetchedTitle } = await extractPlacesWithAI({
+                text: textVal,
+                url: urlVal,
+                channel,
+                signal: controller.signal,
+            });
+            if (places.length === 0) {
+                toast.info('AI 未在內容中偵測到具體景點名稱，請試著提供更明確的地名或段落');
+                return;
+            }
+            if (fetchedTitle && !targetListName) {
+                setTargetListName(fetchedTitle.slice(0, 30));
+            }
+            setGeocodeProgress({ done: 0, total: places.length });
+            const enriched = await geocodeExtractedPlaces(places, {
+                signal: controller.signal,
+                onProgress: (done, total, item) => {
+                    setGeocodeProgress({ done, total });
+                    setExtractedPlaces((prev) => [...prev, item]);
+                },
+            });
+            if (!controller.signal.aborted) {
+                setExtractedPlaces(enriched);
+                const geoOk = enriched.filter((p) => p.geocoded).length;
+                toast.success(`✨ 已抽出 ${enriched.length} 個景點（其中 ${geoOk} 個已自動定位座標）`);
+            }
+        } catch (err) {
+            if (err?.name !== 'AbortError') {
+                toast.error(err?.message || 'AI 批次抽景點失敗');
+            }
+        } finally {
+            abortRef.current = null;
+            setIsExtracting(false);
+            setGeocodeProgress(null);
+        }
+    };
+
+    const selectedPlaces = extractedPlaces.filter((p) => p.selected);
+
+    const toggleSelect = (id) => {
+        setExtractedPlaces((prev) => prev.map((p) => (p.id === id ? { ...p, selected: !p.selected } : p)));
+    };
+
+    const toggleAll = (checked) => {
+        setExtractedPlaces((prev) => prev.map((p) => ({ ...p, selected: checked })));
+    };
+
+    const handleSaveCollections = async () => {
+        if (!onSaveToCollections || selectedPlaces.length === 0) return;
+        setIsSaving(true);
+        try {
+            await onSaveToCollections(selectedPlaces, targetListName.trim() || defaultListName);
+            setExtractedPlaces([]);
+            setArticleText('');
+            setArticleUrl('');
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    const handleSaveDay = async () => {
+        if (!onImportToDay || selectedPlaces.length === 0) return;
+        setIsSaving(true);
+        try {
+            await onImportToDay(selectedPlaces, targetDayIndex);
+            setExtractedPlaces([]);
+            setArticleText('');
+            setArticleUrl('');
+        } finally {
+            setIsSaving(false);
+        }
+    };
+
+    return (
+        <div className="space-y-3 bg-gradient-to-br from-violet-50/70 via-indigo-50/40 to-white dark:from-slate-800/80 dark:via-slate-900 dark:to-slate-900 border border-violet-200/80 dark:border-violet-800/60 rounded-2xl p-4">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 text-xs font-black text-violet-800 dark:text-violet-300">
+                    <Sparkles className="w-4 h-4 text-violet-600 dark:text-violet-400" />
+                    <span>{t('aiExtract.title', 'AI 從文章／網址批次抽景點')}</span>
+                </div>
+                <div className="inline-flex rounded-lg bg-white dark:bg-slate-800 border border-violet-200 dark:border-slate-700 p-0.5 text-[11px] font-bold">
+                    <button
+                        type="button"
+                        onClick={() => setInputMode('text')}
+                        className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition ${
+                            inputMode === 'text' ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                    >
+                        <FileText className="w-3 h-3" />
+                        <span>貼上文章</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => setInputMode('url')}
+                        className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition ${
+                            inputMode === 'url' ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                    >
+                        <Link2 className="w-3 h-3" />
+                        <span>公開網址</span>
+                    </button>
+                </div>
+            </div>
+
+            {inputMode === 'text' ? (
+                <textarea
+                    rows={4}
+                    value={articleText}
+                    onChange={(e) => setArticleText(e.target.value)}
+                    placeholder="貼上部落格攻略、Threads / Dcard / IG 旅遊筆記（例：早上先去築地場外市場吃海鮮丼，接著搭車去麻布台之丘看東京鐵塔，晚上逛六本木聖誕市集...）"
+                    className="w-full border border-violet-200 dark:border-slate-700 rounded-xl p-2.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500 resize-y"
+                />
+            ) : (
+                <div className="space-y-1.5">
+                    <input
+                        type="url"
+                        value={articleUrl}
+                        onChange={(e) => setArticleUrl(e.target.value)}
+                        placeholder="https://example.com/tokyo-travel-guide"
+                        className="w-full border border-violet-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500"
+                    />
+                    <p className="text-[10px] text-slate-500 dark:text-slate-400">
+                        由 Cloudflare Worker 安全抓取公開純文字（防 SSRF）；若該網站有防爬蟲保護，請切回「貼上文章」直接複製內文。
+                    </p>
+                </div>
+            )}
+
+            <div className="flex items-center gap-2">
+                <button
+                    type="button"
+                    onClick={handleExtract}
+                    disabled={isExtracting || (inputMode === 'text' ? !articleText.trim() : !articleUrl.trim())}
+                    className="flex-1 py-2 px-3 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
+                >
+                    {isExtracting ? (
+                        <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            <span>
+                                {geocodeProgress
+                                    ? `自動定位中 ${geocodeProgress.done} / ${geocodeProgress.total}...`
+                                    : 'Workers AI 萃取景點中...'}
+                            </span>
+                        </>
+                    ) : (
+                        <>
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>開始 AI 萃取並自動定位</span>
+                        </>
+                    )}
+                </button>
+                {isExtracting && (
+                    <button
+                        type="button"
+                        onClick={handleCancel}
+                        className="px-3 py-2 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold flex items-center gap-1"
+                    >
+                        <X className="w-3.5 h-3.5" />
+                        <span>取消</span>
+                    </button>
+                )}
+            </div>
+
+            {extractedPlaces.length > 0 && (
+                <div className="pt-2 border-t border-violet-200/70 dark:border-slate-700 space-y-2.5">
+                    <div className="flex items-center justify-between text-xs">
+                        <span className="font-bold text-slate-800 dark:text-slate-100">
+                            已抽出 {extractedPlaces.length} 個景點（已勾選 {selectedPlaces.length}）
+                        </span>
+                        <div className="flex items-center gap-2 text-[11px] font-bold">
+                            <button type="button" onClick={() => toggleAll(true)} className="text-indigo-600 dark:text-indigo-400 hover:underline">全選</button>
+                            <button type="button" onClick={() => toggleAll(false)} className="text-slate-500 hover:underline">取消全選</button>
+                        </div>
+                    </div>
+
+                    <div className="max-h-52 overflow-y-auto space-y-1.5 pr-1">
+                        {extractedPlaces.map((p) => (
+                            <label
+                                key={p.id}
+                                className={`flex items-start gap-2 p-2 rounded-xl border text-xs cursor-pointer transition ${
+                                    p.selected
+                                        ? 'bg-white dark:bg-slate-800 border-violet-300 dark:border-violet-700'
+                                        : 'bg-slate-50/60 dark:bg-slate-900 border-slate-200 dark:border-slate-800 opacity-60'
+                                }`}
+                            >
+                                <input
+                                    type="checkbox"
+                                    checked={p.selected}
+                                    onChange={() => toggleSelect(p.id)}
+                                    className="mt-0.5 rounded border-violet-400 text-violet-600"
+                                />
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-bold text-slate-800 dark:text-slate-100">{p.name}</span>
+                                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-semibold">
+                                            {p.category} · ⏱️{p.durationMin}分
+                                        </span>
+                                        {p.geocoded ? (
+                                            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono flex items-center gap-0.5">
+                                                <MapPin className="w-2.5 h-2.5" />
+                                                {p.lat.toFixed(3)}, {p.lng.toFixed(3)}
+                                            </span>
+                                        ) : (
+                                            <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
+                                                ⚠️ 尚未定位（仍可入庫後補點）
+                                            </span>
+                                        )}
+                                    </div>
+                                    {p.notes && <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">{p.notes}</p>}
+                                </div>
+                            </label>
+                        ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                        {onSaveToCollections && (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                                <input
+                                    type="text"
+                                    value={targetListName}
+                                    onChange={(e) => setTargetListName(e.target.value)}
+                                    placeholder="口袋清單名稱"
+                                    className="w-32 px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                                />
+                                <button
+                                    type="button"
+                                    onClick={handleSaveCollections}
+                                    disabled={isSaving || selectedPlaces.length === 0}
+                                    className="flex-1 py-1.5 px-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1"
+                                >
+                                    <Bookmark className="w-3.5 h-3.5" />
+                                    <span>存入口袋庫 ({selectedPlaces.length})</span>
+                                </button>
+                            </div>
+                        )}
+                        {onImportToDay && tripDays.length > 0 && (
+                            <div className="flex items-center gap-1.5 flex-1 min-w-[200px]">
+                                <select
+                                    value={targetDayIndex}
+                                    onChange={(e) => setTargetDayIndex(Number(e.target.value))}
+                                    className="px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 font-bold text-slate-800 dark:text-slate-100"
+                                >
+                                    {tripDays.map((td, idx) => (
+                                        <option key={idx} value={idx}>
+                                            Day {idx + 1} {td.date ? `(${td.date})` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                                <button
+                                    type="button"
+                                    onClick={handleSaveDay}
+                                    disabled={isSaving || selectedPlaces.length === 0}
+                                    className="flex-1 py-1.5 px-2.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1"
+                                >
+                                    {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+                                    <Calendar className="w-3.5 h-3.5" />
+                                    <span>排入 Day {targetDayIndex + 1}</span>
+                                </button>
+                            </div>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

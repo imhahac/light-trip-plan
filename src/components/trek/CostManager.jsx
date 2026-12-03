@@ -47,6 +47,7 @@ import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
+import TransitPassCalculator from './TransitPassCalculator';
 import { useFilterContext } from '../../contexts/FilterContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
@@ -149,7 +150,7 @@ export default function CostManager() {
         const nextBudget = budgetDraft === '' ? 0 : Math.round(parsed);
         setIsSavingBudget(true);
         try {
-            await updateTrip(activeTrip.id, { budget: nextBudget });
+            await updateTrip({ ...activeTrip, budget: nextBudget }, { silent: true });
             toast.success(nextBudget > 0 ? `已更新旅程總預算為 ${nextBudget.toLocaleString()} ${activeTrip.baseCurrency || 'TWD'}` : '已清除旅程總預算');
             setIsEditingBudget(false);
         } catch (err) {
@@ -943,6 +944,11 @@ export default function CostManager() {
                     </button>
                 </div>
             </div>
+
+            {/* v0.5.0 功能 #8：交通周遊券回本計算機 */}
+            {scope === 'trip' && activeTrip && (
+                <TransitPassCalculator activeTrip={activeTrip} updateTrip={updateTrip} />
+            )}
 
             {/* ── 模組 A：成本與 CP 值分析儀表板 ── */}
             {subView === 'analytics' && (

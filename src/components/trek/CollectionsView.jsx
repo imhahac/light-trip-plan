@@ -12,7 +12,7 @@ import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
 import {
     Plus, Search, Star, MapPin, Trash2, CheckCircle2, Bookmark,
-    CloudUpload, CloudDownload, Loader2, Layers, ArrowRightCircle, X,
+    CloudUpload, CloudDownload, Loader2, Layers, ArrowRightCircle, X, Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { collectionRepo, placeItemRepo } from '../../services/db';
@@ -21,6 +21,7 @@ import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
+import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 
 const COLLECTIONS_MAP_STYLE = {
     version: 8,
@@ -66,6 +67,7 @@ export default function CollectionsView() {
     const [selectedList, setSelectedList] = useState('ALL');
     const [statusFilter, setStatusFilter] = useState('all'); // all | want | visited
     const [showAddForm, setShowAddForm] = useState(false);
+    const [showAiExtractor, setShowAiExtractor] = useState(false);
     const [isSyncingGlobal, setIsSyncingGlobal] = useState(false);
     const [targetDayId, setTargetDayId] = useState('');
     const [focusedId, setFocusedId] = useState(null);
@@ -437,23 +439,58 @@ export default function CollectionsView() {
                         </h2>
                     </div>
 
-                    {activeTrip && dayPlans.length > 0 && (
-                        <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs">
-                            <span className="text-indigo-200 font-semibold">{t('collections.quickAdd')}</span>
-                            <select
-                                value={targetDayId}
-                                onChange={(e) => setTargetDayId(e.target.value)}
-                                className="bg-transparent text-white font-bold focus:outline-none"
-                            >
-                                {dayPlans.map((d) => (
-                                    <option key={d.id} value={d.id} className="text-slate-900">
-                                        Day {d.dayIndex + 1} ({d.date || ''})
-                                    </option>
-                                ))}
-                            </select>
-                        </div>
-                    )}
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => setShowAiExtractor((v) => !v)}
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-violet-500/30 hover:bg-violet-500/50 border border-violet-300/40 text-white text-xs font-bold transition"
+                        >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-300" />
+                            <span>{t('aiExtract.btnShort', 'AI 抽景點')}</span>
+                        </button>
+                        {activeTrip && dayPlans.length > 0 && (
+                            <div className="flex items-center gap-2 bg-white/10 backdrop-blur-md px-3 py-1.5 rounded-xl border border-white/15 text-xs">
+                                <span className="text-indigo-200 font-semibold">{t('collections.quickAdd')}</span>
+                                <select
+                                    value={targetDayId}
+                                    onChange={(e) => setTargetDayId(e.target.value)}
+                                    className="bg-transparent text-white font-bold focus:outline-none"
+                                >
+                                    {dayPlans.map((d) => (
+                                        <option key={d.id} value={d.id} className="text-slate-900">
+                                            Day {d.dayIndex + 1} ({d.date || ''})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                        )}
+                    </div>
                 </div>
+
+                {/* v0.5.0 功能 #3：AI 從文章／網址批次抽景點 */}
+                {showAiExtractor && (
+                    <AiPlaceExtractorPanel
+                        channel={activeTrip?.syncChannel || ''}
+                        defaultListName={selectedList === 'ALL' ? 'AI 文章口袋名單' : selectedList}
+                        onSaveToCollections={async (places, listName) => {
+                            for (const p of places) {
+                                await collectionRepo.save({
+                                    name: p.name,
+                                    listName,
+                                    category: p.category || 'attraction',
+                                    status: 'want',
+                                    rating: 0,
+                                    address: p.address || '',
+                                    notes: p.notes || '',
+                                    ...(p.lat !== null && p.lng !== null ? { lat: p.lat, lng: p.lng } : {}),
+                                });
+                            }
+                            toast.success(`已將 ${places.length} 個景點存入口袋庫「${listName}」`);
+                            setShowAiExtractor(false);
+                            await loadItems();
+                        }}
+                    />
+                )}
 
                 {/* Collapsible Add Form */}
                 {showAddForm && (

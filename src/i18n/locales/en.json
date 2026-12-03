@@ -464,5 +464,15 @@
   "common.close": "Close",
   "header.workerDeployment": "Worker Build: v{{version}} · #{{id}}",
   "ai.includeDocsToggle": "📎 Search uploaded trip docs & PDFs",
-  "ai.docSourcesTitle": "📄 Referenced documents:"
+  "ai.docSourcesTitle": "📄 Referenced documents:",
+  "timeline.cascadeBtn": "Cascade Times",
+  "timeline.cascadeHint": "Recalculate unlocked stop times from dwell + transit durations (locked stops stay fixed, Ctrl+Z to undo)",
+  "outfit.toggleHint": "Click to view daily outfit advice and add items to packing list",
+  "outfit.btnLabel": "Outfit",
+  "outfit.historicalNotice": "Historical climate estimate (switches to live forecast within 16 days of departure)",
+  "outfit.quickPacking": "Quick add to packing:",
+  "aiExtract.title": "AI Batch Place Extractor (Article / URL)",
+  "aiExtract.btnShort": "AI Extract",
+  "transitPass.title": "Transit Pass Breakeven Calculator",
+  "transitPass.addBtn": "Add Pass"
 }

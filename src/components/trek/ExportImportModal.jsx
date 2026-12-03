@@ -56,7 +56,8 @@ import { generateTripIcs, generateAllTripsIcs, downloadIcsFile } from '../../ser
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
 import { duplicateTrip } from '../../services/trips/tripDuplicateService';
-import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo } from '../../services/db';
+import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, collectionRepo } from '../../services/db';
+import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 import { downloadDiagnosticDump } from '../../utils/diagnosticDump';
 import {
     useTicketDataContext,
@@ -102,6 +103,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
     }, [activeTrip, reservations, tickets, rawHotels, activities]);
 
     const [activeTab, setActiveTab] = useState('json_import'); // 'json_import' | 'import' | 'export' | 'shift' | 'brochure'
+    const [placeImportMode, setPlaceImportMode] = useState('geo'); // 'geo' | 'ai' (v0.5.0 UX-03)
     const [isBrochureOpen, setIsBrochureOpen] = useState(false);
     const [tripPlaces, setTripPlaces] = useState([]);
 
@@ -1286,6 +1288,67 @@ export default function ExportImportModal({ isOpen, onClose }) {
                         {/* ── Tab 1: 景點匯入 ────────────────────────────────────── */}
                         {activeTab === 'import' && activeTrip && (
                             <div className="space-y-4">
+                                {/* v0.5.0 UX-03：GPX/連結 vs AI 文章抽景點模式切換膠囊 */}
+                                <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
+                                    <button
+                                        type="button"
+                                        onClick={() => setPlaceImportMode('geo')}
+                                        className={`px-3 py-1.5 rounded-lg transition ${placeImportMode === 'geo' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        📍 GPX / KML / 地圖連結
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setPlaceImportMode('ai')}
+                                        className={`px-3 py-1.5 rounded-lg transition ${placeImportMode === 'ai' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
+                                    >
+                                        ✨ AI 從文章／網址批次抽景點
+                                    </button>
+                                </div>
+
+                                {placeImportMode === 'ai' ? (
+                                    <AiPlaceExtractorPanel
+                                        channel={activeTrip.syncChannel || ''}
+                                        tripDays={tripDays}
+                                        onSaveToCollections={async (places, listName) => {
+                                            for (const p of places) {
+                                                await collectionRepo.save({
+                                                    name: p.name,
+                                                    listName,
+                                                    category: p.category || 'attraction',
+                                                    status: 'want',
+                                                    rating: 0,
+                                                    address: p.address || '',
+                                                    notes: p.notes || '',
+                                                    ...(p.lat !== null && p.lng !== null ? { lat: p.lat, lng: p.lng } : {}),
+                                                });
+                                            }
+                                            toast.success(`已將 ${places.length} 個景點存入口袋庫「${listName}」`);
+                                        }}
+                                        onImportToDay={async (places, dayIndex) => {
+                                            const existing = await placeItemRepo.getByTrip(activeTrip.id);
+                                            const dayCount = existing.filter((x) => (x.dayIndex ?? 0) === dayIndex).length;
+                                            const batch = places.map((p, idx) => ({
+                                                id: `place_ai_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                                                tripId: activeTrip.id,
+                                                dayIndex,
+                                                name: p.name,
+                                                address: p.address || '',
+                                                notes: p.notes || '',
+                                                category: p.category || 'attraction',
+                                                durationMin: p.durationMin || 60,
+                                                ...(p.lat !== null && p.lng !== null ? { lat: p.lat, lng: p.lng } : {}),
+                                                orderIndex: dayCount + idx,
+                                                isLocked: false,
+                                                createdAt: Date.now(),
+                                            }));
+                                            await placeItemRepo.saveBatch(batch);
+                                            await refreshTrips?.(activeTrip.id);
+                                            toast.success(`已將 ${batch.length} 個 AI 萃取景點排入 Day ${dayIndex + 1}`);
+                                        }}
+                                    />
+                                ) : (
+                                <>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                                     {/* 檔案上傳框 */}
                                     <div className="border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/40 rounded-2xl p-4 text-center relative cursor-pointer transition">
@@ -1372,6 +1435,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             <span>{t('exportModal.confirmImportToDay', { day: selectedTargetDay + 1 })}</span>
                                         </button>
                                     </div>
+                                )}
+                                </>
                                 )}
                             </div>
                         )}

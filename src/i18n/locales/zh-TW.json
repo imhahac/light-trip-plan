@@ -464,5 +464,15 @@
   "common.close": "關閉",
   "header.workerDeployment": "Worker 部署：v{{version}} · #{{id}}",
   "ai.includeDocsToggle": "📎 同步檢索本行程憑證與日誌",
-  "ai.docSourcesTitle": "📄 參考憑證來源："
+  "ai.docSourcesTitle": "📄 參考憑證來源：",
+  "timeline.cascadeBtn": "依停留重算",
+  "timeline.cascadeHint": "依各站停留時間與站間交通骨牌式重算未鎖定景點時間（鎖定站不動，支援 Ctrl+Z 復原）",
+  "outfit.toggleHint": "點擊查看當日穿搭建議並加入行李清單",
+  "outfit.btnLabel": "穿搭",
+  "outfit.historicalNotice": "歷年同期氣候參考（出發前 16 天自動切換即時預報）",
+  "outfit.quickPacking": "一鍵加入行李：",
+  "aiExtract.title": "AI 從文章／網址批次抽景點",
+  "aiExtract.btnShort": "AI 抽景點",
+  "transitPass.title": "交通周遊券回本計算機",
+  "transitPass.addBtn": "新增周遊券"
 }

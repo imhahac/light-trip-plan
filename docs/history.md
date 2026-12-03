@@ -4,6 +4,16 @@
 
 ---
 
+## v0.5.0 (Beta) — 五大智慧規劃核心功能（骨牌時間軸 / Plan B 投票 / AI 抽景點 / 營業預警 / 穿搭與周遊券） · 2026-12-03
+
+- **#1 停留時間與骨牌式時間軸重算**：新增 `src/utils/placeDurationCascade.js` 與測試，於 `DayPlanTimeline.jsx` 加入 `durationMin` 快選、工具列「⏱️ 依停留重算」（鎖定點不動並重置錨點、支援 `Ctrl+Z`）、編輯時間可選順延後續站點，並升級 `isTransferTight` 納入停留耗時與可捲動暗色編輯 Modal。
+- **#2 雨天備案 Plan B ＋ 旅伴投票**：新增 `src/utils/placeAlternatives.js` 與測試，於景點卡片支援折疊式 Plan B 清單、依帳號/裝置去重 👍 投票與「⇄ 切換為主行程」一鍵對調。
+- **#3 貼文章／URL AI 批次抽景點**：Worker 新增 `POST /api/v1/ai/extract-places`（逐跳 `redirect: "manual"` SSRF 防護、200 KB 串流截斷、Workers AI 萃取上限 25 筆），前端新增 `aiPlaceExtractService.js`（1100ms Nominatim 節流＋取消鈕）與 `AiPlaceExtractorPanel.jsx` 嵌入 `ExportImportModal` 與 `CollectionsView`。
+- **#4 景點營業時間＆公休日預警**：新增 `src/services/places/openingHoursService.js` 與測試，雙態相容既有 OSM `opening_hours` 字串、支援 `24/7` 與跨夜營業（`18:00–02:00`）、免費 Overpass 查詢（7 天快取）與純離線黃/紅燈預警。
+- **#8 天氣穿搭建議連動行李 ＋ 周遊券回本計算機**：`weatherService.js` 補回傳 `wmoCode`，新增 `outfitAdvisorService.js` 與天氣徽章點擊展開穿搭卡（一鍵去重寫入 `packingRepo`）；新增 `TransitPassCalculator.jsx` 嵌入 `CostManager.jsx`，並修復 `CostManager` 既有行內預算儲存雙參數 Bug 與 `jsonTripImportService.js` 匯入匯出欄位保留。
+
+---
+
 ## v0.4.2 (Beta) — 旅程與雲端頻道 1:1 自動綁定、雲端旅程探索與 8 項競態安全加固 · 2026-12-03
 
 - **旅程與頻道 1:1 自動綁定 (`Trip.syncChannel` + `channelSlug.js`)**：新建旅程預設勾選同步並自動依城市／英文／年份推導可編輯頻道代碼（自動 `-2` 去重）；既有主旅程首次升級無感繼承原頻道；切換旅程即時切換頂部雲端膠囊、Auto-Push、Durable Objects WS 與 `TeamAuthModal` RBAC 頻道。

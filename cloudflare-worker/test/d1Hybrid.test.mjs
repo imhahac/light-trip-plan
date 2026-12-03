@@ -123,7 +123,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
   it("reports v0.4.2 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("0.4.2");
+    expect(health.version).toBe("0.5.0");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -1473,7 +1473,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     // 1. Version Metadata & Binding flags on /api/v1/health
     const hRes = await req("/api/v1/health", {}, v41Env);
     const hBody = await hRes.json();
-    expect(hBody.version).toBe("0.4.2");
+    expect(hBody.version).toBe("0.5.0");
     expect(hBody.workerDeployment.id).toBe("ver-410-abcdef12");
     expect(hBody.rateLimiterBound).toBe(true);
     expect(hBody.workflowBound).toBe(true);
@@ -1625,5 +1625,83 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${woToken}` },
     });
     expect(woChRes.status).toBe(403);
+  });
+
+  it("v0.5.0 POST /api/v1/ai/extract-places: enforces auth, blocks SSRF payloads & redirects, and extracts places from text", async () => {
+    const aiEnv = {
+      ...env,
+      AI: {
+        run: async () => ({
+          response: JSON.stringify({
+            places: [
+              { name: "築地場外市場", city: "Tokyo", category: "restaurant", suggestedDurationMin: 90, note: "海鮮丼早午餐" },
+              { name: "麻布台之丘", city: "Tokyo", category: "attraction", suggestedDurationMin: 90, note: "東京鐵塔夜景" },
+            ],
+          }),
+        }),
+      },
+    };
+
+    // 1. Unauthenticated -> 401
+    const unauth = await req("/api/v1/ai/extract-places", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "東京攻略" }),
+    }, aiEnv);
+    expect(unauth.status).toBe(401);
+
+    // 2. SSRF payloads -> 400
+    const ssrfUrls = [
+      "http://127.0.0.1/admin",
+      "http://169.254.169.254/latest/meta-data/",
+      "http://[::ffff:127.0.0.1]/",
+      "http://0x7f000001/",
+      "file:///etc/passwd",
+      "http://localhost:8787/",
+    ];
+    for (const badUrl of ssrfUrls) {
+      const ssrfRes = await req("/api/v1/ai/extract-places", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: badUrl }),
+      }, aiEnv);
+      expect(ssrfRes.status).toBe(400);
+    }
+
+    // 3. 302 redirect to internal metadata IP -> 400 (R-05)
+    const origFetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => new Response(null, {
+        status: 302,
+        headers: { Location: "http://169.254.169.254/latest/meta-data" },
+      });
+      const redirRes = await req("/api/v1/ai/extract-places", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "https://public-blog.example.com/tokyo" }),
+      }, aiEnv);
+      expect(redirRes.status).toBe(400);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 4. Valid text extraction with read-only Sub-Key (R-05) -> 200
+    const roKeyRes = await req("/api/v1/keys", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ label: "ReadOnlyAI", permissions: ["read"], allowedChannels: ["*"] }),
+    }, aiEnv);
+    const roToken = (await roKeyRes.json()).key.token;
+
+    const okRes = await req("/api/v1/ai/extract-places", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${roToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "早上逛築地場外市場，傍晚去麻布台之丘看夜景。" }),
+    }, aiEnv);
+    expect(okRes.status).toBe(200);
+    const okData = await okRes.json();
+    expect(okData.success).toBe(true);
+    expect(okData.places).toHaveLength(2);
+    expect(okData.places[0].name).toBe("築地場外市場");
   });
 });

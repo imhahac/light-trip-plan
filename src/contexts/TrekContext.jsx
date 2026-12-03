@@ -270,13 +270,15 @@ export function TrekProvider({ children }) {
         return newTrip;
     }, [refreshTrips]);
 
-    const updateTrip = useCallback(async (tripData) => {
-        if (!tripData.id) return;
+    const updateTrip = useCallback(async (tripData, options = {}) => {
+        if (!tripData?.id) return;
         await tripRepo.save({
             ...tripData,
             updatedAt: Date.now()
         });
-        toast.success('旅程資訊已儲存');
+        if (!options?.silent) {
+            toast.success('旅程資訊已儲存');
+        }
         await refreshTrips(tripData.id);
     }, [refreshTrips]);
 

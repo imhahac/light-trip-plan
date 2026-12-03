@@ -17,6 +17,19 @@
 
 ---
 
+## 🚀 v0.5.0 (Beta) — 五大智慧規劃核心功能（骨牌時間軸 / Plan B 投票 / AI 抽景點 / 營業預警 / 穿搭與周遊券）
+
+- **發布日期**：2026-12-03
+- **定位**：**Pre-1.0 公開測試版（Beta）**，100% 向下相容既有 IndexedDB v5 與 D1 頻道資料（所有新欄位皆為可選屬性）。
+- **核心亮點**：
+  1. **停留時間連動「骨牌式時間軸重算」（#1）**：景點支援 `durationMin` 快選（`30/60/90/120` 分＋自訂），工具列新增 **「⏱️ 依停留重算」**（鎖定點不動並重置錨點、撞期亮橘燈、全程支援 `Ctrl+Z` 復原），同步升級時間緊湊警示納入停留耗時與可捲動暗色編輯 Modal。
+  2. **雨天／臨時備案 Plan B ＋ 旅伴去重投票（#2）**：單景點可掛載折疊式 **「☂️ Plan B」** 清單（無備案零視覺佔用），支援 👍 旅伴去重投票與 **「⇄ 切換為主行程」** 一鍵無損對調（保留原時間與鎖定狀態，`Ctrl+Z` 復原）。
+  3. **貼文章／公開 URL「AI 批次抽景點」（#3）**：後端新增 `POST /api/v1/ai/extract-places`（Workers AI 萃取最多 25 筆＋逐跳 `redirect: "manual"` SSRF 防護＋200 KB 串流截斷＋防反爬引導），整合於「匯入匯出 → 景點匯入」與「Collections 口袋庫」，支援 `1100ms` 限速 Nominatim 定位、進度條取消與未定位保留。
+  4. **景點營業時間＆公休日離線預警（#4）**：雙態相容既有 OSM `opening_hours` 字串與結構化欄位，支援 `24/7`、跨夜營業（`18:00–02:00`）、每週公休日與免費 OSM Overpass 自動查詢（7 天快取、3.5 秒逾時降級）。
+  5. **天氣穿搭建議連動行李 ＋ 交通周遊券回本計算機（#8）**：`weatherService` 補齊 `wmoCode`，點擊每日天氣徽章展開分層穿搭建議與「一鍵加入行李清單」（依 `itemName` 去重寫入 `packingRepo`）；財務中心新增 `TransitPassCalculator` 多張周遊券試算（同步修復 `CostManager` 既有行內預算儲存 Bug，並完整納入 JSON 匯入匯出保留）。
+
+---
+
 ## 🚀 v0.4.2 (Beta) — 旅程與雲端頻道 1:1 自動綁定、雲端旅程探索與 8 項競態安全加固
 
 - **發布日期**：2026-12-03
@@ -77,7 +90,7 @@
 
 ---
 
-### 3. 升級檢查清單 (Upgrade Checklist · v0.3.x → v0.4.2)
+### 3. 升級檢查清單 (Upgrade Checklist · v0.4.x → v0.5.0)
 
 1. **D1 資料庫遷移**：確認執行 `0003_phase1_quotas.sql`、`0004_item_rows_v4.sql`、`0005_multi_tenant_auth.sql`（透過 GitHub Actions 部署會自動執行）。
 2. **Analytics Engine（選配）**：若需遙測指標，請於 Cloudflare Dashboard → **Analytics Engine** 建立 Dataset `light_trip_metrics`（Binding `ANALYTICS`），並於 GitHub Repository Variables 設定 `ENABLE_ANALYTICS_ENGINE=true`。
@@ -90,7 +103,7 @@
    - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "4.0.0"` 與預期 Bindings 皆為 `true`。
    - `GET /api/v1/auth/me` → 確認回傳 HTTP `200` (`{"authenticated":false,"user":null}`)。
    - `GET /api/v1/openapi.json` → 確認 `"version": "4.0.0"` 且包含 29 個端點。
-   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.4.2` 且狀態為「已為最新版本」。
+   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.5.0` 且狀態為「已為最新版本」。
 
 ---
 

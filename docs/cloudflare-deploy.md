@@ -1,8 +1,8 @@
-# Cloudflare Worker 全棧架構 (v0.4.2 Beta · 11 Bindings + Multi-Tenant Auth + MCP) — 部署與驗證手冊
+# Cloudflare Worker 全棧架構 (v0.5.0 Beta · 11 Bindings + Multi-Tenant Auth + MCP) — 部署與驗證手冊
 
 > 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
-### 架構分工（v0.4.2 全棧 11 Bindings 條件式架構）
+### 架構分工（v0.5.0 全棧 11 Bindings 條件式架構）
 - **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、**項目列正規化 (`trips`, `trip_items`, `user_global_items`)**、**多租戶認證與 RBAC (`users`, `invite_codes`, `auth_sessions`, `trip_members`)**、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`，強一致 ACID、寫完立刻可讀）。未設定 D1 時自動無縫回退 KV。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
 - **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用、讀取支援 `ETag` / `304 Not Modified`（未綁定時前端自動回退 Base64）。
@@ -21,7 +21,7 @@ flowchart LR
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]
     Inject --> Migrate["D1 Remote Migrations (0001 ~ 0005)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署 Worker v0.4.2 (trip-api.domain, --keep-vars)"]
+    DryRun --> Deploy["部署 Worker v0.5.0 (trip-api.domain, --keep-vars)"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -120,7 +120,7 @@ npx wrangler deploy
 
 ---
 
-## 🔍 部署後驗證 SOP (API v0.4.2)
+## 🔍 部署後驗證 SOP (API v0.5.0)
 
 部署完成後，請先在終端機設定變數（不寫入檔案）：
 ```bash
@@ -234,7 +234,7 @@ curl -sS -X POST "$WORKER_URL/mcp" \
 
 ---
 
-## 🚀 Cloudflare 全棧升級設定總覽（v0.4.2 · 11 Bindings + 多租戶 + 即時協作）
+## 🚀 Cloudflare 全棧升級設定總覽（v0.5.0 · 11 Bindings + 多租戶 + 即時協作）
 
 所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX、支援 Safari iOS First-Party `SameSite=Lax` Cookie 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
 
