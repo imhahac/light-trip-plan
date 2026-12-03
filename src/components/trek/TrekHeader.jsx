@@ -282,6 +282,13 @@ export default function TrekHeader() {
                     toast.info(`⚡ ${msg.actor} 剛剛同步了 ${msg.ops?.length || 1} 筆行程變更`);
                 }
             },
+            onConflict: (conflictPayload) => {
+                setActiveConflict(conflictPayload);
+                toast.warning('⚠️ 偵測到單筆版本衝突 (409)，請於衝突解決視窗選擇要保留的版本');
+            },
+            onOutboxQueued: (count) => {
+                toast.info(`📦 已將 ${count} 筆變更暫存至離線佇列，將於恢復連線後自動補送`);
+            },
         });
 
         const disconnect = (kvSyncMeta.doBound || Boolean(teamUser))

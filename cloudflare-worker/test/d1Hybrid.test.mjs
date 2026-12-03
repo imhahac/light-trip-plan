@@ -1704,4 +1704,110 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(okData.places).toHaveLength(2);
     expect(okData.places[0].name).toBe("築地場外市場");
   });
+
+  it("F-01/F-02/F-03 Audit Regression: blocks cross-tenant IDOR across all legacy routes & MCP, blocks legacy channel hijack, and enforces atomic concurrent CAS 409", async () => {
+    // 1. 建立邀請碼並註冊 User A 與 User B
+    const invRes = await req("/api/v1/invites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: { code: "AUDIT2026", maxUses: 5 },
+    });
+    expect(invRes.status).toBe(201);
+
+    const registerUser = async (email) => {
+      const mlRes = await req("/api/v1/auth/magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: { email, inviteCode: "AUDIT2026" },
+      });
+      expect(mlRes.status).toBe(200);
+      const { debugToken } = await mlRes.json();
+      const vRes = await req("/api/v1/auth/magic-link/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: { token: debugToken },
+      });
+      expect(vRes.status).toBe(200);
+      const { accessToken } = await vRes.json();
+      return accessToken;
+    };
+
+    const tokenA = await registerUser("usera@example.com");
+    const tokenB = await registerUser("userb@example.com");
+
+    // 2. User B 建立自己的私有頻道 trip-b 並寫入一筆景點
+    const createB = await req("/api/v1/trips/trip-b/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenB}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ops: [{ op: "upsert", type: "places", id: "p-b1", data: { id: "p-b1", name: "User B Secret Spot" } }],
+      }),
+    });
+    expect(createB.status).toBe(200);
+
+    // 3. F-01：User A 嘗試透過所有舊路由與 MCP 越權存取 trip-b，全數必須回 403 Forbidden
+    const idorChecks = [
+      req("/api/v1/ingest?channel=trip-b", { method: "GET", headers: { Authorization: `Bearer ${tokenA}` } }),
+      req("/api/v1/ingest?channel=trip-b", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ activities: [{ id: "hack", title: "Pwned" }] }),
+      }),
+      req("/api/v1/ingest?channel=trip-b", { method: "DELETE", headers: { Authorization: `Bearer ${tokenA}` } }),
+      req("/api/v1/export?channel=trip-b&format=json", { method: "GET", headers: { Authorization: `Bearer ${tokenA}` } }),
+      req(
+        "/api/v1/realtime/ticket?channel=trip-b",
+        { method: "POST", headers: { Authorization: `Bearer ${tokenA}` } },
+        { ...env, TRIP_ROOMS: { idFromName: () => "room", get: () => ({ fetch: async () => new Response("ok") }) } }
+      ),
+      req("/mcp", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 99,
+          method: "tools/call",
+          params: { name: "get_trip_summary", arguments: { channel: "trip-b" } },
+        }),
+      }),
+    ];
+    const idorResults = await Promise.all(idorChecks);
+    for (const res of idorResults) {
+      expect(res.status).toBe(403);
+    }
+
+    // 4. F-02：在舊 channels 表建立尚未遷移的歷史頻道 legacy-vip，User A 嘗試寫入搶佔必須回 403
+    await env.TRIPS_DB.prepare(
+      "INSERT INTO channels (channel, revision, payload_json, updated_at) VALUES (?, 1, ?, ?)"
+    ).bind("legacy-vip", JSON.stringify({ activities: [] }), new Date().toISOString()).run();
+
+    const hijackRes = await req("/api/v1/trips/legacy-vip/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${tokenA}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ops: [{ op: "upsert", type: "places", id: "hijack-1", data: { id: "hijack-1", name: "Hijack" } }],
+      }),
+    });
+    expect(hijackRes.status).toBe(403);
+
+    // 5. F-03：雙人同毫秒併發以相同 baseVersion: 1 寫入同一筆 p-b1，必須 1 筆 200、1 筆 409 Conflict
+    const [r1, r2] = await Promise.all([
+      req("/api/v1/trips/trip-b/ops", {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenB}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ops: [{ op: "upsert", type: "places", id: "p-b1", baseVersion: 1, data: { id: "p-b1", name: "Edit 1" } }],
+        }),
+      }),
+      req("/api/v1/trips/trip-b/ops", {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${tokenB}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ops: [{ op: "upsert", type: "places", id: "p-b1", baseVersion: 1, data: { id: "p-b1", name: "Edit 2" } }],
+        }),
+      }),
+    ]);
+    const statuses = [r1.status, r2.status].sort((a, b) => a - b);
+    expect(statuses).toEqual([200, 409]);
+  });
 });

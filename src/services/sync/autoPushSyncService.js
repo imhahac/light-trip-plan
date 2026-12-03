@@ -1,9 +1,9 @@
 /**
  * autoPushSyncService.js
- * v4.0 Phase 3：即時編輯 Auto-Push（800ms 防抖批次）＋ 遠端單筆 Op 無干擾合併引擎
- * - 監聽 db/index.js 單點發出的 'treklite:local-mutation' 事件（涵蓋全站 47 處寫入）
+ * v0.5.0（F-04 / F-05 強化）：即時編輯 Auto-Push（800ms 防抖批次）＋ 單筆樂觀鎖 CAS 409 ＋ 離線 Outbox 降級補送
+ * - 監聽 db/index.js 單點發出的 'treklite:local-mutation' 事件（含 STORES.TRIPS 旅程元資料與預算/周遊券）
  * - 遠端 op_applied 寫入皆包在 withRemoteSyncGuard() 內，100% 杜絕無限 Echo Loop (R-11)
- * - 具備 Local Dirty Guard：若某筆項目正待本機送出，暫不被遠端舊版本覆蓋 (R-07)
+ * - 具備 Local Dirty Guard、單筆 baseVersion CAS 衝突偵測（觸發 409 解決視窗）與斷網自動降級寫入 syncOutbox
  */
 
 import {
@@ -22,8 +22,10 @@ import {
     resolveTeamApiBaseUrl,
 } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from './offlineModeService';
+import { enqueueOfflineWrite } from './offlineOutboxService';
 
-const STORE_TO_OP_TYPE = {
+export const STORE_TO_OP_TYPE = {
+    [STORES.TRIPS]: 'trips',
     [STORES.PLACE_ITEMS]: 'places',
     [STORES.DAY_PLANS]: 'dayPlans',
     [STORES.EXPENSES]: 'expenses',
@@ -41,14 +43,32 @@ const OP_TYPE_TO_STORE = Object.fromEntries(
 
 const DEBOUNCE_MS = 800;
 
+function opsToOutboxPayload(ops = []) {
+    const payload = {};
+    for (const item of ops) {
+        if (item.op === 'delete' || !item.data) continue;
+        if (!Array.isArray(payload[item.type])) payload[item.type] = [];
+        payload[item.type].push(item.data);
+    }
+    return payload;
+}
+
 /**
- * 啟動前端 Auto-Push 防抖監聽器，回傳 { stop, applyRemoteOps, isPendingKey }
+ * 啟動前端 Auto-Push 防抖監聽器，回傳 { stop, applyRemoteOps, isPendingKey, flushNow }
  * R-02 防護：綁定不可變 tripId 與 channel，絕不將其他旅程寫入事件推錯頻道；未綁定頻道時自動靜默停用。
  */
-export function createAutoPushController({ tripId = null, channel = '', onRevisionSynced, onRemoteApplied } = {}) {
+export function createAutoPushController({
+    tripId = null,
+    channel = '',
+    onRevisionSynced,
+    onRemoteApplied,
+    onConflict,
+    onOutboxQueued,
+} = {}) {
     const boundChannel = String(channel || '').trim();
     const boundTripId = tripId ? String(tripId) : null;
-    const pendingOps = new Map(); // "type:id" -> { op, type, id, data }
+    const pendingOps = new Map(); // "type:id" -> { op, type, id, baseVersion?, data? }
+    const itemVersions = new Map(); // "type:id" -> number (雲端最新已知版本，用於 F-04 CAS)
     let flushTimer = null;
     let isFlushing = false;
     let stopped = false;
@@ -67,17 +87,52 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
         };
     };
 
+    const stampRemoteVersions = async (appliedOps = []) => {
+        if (!Array.isArray(appliedOps) || appliedOps.length === 0) return;
+        await withRemoteSyncGuard(async () => {
+            const db = await getDB();
+            for (const opItem of appliedOps) {
+                if (!opItem?.type || !opItem?.id || !Number.isFinite(Number(opItem.version))) continue;
+                const key = `${opItem.type}:${opItem.id}`;
+                const ver = Number(opItem.version);
+                itemVersions.set(key, ver);
+                const storeName = OP_TYPE_TO_STORE[opItem.type];
+                if (!storeName || opItem.op === 'delete') continue;
+                try {
+                    const existing = await db.get(storeName, opItem.id);
+                    if (existing && typeof existing === 'object') {
+                        await db.put(storeName, { ...existing, _remoteVersion: ver });
+                    }
+                } catch {
+                    // 忽略單筆更新失敗
+                }
+            }
+        });
+    };
+
     const flush = async () => {
-        if (stopped || isFlushing || pendingOps.size === 0 || isEffectivelyOffline()) return;
+        if (stopped || isFlushing || pendingOps.size === 0) return;
         const syncAuth = resolveSyncAuth();
         if (!syncAuth.canSync) return;
 
-        isFlushing = true;
         const batchEntries = Array.from(pendingOps.entries());
         const ops = batchEntries.map(([, v]) => v);
-        // 先從 Map 移除這批，若失敗再補回
         batchEntries.forEach(([k]) => pendingOps.delete(k));
 
+        // 離線時改將變更寫入 syncOutbox 佇列，待恢復連線補送 (F-04)
+        if (isEffectivelyOffline()) {
+            const outboxEntry = await enqueueOfflineWrite({
+                channel: syncAuth.channel,
+                mode: 'merge',
+                payload: opsToOutboxPayload(ops),
+                baseRevision: 0,
+                label: `離線自動排隊 (${ops.length} 筆變更)`,
+            });
+            onOutboxQueued?.(ops.length, outboxEntry);
+            return;
+        }
+
+        isFlushing = true;
         try {
             const res = await patchTripOps({
                 endpointUrl: syncAuth.endpointUrl,
@@ -85,12 +140,49 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
                 channel: syncAuth.channel,
                 ops,
             });
+            if (!stopped && Array.isArray(res?.ops) && res.ops.length > 0) {
+                await stampRemoteVersions(res.ops);
+            }
             if (!stopped && res?.revision) {
                 setLastSyncedRevision(syncAuth.channel, res.revision);
                 onRevisionSynced?.(res.revision);
             }
-        } catch {
-            // 網路異常或 409 時保留本機 IndexedDB 資料，不中斷使用者編輯
+        } catch (err) {
+            if (!stopped) {
+                if (err?.status === 409) {
+                    // F-04：單筆 CAS 409 衝突 → 寫入 Outbox 並強制開啟 ConflictResolutionModal
+                    const outboxEntry = await enqueueOfflineWrite({
+                        channel: syncAuth.channel,
+                        mode: 'merge',
+                        payload: opsToOutboxPayload(ops),
+                        baseRevision: Number(err.conflict?.expectedVersion) || 0,
+                        label: `版本衝突 (${err.conflict?.type || 'item'}:${err.conflict?.id || ''})`,
+                    });
+                    const conflictPayload = {
+                        item: outboxEntry,
+                        remote: {
+                            revision: Number(err.conflict?.currentVersion) || 0,
+                            data: err.conflict?.currentData && err.conflict?.type
+                                ? { [err.conflict.type]: [err.conflict.currentData] }
+                                : {},
+                            updatedAt: new Date().toISOString(),
+                        },
+                        rawConflict: err.conflict || null,
+                    };
+                    onOutboxQueued?.(ops.length, outboxEntry);
+                    onConflict?.(conflictPayload);
+                } else if (err?.status !== 401 && err?.status !== 403) {
+                    // F-04：網路異常或 5xx → 不再靜默吞錯，自動退回 syncOutbox 待恢復連線補送
+                    const outboxEntry = await enqueueOfflineWrite({
+                        channel: syncAuth.channel,
+                        mode: 'merge',
+                        payload: opsToOutboxPayload(ops),
+                        baseRevision: 0,
+                        label: `網路異常待補送 (${ops.length} 筆)`,
+                    });
+                    onOutboxQueued?.(ops.length, outboxEntry);
+                }
+            }
         } finally {
             isFlushing = false;
             if (!stopped && pendingOps.size > 0) {
@@ -106,18 +198,27 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
         const opType = STORE_TO_OP_TYPE[detail.storeName];
         if (!opType) return; // 非行程內同步項目（如 sync_outbox）略過
 
-        // R-02：若變更帶有 tripId 且不屬於目前綁定旅程，立即略過防止跨旅程污染
-        const mutationTripId = detail?.data?.tripId ? String(detail.data.tripId) : null;
-        if (boundTripId && mutationTripId && mutationTripId !== boundTripId) return;
+        // R-02 + F-05：若為 STORES.TRIPS，僅同步當前綁定旅程本身；其他 store 驗證 tripId 防止跨旅程污染
+        if (detail.storeName === STORES.TRIPS) {
+            if (boundTripId && String(detail.id) !== boundTripId) return;
+        } else {
+            const mutationTripId = detail?.data?.tripId ? String(detail.data.tripId) : null;
+            if (boundTripId && mutationTripId && mutationTripId !== boundTripId) return;
+        }
 
         const syncAuth = resolveSyncAuth();
         if (!syncAuth.canSync) return;
 
         const key = `${opType}:${detail.id}`;
+        const knownVersion = Number.isInteger(detail?.data?._remoteVersion)
+            ? detail.data._remoteVersion
+            : (itemVersions.has(key) ? itemVersions.get(key) : null);
+
         pendingOps.set(key, {
             op: detail.op === 'delete' ? 'delete' : 'upsert',
             type: opType,
             id: String(detail.id),
+            ...(knownVersion !== null ? { baseVersion: knownVersion } : {}),
             ...(detail.op !== 'delete' && detail.data ? { data: detail.data } : {}),
         });
 
@@ -143,6 +244,9 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
                 const storeName = OP_TYPE_TO_STORE[item?.type];
                 if (!storeName || !item?.id) continue;
                 const key = `${item.type}:${item.id}`;
+                if (Number.isFinite(Number(item.version))) {
+                    itemVersions.set(key, Number(item.version));
+                }
                 // R-07 Local Dirty Guard：若本機正排隊送出同一筆修改，不覆蓋本機輸入
                 if (pendingOps.has(key)) continue;
 
@@ -151,7 +255,11 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
                         await db.delete(storeName, item.id);
                         appliedAny = true;
                     } else if (item.data && typeof item.data === 'object') {
-                        await db.put(storeName, { ...item.data, id: item.id });
+                        await db.put(storeName, {
+                            ...item.data,
+                            id: item.id,
+                            ...(Number.isFinite(Number(item.version)) ? { _remoteVersion: Number(item.version) } : {}),
+                        });
                         appliedAny = true;
                     }
                 } catch {
@@ -170,18 +278,15 @@ export function createAutoPushController({ tripId = null, channel = '', onRevisi
         return appliedAny;
     };
 
-    const stop = () => {
-        stopped = true;
-        if (flushTimer) clearTimeout(flushTimer);
-        flushTimer = null;
-        if (typeof window !== 'undefined') {
-            window.removeEventListener('treklite:local-mutation', onLocalMutation);
-        }
-        pendingOps.clear();
-    };
-
     return {
-        stop,
+        stop: () => {
+            stopped = true;
+            if (flushTimer) clearTimeout(flushTimer);
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('treklite:local-mutation', onLocalMutation);
+            }
+            pendingOps.clear();
+        },
         applyRemoteOps,
         flushNow: flush,
         isPendingKey: (type, id) => pendingOps.has(`${type}:${id}`),

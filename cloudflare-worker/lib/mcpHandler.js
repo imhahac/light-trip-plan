@@ -232,11 +232,13 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         return { status: 403, body: rpcErr(id, -32003, "權限不足：此子金鑰未具備 read 權限") };
       }
       const allChannels = await listChannels();
-      const allowed = (Array.isArray(allChannels) ? allChannels : []).filter((item) => {
+      const allowed = [];
+      for (const item of (Array.isArray(allChannels) ? allChannels : [])) {
         const chName = typeof item === "string" ? item : String(item?.channel || "");
-        if (!chName || chName.startsWith("_")) return false;
-        return checkKeyAuthorization(auth, "read", chName).allowed;
-      });
+        if (!chName || chName.startsWith("_")) continue;
+        const access = await checkKeyAuthorization(auth, "read", chName);
+        if (access?.allowed) allowed.push(item);
+      }
       return { status: 200, body: rpcOk(id, toolText({ channels: allowed })) };
     }
 
@@ -254,7 +256,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     if (toolName === "get_global_collections") {
-      const access = checkKeyAuthorization(auth, "read", "_global");
+      const access = await checkKeyAuthorization(auth, "read", "_global");
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
       }
@@ -275,7 +277,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
 
     // ── Read tools ──
     if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary"].includes(toolName)) {
-      const access = checkKeyAuthorization(auth, "read", channel);
+      const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
       }
@@ -337,7 +339,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
     if (toolName === "search_trip_docs") {
       const channel = sanitizeChannel(args.channel);
-      const access = checkKeyAuthorization(auth, "read", channel);
+      const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
       }
@@ -354,7 +356,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
 
     // ── Write tools ──
     if (["add_activity", "add_hotel", "add_todo", "patch_item"].includes(toolName)) {
-      const access = checkKeyAuthorization(auth, "write", channel);
+      const access = await checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
       }
@@ -415,7 +417,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
 
     // ── Delete tool ──
     if (toolName === "delete_item") {
-      const access = checkKeyAuthorization(auth, "delete", channel);
+      const access = await checkKeyAuthorization(auth, "delete", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
       }

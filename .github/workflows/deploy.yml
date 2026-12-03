@@ -16,10 +16,10 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
-# 確保同一時間只有一個部署在執行
+# 確保同一時間只有一個部署在執行，且禁止中途取消正在進行的 D1 Migration / Worker 發布 (F-06)
 concurrency:
   group: "pages"
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   # 1. 建置專案 (Build)
@@ -179,6 +179,17 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           workingDirectory: 'cloudflare-worker'
           command: deploy --keep-vars
+
+      - name: Post-Deploy Worker Health Smoke Check (F-06)
+        if: steps.check-config.outputs.configured == 'true' && vars.VITE_FLIGHT_PROXY_URL != ''
+        shell: bash
+        env:
+          WORKER_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
+        run: |
+          HEALTH_URL="${WORKER_URL%/}/api/v1/health"
+          echo "Verifying Worker health at ${HEALTH_URL}..."
+          curl -sf --retry 3 --retry-delay 2 "${HEALTH_URL}" | grep -q '"ok":true'
+          echo "Worker health smoke check passed."
 
   # 4. 部署 Cloudflare Pages 雙軌主站 (VITE_BASE_PATH=/，條件式啟用：需設定 CF_PAGES_PROJECT_NAME)
   deploy-cf-pages:

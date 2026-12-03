@@ -100,16 +100,20 @@
    - `JWT_SECRET`（選填）：獨立 HS256 簽章金鑰（未設時回退 `MEDIA_SIGNING_SECRET` / `API_SECRET_TOKEN`）。
    - `TURNSTILE_SECRET_KEY`（選填）：強化 Magic Link 與匿名 `/share` 防機器人保護。
 5. **部署後冒煙驗證**：
-   - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "4.0.0"` 與預期 Bindings 皆為 `true`。
+   - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "0.5.0"` 與預期 Bindings 皆為 `true`。
    - `GET /api/v1/auth/me` → 確認回傳 HTTP `200` (`{"authenticated":false,"user":null}`)。
-   - `GET /api/v1/openapi.json` → 確認 `"version": "4.0.0"` 且包含 29 個端點。
+   - `GET /api/v1/openapi.json` → 確認 `"version": "0.5.0"` 且包含全部 32 個端點（含 `/api/v1/ai/extract-places`）。
    - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.5.0` 且狀態為「已為最新版本」。
 
 ---
 
-### 4. 回滾策略 (Rollback Plan)
+### 4. 回滾策略與 D1 Time Travel 復原 SOP (Rollback Plan · RTO < 15 分鐘)
 
-- **Worker 快速回滾**：透過 Cloudflare Dashboard → Workers → **Deployments** 或 `wrangler rollback` 秒級切回前一穩定版本；`0003` ～ `0005` 為純新增資料表（Additive Migrations），回滾舊版 Worker 不會造成資料損毀。
+- **Worker 程式碼秒級回滾**：透過 Cloudflare Dashboard → Workers → **Deployments** 或執行 `cd cloudflare-worker && npx wrangler rollback` 秒級切回前一穩定版本；`0003` ～ `0005` 為純新增資料表（Additive Migrations），回滾舊版 Worker 不會造成資料損毀。
+- **D1 資料庫 Time Travel 時間點還原（防誤刪／資料損毀，F-06）**：
+  1. 查詢還原目標書籤：`npx wrangler d1 time-travel info light-trip-plan-db --timestamp="<ISO8601 UTC 時間>"`
+  2. 執行還原：`npx wrangler d1 time-travel restore light-trip-plan-db --bookmark="<BOOKMARK_ID>"`
+  3. 還原後以 `GET /api/v1/health` 與關鍵頻道 `GET /api/v1/trips/<channel>/ops` 核對資料完整性。
 - **前端回滾**：透過 Cloudflare Pages Deployments 一鍵 Rollback，或重跑上一版 GitHub Actions `deploy-pages`；使用者端頁腳 `BuildFooter` 偵測到 `version.json` 變更後可一鍵清除 PWA 快取。
 
 ---
