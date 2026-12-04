@@ -38,6 +38,7 @@ import { resolveAiGatewayId, searchChannelR2Docs } from "./lib/mediaAndAi.js";
 import {
   buildDailyTripDigest,
   notifyTripRoomRevision,
+  notifyTripRoomOps,
   TripRoomDO,
   DailyDigestWorkflow,
 } from "./lib/notifyAndDurable.js";
@@ -168,6 +169,7 @@ export default {
         },
         writeChannel: async (ch, payload) => {
           const updatedAt = new Date().toISOString();
+          const actor = `mcp:${auth.label || auth.keyId}`;
           if (env.TRIPS_DB) {
             const res = await d1WriteChannel(env, {
               channel: ch,
@@ -177,8 +179,13 @@ export default {
               snapshotId: null,
               updatedAt,
               baseRevision: null,
+              actor,
             });
-            await notifyTripRoomRevision(env, ctx, ch, res.nextRevision, `mcp:${auth.label || auth.keyId}`);
+            if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0 && res.appliedOps.length <= 50) {
+              await notifyTripRoomOps(env, ctx, ch, res.nextRevision, res.appliedOps, actor);
+            } else {
+              await notifyTripRoomRevision(env, ctx, ch, res.nextRevision, actor);
+            }
             return { revision: res.nextRevision, summary: summarizeIngestPayload(res.mergedPayload || {}) };
           }
           const eventId = uuid();
@@ -186,14 +193,19 @@ export default {
             id: eventId, channel: ch, mode: "merge", createdAt: updatedAt, author: `mcp:${auth.keyId}`, payload,
           }), { expirationTtl: API_KV_TTL_SECONDS });
           const replayed = await replayChannelInbox(env.SHARED_TRIPS, ch);
-          await notifyTripRoomRevision(env, ctx, ch, replayed.revision || 1, `mcp:${auth.label || auth.keyId}`);
+          await notifyTripRoomRevision(env, ctx, ch, replayed.revision || 1, actor);
           return { revision: replayed.revision || 1, summary: summarizeIngestPayload(replayed.payload || {}) };
         },
         deleteItem: async (ch, targetType, targetId) => {
           const deletedAt = new Date().toISOString();
+          const actor = `mcp:${auth.label || auth.keyId}`;
           if (env.TRIPS_DB) {
-            const res = await d1DeleteItem(env, { channel: ch, targetType, targetId, deletedAt });
-            await notifyTripRoomRevision(env, ctx, ch, res.revision, `mcp:${auth.label || auth.keyId}`);
+            const res = await d1DeleteItem(env, { channel: ch, targetType, targetId, deletedAt, actor });
+            if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0) {
+              await notifyTripRoomOps(env, ctx, ch, res.revision, res.appliedOps, actor);
+            } else {
+              await notifyTripRoomRevision(env, ctx, ch, res.revision, actor);
+            }
             return { revision: res.revision };
           }
           const eventId = uuid();

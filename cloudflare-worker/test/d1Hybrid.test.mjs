@@ -295,7 +295,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(migratedGet.revision).toBe(7);
     expect(migratedGet.data.activities[0].title).toBe("GALA 湯澤");
 
-    const d1Row = await d1.prepare("SELECT channel, revision FROM channels WHERE channel = ?").bind("tokyo-2026").first();
+    const d1Row = await d1.prepare("SELECT id AS channel, revision FROM trips WHERE id = ?").bind("tokyo-2026").first();
     expect(d1Row.revision).toBe(7);
 
     const sharePost = await (
@@ -1111,13 +1111,12 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     });
     expect(seedRes.status).toBe(200);
 
-    // 2. First GET /api/v1/trips/tokyo-2026/ops triggers atomic db.batch() lazy migration
+    // 2. First GET /api/v1/trips/tokyo-2026/ops reads directly from SSOT trips/trip_items
     const firstOpsRes = await req("/api/v1/trips/tokyo-2026/ops", {
       headers: { Authorization: `Bearer ${MASTER}` },
     });
     expect(firstOpsRes.status).toBe(200);
     const firstOps = await firstOpsRes.json();
-    expect(firstOps.lazyMigrated).toBe(true);
     expect(firstOps.items.length).toBeGreaterThanOrEqual(3);
     expect(firstOps.items.some((i) => i.type === "tickets" && i.id === "tk-1")).toBe(true);
     expect(firstOps.items.some((i) => i.type === "hotels" && i.id === "ht-1")).toBe(true);
@@ -1851,16 +1850,17 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(syncedItem?.data?.time).toBe("20:00");
     expect(syncedItem?.data?.notes).toBe("新版備註：21:00–22:00 收攤");
 
-    // 4. 模擬舊版殘留情境：人為把 channels.revision 推進到 10 而 trips.revision 仍為 2，驗證讀取 ops 自動自癒追平
+    // 4. 模擬舊版殘留情境：人為插入領先版本的舊 channels 列（Rev 10），驗證讀取 ops 自動自癒追平
     await env.TRIPS_DB.prepare(
-      "UPDATE channels SET revision = 10, payload_json = ? WHERE channel = ?"
+      "INSERT OR REPLACE INTO channels (channel, revision, payload_json, updated_at) VALUES (?, 10, ?, ?)"
     ).bind(
+      "dual-sync",
       JSON.stringify({
         activities: [
           { id: "act-1224-05", title: "丸之內點燈", startDate: "2026-12-24", time: "19:45", notes: "自癒後最新備註" },
         ],
       }),
-      "dual-sync"
+      new Date().toISOString()
     ).run();
 
     const healedOps = await (await req("/api/v1/trips/dual-sync/ops", {
@@ -2012,5 +2012,85 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     })).json();
     expect(healedIngest.revision).toBe(5);
     expect(healedIngest.data?.activities?.[0]?.title).toBe("由 trip_items 反向自癒的最新標題");
+  });
+
+  it("SSOT & MCP WebSocket: MCP patch_item writes directly to trips/trip_items (zero channels writes) and broadcasts op_applied to TripRoomDO", async () => {
+    const broadcasts = [];
+    const mockTripRooms = {
+      idFromName: (name) => name,
+      get: () => ({
+        fetch: async (doReq) => {
+          const body = await doReq.json().catch(() => null);
+          if (body) broadcasts.push(body);
+          return new Response(JSON.stringify({ ok: true }), { status: 200 });
+        },
+      }),
+    };
+    const ssotEnv = { ...env, TRIP_ROOMS: mockTripRooms };
+    const ssotReq = async (path, init = {}) => {
+      const pending = [];
+      const res = await worker.fetch(new Request(`https://worker.test${path}`, init), ssotEnv, {
+        waitUntil: (p) => pending.push(p),
+      });
+      await Promise.all(pending);
+      return res;
+    };
+
+    // 1. 先透過 /ingest 寫入一筆活動（含 days 與 activities）
+    const seed = await ssotReq("/api/v1/ingest?channel=ssot-live", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "SSOT Tokyo", startDate: "2026-12-23", endDate: "2027-01-03" },
+        activities: [
+          { id: "act-live-1", title: "丸之內點燈", startDate: "2026-12-24", time: "20:15", notes: "舊版" },
+        ],
+      }),
+    });
+    expect(seed.status).toBe(200);
+
+    // 2. 驗證 channels 表未被雙寫（SSOT 唯一主庫為 trips / trip_items）
+    const legacyChRow = await env.TRIPS_DB.prepare("SELECT channel FROM channels WHERE channel = ?").bind("ssot-live").first();
+    expect(legacyChRow).toBeNull();
+
+    // 3. 透過 MCP patch_item 局部更新 notes（不傳 title/startDate/time），驗證淺合併保留原欄位且發送 op_applied 廣播
+    broadcasts.length = 0;
+    const mcpRes = await ssotReq("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 42,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "ssot-live",
+            type: "activities",
+            item: { id: "act-live-1", notes: "MCP 即時更新：21:00 收攤" },
+          },
+        },
+      }),
+    });
+    expect(mcpRes.status).toBe(200);
+
+    // 驗證 TripRoomDO 收到精準 op_applied（而非僅 revision_bumped）
+    expect(broadcasts.length).toBeGreaterThanOrEqual(1);
+    const opBroadcast = broadcasts.find((b) => b.type === "op_applied");
+    expect(opBroadcast).toBeTruthy();
+    expect(opBroadcast.revision).toBe(2);
+    const actOp = opBroadcast.ops.find((o) => o.type === "activities" && o.id === "act-live-1");
+    expect(actOp?.data?.title).toBe("丸之內點燈");
+    expect(actOp?.data?.time).toBe("20:15");
+    expect(actOp?.data?.notes).toBe("MCP 即時更新：21:00 收攤");
+
+    // 驗證 /api/v1/channels?meta=true 從 trip_items 正確讀出 startDate / endDate
+    const chMetaRes = await (await ssotReq("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const metaItem = chMetaRes.items.find((i) => i.channel === "ssot-live");
+    expect(metaItem?.title).toBe("SSOT Tokyo");
+    expect(metaItem?.startDate).toBe("2026-12-23");
+    expect(metaItem?.endDate).toBe("2027-01-03");
   });
 });

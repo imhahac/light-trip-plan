@@ -316,72 +316,41 @@ async function d1EnsureChannelMigrated(env, channel) {
 }
 
 async function d1ReadChannel(env, channel) {
-  const row = await d1EnsureChannelMigrated(env, channel);
-  const tombRes = await env.TRIPS_DB.prepare(
-    "SELECT item_type AS type, item_id AS id, deleted_at AS deletedAt FROM tombstones WHERE channel = ? ORDER BY deleted_at ASC"
-  ).bind(channel).all();
-
-  let payload = row ? parseJsonSafe(row.payload_json, {}) : null;
-  let revision = row ? (Number(row.revision) || 0) : 0;
-  let updatedAt = row?.updated_at || null;
-  const snapshotId = row?.last_snapshot_id || null;
-  const tombstones = tombRes?.results || [];
-
-  // 雙表反向自癒：若 trips 表版本領先 channels（例如 /ops 寫入回寫曾暫時失敗或超過單列大小），直接從 trip_items 重組最新狀態
-  try {
-    const tripRow = await env.TRIPS_DB.prepare(
-      "SELECT revision, updated_at FROM trips WHERE id = ?"
-    ).bind(channel).first();
-    const tripRev = Number(tripRow?.revision || 0);
-    if (tripRow && tripRev > revision) {
-      const itemsRes = await env.TRIPS_DB.prepare(
-        "SELECT item_type, item_id, data_json, deleted, updated_at FROM trip_items WHERE trip_id = ?"
-      ).bind(channel).all();
-      const rebuilt = { ...(payload && typeof payload === "object" ? payload : {}) };
-      const byType = new Map();
-      for (const r of itemsRes?.results || []) {
-        const chKey = r.item_type === "packing" ? "packingItems" : r.item_type;
-        if (Number(r.deleted) === 1) {
-          tombstones.push({ type: chKey, id: r.item_id, deletedAt: r.updated_at || null });
-          continue;
-        }
-        const parsed = parseJsonSafe(r.data_json, null);
-        if (!parsed) continue;
-        if (r.item_type === "trips") {
-          rebuilt.trip = { ...(rebuilt.trip || {}), ...parsed };
-          continue;
-        }
-        if (r.item_type === "meta") {
-          rebuilt.meta = { ...(rebuilt.meta || {}), ...parsed };
-          continue;
-        }
-        if (!byType.has(chKey)) byType.set(chKey, []);
-        byType.get(chKey).push(parsed);
-      }
-      for (const [k, list] of byType.entries()) {
-        rebuilt[k] = list;
-      }
-      payload = rebuilt;
-      revision = tripRev;
-      updatedAt = tripRow.updated_at || updatedAt;
-    }
-  } catch {
-    // 尚未套用 0004 migration 時安全略過
+  if (!env?.TRIPS_DB) {
+    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
   }
-
-  if (!payload && revision === 0) {
+  const hasTrip = await env.TRIPS_DB.prepare("SELECT id FROM trips WHERE id = ?").bind(channel).first();
+  if (!hasTrip) {
+    const legacyCh = await env.TRIPS_DB.prepare("SELECT channel FROM channels WHERE channel = ?").bind(channel).first();
+    if (!legacyCh) {
+      let hasKv = false;
+      if (env.SHARED_TRIPS) {
+        const kvState = await replayChannelInbox(env.SHARED_TRIPS, channel);
+        hasKv = Boolean(kvState && kvState.revision > 0 && kvState.payload);
+      }
+      if (!hasKv) {
+        return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
+      }
+    }
+  }
+  const init = await ensureTripItemsInitialized(env, channel);
+  if (!init.ok || !init.trip) {
+    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
+  }
+  const assembled = await assembleChannelPayloadFromTripItems(env, channel);
+  if (!assembled.payload && assembled.revision === 0) {
     return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
   }
   return {
-    payload: payload || {},
-    revision,
-    updatedAt,
-    snapshotId,
-    tombstones,
+    payload: assembled.payload || {},
+    revision: assembled.revision,
+    updatedAt: assembled.updatedAt,
+    snapshotId: assembled.snapshotId,
+    tombstones: assembled.tombstones,
   };
 }
 
-async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null }) {
+async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null, actor = "ingest" }) {
   if (idempotencyKey) {
     const idemRow = await env.TRIPS_DB.prepare(
       "SELECT response_json FROM idempotency_keys WHERE channel = ? AND idem_key = ?"
@@ -394,24 +363,50 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
     }
   }
 
-  const row = await d1EnsureChannelMigrated(env, channel);
-  const currentRevision = row ? (Number(row.revision) || 0) : 0;
-  const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
+  const init = await ensureTripItemsInitialized(env, channel);
+  if (!init.ok) {
+    throw new Error(init.error || "無法初始化 trips 主表");
+  }
+  const currentRevision = Number(init.trip?.revision || 0);
 
   if (baseRevision !== null && Number.isFinite(baseRevision) && currentRevision !== baseRevision) {
     return { conflict: true, currentRevision };
   }
 
+  const currentState = await assembleChannelPayloadFromTripItems(env, channel);
+  const currentPayload = currentState.payload || {};
   const mergedPayload = mergeIngestPayload(currentPayload, normalizedInput, mode);
   const nextRevision = currentRevision + 1;
-  const payloadJson = JSON.stringify(mergedPayload);
+  const nowIso = updatedAt || new Date().toISOString();
+
+  const tripTitle = String(mergedPayload?.trip?.title || mergedPayload?.title || "").trim().slice(0, 120);
+  // 原子條件式 CAS 推進 trips.revision（承接 If-Match / baseRevision 樂觀鎖）
+  const casTripRes = await env.TRIPS_DB.prepare(
+    `UPDATE trips
+     SET revision = ?,
+         title = CASE WHEN ? != '' THEN ? ELSE title END,
+         updated_at = ?
+     WHERE id = ? AND revision = ?`
+  ).bind(nextRevision, tripTitle, tripTitle, nowIso, channel, currentRevision).run();
+  if (Number(casTripRes?.meta?.changes || 0) === 0) {
+    return { conflict: true, currentRevision };
+  }
+
+  const appliedOps = await writePayloadToTripItems(env, channel, mergedPayload, nextRevision, nowIso, {
+    isReplace: mode === "replace",
+    snapshotId,
+    previousSnapshotId: currentState.snapshotId,
+    existingItemJsonMap: currentState.itemJsonMap,
+    existingTripItemId: currentState.tripItemId,
+    actor,
+  });
 
   const responseObj = {
     success: true,
     channel,
     mode,
     revision: nextRevision,
-    updatedAt,
+    updatedAt: nowIso,
     ...(snapshotId
       ? {
           snapshotId,
@@ -422,108 +417,73 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
     summary: summarizeIngestPayload(mergedPayload),
   };
 
-  const stmts = [];
-  if (!row) {
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
-         VALUES (?, ?, ?, ?, ?)`
-      ).bind(channel, nextRevision, payloadJson, updatedAt, snapshotId || null)
-    );
-  } else {
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        `UPDATE channels
-         SET revision = ?, payload_json = ?, updated_at = ?, last_snapshot_id = COALESCE(?, last_snapshot_id)
-         WHERE channel = ? AND revision = ?`
-      ).bind(nextRevision, payloadJson, updatedAt, snapshotId || null, channel, currentRevision)
-    );
-  }
-
-  if (mode === "replace") {
-    stmts.push(env.TRIPS_DB.prepare("DELETE FROM tombstones WHERE channel = ?").bind(channel));
-  }
   if (idempotencyKey) {
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        `INSERT OR REPLACE INTO idempotency_keys (channel, idem_key, revision, response_json, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      ).bind(channel, idempotencyKey, nextRevision, JSON.stringify(responseObj), Date.now())
-    );
+    await env.TRIPS_DB.prepare(
+      `INSERT OR REPLACE INTO idempotency_keys (channel, idem_key, revision, response_json, created_at)
+       VALUES (?, ?, ?, ?, ?)`
+    ).bind(channel, idempotencyKey, nextRevision, JSON.stringify(responseObj), Date.now()).run();
   }
-
-  const batchResults = await env.TRIPS_DB.batch(stmts);
-  if (row && (batchResults?.[0]?.meta?.changes || 0) === 0) {
-    return { conflict: true, currentRevision };
-  }
-
-  // 雙表同步：若該頻道已初始化於 trips/trip_items，同步鏡像變更項目，消除 /ingest (MCP) 與 /ops 版本落差
-  await syncChannelPayloadToTripItems(env, channel, mergedPayload, nextRevision, updatedAt, mode === "replace");
 
   return {
     conflict: false,
     deduplicated: false,
     mergedPayload,
     nextRevision,
+    appliedOps,
     responseObj,
   };
 }
 
-async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt }) {
-  // F-04 修復：使用 WHERE channel = ? AND revision = ? 原子 CAS 樂觀鎖並於併發衝突時自動重讀重試最多 2 次，杜絕 Lost Update
-  for (let attempt = 0; attempt < 3; attempt++) {
-    const row = await d1EnsureChannelMigrated(env, channel);
-    const currentRevision = row ? (Number(row.revision) || 0) : 0;
-    const currentPayload = row ? parseJsonSafe(row.payload_json, {}) : {};
+async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt, actor = "ingest_delete" }) {
+  const init = await ensureTripItemsInitialized(env, channel);
+  if (!init.ok) return { conflict: true };
 
-    const nextPayload = { ...currentPayload };
-    if (Array.isArray(nextPayload[targetType])) {
-      nextPayload[targetType] = nextPayload[targetType].filter((item) => item && item.id !== targetId);
-    }
-    const nextRevision = currentRevision + 1;
-    const payloadJson = JSON.stringify(nextPayload);
+  const itemType = CHANNEL_KEY_TO_ITEM_TYPE[targetType] || targetType;
+  if (!ALLOWED_TRIP_ITEM_TYPES.has(itemType)) {
+    return { conflict: true };
+  }
 
-    const stmts = [
-      !row
-        ? env.TRIPS_DB.prepare(
-            `INSERT INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
-             VALUES (?, ?, ?, ?, NULL)`
-          ).bind(channel, nextRevision, payloadJson, deletedAt)
-        : env.TRIPS_DB.prepare(
-            `UPDATE channels SET revision = ?, payload_json = ?, updated_at = ? WHERE channel = ? AND revision = ?`
-          ).bind(nextRevision, payloadJson, deletedAt, channel, currentRevision),
-      env.TRIPS_DB.prepare(
-        `INSERT OR REPLACE INTO tombstones (channel, item_type, item_id, deleted_at)
-         VALUES (?, ?, ?, ?)`
-      ).bind(channel, targetType, targetId, deletedAt),
-    ];
+  const nowIso = deletedAt || new Date().toISOString();
+  const revUpdate = await env.TRIPS_DB.prepare(
+    "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision"
+  ).bind(nowIso, channel).first();
+  const nextRevision = Number(revUpdate?.revision || (Number(init.trip?.revision || 0) + 1));
 
-    const batchResults = await env.TRIPS_DB.batch(stmts);
-    if (!row || (batchResults?.[0]?.meta?.changes || 0) > 0) {
-      // 同步將刪除標記寫入 trip_items（若該頻道已存在於 trips 表）
-      if (ALLOWED_TRIP_ITEM_TYPES.has(targetType)) {
-        try {
-          const tripExists = await env.TRIPS_DB.prepare("SELECT id FROM trips WHERE id = ?").bind(channel).first();
-          if (tripExists) {
-            await env.TRIPS_DB.batch([
-              env.TRIPS_DB.prepare(
-                `UPDATE trip_items
-                 SET deleted = 1, version = version + 1, trip_revision = ?, updated_by = 'ingest_delete', updated_at = ?
-                 WHERE trip_id = ? AND item_type = ? AND item_id = ?`
-              ).bind(nextRevision, deletedAt, channel, targetType, targetId),
-              env.TRIPS_DB.prepare(
-                `UPDATE trips SET revision = MAX(revision, ?), updated_at = ? WHERE id = ?`
-              ).bind(nextRevision, deletedAt, channel),
-            ]);
-          }
-        } catch {
-          // 雙表鏡像不阻斷主流程
-        }
-      }
-      return { payload: nextPayload, revision: nextRevision };
+  const stmts = [
+    env.TRIPS_DB.prepare(
+      `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+       VALUES (?, ?, ?, 1, ?, '{}', 1, ?, ?)
+       ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+         version = version + 1,
+         trip_revision = excluded.trip_revision,
+         deleted = 1,
+         updated_by = excluded.updated_by,
+         updated_at = excluded.updated_at`
+    ).bind(channel, itemType, String(targetId), nextRevision, actor, nowIso),
+  ];
+  const appliedOps = [{ op: "delete", type: itemType, id: String(targetId), tripRevision: nextRevision }];
+
+  // 若刪除活動，同步軟刪除關聯的 place_<actId>（若存在）
+  if (itemType === "activities") {
+    const linkedPlaceId = `place_${targetId}`;
+    const existingPlace = await env.TRIPS_DB.prepare(
+      "SELECT item_id FROM trip_items WHERE trip_id = ? AND item_type = 'places' AND item_id = ? AND deleted = 0"
+    ).bind(channel, linkedPlaceId).first();
+    if (existingPlace) {
+      stmts.push(
+        env.TRIPS_DB.prepare(
+          `UPDATE trip_items
+           SET version = version + 1, trip_revision = ?, deleted = 1, updated_by = ?, updated_at = ?
+           WHERE trip_id = ? AND item_type = 'places' AND item_id = ?`
+        ).bind(nextRevision, actor, nowIso, channel, linkedPlaceId)
+      );
+      appliedOps.push({ op: "delete", type: "places", id: linkedPlaceId, tripRevision: nextRevision });
     }
   }
-  return { conflict: true };
+
+  await env.TRIPS_DB.batch(stmts);
+  const assembled = await assembleChannelPayloadFromTripItems(env, channel);
+  return { payload: assembled.payload || {}, revision: nextRevision, appliedOps };
 }
 
 async function d1ClearChannel(env, channel) {
@@ -628,11 +588,16 @@ async function d1ListChannelsWithMeta(env) {
     });
   }
 
-  // 2. 合併 v0.4.0 正規化 trips 表（若 trips 較新或 channels 無紀錄則補上／覆寫摘要）
+  // 2. 合併 v0.4.0+ 唯一主庫 trips 表（並從 trip_items[item_type='trips'] 取出 startDate / endDate 摘要）
   try {
     const tripRes = await env.TRIPS_DB.prepare(
-      `SELECT COALESCE(legacy_channel, id) AS channel, title, revision, updated_at
-       FROM trips
+      `SELECT COALESCE(t.legacy_channel, t.id) AS channel,
+              t.title,
+              t.revision,
+              t.updated_at,
+              (SELECT json_extract(ti.data_json, '$.startDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS start_date,
+              (SELECT json_extract(ti.data_json, '$.endDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS end_date
+       FROM trips t
        ORDER BY channel ASC`
     ).all();
     for (const row of tripRes?.results || []) {
@@ -644,8 +609,8 @@ async function d1ListChannelsWithMeta(env) {
         byChannel.set(ch, {
           channel: ch,
           title: String(row?.title || prev?.title || "").trim(),
-          startDate: String(prev?.startDate || "").trim(),
-          endDate: String(prev?.endDate || "").trim(),
+          startDate: String(row?.start_date || prev?.startDate || "").trim(),
+          endDate: String(row?.end_date || prev?.endDate || "").trim(),
           revision: Math.max(rev, prev?.revision || 0),
           updatedAt: row?.updated_at || prev?.updatedAt || null,
         });
@@ -693,19 +658,209 @@ async function d1CompactCleanup(env, channel) {
 // ── Phase CF-1：Cron 每日行程摘要 ＋ LINE & Resend 雙軌推播引擎 ───────────────
 
 const ALLOWED_TRIP_ITEM_TYPES = new Set([
-  "tickets", "hotels", "activities", "places", "dayPlans", "expenses",
+  "tickets", "hotels", "activities", "places", "days", "dayPlans", "expenses",
   "todos", "packing", "reservations", "journals", "collabItems",
   "collections", "vacayLeaves", "atlasBucket", "journalEntries",
   "settlementLogs", "overrides", "meta", "trips",
 ]);
+const CHANNEL_KEY_TO_ITEM_TYPE = {
+  packingItems: "packing",
+};
+const ITEM_TYPE_TO_CHANNEL_KEY = {
+  packing: "packingItems",
+};
+const ARRAY_CHANNEL_KEYS = [
+  "tickets", "hotels", "activities", "places", "days", "dayPlans",
+  "reservations", "expenses", "packingItems", "todos", "collabItems",
+  "collections", "journalEntries", "vacayLeaves", "atlasBucket", "settlementLogs",
+];
 const MAX_SINGLE_ITEM_BYTES = 90 * 1024; // 安全低於 D1 單句 100 KB 上限
 const MAX_OPS_PER_BATCH = 80; // F-03：保證單次 PATCH 必落於單一原子 db.batch() 交易內，杜絕切片 Partial Commit
 
 /**
- * 將 channels 表最新 payload 鏡像同步至已初始化之 trips / trip_items 表
- * 僅在 data_json 有實質變更時才遞增單筆 version，確保前端樂觀鎖穩定且零重複雜訊
+ * 從唯一主庫 trips + trip_items 按需組裝完整頻道 JSON（供 GET /ingest、/export、MCP、Cron 使用）
  */
-async function syncChannelPayloadToTripItems(env, channel, payload, targetRevision, updatedAt, isReplace = false) {
+async function assembleChannelPayloadFromTripItems(env, channel) {
+  const tripRow = await env.TRIPS_DB.prepare(
+    "SELECT id, title, revision, updated_at FROM trips WHERE id = ?"
+  ).bind(channel).first();
+  if (!tripRow) {
+    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [], itemJsonMap: new Map(), tripItemId: "default" };
+  }
+
+  const itemsRes = await env.TRIPS_DB.prepare(
+    "SELECT item_type, item_id, version, data_json, deleted, updated_at FROM trip_items WHERE trip_id = ? ORDER BY updated_at ASC"
+  ).bind(channel).all();
+
+  const payload = {
+    schemaVersion: 2,
+    tripLabels: {},
+    tripBudgets: {},
+    tripOverrides: { version: 1, segTripId: {}, removedSegIds: [], tripOrder: [] },
+  };
+  for (const key of ARRAY_CHANNEL_KEYS) {
+    payload[key] = [];
+  }
+
+  const tombstones = [];
+  const itemJsonMap = new Map();
+  let snapshotId = null;
+  let tripItemId = "default";
+  let hasTripObj = false;
+
+  for (const r of itemsRes?.results || []) {
+    const chKey = ITEM_TYPE_TO_CHANNEL_KEY[r.item_type] || r.item_type;
+    if (Number(r.deleted) === 1) {
+      if (r.item_type !== "meta" && r.item_type !== "trips") {
+        tombstones.push({ type: chKey, id: r.item_id, deletedAt: r.updated_at || null });
+      }
+      continue;
+    }
+    itemJsonMap.set(`${r.item_type}:${r.item_id}`, r.data_json);
+    const parsed = parseJsonSafe(r.data_json, null);
+    if (!parsed || typeof parsed !== "object") continue;
+
+    if (r.item_type === "trips") {
+      tripItemId = r.item_id || "default";
+      payload.trip = { ...(payload.trip || {}), ...parsed };
+      hasTripObj = true;
+      continue;
+    }
+    if (r.item_type === "meta") {
+      if (r.item_id === "channel_meta") {
+        if (parsed.tripLabels && typeof parsed.tripLabels === "object") {
+          payload.tripLabels = { ...payload.tripLabels, ...parsed.tripLabels };
+        }
+        if (parsed.tripBudgets && typeof parsed.tripBudgets === "object") {
+          payload.tripBudgets = { ...payload.tripBudgets, ...parsed.tripBudgets };
+        }
+        if (parsed.tripOverrides && typeof parsed.tripOverrides === "object") {
+          payload.tripOverrides = { ...payload.tripOverrides, ...parsed.tripOverrides };
+        }
+        if (parsed.lastSnapshotId) {
+          snapshotId = parsed.lastSnapshotId;
+        }
+      } else {
+        payload.meta = { ...(payload.meta || {}), ...parsed };
+      }
+      continue;
+    }
+    if (Array.isArray(payload[chKey])) {
+      payload[chKey].push(parsed);
+    }
+  }
+
+  if (!hasTripObj && tripRow.title && tripRow.title !== channel) {
+    payload.trip = { title: tripRow.title };
+  }
+
+  return {
+    payload,
+    revision: Number(tripRow.revision || 0),
+    updatedAt: tripRow.updated_at || null,
+    snapshotId,
+    tombstones,
+    itemJsonMap,
+    tripItemId,
+  };
+}
+
+/**
+ * 將合併後之 payload 精準寫入唯一主庫 trip_items（merge 僅寫異動列，replace 先軟刪舊列），並回傳實際變更 ops[] 供即時廣播
+ */
+async function writePayloadToTripItems(
+  env,
+  channel,
+  payload,
+  targetRevision,
+  updatedAt,
+  {
+    isReplace = false,
+    snapshotId = null,
+    previousSnapshotId = null,
+    existingItemJsonMap = new Map(),
+    existingTripItemId = "default",
+    actor = "ingest",
+  } = {}
+) {
+  if (!env?.TRIPS_DB || !payload || typeof payload !== "object") return [];
+  const nowIso = updatedAt || new Date().toISOString();
+  const stmts = [];
+  const appliedOps = [];
+
+  if (isReplace) {
+    stmts.push(
+      env.TRIPS_DB.prepare(
+        "UPDATE trip_items SET deleted = 1, trip_revision = ?, updated_by = ?, updated_at = ? WHERE trip_id = ?"
+      ).bind(targetRevision, actor, nowIso, channel)
+    );
+  }
+
+  const queueUpsert = (itemType, itemId, obj) => {
+    const dataJson = JSON.stringify(obj);
+    if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) return;
+    const mapKey = `${itemType}:${itemId}`;
+    if (!isReplace && existingItemJsonMap.get(mapKey) === dataJson) {
+      return; // 內容未變動，略過 D1 寫入與廣播雜訊
+    }
+    stmts.push(
+      env.TRIPS_DB.prepare(
+        `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+         VALUES (?, ?, ?, 1, ?, ?, 0, ?, ?)
+         ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+           data_json = excluded.data_json,
+           version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
+           trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
+           deleted = 0,
+           updated_by = excluded.updated_by,
+           updated_at = excluded.updated_at`
+      ).bind(channel, itemType, itemId, targetRevision, dataJson, actor, nowIso)
+    );
+    appliedOps.push({ op: "upsert", type: itemType, id: itemId, tripRevision: targetRevision, data: obj });
+  };
+
+  if (payload.trip && typeof payload.trip === "object") {
+    queueUpsert("trips", existingTripItemId || "default", payload.trip);
+  }
+
+  const nextSnapshotId = snapshotId || previousSnapshotId || null;
+  const channelMeta = {
+    tripLabels: payload.tripLabels || {},
+    tripBudgets: payload.tripBudgets || {},
+    tripOverrides: payload.tripOverrides || { version: 1, segTripId: {}, removedSegIds: [], tripOrder: [] },
+    ...(nextSnapshotId ? { lastSnapshotId: nextSnapshotId } : {}),
+  };
+  queueUpsert("meta", "channel_meta", channelMeta);
+
+  if (payload.meta && typeof payload.meta === "object") {
+    queueUpsert("meta", "default", payload.meta);
+  }
+
+  for (const chKey of ARRAY_CHANNEL_KEYS) {
+    const val = payload[chKey];
+    if (!Array.isArray(val)) continue;
+    const itemType = CHANNEL_KEY_TO_ITEM_TYPE[chKey] || chKey;
+    if (!ALLOWED_TRIP_ITEM_TYPES.has(itemType)) continue;
+    for (let idx = 0; idx < val.length; idx++) {
+      const item = val[idx];
+      if (!item || typeof item !== "object") continue;
+      const itemId = String(
+        item.id || (chKey === "days" ? `day_${item.dayIndex ?? idx}` : `${itemType}_${idx}`)
+      ).slice(0, 128);
+      queueUpsert(itemType, itemId, item);
+    }
+  }
+
+  for (let i = 0; i < stmts.length; i += 80) {
+    await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
+  }
+  return appliedOps;
+}
+
+/**
+ * 舊版相容別名：將舊 channels 表 payload 一次性遷移／追平至 trips / trip_items
+ */
+async function syncChannelPayloadToTripItems(env, channel, payload, targetRevision, updatedAt, isReplace = false, snapshotId = null) {
   if (!env?.TRIPS_DB || !payload || typeof payload !== "object") return 0;
   try {
     const existingTrip = await env.TRIPS_DB.prepare(
@@ -715,79 +870,23 @@ async function syncChannelPayloadToTripItems(env, channel, payload, targetRevisi
 
     const nowIso = updatedAt || new Date().toISOString();
     const rev = Math.max(Number(existingTrip.revision || 0), Number(targetRevision || 0), 1);
-    const stmts = [];
-
-    if (isReplace) {
-      stmts.push(
-        env.TRIPS_DB.prepare(
-          "UPDATE trip_items SET deleted = 1, trip_revision = ?, updated_by = 'ingest_replace', updated_at = ? WHERE trip_id = ?"
-        ).bind(rev, nowIso, channel)
-      );
-    }
-
-    let syncedCount = 0;
-    for (const [key, val] of Object.entries(payload)) {
-      if (!ALLOWED_TRIP_ITEM_TYPES.has(key)) continue;
-      if (Array.isArray(val)) {
-        for (let idx = 0; idx < val.length; idx++) {
-          const item = val[idx];
-          if (!item || typeof item !== "object") continue;
-          const itemId = String(item.id || `${key}_${idx}`).slice(0, 128);
-          const dataJson = JSON.stringify(item);
-          if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) continue;
-          stmts.push(
-            env.TRIPS_DB.prepare(
-              `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-               VALUES (?, ?, ?, 1, ?, ?, 0, 'ingest_sync', ?)
-               ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
-                 data_json = excluded.data_json,
-                 version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
-                 trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
-                 deleted = 0,
-                 updated_by = 'ingest_sync',
-                 updated_at = excluded.updated_at`
-            ).bind(channel, key, itemId, rev, dataJson, nowIso)
-          );
-          syncedCount += 1;
-        }
-      } else if (val && typeof val === "object" && key === "meta") {
-        const dataJson = JSON.stringify(val);
-        if (new TextEncoder().encode(dataJson).byteLength <= MAX_SINGLE_ITEM_BYTES) {
-          stmts.push(
-            env.TRIPS_DB.prepare(
-              `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-               VALUES (?, 'meta', 'default', 1, ?, ?, 0, 'ingest_sync', ?)
-               ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
-                 data_json = excluded.data_json,
-                 version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
-                 trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
-                 deleted = 0,
-                 updated_by = 'ingest_sync',
-                 updated_at = excluded.updated_at`
-            ).bind(channel, rev, dataJson, nowIso)
-          );
-          syncedCount += 1;
-        }
-      }
-    }
+    const ops = await writePayloadToTripItems(env, channel, payload, rev, nowIso, {
+      isReplace,
+      snapshotId,
+      actor: "legacy_migration",
+    });
 
     const tripTitle = String(payload?.trip?.title || payload?.title || "").trim().slice(0, 120);
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        `UPDATE trips
-         SET revision = MAX(revision, ?),
-             title = CASE WHEN ? != '' THEN ? ELSE title END,
-             updated_at = ?
-         WHERE id = ?`
-      ).bind(rev, tripTitle, tripTitle, nowIso, channel)
-    );
-
-    for (let i = 0; i < stmts.length; i += 80) {
-      await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
-    }
-    return syncedCount;
+    await env.TRIPS_DB.prepare(
+      `UPDATE trips
+       SET revision = MAX(revision, ?),
+           title = CASE WHEN ? != '' THEN ? ELSE title END,
+           updated_at = ?
+       WHERE id = ?`
+    ).bind(rev, tripTitle, tripTitle, nowIso, channel).run();
+    return ops.length;
   } catch (err) {
-    auditLog("d1_dual_table_sync_warn", { channel, error: err?.message || String(err) });
+    auditLog("d1_legacy_migration_warn", { channel, error: err?.message || String(err) });
     return 0;
   }
 }
@@ -798,15 +897,23 @@ async function ensureTripItemsInitialized(env, channel) {
     "SELECT id, legacy_channel, title, revision, live_share_token, live_share_include_costs, owner_id, created_at, updated_at FROM trips WHERE id = ?"
   ).bind(channel).first();
   if (existing) {
-    // 自動自癒：若 channels 表版本領先 trips 表（例如舊版 MCP 僅寫入 channels），自動追平至 trip_items
+    // 自動自癒：若舊 channels 表版本領先 trips 表（一次性升級追平），自動將舊資料無損追平至 trip_items
     const legacyCheck = await env.TRIPS_DB.prepare(
-      "SELECT revision, payload_json, updated_at FROM channels WHERE channel = ?"
+      "SELECT revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
     ).bind(channel).first();
     const legacyRev = Number(legacyCheck?.revision || 0);
     if (legacyRev > Number(existing.revision || 0) && legacyCheck?.payload_json) {
       const legacyPayload = parseJsonSafe(legacyCheck.payload_json, null);
       if (legacyPayload) {
-        await syncChannelPayloadToTripItems(env, channel, legacyPayload, legacyRev, legacyCheck.updated_at, false);
+        await syncChannelPayloadToTripItems(
+          env,
+          channel,
+          legacyPayload,
+          legacyRev,
+          legacyCheck.updated_at,
+          false,
+          legacyCheck.last_snapshot_id || null
+        );
         const refreshed = await env.TRIPS_DB.prepare(
           "SELECT id, legacy_channel, title, revision, live_share_token, live_share_include_costs, owner_id, created_at, updated_at FROM trips WHERE id = ?"
         ).bind(channel).first();
@@ -817,23 +924,38 @@ async function ensureTripItemsInitialized(env, channel) {
   }
 
   const nowIso = new Date().toISOString();
-  // 檢查舊 channels 表（及 KV 懶遷移資料）是否存在既有行程資料
+  // 檢查舊 channels 表（及尚未遷移之 KV 資料）是否存在既有行程資料
   const legacyRow = await env.TRIPS_DB.prepare(
-    "SELECT revision, payload_json, updated_at FROM channels WHERE channel = ?"
+    "SELECT revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
   ).bind(channel).first();
 
   let legacyRev = Number(legacyRow?.revision || 0);
-  let legacyPayload = null;
-  if (legacyRow?.payload_json) {
+  let legacyPayload = legacyRow?.payload_json ? parseJsonSafe(legacyRow.payload_json, null) : null;
+  let legacySnapshotId = legacyRow?.last_snapshot_id || null;
+  let legacyTombstones = [];
+  let updatedAt = legacyRow?.updated_at || nowIso;
+
+  if (!legacyPayload && env.SHARED_TRIPS) {
+    const kvState = await replayChannelInbox(env.SHARED_TRIPS, channel);
+    if (kvState && kvState.revision > 0 && kvState.payload) {
+      legacyRev = Number(kvState.revision) || 1;
+      legacyPayload = kvState.payload;
+      legacySnapshotId = kvState.snapshotId || null;
+      legacyTombstones = Array.isArray(kvState.tombstones) ? kvState.tombstones : [];
+      updatedAt = kvState.updatedAt || nowIso;
+    }
+  } else if (legacyRow) {
     try {
-      legacyPayload = JSON.parse(legacyRow.payload_json);
+      const tombRes = await env.TRIPS_DB.prepare(
+        "SELECT item_type AS type, item_id AS id, deleted_at AS deletedAt FROM tombstones WHERE channel = ?"
+      ).bind(channel).all();
+      legacyTombstones = tombRes?.results || [];
     } catch {
-      legacyPayload = null;
+      // ignore
     }
   }
 
   const tripTitle = String(legacyPayload?.trip?.title || legacyPayload?.title || channel).slice(0, 120);
-  const updatedAt = legacyRow?.updated_at || nowIso;
 
   // 建立 trips 主列（INSERT OR IGNORE 防止併發首次讀取競態）
   await env.TRIPS_DB.prepare(
@@ -843,41 +965,38 @@ async function ensureTripItemsInitialized(env, channel) {
 
   let migratedCount = 0;
   if (legacyPayload && typeof legacyPayload === "object") {
-    const insertStmts = [];
-    for (const [key, val] of Object.entries(legacyPayload)) {
-      if (!ALLOWED_TRIP_ITEM_TYPES.has(key)) continue;
-      if (Array.isArray(val)) {
-        for (let idx = 0; idx < val.length; idx++) {
-          const item = val[idx];
-          if (!item || typeof item !== "object") continue;
-          const itemId = String(item.id || `${key}_${idx}`).slice(0, 128);
-          const dataJson = JSON.stringify(item);
-          if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) continue;
-          insertStmts.push(
-            env.TRIPS_DB.prepare(
-              `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-               VALUES (?, ?, ?, 1, ?, ?, 0, 'legacy_migration', ?)`
-            ).bind(channel, key, itemId, Math.max(1, legacyRev), dataJson, updatedAt)
-          );
-          migratedCount += 1;
-        }
-      } else if (val && typeof val === "object" && key === "meta") {
-        const dataJson = JSON.stringify(val);
-        if (new TextEncoder().encode(dataJson).byteLength <= MAX_SINGLE_ITEM_BYTES) {
-          insertStmts.push(
-            env.TRIPS_DB.prepare(
-              `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-               VALUES (?, 'meta', 'default', 1, ?, ?, 0, 'legacy_migration', ?)`
-            ).bind(channel, Math.max(1, legacyRev), dataJson, updatedAt)
-          );
-          migratedCount += 1;
-        }
+    const ops = await writePayloadToTripItems(
+      env,
+      channel,
+      legacyPayload,
+      Math.max(1, legacyRev),
+      updatedAt,
+      {
+        isReplace: false,
+        snapshotId: legacySnapshotId,
+        actor: "legacy_migration",
+      }
+    );
+    migratedCount = ops.length;
+
+    if (legacyTombstones.length > 0) {
+      const tombStmts = [];
+      for (const t of legacyTombstones) {
+        if (!t?.type || !t?.id) continue;
+        const itemType = CHANNEL_KEY_TO_ITEM_TYPE[t.type] || t.type;
+        if (!ALLOWED_TRIP_ITEM_TYPES.has(itemType)) continue;
+        tombStmts.push(
+          env.TRIPS_DB.prepare(
+            `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+             VALUES (?, ?, ?, 1, ?, '{}', 1, 'legacy_migration', ?)`
+          ).bind(channel, itemType, String(t.id), Math.max(1, legacyRev), t.deletedAt || updatedAt)
+        );
+      }
+      for (let i = 0; i < tombStmts.length; i += 80) {
+        await env.TRIPS_DB.batch(tombStmts.slice(i, i + 80));
       }
     }
-    // 依官方文件：db.batch() 整批僅計 1 次 Worker subrequest，每 80 句分批確保安全
-    for (let i = 0; i < insertStmts.length; i += 80) {
-      await env.TRIPS_DB.batch(insertStmts.slice(i, i + 80));
-    }
+
     if (migratedCount > 0) {
       auditLog("d1_trip_items_lazy_migrated", { channel, legacyRev, migratedCount });
     }
@@ -1154,9 +1273,6 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
     await env.TRIPS_DB.batch(stmts);
   }
 
-  // 雙向鏡像同步：將 /ops 寫入回寫至 channels 表，確保 GET /api/v1/ingest 與 MCP 工具永遠讀到最新編輯
-  await syncTripOpsToChannel(env, channel, appliedOps, nextRevision, nowIso);
-
   return {
     ok: true,
     channel,
@@ -1165,72 +1281,6 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
     ops: appliedOps,
     updatedAt: nowIso,
   };
-}
-
-/**
- * 將 d1ApplyTripOps 的細粒度變更回寫至 channels 表（雙表雙向一致性）
- */
-async function syncTripOpsToChannel(env, channel, appliedOps, nextRevision, updatedAt) {
-  if (!env?.TRIPS_DB || !Array.isArray(appliedOps) || appliedOps.length === 0) return;
-  try {
-    const chRow = await env.TRIPS_DB.prepare(
-      "SELECT revision, payload_json FROM channels WHERE channel = ?"
-    ).bind(channel).first();
-    const payload = chRow?.payload_json ? parseJsonSafe(chRow.payload_json, {}) : {};
-    const nextPayload = { ...(payload && typeof payload === "object" ? payload : {}) };
-    const tombstoneStmts = [];
-
-    const mapOpTypeToChannelKey = (type) => (type === "packing" ? "packingItems" : type);
-
-    for (const op of appliedOps) {
-      if (op.type === "trips") {
-        if (op.op === "upsert" && op.data && typeof op.data === "object") {
-          nextPayload.trip = { ...(nextPayload.trip || {}), ...op.data };
-        }
-        continue;
-      }
-      if (op.type === "meta") {
-        if (op.op === "upsert" && op.data && typeof op.data === "object") {
-          nextPayload.meta = { ...(nextPayload.meta || {}), ...op.data };
-        }
-        continue;
-      }
-      const chKey = mapOpTypeToChannelKey(op.type);
-      const list = Array.isArray(nextPayload[chKey]) ? [...nextPayload[chKey]] : [];
-      if (op.op === "delete") {
-        nextPayload[chKey] = list.filter((it) => String(it?.id) !== String(op.id));
-        tombstoneStmts.push(
-          env.TRIPS_DB.prepare(
-            "INSERT OR REPLACE INTO tombstones (channel, item_type, item_id, deleted_at) VALUES (?, ?, ?, ?)"
-          ).bind(channel, chKey, String(op.id), updatedAt)
-        );
-      } else if (op.data && typeof op.data === "object") {
-        const idx = list.findIndex((it) => String(it?.id) === String(op.id));
-        if (idx >= 0) {
-          list[idx] = { ...list[idx], ...op.data, id: op.id };
-        } else {
-          list.push({ ...op.data, id: op.id });
-        }
-        nextPayload[chKey] = list;
-      }
-    }
-
-    const payloadJson = JSON.stringify(nextPayload);
-    const targetRev = Math.max(Number(chRow?.revision || 0), Number(nextRevision || 0), 1);
-    const writeStmts = [
-      chRow
-        ? env.TRIPS_DB.prepare(
-            "UPDATE channels SET revision = MAX(revision, ?), payload_json = ?, updated_at = ? WHERE channel = ?"
-          ).bind(targetRev, payloadJson, updatedAt, channel)
-        : env.TRIPS_DB.prepare(
-            "INSERT OR IGNORE INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id) VALUES (?, ?, ?, ?, NULL)"
-          ).bind(channel, targetRev, payloadJson, updatedAt),
-      ...tombstoneStmts,
-    ];
-    await env.TRIPS_DB.batch(writeStmts);
-  } catch (err) {
-    auditLog("d1_ops_to_channel_sync_warn", { channel, error: err?.message || String(err) });
-  }
 }
 
 

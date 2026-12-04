@@ -184,4 +184,75 @@ describe('autoPushSyncService (F-04 & F-05 regressions)', () => {
             { type: 'places', id: 'p_del_1' },
         ]);
     });
+
+    it('applyRemoteOps syncs remote MCP activities op to onGlobalDataOps and updates linked place_<actId> with boundTripId', async () => {
+        const { getDB } = await import('../../db');
+        const mockDb = await getDB();
+        mockDb.get.mockImplementation(async (storeName, id) => {
+            if (storeName === STORES.TRIPS && id === 'trip_local_1') {
+                return { id: 'trip_local_1', title: 'Tokyo', startDate: '2026-12-23' };
+            }
+            if (storeName === STORES.PLACE_ITEMS && id === 'place_act-1224-05') {
+                return {
+                    id: 'place_act-1224-05',
+                    tripId: 'trip_local_1',
+                    dayIndex: 1,
+                    name: '丸之內點燈',
+                    lat: 35.6812,
+                    lng: 139.7649,
+                    time: '20:15',
+                    notes: '舊版備註',
+                    alternatives: [{ id: 'alt1', name: '東京車站地下街' }],
+                };
+            }
+            return null;
+        });
+
+        const onGlobalDataOps = vi.fn();
+        const onRemoteApplied = vi.fn();
+        const ctrl = createAutoPushController({
+            tripId: 'trip_local_1',
+            channel: 'tokyo-2026',
+            onGlobalDataOps,
+            onRemoteApplied,
+        });
+
+        await ctrl.applyRemoteOps({
+            type: 'op_applied',
+            channel: 'tokyo-2026',
+            revision: 34,
+            actor: 'mcp:Master Admin Token',
+            ops: [
+                {
+                    op: 'upsert',
+                    type: 'activities',
+                    id: 'act-1224-05',
+                    data: {
+                        id: 'act-1224-05',
+                        title: '丸之內點燈',
+                        startDate: '2026-12-24',
+                        time: '20:00',
+                        notes: 'WebSocket 秒同步：21:00–22:00 收攤',
+                    },
+                },
+            ],
+        });
+        ctrl.stop();
+
+        expect(onGlobalDataOps).toHaveBeenCalledTimes(1);
+        expect(onRemoteApplied).toHaveBeenCalledTimes(1);
+        const placePutCall = mockDb.put.mock.calls.find(
+            ([store, rec]) => store === STORES.PLACE_ITEMS && rec?.id === 'place_act-1224-05'
+        );
+        expect(placePutCall).toBeTruthy();
+        expect(placePutCall[1]).toMatchObject({
+            id: 'place_act-1224-05',
+            tripId: 'trip_local_1',
+            time: '20:00',
+            notes: 'WebSocket 秒同步：21:00–22:00 收攤',
+            lat: 35.6812,
+            lng: 139.7649,
+        });
+        expect(placePutCall[1].alternatives).toHaveLength(1);
+    });
 });

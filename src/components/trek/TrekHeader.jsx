@@ -268,6 +268,27 @@ export default function TrekHeader() {
         }
         const activeChannel = boundChannel;
 
+        const applyListOps = (setter, listOps) => {
+            if (typeof setter !== 'function' || !listOps.length) return;
+            setter((prev) => {
+                const base = Array.isArray(prev) ? [...prev] : [];
+                for (const op of listOps) {
+                    if (op.op === 'delete') {
+                        const idx = base.findIndex((x) => String(x?.id) === String(op.id));
+                        if (idx >= 0) base.splice(idx, 1);
+                    } else if (op.data && typeof op.data === 'object') {
+                        const idx = base.findIndex((x) => String(x?.id) === String(op.id));
+                        if (idx >= 0) {
+                            base[idx] = { ...base[idx], ...op.data, id: op.id };
+                        } else {
+                            base.push({ ...op.data, id: op.id });
+                        }
+                    }
+                }
+                return base;
+            });
+        };
+
         const autoPush = createAutoPushController({
             tripId: activeTrip?.id || null,
             channel: activeChannel,
@@ -277,6 +298,11 @@ export default function TrekHeader() {
                     revision: Math.max(prev.revision || 0, rev),
                     lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
                 }));
+            },
+            onGlobalDataOps: (globalOps) => {
+                applyListOps(activityContext.setActivities, globalOps.filter((o) => o.type === 'activities'));
+                applyListOps(hotelContext.setHotels, globalOps.filter((o) => o.type === 'hotels'));
+                applyListOps(ticketContext.setTickets, globalOps.filter((o) => o.type === 'tickets'));
             },
             onRemoteApplied: (msg) => {
                 refreshTrips?.(activeTrip?.id || null);
@@ -310,13 +336,27 @@ export default function TrekHeader() {
                 },
             })
             : () => {};
+
+        // 瀏覽器分頁從休眠回到前景時，自動比對雲端版本補齊休眠期間漏收的 WebSocket 廣播
+        const onVisibilityChange = () => {
+            if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+                realtimePullRef.current?.(0);
+            }
+        };
+        if (typeof document !== 'undefined') {
+            document.addEventListener('visibilitychange', onVisibilityChange);
+        }
+
         return () => {
             autoPush.stop();
             disconnect();
+            if (typeof document !== 'undefined') {
+                document.removeEventListener('visibilitychange', onVisibilityChange);
+            }
             setOnlineCount(0);
             setOnlineMembers([]);
         };
-    }, [kvSyncMeta.configured, kvSyncMeta.doBound, boundChannel, teamUser, isSharedView, manualOffline, activeTrip?.id, refreshTrips]);
+    }, [kvSyncMeta.configured, kvSyncMeta.doBound, boundChannel, teamUser, isSharedView, manualOffline, activeTrip?.id, refreshTrips, activityContext.setActivities, hotelContext.setHotels, ticketContext.setTickets]);
 
     // 點擊氣泡選單外部或按 Esc 自動收合雲端同步與 Google 帳號選單
     useEffect(() => {

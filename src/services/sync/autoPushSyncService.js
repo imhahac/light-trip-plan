@@ -68,6 +68,7 @@ export function createAutoPushController({
     channel = '',
     onRevisionSynced,
     onRemoteApplied,
+    onGlobalDataOps,
     onConflict,
     onOutboxQueued,
 } = {}) {
@@ -241,17 +242,25 @@ export function createAutoPushController({
 
     /**
      * 將 WebSocket 收到的遠端 op_applied 直接寫入本機 IndexedDB（受 withRemoteSyncGuard 靜音保護）
+     * - 強制對齊本機 boundTripId，避免跨裝置 / MCP tripId 不一致導致卡片在 getByTrip() 隱形
+     * - 支援 activities / hotels / tickets 透過 onGlobalDataOps 即時更新 DataContext
+     * - 收到 activities 更新時，同步原地連動更新本機 IndexedDB 關聯的 place_<actId> 卡片（保留座標與 Plan B）
      */
     const applyRemoteOps = async (msg) => {
         const ops = Array.isArray(msg?.ops) ? msg.ops : [];
         if (ops.length === 0) return false;
 
         let appliedAny = false;
+        const globalOps = [];
+
         await withRemoteSyncGuard(async () => {
             const db = await getDB();
+            const activeTripRecord = boundTripId
+                ? await db.get(STORES.TRIPS, boundTripId).catch(() => null)
+                : null;
+
             for (const item of ops) {
-                const storeName = OP_TYPE_TO_STORE[item?.type];
-                if (!storeName || !item?.id) continue;
+                if (!item?.type || !item?.id) continue;
                 const key = `${item.type}:${item.id}`;
                 if (Number.isFinite(Number(item.version))) {
                     itemVersions.set(key, Number(item.version));
@@ -259,14 +268,92 @@ export function createAutoPushController({
                 // R-07 Local Dirty Guard：若本機正排隊送出同一筆修改，不覆蓋本機輸入
                 if (pendingOps.has(key)) continue;
 
+                // 1. 全域 DataContext 資料類型（activities / hotels / tickets）
+                if (item.type === 'activities' || item.type === 'hotels' || item.type === 'tickets') {
+                    globalOps.push(item);
+                    appliedAny = true;
+
+                    // 若為活動異動，同步連動本機 IndexedDB 的 place_<actId> 時間軸卡片
+                    if (item.type === 'activities' && boundTripId) {
+                        const linkedPlaceId = `place_${item.id}`;
+                        try {
+                            if (item.op === 'delete') {
+                                await db.delete(STORES.PLACE_ITEMS, linkedPlaceId);
+                            } else if (item.data && typeof item.data === 'object') {
+                                const act = item.data;
+                                const existingPlace = await db.get(STORES.PLACE_ITEMS, linkedPlaceId).catch(() => null);
+                                if (existingPlace) {
+                                    await db.put(STORES.PLACE_ITEMS, {
+                                        ...existingPlace,
+                                        tripId: boundTripId,
+                                        activityId: item.id,
+                                        name: act.title || act.name || existingPlace.name,
+                                        time: act.time !== undefined && act.time !== '' ? act.time : existingPlace.time,
+                                        notes: act.notes !== undefined && act.notes !== '' ? act.notes : existingPlace.notes,
+                                        address: act.location || act.address || existingPlace.address,
+                                        category: act.category || existingPlace.category,
+                                    });
+                                } else if (act.startDate && activeTripRecord?.startDate) {
+                                    const d1 = new Date(`${String(activeTripRecord.startDate).slice(0, 10)}T00:00:00Z`);
+                                    const d2 = new Date(`${String(act.startDate).slice(0, 10)}T00:00:00Z`);
+                                    const diff = Math.round((d2 - d1) / 86400000);
+                                    const dayIndex = Number.isFinite(diff) && diff >= 0 ? diff : 0;
+                                    await db.put(STORES.PLACE_ITEMS, {
+                                        id: linkedPlaceId,
+                                        tripId: boundTripId,
+                                        activityId: item.id,
+                                        dayIndex,
+                                        name: act.title || act.name || '未命名活動',
+                                        time: act.time || '',
+                                        notes: act.notes || '',
+                                        address: act.location || act.address || '',
+                                        category: act.category || 'attraction',
+                                        lat: Number.isFinite(Number(act.lat)) ? Number(act.lat) : null,
+                                        lng: Number.isFinite(Number(act.lng)) ? Number(act.lng) : null,
+                                        orderIndex: 999,
+                                        createdAt: Date.now(),
+                                    });
+                                }
+                            }
+                        } catch {
+                            // 忽略單筆連動失敗
+                        }
+                    }
+                    continue;
+                }
+
+                // 2. IndexedDB 旅程內 Store 項目
+                const storeName = OP_TYPE_TO_STORE[item.type];
+                if (!storeName) continue;
+
                 try {
+                    if (storeName === STORES.TRIPS) {
+                        if (item.op !== 'delete' && item.data && typeof item.data === 'object' && boundTripId) {
+                            const existingTrip = activeTripRecord || (await db.get(STORES.TRIPS, boundTripId).catch(() => null));
+                            if (existingTrip) {
+                                await db.put(STORES.TRIPS, {
+                                    ...existingTrip,
+                                    ...item.data,
+                                    id: boundTripId,
+                                    syncChannel: boundChannel || existingTrip.syncChannel,
+                                    ...(Number.isFinite(Number(item.version)) ? { _remoteVersion: Number(item.version) } : {}),
+                                });
+                                appliedAny = true;
+                            }
+                        }
+                        continue;
+                    }
+
                     if (item.op === 'delete') {
                         await db.delete(storeName, item.id);
                         appliedAny = true;
                     } else if (item.data && typeof item.data === 'object') {
+                        const existingRow = await db.get(storeName, item.id).catch(() => null);
                         await db.put(storeName, {
+                            ...(existingRow || {}),
                             ...item.data,
                             id: item.id,
+                            ...(boundTripId ? { tripId: boundTripId } : {}),
                             ...(Number.isFinite(Number(item.version)) ? { _remoteVersion: Number(item.version) } : {}),
                         });
                         appliedAny = true;
@@ -277,6 +364,9 @@ export function createAutoPushController({
             }
         });
 
+        if (globalOps.length > 0) {
+            onGlobalDataOps?.(globalOps, msg);
+        }
         if (msg?.revision && msg?.channel) {
             setLastSyncedRevision(msg.channel, msg.revision);
             onRevisionSynced?.(msg.revision);

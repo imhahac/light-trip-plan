@@ -629,7 +629,7 @@ async function verifyTurnstileToken(token, remoteIp, env) {
  * - 支援多裝置連線 Presence 計數與 revision_bumped 即時廣播
  * - 使用 ctx.acceptWebSocket(server) 達成 Hibernation（待機零 CPU 耗時，完全相容 Free Plan）
  */
-const SENSITIVE_PRICE_KEYS = ["price", "priceTWD", "priceTotal", "totalCostTWD", "cost", "budget"];
+const SENSITIVE_PRICE_KEYS = ["price", "priceTWD", "priceTotal", "totalCostTWD", "cost", "budget", "tripBudgets"];
 
 function stripSensitivePricesFromObject(obj) {
   if (!obj || typeof obj !== "object") return obj;

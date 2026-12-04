@@ -49,7 +49,7 @@ import {
   authenticateApiRequest,
   extractAuthToken,
 } from "../lib/auth.js";
-import { notifyTripRoomRevision } from "../lib/notifyAndDurable.js";
+import { notifyTripRoomRevision, notifyTripRoomOps } from "../lib/notifyAndDurable.js";
 
 export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHeaders, json, apiType, rawFlightNo }) {
     // ── 路由 /api/v1/export — 直接匯出 ics / gpx / csv / json ─────────────────
@@ -410,6 +410,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         const baseRevision = rawBaseRev !== "" && Number.isFinite(Number(rawBaseRev)) ? Number(rawBaseRev) : null;
 
         if (env.TRIPS_DB) {
+          const actor = auth.label || auth.keyId || "ingest";
           const d1Res = await d1WriteChannel(env, {
             channel,
             normalizedInput,
@@ -418,6 +419,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             snapshotId,
             updatedAt,
             baseRevision,
+            actor,
           });
           if (d1Res.deduplicated) {
             return json(d1Res.cachedResponse);
@@ -447,7 +449,11 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             createdSnapshot: Boolean(snapshotId && env.SHARED_TRIPS),
           });
 
-          await notifyTripRoomRevision(env, ctx, channel, d1Res.nextRevision, auth.label || auth.keyId);
+          if (Array.isArray(d1Res.appliedOps) && d1Res.appliedOps.length > 0 && d1Res.appliedOps.length <= 50) {
+            await notifyTripRoomOps(env, ctx, channel, d1Res.nextRevision, d1Res.appliedOps, actor);
+          } else {
+            await notifyTripRoomRevision(env, ctx, channel, d1Res.nextRevision, actor);
+          }
           return json(d1Res.responseObj);
         }
 
@@ -525,12 +531,17 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           }
           const deletedAt = new Date().toISOString();
           if (env.TRIPS_DB) {
-            const d1Del = await d1DeleteItem(env, { channel, targetType, targetId, deletedAt });
+            const actor = auth.label || auth.keyId || "ingest_delete";
+            const d1Del = await d1DeleteItem(env, { channel, targetType, targetId, deletedAt, actor });
             if (d1Del.conflict) {
               return json({ error: "併發衝突 (409 Conflict)：頻道版本已更新，請重試單筆刪除" }, 409);
             }
             auditLog("ingest_item_deleted", { storageEngine: "d1-hybrid", channel, targetType, targetId, revision: d1Del.revision, keyId: auth.keyId });
-            await notifyTripRoomRevision(env, ctx, channel, d1Del.revision, auth.label || auth.keyId);
+            if (Array.isArray(d1Del.appliedOps) && d1Del.appliedOps.length > 0) {
+              await notifyTripRoomOps(env, ctx, channel, d1Del.revision, d1Del.appliedOps, actor);
+            } else {
+              await notifyTripRoomRevision(env, ctx, channel, d1Del.revision, actor);
+            }
             return json({
               success: true,
               channel,
