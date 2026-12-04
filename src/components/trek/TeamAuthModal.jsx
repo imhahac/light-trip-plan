@@ -66,6 +66,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         return tok;
     };
     const [adminToken, setAdminToken] = useState(getStoredMasterCandidate);
+    const [adminTokenVerified, setAdminTokenVerified] = useState(false);
     const [showAdminToken, setShowAdminToken] = useState(false);
     const [inviteAuthHint, setInviteAuthHint] = useState('');
     const [invites, setInvites] = useState([]);
@@ -107,10 +108,12 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         try {
             const list = await listInviteCodes({ endpointUrl: apiUrl, adminToken: cleanToken });
             setInvites(list);
+            if (cleanToken) setAdminTokenVerified(true);
         } catch (err) {
             const msg = err.message || '載入邀請碼失敗';
             if (msg.includes('401') || msg.includes('403')) {
                 setInvites([]);
+                setAdminTokenVerified(false);
                 setInviteAuthHint('請確認輸入的是 Cloudflare Worker 的 Master API_SECRET_TOKEN（非子金鑰 ltp_sk_，且未被瀏覽器密碼自動填入覆蓋）。');
             }
             toast.error(msg);
@@ -132,12 +135,12 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         }
     }, [apiUrl, memberChannel, adminToken]);
 
-    // 僅在切換分頁時自動載入一次，絕不因打字修改 adminToken 而逐字發送請求噴 401
+    // 僅在切換分頁時自動載入一次（已驗證 Master Token 或 Admin 登入時自動刷新最新人數），絕不因打字修改 adminToken 而逐字發送請求噴 401
     useEffect(() => {
         if (!isOpen) return;
-        if (activeTab === 'invites' && teamUser?.role === 'admin') {
+        if (activeTab === 'invites' && (teamUser?.role === 'admin' || (adminTokenVerified && adminToken.trim()))) {
             loadInvites();
-        } else if (activeTab === 'members' && teamUser) {
+        } else if (activeTab === 'members' && (teamUser || (adminTokenVerified && adminToken.trim()))) {
             loadMembers();
         }
     }, [isOpen, activeTab]);
@@ -212,6 +215,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         setInvites([]);
         setMembers([]);
         setAdminToken('');
+        setAdminTokenVerified(false);
         setShowAdminToken(false);
         setInviteAuthHint('');
         onTeamUserChange?.(null);
@@ -526,6 +530,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                             value={adminToken}
                                             onChange={(e) => {
                                                 setAdminToken(e.target.value);
+                                                setAdminTokenVerified(false);
                                                 if (inviteAuthHint) setInviteAuthHint('');
                                             }}
                                             onKeyDown={(e) => e.key === 'Enter' && loadInvites()}

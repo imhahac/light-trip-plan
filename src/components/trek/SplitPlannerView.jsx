@@ -76,6 +76,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const [gpxTrack, setGpxTrack] = useState(null);
     const [savedTours, setSavedTours] = useState([]);
     const [showCollabPanel, setShowCollabPanel] = useState(false);
+    const [showAllTripsInTimeline, setShowAllTripsInTimeline] = useState(false);
 
     const loadSavedTours = useCallback(async () => {
         const list = await savedTourRepo.getAll().catch(() => []);
@@ -267,6 +268,39 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             loadAllTripPlaces();
         }
     }, [currentSubTab, loadAllTripPlaces]);
+
+    // 篩選僅屬於當前 activeTrip 日期區間（前後寬容 ±2 天含跨夜航班）的配對行程，避免在單一旅程管理中混入其他／歷史行程造成誤會
+    const activeTripItinerary = useMemo(() => {
+        if (!filteredItinerary || filteredItinerary.length === 0) return [];
+        if (showAllTripsInTimeline) return filteredItinerary;
+        const startMs = parseIsoDateUtc(activeTrip?.startDate);
+        const endMs = parseIsoDateUtc(activeTrip?.endDate || activeTrip?.startDate);
+        if (startMs === null || endMs === null) {
+            return filteredItinerary.filter((t) => !t.isPast);
+        }
+        const padMs = 2 * 86400000;
+        const winStart = formatIsoDateUtc(startMs - padMs);
+        const winEnd = formatIsoDateUtc(endMs + padMs);
+
+        return filteredItinerary.filter((t) => {
+            const dates = [
+                t.startDate,
+                t.endDate,
+                ...(t.segments || []).map((s) => s.date),
+                ...(t.segments || []).map((s) => s.arrivalDate),
+                ...(t.matchedHotels || []).map((h) => h.checkIn),
+                ...(t.matchedHotels || []).map((h) => h.checkOut),
+                ...(t.matchedActivities || []).map((a) => a.startDate),
+                ...(t.matchedActivities || []).map((a) => a.endDate),
+            ]
+                .filter((d) => parseIsoDateUtc(d) !== null)
+                .sort();
+            if (dates.length === 0) return false;
+            const minD = dates[0];
+            const maxD = dates[dates.length - 1];
+            return minD <= winEnd && maxD >= winStart;
+        });
+    }, [filteredItinerary, showAllTripsInTimeline, activeTrip?.startDate, activeTrip?.endDate]);
 
     // 依絕對日期 (YYYY-MM-DD) 整理當前旅程的每日景點，供全景時間軸精準對應（避免跨趟張冠李戴）
     const placesByDateMap = useMemo(() => {
@@ -701,18 +735,35 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
                         {currentSubTab === 'timeline' && (
                             <div className="space-y-4">
-                                <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex items-center justify-between gap-2">
-                                    <span>💡 全景時間軸已與右側地圖及每日行程連動，可點擊飯店、航班或日期快速定位</span>
-                                    <button
-                                        type="button"
-                                        onClick={loadAllTripPlaces}
-                                        className="font-bold text-indigo-600 dark:text-indigo-300 hover:underline shrink-0 ml-2"
-                                    >
-                                        重置地圖視野
-                                    </button>
+                                <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2">
+                                    <span>
+                                        💡 {showAllTripsInTimeline
+                                            ? `目前顯示全部 ${filteredItinerary.length} 趟配對行程（含歷史行程）`
+                                            : `僅顯示當前旅程「${activeTrip?.title || '本行程'}」之時間軸，已隱藏其他與歷史行程`}
+                                    </span>
+                                    <div className="flex items-center gap-3 shrink-0 ml-auto">
+                                        {filteredItinerary.length > activeTripItinerary.length || showAllTripsInTimeline ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowAllTripsInTimeline((v) => !v)}
+                                                className="font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline"
+                                            >
+                                                {showAllTripsInTimeline
+                                                    ? '只看當前旅程'
+                                                    : `檢視全部 ${filteredItinerary.length} 趟`}
+                                            </button>
+                                        ) : null}
+                                        <button
+                                            type="button"
+                                            onClick={loadAllTripPlaces}
+                                            className="font-bold text-indigo-600 dark:text-indigo-300 hover:underline"
+                                        >
+                                            重置地圖視野
+                                        </button>
+                                    </div>
                                 </div>
                                 <TripTimeline
-                                    trips={filteredItinerary}
+                                    trips={activeTripItinerary}
                                     tripLabels={tripLabels}
                                     onUpdateLabel={(id, val) => setTripLabels(p => ({ ...p, [id]: val }))}
                                     overrideState={tripOverrides}
@@ -727,6 +778,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     onSelectDayPlacesForMap={handleSelectDayPlacesForMap}
                                     onGoToReservations={() => setActiveTab('reservations')}
                                     showLocalSearch={true}
+                                    scopedToActiveTrip={!showAllTripsInTimeline}
                                 />
                             </div>
                         )}

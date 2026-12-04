@@ -39,6 +39,7 @@ export default function TripTimeline({
     onGoToReservations = null,
     showLocalSearch = false,
     stickyOffsetClass = 'top-[64px]',
+    scopedToActiveTrip = false,
 }) {
     const [editingLabelId, setEditingLabelId] = useState(null);
     const [editLabelValue, setEditLabelValue] = useState('');
@@ -458,9 +459,9 @@ export default function TripTimeline({
                             </div>
                         )}
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
-                            共 {visibleTrips.length} 趟
-                            {totalGrandTWD > 0 &&
-                                ` · NT$ ${Math.round(totalGrandTWD).toLocaleString()}`}
+                            {scopedToActiveTrip
+                                ? `本旅程${totalGrandTWD > 0 ? `機酒合計 NT$ ${Math.round(totalGrandTWD).toLocaleString()}` : ''}`
+                                : `共 ${visibleTrips.length} 趟${totalGrandTWD > 0 ? ` · 機酒合計 NT$ ${Math.round(totalGrandTWD).toLocaleString()}` : ''}`}
                         </span>
                     </div>
 
@@ -501,6 +502,19 @@ export default function TripTimeline({
                     >
                         清除搜尋條件
                     </button>
+                </div>
+            ) : scopedToActiveTrip ? (
+                <div>
+                    {visibleTrips.map((trip, index) => (
+                        <TripCard
+                            key={trip.id}
+                            trip={trip}
+                            index={index}
+                            isCollapsed={Boolean(collapsedMap[trip.id])}
+                            onToggleCollapse={() => handleToggleCardCollapse(trip.id)}
+                            {...sharedCardProps}
+                        />
+                    ))}
                 </div>
             ) : (
                 <>
@@ -580,4 +594,5 @@ TripTimeline.propTypes = {
     onGoToReservations: PropTypes.func,
     showLocalSearch: PropTypes.bool,
     stickyOffsetClass: PropTypes.string,
+    scopedToActiveTrip: PropTypes.bool,
 };
