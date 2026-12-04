@@ -1,0 +1,317 @@
+/**
+ * EditPlaceModal.jsx
+ * 修改景點資訊 Modal（v0.5.0：可捲動暗色、停留時間快選、骨牌順延、營業時間/公休日＋OSM 查詢，純 UI 元件）
+ */
+
+import React from 'react';
+import {
+    Edit2,
+    Calendar,
+    Clock,
+    Timer,
+    ChevronUp,
+    ChevronDown,
+    Loader2,
+    Search,
+} from 'lucide-react';
+
+export default function EditPlaceModal({
+    editingPlace,
+    onClose,
+    onSubmit,
+    tripDays = [],
+    selectedDayIndex,
+    editPlaceDayIndex,
+    setEditPlaceDayIndex,
+    editPlaceTime,
+    setEditPlaceTime,
+    editPlaceDurationMin,
+    setEditPlaceDurationMin,
+    editCascadeFollowing,
+    setEditCascadeFollowing,
+    editPlaceName,
+    setEditPlaceName,
+    editPlaceAddress,
+    setEditPlaceAddress,
+    showOhSection,
+    setShowOhSection,
+    editOhIs24h,
+    setEditOhIs24h,
+    editOhOpen,
+    setEditOhOpen,
+    editOhClose,
+    setEditOhClose,
+    editOhClosedDays,
+    setEditOhClosedDays,
+    editOhRawOsm,
+    isFetchingOsmOh,
+    onLookupOsmHours,
+    editPlaceRating,
+    setEditPlaceRating,
+    editPlacePhotoUrl,
+    setEditPlacePhotoUrl,
+    onUploadCustomPhoto,
+}) {
+    if (!editingPlace) return null;
+
+    return (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
+                <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-gray-100 dark:border-slate-800 shrink-0">
+                    <h3 className="font-bold text-base flex items-center gap-2">
+                        <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                        <span>修改景點資訊</span>
+                    </h3>
+                    <button
+                        onClick={onClose}
+                        className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg leading-none"
+                    >
+                        &times;
+                    </button>
+                </div>
+                <form onSubmit={onSubmit} className="flex flex-col min-h-0 flex-1">
+                    <div className="overflow-y-auto px-6 py-4 space-y-3.5">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                                    <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                                    <span>所屬日程 (更換日期)</span>
+                                </label>
+                                <select
+                                    value={editPlaceDayIndex}
+                                    onChange={(e) => setEditPlaceDayIndex(Number(e.target.value))}
+                                    className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-100 focus:outline-none focus:border-indigo-500 bg-white dark:bg-slate-800"
+                                >
+                                    {tripDays.map((d, dIdx) => (
+                                        <option key={d.date} value={dIdx}>
+                                            Day {d.dayIndex} ({d.date})
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                                    <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                                    <span>預計時間 (HH:mm)</span>
+                                </label>
+                                <input
+                                    type="time"
+                                    value={editPlaceTime}
+                                    onChange={(e) => setEditPlaceTime(e.target.value)}
+                                    className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-mono font-semibold text-slate-700 dark:text-slate-100 focus:outline-none focus:border-indigo-500 bg-white dark:bg-slate-800"
+                                />
+                            </div>
+                        </div>
+
+                        {/* v0.5.0 功能 #1：預計停留時間快選 + 骨牌順延選項 */}
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
+                                <Timer className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                <span>預計停留時間（分鐘）</span>
+                            </label>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                                {[30, 60, 90, 120].map((m) => (
+                                    <button
+                                        key={m}
+                                        type="button"
+                                        onClick={() => setEditPlaceDurationMin(String(m))}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
+                                            Number(editPlaceDurationMin) === m
+                                                ? 'bg-amber-500 text-white border-amber-500'
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
+                                        }`}
+                                    >
+                                        {m}分
+                                    </button>
+                                ))}
+                                <input
+                                    type="number"
+                                    min="0"
+                                    max="1440"
+                                    placeholder="自訂"
+                                    value={editPlaceDurationMin}
+                                    onChange={(e) => setEditPlaceDurationMin(e.target.value)}
+                                    className="w-20 border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-amber-500"
+                                />
+                            </div>
+                            {Number(editPlaceDayIndex) === (editingPlace.dayIndex ?? selectedDayIndex) && (
+                                <label className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-lg px-2.5 py-1.5 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={editCascadeFollowing}
+                                        onChange={(e) => setEditCascadeFollowing(e.target.checked)}
+                                        className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
+                                    />
+                                    <span>儲存時順延後續未鎖定景點時間（鎖定站不動，支援 Ctrl+Z）</span>
+                                </label>
+                            )}
+                        </div>
+
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">景點名稱</label>
+                            <input
+                                type="text"
+                                required
+                                value={editPlaceName}
+                                onChange={(e) => setEditPlaceName(e.target.value)}
+                                className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                            />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">地址 / 備註資訊</label>
+                            <textarea
+                                rows="2"
+                                value={editPlaceAddress}
+                                onChange={(e) => setEditPlaceAddress(e.target.value)}
+                                className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                            />
+                        </div>
+
+                        {/* v0.5.0 功能 #4：可折疊營業時間與公休日設定 + 免費 OSM 查詢 */}
+                        <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                            <button
+                                type="button"
+                                onClick={() => setShowOhSection((v) => !v)}
+                                className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200"
+                            >
+                                <span className="flex items-center gap-1.5">
+                                    <Clock className="w-3.5 h-3.5 text-amber-600" />
+                                    <span>營業時間與公休日預警</span>
+                                    {(editOhOpen || editOhIs24h || editOhClosedDays.length > 0) && (
+                                        <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200">已設定</span>
+                                    )}
+                                </span>
+                                {showOhSection ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                            </button>
+                            {showOhSection && (
+                                <div className="p-3 space-y-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={editOhIs24h}
+                                                onChange={(e) => setEditOhIs24h(e.target.checked)}
+                                                className="rounded border-slate-300 text-indigo-600"
+                                            />
+                                            <span>24 小時營業（不觸發打烊預警）</span>
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={onLookupOsmHours}
+                                            disabled={isFetchingOsmOh}
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 disabled:opacity-50"
+                                        >
+                                            {isFetchingOsmOh ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                                            <span>自動查 OSM</span>
+                                        </button>
+                                    </div>
+                                    {!editOhIs24h && (
+                                        <>
+                                            <div className="grid grid-cols-2 gap-2">
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">開門時間</label>
+                                                    <input
+                                                        type="time"
+                                                        value={editOhOpen}
+                                                        onChange={(e) => setEditOhOpen(e.target.value)}
+                                                        className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                                                    />
+                                                </div>
+                                                <div>
+                                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">打烊時間（支援跨夜）</label>
+                                                    <input
+                                                        type="time"
+                                                        value={editOhClose}
+                                                        onChange={(e) => setEditOhClose(e.target.value)}
+                                                        className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div>
+                                                <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">每週公休日（點擊切換）</label>
+                                                <div className="flex items-center gap-1">
+                                                    {['日', '一', '二', '三', '四', '五', '六'].map((lbl, dIdx) => {
+                                                        const active = editOhClosedDays.includes(dIdx);
+                                                        return (
+                                                            <button
+                                                                key={dIdx}
+                                                                type="button"
+                                                                onClick={() => setEditOhClosedDays((prev) => (prev.includes(dIdx) ? prev.filter((x) => x !== dIdx) : [...prev, dIdx]))}
+                                                                className={`flex-1 py-1 rounded-lg text-xs font-bold border transition ${
+                                                                    active
+                                                                        ? 'bg-rose-600 text-white border-rose-600'
+                                                                        : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-rose-300'
+                                                                }`}
+                                                            >
+                                                                {lbl}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        </>
+                                    )}
+                                    {editOhRawOsm && (
+                                        <p className="text-[10px] font-mono text-slate-400 truncate" title={editOhRawOsm}>
+                                            OSM 原文：{editOhRawOsm}
+                                        </p>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">景點評分 (1–5★)</label>
+                                <div className="flex items-center gap-1 pt-1">
+                                    {[1, 2, 3, 4, 5].map((star) => (
+                                        <button
+                                            key={star}
+                                            type="button"
+                                            onClick={() => setEditPlaceRating(editPlaceRating === star ? 0 : star)}
+                                            className={`text-lg leading-none transition ${star <= editPlaceRating ? 'text-amber-400 scale-110' : 'text-slate-300 hover:text-amber-300'}`}
+                                        >
+                                            ★
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">自訂照片 (壓縮上傳)</label>
+                                <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
+                                    <span>📷 選擇照片</span>
+                                    <input type="file" accept="image/*" className="hidden" onChange={onUploadCustomPhoto} />
+                                </label>
+                            </div>
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">自訂照片網址 (僅限 https://)</label>
+                            <input
+                                type="text"
+                                placeholder="https://..."
+                                value={editPlacePhotoUrl}
+                                onChange={(e) => setEditPlacePhotoUrl(e.target.value)}
+                                className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                            />
+                        </div>
+                    </div>
+                    <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-gray-100 dark:border-slate-800 shrink-0">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="px-4 py-2 text-xs font-bold text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+                        >
+                            取消
+                        </button>
+                        <button
+                            type="submit"
+                            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-sm transition"
+                        >
+                            儲存修改
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    );
+}

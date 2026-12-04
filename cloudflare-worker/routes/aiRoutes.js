@@ -1,0 +1,635 @@
+/**
+ * aiRoutes.js
+ * Workers AI 收據解析、訂票萃取、文章/URL 批次抽景點（防 SSRF）、對話助手與 AI Search 路由
+ */
+
+import { checkKeyAuthorization, checkTripMemberAccess } from "../lib/authGuard.js";
+import {
+  MAX_PAYLOAD_BYTES,
+  auditLog,
+  getClientIp,
+  recordAuthFailure,
+  getTaipeiDateStr,
+  base64ToUint8Array,
+  extractJsonObjectFromText,
+  trackMetric,
+  sanitizeChannel,
+  checkNativeRateLimit,
+} from "../lib/sharedUtils.js";
+import { d1ReadChannel, replayChannelInbox } from "../lib/d1Storage.js";
+import { authenticateApiRequest } from "../lib/auth.js";
+import {
+  runWorkersAiWithFallback,
+  consumeAiDailyQuota,
+  searchChannelR2Docs,
+} from "../lib/mediaAndAi.js";
+
+export async function handleAiRoutes({ request, env, url, json }) {
+    // ── Phase CF-2 路由：Workers AI 收據辨識與訂房信解析 (/api/v1/ai/*) ─────────
+    if (url.pathname === "/api/v1/ai/parse-receipt" && request.method === "POST") {
+      if (!env.AI) {
+        return json({ error: "Workers AI (env.AI) 尚未綁定啟用，請改用 BYOK 模式" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const access = await checkTripMemberAccess(env, auth, sanitizeChannel(url.searchParams.get("channel")), "write");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "請以 JSON 傳入 { imageBase64 }" }, 400);
+      }
+      if (!body.imageBase64 || String(body.imageBase64).length > MAX_PAYLOAD_BYTES) {
+        return json({ error: "缺少 imageBase64 或圖片壓縮後仍超過 900KB 上限" }, 400);
+      }
+
+      const imageBytes = base64ToUint8Array(body.imageBase64);
+      if (!imageBytes || imageBytes.byteLength === 0) {
+        return json({ error: "無效的 Base64 圖片資料" }, 400);
+      }
+
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        return json({
+          error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK 或明日再試`,
+          quota,
+        }, 429);
+      }
+
+      let aiResp;
+      let aiModelUsed = null;
+      const aiStart = Date.now();
+      try {
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "vision",
+          skipCache: true,
+          payload: {
+            prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
+            image: Array.from(imageBytes),
+            max_tokens: 384,
+          },
+        }));
+      } catch (err) {
+        auditLog("ai_parse_receipt_error", { keyId: auth.keyId, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
+
+      const rawText = aiResp?.response || aiResp?.description || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const parsed = extractJsonObjectFromText(rawText) || {};
+      const receipt = {
+        title: String(parsed.title || "收據消費").trim().slice(0, 80),
+        amount: Number(parsed.amount) > 0 ? Number(parsed.amount) : 0,
+        currency: /^[A-Z]{3}$/.test(String(parsed.currency || "").toUpperCase())
+          ? String(parsed.currency).toUpperCase()
+          : "JPY",
+        date: /^\d{4}-\d{2}-\d{2}$/.test(String(parsed.date || "")) ? String(parsed.date) : getTaipeiDateStr(),
+        category: ["food", "transport", "shopping", "lodging", "ticket", "other"].includes(String(parsed.category || "").toLowerCase())
+          ? String(parsed.category).toLowerCase()
+          : "other",
+      };
+
+      auditLog("ai_parse_receipt", { keyId: auth.keyId, model: aiModelUsed, currency: receipt.currency, amount: receipt.amount, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_parse_receipt", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
+      return json({
+        success: true,
+        provider: "workers-ai",
+        receipt,
+        remainingToday: quota.remaining,
+      });
+    }
+
+    if (url.pathname === "/api/v1/ai/parse-booking" && request.method === "POST") {
+      if (!env.AI) {
+        return json({ error: "Workers AI (env.AI) 尚未綁定啟用" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const channel = sanitizeChannel(url.searchParams.get("channel"));
+      const access = await checkTripMemberAccess(env, auth, channel, "write");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "無效的 JSON 請求內容" }, 400);
+      }
+      const text = String(body.text || "").trim();
+      if (!text || text.length > 64 * 1024) {
+        return json({ error: "text 內容不可為空且上限為 64KB" }, 400);
+      }
+
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
+      }
+
+      let aiResp;
+      let aiModelUsed = null;
+      const aiStart = Date.now();
+      try {
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          skipCache: true,
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You extract travel bookings (flights, hotels, trains, activities) from e-ticket PDFs or confirmation emails into strict JSON ONLY (no markdown, no explanation). " +
+                  "Return an object with optional arrays: tickets, hotels, activities. " +
+                  "Each item in tickets uses: {category: 'flight'|'train'|'bus'|'ferry', airline, flightNumber, from, to, departureDate, departureTime, arrivalDate, arrivalTime, confirmationNo, passengerName, seat, terminal, currency, priceTotal, notes} where dates are YYYY-MM-DD, times are HH:mm, and from/to are 3-letter IATA airport codes or station names. " +
+                  "Each item in hotels uses: {name, address, checkIn, checkOut, confirmationNo, currency, priceTotal, notes}. " +
+                  "Each item in activities uses: {title, startDate, time, location, confirmationNo, currency, priceTotal, notes}. " +
+                  "Omit unknown fields or set them to empty string. Never invent airport codes or dates.",
+              },
+              { role: "user", content: text.slice(0, 12000) },
+            ],
+            max_tokens: 1024,
+          },
+        }));
+      } catch (err) {
+        auditLog("ai_parse_booking_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
+
+      const rawText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const parsed = extractJsonObjectFromText(rawText);
+      if (!parsed || typeof parsed !== "object") {
+        return json({ error: "AI 無法從文字中萃取出結構化預訂資料", rawPreview: String(rawText).slice(0, 200) }, 422);
+      }
+
+      auditLog("ai_parse_booking", { keyId: auth.keyId, channel, model: aiModelUsed, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_parse_booking", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || channel });
+      return json({
+        success: true,
+        provider: "workers-ai",
+        channel,
+        parsed,
+        remainingToday: quota.remaining,
+      });
+    }
+
+    // ── v0.5.0 功能 #3：貼文章 / 公開 URL AI 批次抽景點（防 SSRF 逐跳校驗 + 200KB 串流截斷） ──
+    if (url.pathname === "/api/v1/ai/extract-places" && request.method === "POST") {
+      if (!env.AI) {
+        return json({ error: "Workers AI (env.AI) 尚未綁定啟用" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const rawChannel = url.searchParams.get("channel");
+      const channel = rawChannel ? sanitizeChannel(rawChannel) : "";
+      if (channel && auth.role === "subkey") {
+        const readAccess = checkKeyAuthorization(auth, "read", channel);
+        const writeAccess = checkKeyAuthorization(auth, "write", channel);
+        if (!readAccess.allowed && !writeAccess.allowed) {
+          return json({ error: readAccess.error }, readAccess.status);
+        }
+      }
+
+      const aiRlKey = auth.userId || auth.keyId || getClientIp(request);
+      const aiRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${aiRlKey}`);
+      if (!aiRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: aiRlKey });
+        return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "無效的 JSON 請求內容" }, 400);
+      }
+
+      const rawTextInput = String(body.text || "").trim();
+      const rawUrlInput = String(body.url || "").trim();
+      if (!rawTextInput && !rawUrlInput) {
+        return json({ error: "請提供文章文字 (text) 或公開網址 (url)" }, 400);
+      }
+      if (rawTextInput.length > 64 * 1024) {
+        return json({ error: "文章內容上限為 64KB，請精簡後再試" }, 400);
+      }
+
+      const validateSafePublicUrl = (candidate) => {
+        let parsedUrl;
+        try {
+          parsedUrl = new URL(candidate);
+        } catch {
+          return { ok: false, error: "無效的網址格式" };
+        }
+        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+          return { ok: false, error: "僅支援 http:// 或 https:// 公開網址" };
+        }
+        if (parsedUrl.username || parsedUrl.password) {
+          return { ok: false, error: "不允許包含帳號密碼的網址" };
+        }
+        const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+        if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
+          return { ok: false, error: "禁止存取本機或內部網路位址 (SSRF 防護)" };
+        }
+        // 封鎖純數字 / 十六進位 / 八進位 IP 變形（如 0x7f000001、2130706433、0177.0.0.1）
+        if (/^(0x[0-9a-f]+|\d+)$/i.test(host) || /^0\d+\./.test(host)) {
+          return { ok: false, error: "禁止存取數值編碼 IP 位址 (SSRF 防護)" };
+        }
+        // 封鎖 IPv6 本機/私網/IPv4-mapped
+        if (host.includes(":")) {
+          if (
+            host === "::1" ||
+            host === "::" ||
+            host.startsWith("fe80:") ||
+            host.startsWith("fc") ||
+            host.startsWith("fd") ||
+            host.startsWith("::ffff:")
+          ) {
+            return { ok: false, error: "禁止存取私網或本機 IPv6 位址 (SSRF 防護)" };
+          }
+        }
+        // 封鎖 IPv4 私網 / 本機 / Link-Local / CGNAT / 0.0.0.0
+        const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+        if (ipv4) {
+          const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
+          if (
+            a === 0 ||
+            a === 10 ||
+            a === 127 ||
+            (a === 169 && b === 254) ||
+            (a === 172 && b >= 16 && b <= 31) ||
+            (a === 192 && b === 168) ||
+            (a === 100 && b >= 64 && b <= 127)
+          ) {
+            return { ok: false, error: "禁止存取私網或雲端 Metadata IP 位址 (SSRF 防護)" };
+          }
+        }
+        return { ok: true, url: parsedUrl.toString() };
+      };
+
+      let sourceText = rawTextInput;
+      let fetchedTitle = "";
+      if (!sourceText && rawUrlInput) {
+        let currentUrl = rawUrlInput;
+        let finalResponse = null;
+        for (let hop = 0; hop <= 3; hop++) {
+          const check = validateSafePublicUrl(currentUrl);
+          if (!check.ok) {
+            return json({ error: check.error }, 400);
+          }
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 6000);
+          let res;
+          try {
+            res = await fetch(check.url, {
+              method: "GET",
+              redirect: "manual",
+              headers: {
+                "User-Agent": "LightTripPlanBot/0.5 (+https://trip.imcloud.dev)",
+                "Accept": "text/html,text/plain;q=0.9,*/*;q=0.1",
+              },
+              signal: controller.signal,
+            });
+          } catch (err) {
+            clearTimeout(timer);
+            return json({ error: `無法連線至目標網頁（${err?.name === "AbortError" ? "連線逾時" : "網路錯誤"}），建議直接複製文章內文貼上` }, 422);
+          } finally {
+            clearTimeout(timer);
+          }
+
+          if (res.status >= 300 && res.status < 400) {
+            const loc = res.headers.get("location");
+            if (!loc || hop === 3) {
+              return json({ error: "網頁重導向次數過多或無效，請直接複製文章內文貼上" }, 422);
+            }
+            try {
+              currentUrl = new URL(loc, check.url).toString();
+            } catch {
+              return json({ error: "無效的重導向網址" }, 400);
+            }
+            continue;
+          }
+          finalResponse = res;
+          break;
+        }
+
+        if (!finalResponse) {
+          return json({ error: "無法取得網頁內容，請改直接貼上文章文字" }, 422);
+        }
+        if (finalResponse.status === 403 || finalResponse.status === 429 || finalResponse.status === 503) {
+          return json({ error: `該網站啟用了防爬蟲保護 (HTTP ${finalResponse.status})，請直接複製文章內文貼上進行萃取` }, 422);
+        }
+        if (!finalResponse.ok) {
+          return json({ error: `目標網頁回傳錯誤 (HTTP ${finalResponse.status})，請直接複製文章內文貼上` }, 422);
+        }
+        const contentType = String(finalResponse.headers.get("content-type") || "").toLowerCase();
+        if (contentType && !contentType.startsWith("text/") && !contentType.includes("xhtml") && !contentType.includes("json")) {
+          return json({ error: "目標網址為非文字檔案（例如圖片、PDF 或壓縮檔），請改貼文章網頁連結或直接貼上文字" }, 422);
+        }
+
+        // 以串流讀取上限 200KB，避免超大回應耗盡 Worker 記憶體 (R-05)
+        const MAX_BYTES = 200 * 1024;
+        let htmlText = "";
+        if (finalResponse.body && typeof finalResponse.body.getReader === "function") {
+          const reader = finalResponse.body.getReader();
+          const decoder = new TextDecoder("utf-8", { fatal: false });
+          let totalBytes = 0;
+          try {
+            while (totalBytes < MAX_BYTES) {
+              const { value, done } = await reader.read();
+              if (done) break;
+              if (value) {
+                const remain = MAX_BYTES - totalBytes;
+                const chunk = value.byteLength > remain ? value.subarray(0, remain) : value;
+                totalBytes += chunk.byteLength;
+                htmlText += decoder.decode(chunk, { stream: true });
+              }
+            }
+            htmlText += decoder.decode();
+          } finally {
+            try { await reader.cancel(); } catch { /* ignore */ }
+          }
+        } else {
+          htmlText = (await finalResponse.text()).slice(0, MAX_BYTES);
+        }
+
+        const titleMatch = htmlText.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+        fetchedTitle = titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim().slice(0, 120) : "";
+        sourceText = htmlText
+          .replace(/<script[\s\S]*?<\/script>/gi, " ")
+          .replace(/<style[\s\S]*?<\/style>/gi, " ")
+          .replace(/<noscript[\s\S]*?<\/noscript>/gi, " ")
+          .replace(/<svg[\s\S]*?<\/svg>/gi, " ")
+          .replace(/<[^>]+>/g, " ")
+          .replace(/&nbsp;/gi, " ")
+          .replace(/&amp;/gi, "&")
+          .replace(/\s+/g, " ")
+          .trim();
+
+        if (sourceText.length < 20) {
+          return json({ error: "該網頁內容可能為前端動態載入或受限，無法抽出足夠文字，請直接複製文章內文貼上" }, 422);
+        }
+      }
+
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.userId || auth.keyId || "master", extra: quota.scope });
+        return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
+      }
+
+      let aiResp;
+      let aiModelUsed = null;
+      const aiStart = Date.now();
+      try {
+        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          skipCache: true,
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You extract concrete travel places (attractions, restaurants, cafes, shops, parks, hotels) from travel articles or notes into strict JSON ONLY (no markdown, no explanation). " +
+                  "Return an object: {\"places\": [{\"name\": \"\", \"city\": \"\", \"category\": \"attraction|restaurant|cafe|shopping|nature|hotel\", \"suggestedDurationMin\": 60, \"note\": \"\"}]}. " +
+                  "Extract at most 25 distinct, real places. Keep name concise and searchable on OpenStreetMap/Google Maps, include city/region for accurate geocoding, and keep note under 60 chars.",
+              },
+              { role: "user", content: sourceText.slice(0, 12000) },
+            ],
+            max_tokens: 1536,
+          },
+        }));
+      } catch (err) {
+        auditLog("ai_extract_places_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
+
+      const rawAiText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const parsed = extractJsonObjectFromText(rawAiText);
+      const rawList = Array.isArray(parsed?.places) ? parsed.places : (Array.isArray(parsed) ? parsed : []);
+      const allowedCats = new Set(["attraction", "restaurant", "cafe", "shopping", "nature", "hotel"]);
+      const seenNames = new Set();
+      const places = [];
+      for (const item of rawList) {
+        if (!item || typeof item !== "object") continue;
+        const name = String(item.name || item.title || "").trim().slice(0, 100);
+        if (!name) continue;
+        const normKey = name.toLowerCase();
+        if (seenNames.has(normKey)) continue;
+        seenNames.add(normKey);
+        const rawCat = String(item.category || "attraction").toLowerCase();
+        const dur = Number(item.suggestedDurationMin);
+        places.push({
+          name,
+          city: String(item.city || "").trim().slice(0, 60),
+          category: allowedCats.has(rawCat) ? rawCat : "attraction",
+          suggestedDurationMin: Number.isFinite(dur) && dur >= 15 && dur <= 600 ? Math.round(dur) : 60,
+          note: String(item.note || item.notes || "").trim().slice(0, 120),
+        });
+        if (places.length >= 25) break;
+      }
+
+      auditLog("ai_extract_places", { keyId: auth.keyId, channel, model: aiModelUsed, count: places.length, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_extract_places", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.userId || auth.keyId || "master", extra: aiModelUsed || channel });
+      return json({
+        success: true,
+        provider: "workers-ai",
+        fetchedTitle,
+        places,
+        remainingToday: quota.remaining,
+      });
+    }
+
+    // ── T2-1 路由：Workers AI 旅遊規劃對話助手 (/api/v1/ai/chat，回傳結構化變更提案) ──
+    if (url.pathname === "/api/v1/ai/chat" && request.method === "POST") {
+      if (!env.AI) {
+        return json({ error: "Workers AI (env.AI) 尚未綁定啟用，請改用 BYOK 模式" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const channel = sanitizeChannel(url.searchParams.get("channel"));
+      const access = await checkTripMemberAccess(env, auth, channel, "read");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const aiRlKey = auth.userId || auth.keyId || getClientIp(request);
+      const aiRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${aiRlKey}`);
+      if (!aiRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: aiRlKey });
+        return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return json({ error: "無效的 JSON 請求內容" }, 400);
+      }
+      const userMessage = String(body.message || "").trim();
+      if (!userMessage || userMessage.length > 8000) {
+        return json({ error: "message 不可為空且上限為 8KB" }, 400);
+      }
+      const tripContext = String(body.tripContext || "").slice(0, 10000);
+      const includeDocs = body.includeDocs === true;
+
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK`, quota }, 429);
+      }
+
+      // v4.1.0 選配 AI Search：若開啟 includeDocs 且已綁定 TRIP_SEARCH，先以強制 folder 過濾檢索 R2 憑證
+      let docSources = [];
+      let docContextBlock = "";
+      if (includeDocs && env.TRIP_SEARCH) {
+        try {
+          const docRes = await searchChannelR2Docs(env, channel, userMessage, 3);
+          docSources = docRes.results || [];
+          if (docSources.length > 0) {
+            docContextBlock = "\n\nUploaded Trip Documents (from R2):\n" + docSources
+              .map((d, idx) => `[Doc ${idx + 1}: ${d.filename}]\n${d.snippet}`)
+              .join("\n---\n");
+          }
+        } catch (err) {
+          auditLog("ai_search_rag_warn", { channel, error: err?.message || String(err) });
+        }
+      }
+
+      let aiResp;
+      let aiModelUsed = null;
+      let viaGateway = false;
+      const aiStart = Date.now();
+      try {
+        ({ resp: aiResp, model: aiModelUsed, viaGateway } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          skipCache: false,
+          cacheTtl: 300,
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content:
+                  "You are a concise Traditional Chinese travel planning assistant for Light Trip Plan. " +
+                  "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
+                  "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
+                  "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
+                  "\"add_todo\" (payload: {title: string, dueDate?: string, priority?: 'low'|'medium'|'high'}), " +
+                  "\"add_expense\" (payload: {title: string, amount: number, currency: string, category?: string}), " +
+                  "\"add_collection\" (payload: {name: string, listName?: string, address?: string, notes?: string}). " +
+                  "Each proposal MUST have {id, action, summary, payload}.",
+              },
+              {
+                role: "user",
+                content: `Trip Context:\n${tripContext || "(none)"}${docContextBlock}\n\nUser Request:\n${userMessage}`,
+              },
+            ],
+            max_tokens: 768,
+          },
+        }));
+      } catch (err) {
+        auditLog("ai_chat_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
+
+      const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const parsed = extractJsonObjectFromText(rawText);
+      const reply = parsed?.reply
+        ? (typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply))
+        : (typeof rawText === "string" ? rawText.trim() : JSON.stringify(rawText));
+      const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
+
+      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, remaining: quota.remaining });
+      trackMetric(env, { event: "ai_chat", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
+      return json({
+        success: true,
+        provider: "workers-ai",
+        model: aiModelUsed,
+        viaGateway,
+        reply,
+        proposals,
+        docSources,
+        remainingToday: quota.remaining,
+      });
+    }
+
+    // ── v4.1.0 路由：Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索 (/api/v1/ai/search) ──
+    if (url.pathname === "/api/v1/ai/search" && request.method === "POST") {
+      if (!env.TRIP_SEARCH) {
+        return json({ error: "Cloudflare AI Search (TRIP_SEARCH) 尚未綁定啟用" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求內容" }, 400); }
+      const channel = sanitizeChannel(body.channel || url.searchParams.get("channel"));
+      const access = await checkTripMemberAccess(env, auth, channel, "read");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const rlKey = auth.userId || auth.keyId || getClientIp(request);
+      const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai_search:${rlKey}`);
+      if (!rl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: rlKey });
+        return json({ error: "搜尋請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+
+      const query = String(body.query || "").trim();
+      if (!query || query.length > 2000) {
+        return json({ error: "query 不可為空且上限為 2000 字元" }, 400);
+      }
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        return json({ error: `今日 AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
+      }
+
+      const startedAt = Date.now();
+      const searchRes = await searchChannelR2Docs(env, channel, query, Number(body.maxResults) || 5);
+      let answer = null;
+      if (body.generateAnswer !== false && env.AI && searchRes.results.length > 0) {
+        try {
+          const contextText = searchRes.results
+            .map((r, i) => `[${i + 1}] (${r.filename}): ${r.snippet}`)
+            .join("\n");
+          const aiOut = await runWorkersAiWithFallback(env, {
+            kind: "text",
+            skipCache: false,
+            cacheTtl: 180,
+            payload: {
+              messages: [
+                { role: "system", content: "You are a concise travel document assistant. Answer ONLY based on the provided snippets from the user's trip documents." },
+                { role: "user", content: `Documents:\n${contextText}\n\nQuestion: ${query}` },
+              ],
+              max_tokens: 400,
+            },
+          });
+          answer = typeof aiOut.resp?.response === "string" ? aiOut.resp.response.trim() : null;
+        } catch {
+          // 檢索結果仍正常回傳
+        }
+      }
+      trackMetric(env, { event: "ai_search", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - startedAt, subjectId: rlKey, extra: channel });
+      return json({
+        success: true,
+        channel,
+        folder: searchRes.folder,
+        answer,
+        sources: searchRes.results,
+        remainingToday: quota.remaining,
+      });
+    }
+
+
+  return null;
+}

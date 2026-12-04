@@ -49,6 +49,7 @@ import { getStoredApiSyncConfig, pushToIngestApi, pullFromIngestApi } from '../.
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
+import { parseIsoDateUtc, formatIsoDateUtc } from '../../hooks/useTripSchedule';
 import { useI18n } from '../../i18n';
 
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
@@ -57,7 +58,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
-    const { activeTab } = useUIContext();
+    const { activeTab, setActiveTab } = useUIContext();
 
     // 智能雙欄的子視圖由 activeTab 同步驅動：'daily' | 'timeline' | 'reservations'
     const currentSubTab = useMemo(() => {
@@ -67,8 +68,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         return defaultSubTab;
     }, [activeTab, defaultSubTab]);
     const [mobileActiveView, setMobileActiveView] = useLocalStorage(STORAGE_KEYS.SPLIT_MOBILE_VIEW, 'planner'); // 'planner' | 'map'
-    const [selectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
+    const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
     const [selectedPlaces, setSelectedPlaces] = useState([]);
+    const [allTripPlaces, setAllTripPlaces] = useState([]);
     const [routeGeometry, setRouteGeometry] = useState(null);
     const [isFullTripMode, setIsFullTripMode] = useState(false);
     const [gpxTrack, setGpxTrack] = useState(null);
@@ -161,7 +163,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const loadAllTripPlaces = useCallback(async () => {
         if (!activeTrip) return;
         const allPlaces = await placeItemRepo.getByTrip(activeTrip.id);
-        setSelectedPlaces(allPlaces);
+        setAllTripPlaces(allPlaces || []);
+        setSelectedPlaces(allPlaces || []);
         setRouteGeometry(null);
     }, [activeTrip]);
 
@@ -196,8 +199,11 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         };
         await placeItemRepo.save(newPlace);
         await refreshTrips(activeTrip.id);
+        if (currentSubTab === 'timeline') {
+            await loadAllTripPlaces();
+        }
         toast.success(`已將「${newPlace.name}」加入 Day ${targetDayIndex + 1}`);
-    }, [activeTrip, selectedDayByTrip, refreshTrips]);
+    }, [activeTrip, selectedDayByTrip, refreshTrips, currentSubTab, loadAllTripPlaces]);
 
     const handleSyncCollab = useCallback(async () => {
         if (!activeTrip?.id) return;
@@ -262,22 +268,180 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         }
     }, [currentSubTab, loadAllTripPlaces]);
 
-    // 點選時間軸上的飯店時，在地圖上高亮該飯店
-    const handleSelectHotelForTimeline = (hotelId) => {
-        const hotel = (filteredHotels || []).find(h => h.id === hotelId);
-        if (hotel && hotel.lat && hotel.lng) {
-            setSelectedPlaces([
-                {
-                    id: hotel.id,
-                    name: hotel.name,
-                    lat: hotel.lat,
-                    lng: hotel.lng,
-                    address: hotel.address || hotel.city,
-                    isAnchorStart: true
-                }
-            ]);
+    // 依絕對日期 (YYYY-MM-DD) 整理當前旅程的每日景點，供全景時間軸精準對應（避免跨趟張冠李戴）
+    const placesByDateMap = useMemo(() => {
+        if (!activeTrip?.startDate) return null;
+        const startMs = parseIsoDateUtc(activeTrip.startDate);
+        if (startMs === null) return null;
+
+        const map = {};
+        const endMs = activeTrip.endDate ? parseIsoDateUtc(activeTrip.endDate) : startMs;
+        const totalDays =
+            endMs !== null && endMs >= startMs
+                ? Math.min(60, Math.round((endMs - startMs) / 86400000) + 1)
+                : 1;
+
+        for (let idx = 0; idx < totalDays; idx++) {
+            const dateStr = formatIsoDateUtc(startMs + idx * 86400000);
+            map[dateStr] = { dayIndex: idx, places: [] };
         }
-    };
+
+        const sorted = [...(allTripPlaces || [])].sort(
+            (a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0)
+        );
+        for (const p of sorted) {
+            const idx = Number.isInteger(p.dayIndex) ? p.dayIndex : 0;
+            const dateStr = formatIsoDateUtc(startMs + idx * 86400000);
+            if (!map[dateStr]) {
+                map[dateStr] = { dayIndex: idx, places: [] };
+            }
+            map[dateStr].places.push(p);
+        }
+
+        return map;
+    }, [activeTrip?.startDate, activeTrip?.endDate, allTripPlaces]);
+
+    // 點選時間軸上的飯店時，在地圖上高亮該飯店（同時相容 hotelId 字串與 hotel 物件）
+    const handleSelectHotelForTimeline = useCallback(
+        (hotelOrId) => {
+            const targetId = typeof hotelOrId === 'string' ? hotelOrId : hotelOrId?.id;
+            const hotel =
+                (filteredHotels || []).find((h) => h.id === targetId) ||
+                (rawHotels || []).find((h) => h.id === targetId) ||
+                (typeof hotelOrId === 'object' ? hotelOrId : null);
+
+            if (hotel && Number.isFinite(Number(hotel.lat)) && Number.isFinite(Number(hotel.lng))) {
+                setSelectedPlaces([
+                    {
+                        id: hotel.id,
+                        name: hotel.name,
+                        lat: Number(hotel.lat),
+                        lng: Number(hotel.lng),
+                        address: hotel.address || hotel.city || '',
+                        isAnchorStart: true,
+                    },
+                ]);
+                setRouteGeometry(null);
+                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                    setMobileActiveView('map');
+                }
+                toast.success(`📍 已在地圖定位飯店：${hotel.name}`);
+            } else {
+                toast.info(`「${hotel?.name || '此飯店'}」尚未設定經緯度座標，無法在地圖定位`);
+            }
+        },
+        [filteredHotels, rawHotels, setMobileActiveView]
+    );
+
+    // 點選時間軸上的趟次／航班「在地圖上查看」時，聚焦該趟次相關飯店與景點
+    const handleSelectTripForTimelineMap = useCallback(
+        (tripId) => {
+            const targetTrip = (filteredItinerary || []).find((t) => t.id === tripId);
+            if (!targetTrip) {
+                loadAllTripPlaces();
+                return;
+            }
+
+            const points = [];
+            const seenIds = new Set();
+
+            (targetTrip.matchedHotels || []).forEach((h) => {
+                if (
+                    h &&
+                    !seenIds.has(h.id) &&
+                    Number.isFinite(Number(h.lat)) &&
+                    Number.isFinite(Number(h.lng))
+                ) {
+                    seenIds.add(h.id);
+                    points.push({
+                        id: h.id,
+                        name: h.name,
+                        lat: Number(h.lat),
+                        lng: Number(h.lng),
+                        address: h.address || h.city || '',
+                        isAnchorStart: true,
+                    });
+                }
+            });
+
+            if (placesByDateMap) {
+                const tripDates = [
+                    ...(targetTrip.segments || []).map((s) => s.date),
+                    ...(targetTrip.segments || []).map((s) => s.arrivalDate),
+                    ...(targetTrip.matchedHotels || []).map((h) => h.checkIn),
+                    ...(targetTrip.matchedHotels || []).map((h) => h.checkOut),
+                    ...(targetTrip.matchedActivities || []).map((a) => a.startDate),
+                    ...(targetTrip.matchedActivities || []).map((a) => a.endDate),
+                ]
+                    .filter(Boolean)
+                    .sort();
+                const minD = targetTrip.startDate || tripDates[0];
+                const maxD = targetTrip.endDate || tripDates[tripDates.length - 1] || minD;
+                if (minD && maxD) {
+                    Object.entries(placesByDateMap).forEach(([dateStr, entry]) => {
+                        if (dateStr >= minD && dateStr <= maxD) {
+                            (entry.places || []).forEach((p) => {
+                                if (
+                                    p &&
+                                    !seenIds.has(p.id) &&
+                                    Number.isFinite(Number(p.lat)) &&
+                                    Number.isFinite(Number(p.lng))
+                                ) {
+                                    seenIds.add(p.id);
+                                    points.push(p);
+                                }
+                            });
+                        }
+                    });
+                }
+            }
+
+            if (points.length > 0) {
+                setSelectedPlaces(points);
+                setRouteGeometry(null);
+                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                    setMobileActiveView('map');
+                }
+                const label = tripLabels?.[tripId] || targetTrip.customLabel || '此趟次';
+                toast.success(`🗺️ 已在地圖聚焦「${label}」（${points.length} 個地點）`);
+            } else {
+                loadAllTripPlaces();
+                toast.info('此趟次尚無含座標的飯店或景點，已切換顯示全旅程地點');
+            }
+        },
+        [filteredItinerary, placesByDateMap, tripLabels, loadAllTripPlaces, setMobileActiveView]
+    );
+
+    const handleSelectDayPlacesForMap = useCallback(
+        (dayPlaces, dateStr) => {
+            const valid = (dayPlaces || []).filter(
+                (p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
+            );
+            if (valid.length > 0) {
+                setSelectedPlaces(valid);
+                setRouteGeometry(null);
+                if (typeof window !== 'undefined' && window.innerWidth < 1024) {
+                    setMobileActiveView('map');
+                }
+                toast.success(`📍 已在地圖聚焦 ${dateStr}（${valid.length} 個景點）`);
+            } else {
+                toast.info(`${dateStr} 的景點尚未設定經緯度座標`);
+            }
+        },
+        [setMobileActiveView]
+    );
+
+    const handleJumpToDayFromTimeline = useCallback(
+        (dayIndex) => {
+            if (!activeTrip?.id || typeof dayIndex !== 'number') return;
+            setSelectedDayByTrip((prev) => ({
+                ...(prev || {}),
+                [activeTrip.id]: dayIndex,
+            }));
+            setActiveTab('planner');
+        },
+        [activeTrip?.id, setSelectedDayByTrip, setActiveTab]
+    );
 
     if (isLoading) {
         return (
@@ -537,11 +701,12 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
                         {currentSubTab === 'timeline' && (
                             <div className="space-y-4">
-                                <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-xs text-indigo-800 flex items-center justify-between">
-                                    <span>💡 全景時間軸已與右側地圖連動，可隨時點擊各趟次與飯店查看詳細時序</span>
-                                    <button 
+                                <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex items-center justify-between gap-2">
+                                    <span>💡 全景時間軸已與右側地圖及每日行程連動，可點擊飯店、航班或日期快速定位</span>
+                                    <button
+                                        type="button"
                                         onClick={loadAllTripPlaces}
-                                        className="font-bold text-indigo-600 hover:underline shrink-0 ml-2"
+                                        className="font-bold text-indigo-600 dark:text-indigo-300 hover:underline shrink-0 ml-2"
                                     >
                                         重置地圖視野
                                     </button>
@@ -556,7 +721,12 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     onMoveSegmentToTrip={moveSegmentToTrip}
                                     onClearAllOverrides={clearAllOverrides}
                                     onSelectHotelForMap={handleSelectHotelForTimeline}
-                                    onSelectTripForMap={() => {}}
+                                    onSelectTripForMap={handleSelectTripForTimelineMap}
+                                    placesByDateMap={placesByDateMap}
+                                    onJumpToDay={handleJumpToDayFromTimeline}
+                                    onSelectDayPlacesForMap={handleSelectDayPlacesForMap}
+                                    onGoToReservations={() => setActiveTab('reservations')}
+                                    showLocalSearch={true}
                                 />
                             </div>
                         )}

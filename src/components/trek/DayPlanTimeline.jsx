@@ -82,6 +82,10 @@ import {
 import { getStoredTeamUser } from '../../services/auth/teamAuthService';
 import { copyToClipboard } from '../../utils/clipboard';
 import { TaxiCardModal } from './TaxiCardModal';
+import DayWeatherAndHotelHeader from './timeline/DayWeatherAndHotelHeader';
+import DayReservationsBanner from './timeline/DayReservationsBanner';
+import AddPlaceModal from './timeline/AddPlaceModal';
+import EditPlaceModal from './timeline/EditPlaceModal';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useI18n } from '../../i18n';
@@ -1284,334 +1288,33 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 })}
             </div>
 
-            {/* 2. 當日頂部卡片：日期含星期與天氣預報 */}
-            <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-gray-200 dark:border-slate-700/80 shadow-sm space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div>
-                        <h3 className="text-base font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 flex-wrap">
-                            <span>Day {activeDayInfo.dayIndex} 行程</span>
-                            <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                {activeDayInfo.date}
-                            </span>
-                            {activeDayMeta && (
-                                <span className={`text-xs font-extrabold px-1.5 py-0.5 rounded-md ${
-                                    activeDayMeta.isSunday
-                                        ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-600 dark:text-rose-300'
-                                        : activeDayMeta.isSaturday
-                                            ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-300'
-                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-                                }`}>
-                                    {activeDayMeta.label}
-                                </span>
-                            )}
-                        </h3>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                            共 {activeDayPlaces.length} 個行程停靠點
-                            {routeStats && (
-                                <span className="ml-2 font-bold text-indigo-600 dark:text-indigo-400">
-                                    · 全程約 {routeStats.distanceKm} km (約 {routeStats.durationMinutes} 分鐘)
-                                </span>
-                            )}
-                        </p>
-                    </div>
-
-                    {/* 天氣預報 Badge (含 v0.5.0 點擊展開穿搭建議) */}
-                    {currentWeather ? (() => {
-                        const cleanDesc = (currentWeather.condition || currentWeather.desc || '晴朗').replace(/\s*\(歷年氣候預估\)/, '');
-                        return (
-                            <button
-                                type="button"
-                                onClick={() => setShowOutfitAdvice((v) => !v)}
-                                className="text-left flex items-center gap-3 bg-gradient-to-br from-sky-50/90 via-sky-50/50 to-blue-50/30 dark:from-sky-950/50 dark:via-slate-800/80 dark:to-slate-900 hover:border-sky-300 dark:hover:border-sky-600 border border-sky-100/90 dark:border-sky-800/60 px-3.5 py-2 rounded-2xl shadow-2xs transition cursor-pointer"
-                                title={t('outfit.toggleHint', '點擊查看當日穿搭建議並加入行李清單')}
-                            >
-                                <span className="text-2xl shrink-0 select-none filter drop-shadow-xs">{currentWeather.icon}</span>
-                                <div className="min-w-0">
-                                <div className="flex items-center gap-1.5 flex-wrap leading-tight">
-                                    <span className="text-xs font-black text-slate-800 dark:text-slate-100 tracking-tight">
-                                        {cleanDesc}
-                                    </span>
-                                    {currentWeather.isHistoricalEstimate ? (
-                                        <span className="text-[10px] font-semibold bg-amber-100/80 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 px-1.5 py-0.2 rounded border border-amber-200/50 dark:border-amber-700/50 shrink-0">
-                                            歷年預估
-                                        </span>
-                                    ) : (
-                                        <span className="text-[10px] font-semibold bg-emerald-100/80 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 px-1.5 py-0.2 rounded border border-emerald-200/50 dark:border-emerald-700/50 shrink-0">
-                                            即時預報
-                                        </span>
-                                    )}
-                                    {currentDayLocation.label && (
-                                        <span className="text-[10px] font-bold bg-white dark:bg-slate-800 text-sky-700 dark:text-sky-300 px-1.5 py-0.2 rounded border border-sky-200/60 dark:border-sky-800 shadow-2xs flex items-center gap-0.5 shrink-0">
-                                            <MapPin className="w-2.5 h-2.5 shrink-0 text-sky-500" />
-                                            <span>{currentDayLocation.label}</span>
-                                        </span>
-                                    )}
-                                    <span className="text-[10px] font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-1.5 py-0.2 rounded border border-indigo-200/70 dark:border-indigo-800 flex items-center gap-0.5 shrink-0">
-                                        <Shirt className="w-2.5 h-2.5" />
-                                        <span>{t('outfit.btnLabel', '穿搭')}</span>
-                                        {showOutfitAdvice ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
-                                    </span>
-                                </div>
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2 font-mono">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
-                                        {currentWeather.tempMin}°C ~ {currentWeather.tempMax}°C
-                                    </span>
-                                    <span className="text-slate-300 dark:text-slate-600">·</span>
-                                    <span className={currentWeather.rainProb >= 40 ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 dark:text-slate-400'}>
-                                        💧 降雨 {currentWeather.rainProb}%
-                                    </span>
-                                </div>
-                            </div>
-                        </button>
-                    );
-                })() : (
-                    <div className="text-xs text-slate-400 bg-slate-50 dark:bg-slate-800 px-3 py-2 rounded-xl border border-dashed border-slate-200 dark:border-slate-700">
-                        載入天氣中...
-                    </div>
-                )}
-                </div>
-
-                {/* v0.5.0 功能 #8：Inline 天氣穿搭建議與一鍵加入行李清單面板 */}
-                {showOutfitAdvice && currentWeather && (() => {
-                    const outfit = getOutfitAdvice(currentWeather);
-                    if (!outfit) return null;
-                    return (
-                        <div className="rounded-xl p-3 bg-gradient-to-br from-indigo-50/70 via-sky-50/40 to-white dark:from-slate-800/90 dark:via-slate-800/70 dark:to-slate-900 border border-sky-200/80 dark:border-sky-800/60 space-y-2.5 animate-in fade-in duration-150">
-                            <div className="flex items-center justify-between gap-2 flex-wrap">
-                                <div className="flex items-center gap-2 flex-wrap">
-                                    <span className="text-xs font-black text-slate-800 dark:text-slate-100">{outfit.badge}</span>
-                                    {outfit.isHistoricalEstimate && (
-                                        <span className="text-[10px] font-semibold px-1.5 py-0.5 rounded bg-amber-100/90 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200/70 dark:border-amber-700/60">
-                                            {t('outfit.historicalNotice', '歷年同期氣候參考（出發前 16 天自動切換即時預報）')}
-                                        </span>
-                                    )}
-                                </div>
-                                <button
-                                    type="button"
-                                    onClick={() => setShowOutfitAdvice(false)}
-                                    className="text-[11px] font-bold text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 px-1.5 py-0.5 rounded"
-                                >
-                                    {t('common.close', '關閉')}
-                                </button>
-                            </div>
-                            <p className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">{outfit.summary}</p>
-                            <div className="flex flex-wrap gap-1.5">
-                                {outfit.layers.map((layer, i) => (
-                                    <span key={i} className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-800 border border-sky-200/70 dark:border-slate-700 text-slate-700 dark:text-slate-200">
-                                        {layer}
-                                    </span>
-                                ))}
-                            </div>
-                            {outfit.suggestedPacking.length > 0 && (
-                                <div className="pt-2 border-t border-sky-200/60 dark:border-slate-700/70 flex items-center gap-1.5 flex-wrap">
-                                    <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mr-1">
-                                        🎒 {t('outfit.quickPacking', '一鍵加入行李：')}
-                                    </span>
-                                    {outfit.suggestedPacking.map((item) => {
-                                        const alreadyInPacking = isPackingItemDuplicate(existingPackingItems, item.itemName);
-                                        return (
-                                            <button
-                                                key={item.itemName}
-                                                type="button"
-                                                disabled={alreadyInPacking || addingPackingName === item.itemName}
-                                                onClick={() => handleAddOutfitPackingItem(item)}
-                                                className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg border text-[11px] font-bold transition ${
-                                                    alreadyInPacking
-                                                        ? 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 cursor-default'
-                                                        : 'bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 border-indigo-200/80 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300 disabled:opacity-50'
-                                                }`}
-                                                title={alreadyInPacking ? '已在行李清單中' : item.notes}
-                                            >
-                                                {alreadyInPacking ? <Check className="w-3 h-3" /> : <Plus className="w-3 h-3" />}
-                                                <span>{item.itemName}{alreadyInPacking ? ' (已在行李)' : ''}</span>
-                                            </button>
-                                        );
-                                    })}
-                                </div>
-                            )}
-                        </div>
-                    );
-                })()}
-
-                {/* 當晚住宿 & 換宿日貼心提示條 */}
-                {hotelSwitchInfo && (() => {
-                    const targetHotel = hotelSwitchInfo.type === 'switch' ? hotelSwitchInfo.checkinHotel : hotelSwitchInfo.hotel;
-                    const hotelAddr = targetHotel?.accommodationDetails?.address || targetHotel?.address || '';
-                    const hotelConf = targetHotel?.confirmationCode || targetHotel?.confirmationNo || '';
-                    return (
-                        <div className={`rounded-xl px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-xs ${
-                            hotelSwitchInfo.type === 'switch'
-                                ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
-                                : hotelSwitchInfo.type === 'checkout'
-                                    ? 'bg-slate-50 dark:bg-slate-800/70 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
-                                    : 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200/80 dark:border-emerald-800/50 text-emerald-900 dark:text-emerald-200'
-                        }`}>
-                            <div className="flex items-center gap-2 min-w-0 flex-1">
-                                <span className="shrink-0 font-black">
-                                    {hotelSwitchInfo.type === 'switch'
-                                        ? '🧳 今日換宿'
-                                        : hotelSwitchInfo.type === 'checkout'
-                                            ? '🧳 今日退房'
-                                            : hotelSwitchInfo.type === 'checkin'
-                                                ? '🏨 今日入住'
-                                                : '🏨 今晚入住'}
-                                </span>
-                                <span className="truncate font-semibold">
-                                    {hotelSwitchInfo.type === 'switch'
-                                        ? `退房 ${hotelSwitchInfo.checkoutHotel.title} ➔ 入住 ${hotelSwitchInfo.checkinHotel.title}`
-                                        : targetHotel?.title}
-                                </span>
-                                {hotelConf && (
-                                    <button
-                                        type="button"
-                                        onClick={() => copyToClipboard(hotelConf, '訂房確認號')}
-                                        className="shrink-0 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/80 dark:bg-slate-800 border border-current/20 font-mono text-[10px] font-bold hover:opacity-80 transition"
-                                        title="一鍵複製訂房確認號"
-                                    >
-                                        <span>#{hotelConf}</span>
-                                        <Copy className="w-2.5 h-2.5" />
-                                    </button>
-                                )}
-                            </div>
-                            <div className="flex items-center gap-1.5 shrink-0">
-                                {hotelAddr && (
-                                    <button
-                                        type="button"
-                                        onClick={() => copyToClipboard(hotelAddr, '飯店地址')}
-                                        className="px-2 py-0.5 rounded-lg bg-white/80 dark:bg-slate-800 hover:bg-white border border-current/15 text-[11px] font-bold flex items-center gap-1 transition"
-                                        title="複製飯店地址"
-                                    >
-                                        <Copy className="w-3 h-3" />
-                                        <span className="hidden sm:inline">複製地址</span>
-                                    </button>
-                                )}
-                                <button
-                                    type="button"
-                                    onClick={() => setTaxiCardTarget({
-                                        title: targetHotel?.title,
-                                        address: hotelAddr,
-                                        confirmationNo: hotelConf,
-                                        subtitle: hotelSwitchInfo.type === 'switch' ? '今日入住飯店' : undefined,
-                                    })}
-                                    className="px-2 py-0.5 rounded-lg bg-amber-400/90 hover:bg-amber-400 text-slate-950 text-[11px] font-black flex items-center gap-1 shadow-2xs transition"
-                                    title="開啟大字地址卡，方便直接出示給計程車司機或飯店櫃檯"
-                                >
-                                    <span>🚕 大字卡</span>
-                                </button>
-                            </div>
-                        </div>
-                    );
-                })()}
-            </div>
+            {/* 2. 當日頂部卡片：日期含星期、天氣預報、穿搭建議與住宿提示 */}
+            <DayWeatherAndHotelHeader
+                activeDayInfo={activeDayInfo}
+                activeDayMeta={activeDayMeta}
+                placesCount={activeDayPlaces.length}
+                routeStats={routeStats}
+                currentWeather={currentWeather}
+                currentDayLocation={currentDayLocation}
+                showOutfitAdvice={showOutfitAdvice}
+                onToggleOutfitAdvice={() => setShowOutfitAdvice((v) => !v)}
+                onCloseOutfitAdvice={() => setShowOutfitAdvice(false)}
+                existingPackingItems={existingPackingItems}
+                addingPackingName={addingPackingName}
+                onAddOutfitPackingItem={handleAddOutfitPackingItem}
+                hotelSwitchInfo={hotelSwitchInfo}
+                onOpenTaxiCard={setTaxiCardTarget}
+                t={t}
+            />
 
             {/* 2.5 當日交通、住宿與活動整合時序卡片 */}
-            {dayReservations.length > 0 ? (
-                <div className="bg-slate-900 text-white rounded-xl p-3.5 shadow-sm space-y-2.5">
-                    <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                            <Plane className="w-3.5 h-3.5 text-indigo-400" />
-                            <span>當日交通與住宿排程 ({dayReservations.length})</span>
-                        </span>
-                        {unmergedDayActivities.length > 0 ? (
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                                <button
-                                    type="button"
-                                    onClick={handleSyncDayActivitiesToTimeline}
-                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-white text-[11px] font-bold shadow-xs transition cursor-pointer"
-                                    title="將當日這些活動正式匯入下方互動時間軸，即可使用停留重算、Plan B、營業預警與路線繪製"
-                                >
-                                    <Sparkles className="w-3 h-3 text-amber-200" />
-                                    <span>同步本日 ({unmergedDayActivities.length}) 至時間軸</span>
-                                </button>
-                                <button
-                                    type="button"
-                                    onClick={handleSyncAllTripActivitiesToTimeline}
-                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-100 text-[11px] font-bold border border-slate-600 transition cursor-pointer"
-                                    title="一次將整趟旅程所有天數的未整合活動全部同步至對應日期時間軸"
-                                >
-                                    <span>整趟全部同步</span>
-                                </button>
-                            </div>
-                        ) : (
-                            <span className="text-[10px] text-emerald-300 font-medium">✅ 已整合至時間表</span>
-                        )}
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                        {dayReservations.map(res => {
-                            const isFlight = res.type === 'flight';
-                            const isHotel = res.type === 'hotel' || res.type === 'accommodation';
-                            const checkIn = res.accommodationDetails?.checkInDate?.slice(0, 10);
-                            const checkOut = res.accommodationDetails?.checkOutDate?.slice(0, 10);
-                            const isCheckInDay = checkIn === activeDayInfo.date;
-                            const isCheckOutDay = checkOut === activeDayInfo.date;
-
-                            return (
-                                <div 
-                                    key={res.id} 
-                                    className="bg-slate-800/90 border border-slate-700/80 rounded-lg p-2.5 flex items-start gap-2.5 hover:bg-slate-800 transition"
-                                >
-                                    <div className="p-1.5 rounded-md bg-indigo-500/20 text-indigo-300 shrink-0 mt-0.5">
-                                        {isFlight ? <Plane className="w-4 h-4" /> : isHotel ? <Hotel className="w-4 h-4" /> : <Ticket className="w-4 h-4" />}
-                                    </div>
-                                    <div className="flex-1 min-w-0">
-                                        <div className="flex items-center justify-between gap-1">
-                                            <span className="text-xs font-bold text-white truncate">
-                                                {isFlight 
-                                                    ? `${res.flightDetails?.airline || ''} ${res.flightDetails?.flightNumber || res.title}`
-                                                    : isHotel 
-                                                        ? (res.accommodationDetails?.hotelName || res.title)
-                                                        : res.title
-                                                }
-                                            </span>
-                                            {isHotel && (
-                                                <span className={`text-[10px] px-1.5 py-0.2 rounded font-bold shrink-0 ${
-                                                    isCheckInDay ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' :
-                                                    isCheckOutDay ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' :
-                                                    'bg-sky-500/20 text-sky-300 border border-sky-500/30'
-                                                }`}>
-                                                    {isCheckInDay ? '辦理入住' : isCheckOutDay ? '辦理退房' : '住宿中'}
-                                                </span>
-                                            )}
-                                            {isFlight && res.confirmationCode && (
-                                                <span className="text-[10px] font-mono bg-indigo-500/30 text-indigo-200 px-1 rounded shrink-0">
-                                                    {res.confirmationCode}
-                                                </span>
-                                            )}
-                                        </div>
-
-                                        {isFlight && (
-                                            <div className="text-[11px] text-slate-300 mt-1 flex items-center gap-1.5">
-                                                <span className="font-semibold text-indigo-300">
-                                                    {res.flightDetails?.from || '出發站'} ➔ {res.flightDetails?.to || '抵達站'}
-                                                </span>
-                                                {(res.flightDetails?.departureTime || res.flightDetails?.arrivalTime) && (
-                                                    <span className="text-slate-400 text-[10px]">
-                                                        {res.flightDetails?.departureTime ? res.flightDetails.departureTime.slice(11, 16) : ''}
-                                                        {res.flightDetails?.arrivalTime ? ` ~ ${res.flightDetails.arrivalTime.slice(11, 16)}` : ''}
-                                                    </span>
-                                                )}
-                                            </div>
-                                        )}
-
-                                        {isHotel && (
-                                            <div className="text-[11px] text-slate-400 mt-0.5 truncate">
-                                                {res.accommodationDetails?.address || res.notes || '已確認預約'}
-                                            </div>
-                                        )}
-
-                                        {!isFlight && !isHotel && (
-                                            <div className="text-[11px] text-slate-400 mt-0.5">
-                                                {res.activityDetails?.location || res.notes || '票券憑證'}
-                                            </div>
-                                        )}
-                                    </div>
-                                </div>
-                            );
-                        })}
-                    </div>
-                </div>
-            ) : null}
+            <DayReservationsBanner
+                dayReservations={dayReservations}
+                unmergedDayActivities={unmergedDayActivities}
+                activeDayDate={activeDayInfo.date}
+                onSyncDayActivities={handleSyncDayActivitiesToTimeline}
+                onSyncAllTripActivities={handleSyncAllTripActivitiesToTimeline}
+            />
 
             {/* 3. 工具列：Undo/Redo、智慧最佳化、大眾運輸、公路旅行模式、外部導航 */}
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -2307,339 +2010,59 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 )}
             </div>
 
-            {/* 5. 新增景點 Modal (Nominatim 搜尋 + 即時維基圖文) */}
-            {isAddModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="flex items-center justify-between mb-3">
-                            <h3 className="font-bold text-base flex items-center gap-2">
-                                <MapPin className="w-5 h-5 text-indigo-600" /> 加入景點
-                            </h3>
-                            <button onClick={() => setIsAddModalOpen(false)} className="text-slate-400 hover:text-slate-600">&times;</button>
-                        </div>
+            {/* 5. 新增景點 Modal */}
+            <AddPlaceModal
+                isOpen={isAddModalOpen}
+                onClose={() => setIsAddModalOpen(false)}
+                tripDays={tripDays}
+                targetDayIndex={addPlaceTargetDayIndex}
+                onTargetDayChange={setAddPlaceTargetDayIndex}
+                searchQuery={searchQuery}
+                onSearchQueryChange={setSearchQuery}
+                isSearching={isSearching}
+                searchResults={searchResults}
+                onSearchSubmit={handleSearch}
+                onSelectResult={handleAddPlace}
+            />
 
-                        {tripDays.length > 0 && (
-                            <div className="flex items-center gap-2 mb-3 bg-indigo-50/60 p-2.5 rounded-xl border border-indigo-100 text-xs">
-                                <Calendar className="w-4 h-4 text-indigo-600 shrink-0" />
-                                <span className="font-bold text-slate-700 shrink-0">加入至日程：</span>
-                                <select
-                                    value={addPlaceTargetDayIndex}
-                                    onChange={(e) => setAddPlaceTargetDayIndex(Number(e.target.value))}
-                                    className="flex-1 bg-white border border-gray-300 rounded-lg px-2.5 py-1 text-xs font-bold text-slate-700 focus:outline-none focus:border-indigo-500"
-                                >
-                                    {tripDays.map((d, dIdx) => (
-                                        <option key={d.date} value={dIdx}>
-                                            Day {d.dayIndex} ({d.date})
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        )}
-
-                        <form onSubmit={handleSearch} className="flex gap-2 mb-4">
-                            <input
-                                type="text"
-                                placeholder="輸入景點、餐廳或地名 (例如: 東京鐵塔, 淺草寺)"
-                                value={searchQuery}
-                                onChange={(e) => setSearchQuery(e.target.value)}
-                                className="flex-1 border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                                autoFocus
-                            />
-                            <button
-                                type="submit"
-                                disabled={isSearching}
-                                className="px-4 py-2 bg-indigo-600 text-white rounded-xl text-sm font-bold hover:bg-indigo-500 transition flex items-center gap-1"
-                            >
-                                {isSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                                <span>搜尋</span>
-                            </button>
-                        </form>
-
-                        <div className="max-h-72 overflow-y-auto space-y-2">
-                            {searchResults.length === 0 && !isSearching && (
-                                <p className="text-xs text-slate-400 text-center py-6">請輸入關鍵字搜尋 OpenStreetMap 開放圖資</p>
-                            )}
-                            {searchResults.map((res) => (
-                                <div
-                                    key={res.id}
-                                    onClick={() => handleAddPlace(res)}
-                                    className="p-3 rounded-xl border border-gray-200 hover:border-indigo-500 hover:bg-indigo-50/30 cursor-pointer transition flex items-center justify-between gap-3"
-                                >
-                                    <div className="truncate">
-                                        <div className="font-bold text-sm text-slate-800">{res.name}</div>
-                                        <div className="text-xs text-slate-400 truncate">{res.address}</div>
-                                    </div>
-                                    <button className="px-3 py-1 bg-indigo-600 text-white text-xs font-bold rounded-lg shrink-0">
-                                        加入
-                                    </button>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* 6. 修改景點 Modal (v0.5.0 UX-01：max-h-[90vh] 可捲動 + 暗色模式 + 停留時間 + 營業時間/公休日 + OSM 查詢) */}
-            {editingPlace && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-gray-100 dark:border-slate-800 shrink-0">
-                            <h3 className="font-bold text-base flex items-center gap-2">
-                                <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                                <span>修改景點資訊</span>
-                            </h3>
-                            <button
-                                onClick={() => setEditingPlace(null)}
-                                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg leading-none"
-                            >
-                                &times;
-                            </button>
-                        </div>
-                        <form onSubmit={handleSaveEditPlace} className="flex flex-col min-h-0 flex-1">
-                            <div className="overflow-y-auto px-6 py-4 space-y-3.5">
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                                        <Calendar className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                                        <span>所屬日程 (更換日期)</span>
-                                    </label>
-                                    <select
-                                        value={editPlaceDayIndex}
-                                        onChange={(e) => setEditPlaceDayIndex(Number(e.target.value))}
-                                        className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-semibold text-slate-700 dark:text-slate-100 focus:outline-none focus:border-indigo-500 bg-white dark:bg-slate-800"
-                                    >
-                                        {tripDays.map((d, dIdx) => (
-                                            <option key={d.date} value={dIdx}>
-                                                Day {d.dayIndex} ({d.date})
-                                            </option>
-                                        ))}
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                                        <Clock className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                                        <span>預計時間 (HH:mm)</span>
-                                    </label>
-                                    <input
-                                        type="time"
-                                        value={editPlaceTime}
-                                        onChange={(e) => setEditPlaceTime(e.target.value)}
-                                        className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm font-mono font-semibold text-slate-700 dark:text-slate-100 focus:outline-none focus:border-indigo-500 bg-white dark:bg-slate-800"
-                                    />
-                                </div>
-                            </div>
-
-                            {/* v0.5.0 功能 #1：預計停留時間快選 + 骨牌順延選項 (R-06) */}
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1 flex items-center gap-1">
-                                    <Timer className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                                    <span>預計停留時間（分鐘）</span>
-                                </label>
-                                <div className="flex items-center gap-1.5 flex-wrap">
-                                    {[30, 60, 90, 120].map((m) => (
-                                        <button
-                                            key={m}
-                                            type="button"
-                                            onClick={() => setEditPlaceDurationMin(String(m))}
-                                            className={`px-2.5 py-1 rounded-lg text-xs font-bold border transition ${
-                                                Number(editPlaceDurationMin) === m
-                                                    ? 'bg-amber-500 text-white border-amber-500'
-                                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:border-amber-400'
-                                            }`}
-                                        >
-                                            {m}分
-                                        </button>
-                                    ))}
-                                    <input
-                                        type="number"
-                                        min="0"
-                                        max="1440"
-                                        placeholder="自訂"
-                                        value={editPlaceDurationMin}
-                                        onChange={(e) => setEditPlaceDurationMin(e.target.value)}
-                                        className="w-20 border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-amber-500"
-                                    />
-                                </div>
-                                {Number(editPlaceDayIndex) === (editingPlace.dayIndex ?? selectedDayIndex) && (
-                                    <label className="mt-2 flex items-center gap-2 text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/70 dark:border-amber-800/50 rounded-lg px-2.5 py-1.5 cursor-pointer">
-                                        <input
-                                            type="checkbox"
-                                            checked={editCascadeFollowing}
-                                            onChange={(e) => setEditCascadeFollowing(e.target.checked)}
-                                            className="rounded border-amber-400 text-amber-600 focus:ring-amber-500"
-                                        />
-                                        <span>儲存時順延後續未鎖定景點時間（鎖定站不動，支援 Ctrl+Z）</span>
-                                    </label>
-                                )}
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">景點名稱</label>
-                                <input
-                                    type="text"
-                                    required
-                                    value={editPlaceName}
-                                    onChange={(e) => setEditPlaceName(e.target.value)}
-                                    className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">地址 / 備註資訊</label>
-                                <textarea
-                                    rows="2"
-                                    value={editPlaceAddress}
-                                    onChange={(e) => setEditPlaceAddress(e.target.value)}
-                                    className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                                />
-                            </div>
-
-                            {/* v0.5.0 功能 #4：可折疊營業時間與公休日設定 + 免費 OSM 查詢 */}
-                            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
-                                <button
-                                    type="button"
-                                    onClick={() => setShowOhSection((v) => !v)}
-                                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/80 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200"
-                                >
-                                    <span className="flex items-center gap-1.5">
-                                        <Clock className="w-3.5 h-3.5 text-amber-600" />
-                                        <span>營業時間與公休日預警</span>
-                                        {(editOhOpen || editOhIs24h || editOhClosedDays.length > 0) && (
-                                            <span className="text-[10px] px-1.5 py-0.2 rounded bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200">已設定</span>
-                                        )}
-                                    </span>
-                                    {showOhSection ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                                </button>
-                                {showOhSection && (
-                                    <div className="p-3 space-y-2.5 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700">
-                                        <div className="flex items-center justify-between gap-2">
-                                            <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 cursor-pointer">
-                                                <input
-                                                    type="checkbox"
-                                                    checked={editOhIs24h}
-                                                    onChange={(e) => setEditOhIs24h(e.target.checked)}
-                                                    className="rounded border-slate-300 text-indigo-600"
-                                                />
-                                                <span>24 小時營業（不觸發打烊預警）</span>
-                                            </label>
-                                            <button
-                                                type="button"
-                                                onClick={handleLookupOsmHours}
-                                                disabled={isFetchingOsmOh}
-                                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 disabled:opacity-50"
-                                            >
-                                                {isFetchingOsmOh ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
-                                                <span>自動查 OSM</span>
-                                            </button>
-                                        </div>
-                                        {!editOhIs24h && (
-                                            <>
-                                                <div className="grid grid-cols-2 gap-2">
-                                                    <div>
-                                                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">開門時間</label>
-                                                        <input
-                                                            type="time"
-                                                            value={editOhOpen}
-                                                            onChange={(e) => setEditOhOpen(e.target.value)}
-                                                            className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
-                                                        />
-                                                    </div>
-                                                    <div>
-                                                        <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">打烊時間（支援跨夜）</label>
-                                                        <input
-                                                            type="time"
-                                                            value={editOhClose}
-                                                            onChange={(e) => setEditOhClose(e.target.value)}
-                                                            className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
-                                                        />
-                                                    </div>
-                                                </div>
-                                                <div>
-                                                    <label className="block text-[11px] font-semibold text-slate-500 dark:text-slate-400 mb-1">每週公休日（點擊切換）</label>
-                                                    <div className="flex items-center gap-1">
-                                                        {['日', '一', '二', '三', '四', '五', '六'].map((lbl, dIdx) => {
-                                                            const active = editOhClosedDays.includes(dIdx);
-                                                            return (
-                                                                <button
-                                                                    key={dIdx}
-                                                                    type="button"
-                                                                    onClick={() => setEditOhClosedDays((prev) => (prev.includes(dIdx) ? prev.filter((x) => x !== dIdx) : [...prev, dIdx]))}
-                                                                    className={`flex-1 py-1 rounded-lg text-xs font-bold border transition ${
-                                                                        active
-                                                                            ? 'bg-rose-600 text-white border-rose-600'
-                                                                            : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-rose-300'
-                                                                    }`}
-                                                                >
-                                                                    {lbl}
-                                                                </button>
-                                                            );
-                                                        })}
-                                                    </div>
-                                                </div>
-                                            </>
-                                        )}
-                                        {editOhRawOsm && (
-                                            <p className="text-[10px] font-mono text-slate-400 truncate" title={editOhRawOsm}>
-                                                OSM 原文：{editOhRawOsm}
-                                            </p>
-                                        )}
-                                    </div>
-                                )}
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">景點評分 (1–5★)</label>
-                                    <div className="flex items-center gap-1 pt-1">
-                                        {[1, 2, 3, 4, 5].map((star) => (
-                                            <button
-                                                key={star}
-                                                type="button"
-                                                onClick={() => setEditPlaceRating(editPlaceRating === star ? 0 : star)}
-                                                className={`text-lg leading-none transition ${star <= editPlaceRating ? 'text-amber-400 scale-110' : 'text-slate-300 hover:text-amber-300'}`}
-                                            >
-                                                ★
-                                            </button>
-                                        ))}
-                                    </div>
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">自訂照片 (壓縮上傳)</label>
-                                    <label className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-slate-200 dark:border-slate-700 text-[11px] font-bold text-slate-700 dark:text-slate-200 cursor-pointer">
-                                        <span>📷 選擇照片</span>
-                                        <input type="file" accept="image/*" className="hidden" onChange={handleUploadCustomPhoto} />
-                                    </label>
-                                </div>
-                            </div>
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">自訂照片網址 (僅限 https://)</label>
-                                <input
-                                    type="text"
-                                    placeholder="https://..."
-                                    value={editPlacePhotoUrl}
-                                    onChange={(e) => setEditPlacePhotoUrl(e.target.value)}
-                                    className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-1.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                                />
-                            </div>
-                            </div>
-                            <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-gray-100 dark:border-slate-800 shrink-0">
-                                <button
-                                    type="button"
-                                    onClick={() => setEditingPlace(null)}
-                                    className="px-4 py-2 text-xs font-bold text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
-                                >
-                                    取消
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-sm transition"
-                                >
-                                    儲存修改
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
+            {/* 6. 修改景點 Modal */}
+            <EditPlaceModal
+                editingPlace={editingPlace}
+                onClose={() => setEditingPlace(null)}
+                onSubmit={handleSaveEditPlace}
+                tripDays={tripDays}
+                selectedDayIndex={selectedDayIndex}
+                editPlaceDayIndex={editPlaceDayIndex}
+                setEditPlaceDayIndex={setEditPlaceDayIndex}
+                editPlaceTime={editPlaceTime}
+                setEditPlaceTime={setEditPlaceTime}
+                editPlaceDurationMin={editPlaceDurationMin}
+                setEditPlaceDurationMin={setEditPlaceDurationMin}
+                editCascadeFollowing={editCascadeFollowing}
+                setEditCascadeFollowing={setEditCascadeFollowing}
+                editPlaceName={editPlaceName}
+                setEditPlaceName={setEditPlaceName}
+                editPlaceAddress={editPlaceAddress}
+                setEditPlaceAddress={setEditPlaceAddress}
+                showOhSection={showOhSection}
+                setShowOhSection={setShowOhSection}
+                editOhIs24h={editOhIs24h}
+                setEditOhIs24h={setEditOhIs24h}
+                editOhOpen={editOhOpen}
+                setEditOhOpen={setEditOhOpen}
+                editOhClose={editOhClose}
+                setEditOhClose={setEditOhClose}
+                editOhClosedDays={editOhClosedDays}
+                setEditOhClosedDays={setEditOhClosedDays}
+                editOhRawOsm={editOhRawOsm}
+                isFetchingOsmOh={isFetchingOsmOh}
+                onLookupOsmHours={handleLookupOsmHours}
+                editPlaceRating={editPlaceRating}
+                setEditPlaceRating={setEditPlaceRating}
+                editPlacePhotoUrl={editPlacePhotoUrl}
+                setEditPlacePhotoUrl={setEditPlacePhotoUrl}
+                onUploadCustomPhoto={handleUploadCustomPhoto}
+            />
             {/* 7. 給計程車司機看大字地址卡 */}
             <TaxiCardModal
                 isOpen={Boolean(taxiCardTarget)}

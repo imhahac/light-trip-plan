@@ -1,40 +1,208 @@
 import { useMemo } from 'react';
 
+const ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const MS_PER_DAY = 86400000;
+
+export const DEFAULT_MAX_CONTINUOUS_DAYS = 45;
+export const DEFAULT_MAX_INLINE_GAP_DAYS = 7;
+
+export function parseIsoDateUtc(dateStr) {
+    if (typeof dateStr !== 'string') return null;
+    const match = ISO_DATE_RE.exec(dateStr.trim());
+    if (!match) return null;
+    const y = Number(match[1]);
+    const m = Number(match[2]);
+    const d = Number(match[3]);
+    const ms = Date.UTC(y, m - 1, d);
+    const check = new Date(ms);
+    if (
+        check.getUTCFullYear() !== y ||
+        check.getUTCMonth() !== m - 1 ||
+        check.getUTCDate() !== d
+    ) {
+        return null;
+    }
+    return ms;
+}
+
+export function formatIsoDateUtc(ms) {
+    return new Date(ms).toISOString().slice(0, 10);
+}
+
+export function diffDaysUtc(startMs, endMs) {
+    return Math.round((endMs - startMs) / MS_PER_DAY);
+}
+
+/**
+ * 純函式版行程時間軸計算（方便直接進行單元測試）
+ */
+export function buildTripSchedule(
+    segments = [],
+    matchedHotels = [],
+    matchedActivities = [],
+    options = {}
+) {
+    const {
+        includeIntermediateDays = true,
+        maxContinuousDays = DEFAULT_MAX_CONTINUOUS_DAYS,
+        maxInlineGapDays = DEFAULT_MAX_INLINE_GAP_DAYS,
+        placesByDateMap = null,
+    } = options;
+
+    const safeSegments = Array.isArray(segments) ? segments : [];
+    const safeHotels = Array.isArray(matchedHotels) ? matchedHotels : [];
+    const safeActivities = Array.isArray(matchedActivities) ? matchedActivities : [];
+
+    const rawDates = [
+        ...safeSegments.map((s) => s?.date),
+        ...safeSegments.map((s) => s?.arrivalDate),
+        ...safeHotels.map((h) => h?.checkIn),
+        ...safeHotels.map((h) => h?.checkOut),
+        ...safeActivities
+            .filter((a) => !a?.endDate || a.endDate === a.startDate)
+            .map((a) => a?.startDate),
+    ];
+
+    const dateSet = new Set();
+    for (const d of rawDates) {
+        if (parseIsoDateUtc(d) !== null) dateSet.add(d.trim());
+    }
+
+    if (dateSet.size === 0) return [];
+
+    const initialSorted = Array.from(dateSet).sort();
+    const minDateStr = initialSorted[0];
+    const maxDateStr = initialSorted[initialSorted.length - 1];
+
+    // 僅納入落在此趟行程日期區間內的每日景點日期，避免跨趟污染
+    if (placesByDateMap && typeof placesByDateMap === 'object') {
+        for (const [dateStr, entry] of Object.entries(placesByDateMap)) {
+            if (
+                entry?.places?.length > 0 &&
+                parseIsoDateUtc(dateStr) !== null &&
+                dateStr >= minDateStr &&
+                dateStr <= maxDateStr
+            ) {
+                dateSet.add(dateStr);
+            }
+        }
+    }
+
+    const sortedEventDates = Array.from(dateSet).sort();
+    const minMs = parseIsoDateUtc(sortedEventDates[0]);
+    const maxMs = parseIsoDateUtc(sortedEventDates[sortedEventDates.length - 1]);
+    const totalSpanDays = diffDaysUtc(minMs, maxMs) + 1;
+
+    const buildDayEntry = (dateStr, ms, isIntermediate = false) => {
+        const dayNum = diffDaysUtc(minMs, ms) + 1;
+        const flights = safeSegments.filter((s) => s?.date === dateStr);
+        const checkIns = safeHotels.filter((h) => h?.checkIn === dateStr);
+        const checkOuts = safeHotels.filter((h) => h?.checkOut === dateStr);
+        const stayingHotels = safeHotels.filter(
+            (h) => h?.checkIn && h?.checkOut && h.checkIn < dateStr && dateStr < h.checkOut
+        );
+        const activities = safeActivities.filter(
+            (a) => a?.startDate === dateStr && (!a?.endDate || a.endDate === a.startDate)
+        );
+        const placesEntry = placesByDateMap?.[dateStr] || null;
+        const dayPlaces = placesEntry?.places || [];
+        const isFreeDay =
+            flights.length === 0 &&
+            checkIns.length === 0 &&
+            checkOuts.length === 0 &&
+            activities.length === 0 &&
+            dayPlaces.length === 0;
+
+        return {
+            type: 'day',
+            dateStr,
+            dayNum,
+            isIntermediate,
+            isFreeDay,
+            flights,
+            checkIns,
+            checkOuts,
+            stayingHotels,
+            activities,
+            dayPlaces,
+            dayPlacesIndex: placesEntry?.dayIndex ?? null,
+        };
+    };
+
+    const result = [];
+
+    for (let i = 0; i < sortedEventDates.length; i++) {
+        const currDate = sortedEventDates[i];
+        const currMs = parseIsoDateUtc(currDate);
+
+        if (i > 0 && includeIntermediateDays) {
+            const prevDate = sortedEventDates[i - 1];
+            const prevMs = parseIsoDateUtc(prevDate);
+            const gap = diffDaysUtc(prevMs, currMs) - 1;
+
+            if (gap > 0) {
+                if (totalSpanDays <= maxContinuousDays && gap <= maxInlineGapDays) {
+                    for (let k = 1; k <= gap; k++) {
+                        const midMs = prevMs + k * MS_PER_DAY;
+                        const midDateStr = formatIsoDateUtc(midMs);
+                        result.push(buildDayEntry(midDateStr, midMs, true));
+                    }
+                } else {
+                    const fromDate = formatIsoDateUtc(prevMs + MS_PER_DAY);
+                    const toDate = formatIsoDateUtc(currMs - MS_PER_DAY);
+                    const gapStayingHotels = safeHotels.filter(
+                        (h) => h?.checkIn && h?.checkOut && h.checkIn <= prevDate && currDate <= h.checkOut
+                    );
+                    result.push({
+                        type: 'gap',
+                        id: `gap-${prevDate}-${currDate}`,
+                        fromDate,
+                        toDate,
+                        gapDays: gap,
+                        stayingHotels: gapStayingHotels,
+                    });
+                }
+            }
+        }
+
+        result.push(buildDayEntry(currDate, currMs, false));
+    }
+
+    return result;
+}
+
 /**
  * useTripSchedule.js ── 行程時間軸佈局 Hook (Timeline Layout)
- * 
- * 🎨 運作邏輯:
- * 1. 收集所有相關日期: 航班出發/抵達、飯店 Check-in/Out、活動日期。
- * 2. 過濾重複並升冪排序，決定行程涵蓋的所有「關鍵日期」。
- * 3. 以第一個日期為 Day 1，計算各日期對應的相對天數 (dayNum)。
- * 4. 將航段、飯店、活動分別過濾並歸類至對應的日期物件中，供 UI 渲染。
  */
-export const useTripSchedule = (segments, matchedHotels, matchedActivities) => {
-    return useMemo(() => {
-        const dateSet = new Set([
-            ...segments.map(s => s.date),
-            ...segments.map(s => s.arrivalDate).filter(Boolean),
-            ...matchedHotels.map(h => h.checkIn).filter(Boolean),
-            ...matchedHotels.map(h => h.checkOut).filter(Boolean),
-            ...matchedActivities.filter(a => !a.endDate || a.endDate === a.startDate).map(a => a.startDate).filter(Boolean)
-        ]);
-        const sortedDates = Array.from(dateSet).sort();
-        const minDate = sortedDates.length > 0 ? new Date(sortedDates[0]) : null;
+export const useTripSchedule = (
+    segments,
+    matchedHotels,
+    matchedActivities,
+    options = {}
+) => {
+    const {
+        includeIntermediateDays = true,
+        maxContinuousDays = DEFAULT_MAX_CONTINUOUS_DAYS,
+        maxInlineGapDays = DEFAULT_MAX_INLINE_GAP_DAYS,
+        placesByDateMap = null,
+    } = options;
 
-        return sortedDates.map(dateStr => {
-            const currDate = new Date(dateStr);
-            const diffTime = Math.abs(currDate - minDate);
-            // new Date("YYYY-MM-DD") is used. The difference in days should be stable even across timezones 
-            // as long as the same midnight UTC timestamp concept is used, but we stick to the project's logic.
-            const dayNum = Math.round(diffTime / (1000 * 60 * 60 * 24)) + 1;
-            
-            return {
-                dateStr, dayNum,
-                flights: segments.filter(s => s.date === dateStr),
-                checkIns: matchedHotels.filter(h => h.checkIn === dateStr),
-                checkOuts: matchedHotels.filter(h => h.checkOut === dateStr),
-                activities: matchedActivities.filter(a => a.startDate === dateStr && (!a.endDate || a.endDate === a.startDate))
-            };
-        });
-    }, [segments, matchedHotels, matchedActivities]);
+    return useMemo(
+        () =>
+            buildTripSchedule(segments, matchedHotels, matchedActivities, {
+                includeIntermediateDays,
+                maxContinuousDays,
+                maxInlineGapDays,
+                placesByDateMap,
+            }),
+        [
+            segments,
+            matchedHotels,
+            matchedActivities,
+            includeIntermediateDays,
+            maxContinuousDays,
+            maxInlineGapDays,
+            placesByDateMap,
+        ]
+    );
 };
