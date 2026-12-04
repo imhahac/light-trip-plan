@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { splitEqual, splitByWeights, calculateNetBalances } from '../splitCalculator';
-import { calculateSettleUpTransactions } from '../settleUpService';
+import { calculateSettleUpTransactions, calculateSettleUpReport } from '../settleUpService';
 
 describe('Costs & Settle-up Algorithms', () => {
     it('should split equally using Largest Remainder without penny discrepancy', () => {
@@ -78,9 +78,23 @@ describe('Costs & Settle-up Algorithms', () => {
         expect(totalPaid).toBe(66); // Charlie absorbed the +1 discrepancy down to 66
     });
 
-    it('F-05: should NOT silently absorb large corrupted imbalances into a single member', () => {
+    it('F-05: should NOT silently absorb large corrupted imbalances into a single member and should expose imbalance flag', () => {
         // Corrupted expense: Alice +1000, Bob -600 (netSum = +400, far beyond rounding tolerance)
         const txs = calculateSettleUpTransactions({ Alice: 1000, Bob: -600 }, 'Alice');
         expect(txs).toEqual([{ from: 'Bob', to: 'Alice', amount: 600 }]);
+
+        const report = calculateSettleUpReport({ Alice: 1000, Bob: -600 }, 'Alice');
+        expect(report.hasUnresolvedImbalance).toBe(true);
+        expect(report.imbalance).toBe(400);
+    });
+
+    it('preserves minor currency cents precision when decimals = 2 (USD / EUR)', () => {
+        const report = calculateSettleUpReport(
+            { Alice: 12.35, Bob: -12.35 },
+            'Alice',
+            { decimals: 2 }
+        );
+        expect(report.hasUnresolvedImbalance).toBe(false);
+        expect(report.transactions).toEqual([{ from: 'Bob', to: 'Alice', amount: 12.35 }]);
     });
 });

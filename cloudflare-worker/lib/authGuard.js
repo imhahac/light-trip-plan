@@ -60,12 +60,12 @@ export async function checkTripMemberAccess(env, auth, channel, requiredPermissi
     return { allowed: false, status: 403, error: "權限不足 (403)" };
   }
 
-  const trip = await env.TRIPS_DB.prepare(
+  let trip = await env.TRIPS_DB.prepare(
     "SELECT id, owner_id FROM trips WHERE id = ?"
   ).bind(channel).first();
 
   if (!trip) {
-    // F-02 修復：若舊 channels 表已存在同名歷史頻道，嚴禁一般用戶自動搶佔成為 owner
+    // F-02 修復：若舊 channels 表或尚未懶遷移的 KV 空間已存在同名歷史頻道，嚴禁一般用戶自動搶佔成為 owner
     try {
       const legacyRow = await env.TRIPS_DB.prepare(
         "SELECT channel FROM channels WHERE channel = ?"
@@ -80,20 +80,44 @@ export async function checkTripMemberAccess(env, auth, channel, requiredPermissi
     } catch {
       // 測試或純新表環境無 channels 表時略過
     }
+    if (env.SHARED_TRIPS && typeof env.SHARED_TRIPS.get === "function") {
+      try {
+        const legacyKv = await env.SHARED_TRIPS.get(`api_sync:${channel}`);
+        if (legacyKv) {
+          return {
+            allowed: false,
+            status: 403,
+            error: `權限不足：頻道「${channel}」為既有歷史頻道，需由管理員加入成員後方可存取 (403)`,
+          };
+        }
+      } catch {
+        // KV 讀取異常時略過
+      }
+    }
 
     if (requiredPermission === "write") {
       const nowIso = new Date().toISOString();
-      await env.TRIPS_DB.prepare(
+      const insRes = await env.TRIPS_DB.prepare(
         `INSERT OR IGNORE INTO trips (id, legacy_channel, title, revision, owner_id, created_at, updated_at)
          VALUES (?, ?, ?, 0, ?, ?, ?)`
       ).bind(channel, channel, channel, auth.userId, nowIso, nowIso).run();
-      await env.TRIPS_DB.prepare(
-        `INSERT OR IGNORE INTO trip_members (trip_id, user_id, role, joined_at)
-         VALUES (?, ?, 'owner', ?)`
-      ).bind(channel, auth.userId, nowIso).run();
-      return { allowed: true, memberRole: "owner" };
+      if (Number(insRes?.meta?.changes || 0) >= 1) {
+        await env.TRIPS_DB.prepare(
+          `INSERT OR IGNORE INTO trip_members (trip_id, user_id, role, joined_at)
+           VALUES (?, ?, 'owner', ?)`
+        ).bind(channel, auth.userId, nowIso).run();
+        return { allowed: true, memberRole: "owner" };
+      }
+      // 併發競態：另一請求剛搶先建立 trips，改為重查並走正常成員授權驗證，杜絕重複 owner
+      trip = await env.TRIPS_DB.prepare(
+        "SELECT id, owner_id FROM trips WHERE id = ?"
+      ).bind(channel).first();
+      if (!trip) {
+        return { allowed: false, status: 403, error: `權限不足：無法建立旅程「${channel}」(403)` };
+      }
+    } else {
+      return { allowed: false, status: 403, error: `權限不足：您尚未加入旅程「${channel}」(403)` };
     }
-    return { allowed: false, status: 403, error: `權限不足：您尚未加入旅程「${channel}」(403)` };
   }
 
   if (trip.owner_id === auth.userId) {

@@ -17,7 +17,7 @@ function generateIdempotencyKey() {
 /**
  * Enqueue a change into the device-local IndexedDB syncOutbox.
  */
-export async function enqueueOfflineWrite({ channel = 'default', mode = 'merge', payload, baseRevision = 0, label = '離線變更' }) {
+export async function enqueueOfflineWrite({ channel = 'default', mode = 'merge', payload, deleteOps = [], baseRevision = 0, label = '離線變更' }) {
     const idempotencyKey = generateIdempotencyKey();
     const entry = {
         id: `outbox_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -25,6 +25,7 @@ export async function enqueueOfflineWrite({ channel = 'default', mode = 'merge',
         channel,
         mode,
         payload,
+        deleteOps: Array.isArray(deleteOps) ? deleteOps : [],
         baseRevision: Number(baseRevision) || 0,
         label,
         status: 'pending',
@@ -35,29 +36,74 @@ export async function enqueueOfflineWrite({ channel = 'default', mode = 'merge',
 }
 
 /**
- * Push a single outbox item to the Worker with X-Idempotency-Key header.
+ * Push a single outbox item to the Worker with X-Idempotency-Key header (including queued deleteOps).
  */
 export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, item }) {
     const base = String(endpointUrl || '').replace(/\/+$/, '');
     const channel = encodeURIComponent(item.channel || 'default');
     const mode = item.mode === 'replace' ? 'replace' : 'merge';
-    const res = await fetch(`${base}/api/v1/ingest?channel=${channel}&mode=${mode}`, {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${apiToken}`,
-            'X-Idempotency-Key': item.idempotencyKey,
-        },
-        body: JSON.stringify(item.payload || {}),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) {
-        throw new Error(data.error || `HTTP ${res.status}`);
+    const hasPayload = Boolean(item.payload && typeof item.payload === 'object' && Object.keys(item.payload).length > 0);
+    const deleteOps = Array.isArray(item.deleteOps) ? item.deleteOps.filter((d) => d?.type && d?.id) : [];
+
+    let latestData = {};
+    if (hasPayload || deleteOps.length === 0) {
+        const res = await fetch(`${base}/api/v1/ingest?channel=${channel}&mode=${mode}`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiToken}`,
+                'X-Idempotency-Key': item.idempotencyKey,
+            },
+            body: JSON.stringify(item.payload || {}),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        latestData = data;
     }
-    if (Number.isFinite(Number(data.revision))) {
-        setLastSyncedRevision(item.channel || 'default', Number(data.revision));
+
+    // 補送離線期間的刪除操作（優先走 /ops 批次 tombstone，若舊版 Worker 不支援則回退單筆 DELETE /ingest）
+    if (deleteOps.length > 0) {
+        const opsRes = await fetch(`${base}/api/v1/trips/${channel}/ops`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${apiToken}`,
+            },
+            body: JSON.stringify({
+                ops: deleteOps.map((d) => ({ op: 'delete', type: d.type, id: String(d.id) })),
+            }),
+        });
+        if (opsRes.ok) {
+            const opsData = await opsRes.json().catch(() => ({}));
+            latestData = { ...latestData, ...opsData };
+        } else if (opsRes.status === 404 || opsRes.status === 503) {
+            for (const d of deleteOps) {
+                const delRes = await fetch(
+                    `${base}/api/v1/ingest?channel=${channel}&type=${encodeURIComponent(d.type)}&id=${encodeURIComponent(String(d.id))}`,
+                    {
+                        method: 'DELETE',
+                        headers: { Authorization: `Bearer ${apiToken}` },
+                    }
+                );
+                if (!delRes.ok) {
+                    const errBody = await delRes.json().catch(() => ({}));
+                    throw new Error(errBody.error || `HTTP ${delRes.status}`);
+                }
+                const delData = await delRes.json().catch(() => ({}));
+                latestData = { ...latestData, ...delData };
+            }
+        } else {
+            const errBody = await opsRes.json().catch(() => ({}));
+            throw new Error(errBody.error || `HTTP ${opsRes.status}`);
+        }
     }
-    return data;
+
+    if (Number.isFinite(Number(latestData.revision))) {
+        setLastSyncedRevision(item.channel || 'default', Number(latestData.revision));
+    }
+    return latestData;
 }
 
 /**

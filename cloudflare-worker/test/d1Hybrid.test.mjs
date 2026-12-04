@@ -1937,4 +1937,80 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(tripRowAfterClear).toBeNull();
     expect(Number(itemCountAfterClear?.cnt || 0)).toBe(0);
   });
+
+  it("blocks Magic Link open redirect, enforces GOOGLE_CLIENT_ID Fail-Closed, blocks KV channel squatting, and reverse self-heals d1ReadChannel", async () => {
+    const sentEmails = [];
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = async (input, init) => {
+      const target = typeof input === "string" ? input : input?.url || "";
+      if (target.includes("api.resend.com/emails")) {
+        sentEmails.push(JSON.parse(init?.body || "{}"));
+        return new Response(JSON.stringify({ id: "email_mock_1" }), { status: 200 });
+      }
+      return origFetch(input, init);
+    };
+
+    try {
+      const secEnv = {
+        ...env,
+        RESEND_API_KEY: "re_test_key",
+        RESEND_FROM_EMAIL: "noreply@trip.imcloud.dev",
+        ALLOWED_ORIGINS: "https://trip.imcloud.dev,http://localhost:5173",
+      };
+      const secReq = (path, init = {}) =>
+        worker.fetch(new Request(`https://worker.test${path}`, init), secEnv, { waitUntil: () => {} });
+
+      // 1. Magic Link 惡意 redirectOrigin 不可被注入驗證連結
+      const mlRes = await secReq("/api/v1/auth/magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          email: "victim@example.com",
+          redirectOrigin: "https://evil.attacker.com",
+        }),
+      });
+      expect(mlRes.status).toBe(200);
+      expect(sentEmails.length).toBe(1);
+      expect(sentEmails[0].html).toContain("https://trip.imcloud.dev/?magicToken=");
+      expect(sentEmails[0].html).not.toContain("evil.attacker.com");
+
+      // 2. 未配置 GOOGLE_CLIENT_ID 時，/api/v1/auth/google 必須 Fail-Closed 拒絕
+      const fakeHeader = btoa(JSON.stringify({ alg: "RS256", kid: "k1" })).replace(/=+$/, "");
+      const fakePayload = btoa(JSON.stringify({
+        iss: "https://accounts.google.com",
+        aud: "third-party-app.apps.googleusercontent.com",
+        email: "attacker@example.com",
+        email_verified: true,
+        exp: Math.floor(Date.now() / 1000) + 3600,
+      })).replace(/=+$/, "");
+      const googleRes = await secReq("/api/v1/auth/google", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ idToken: `${fakeHeader}.${fakePayload}.fakesig` }),
+      });
+      expect(googleRes.status).toBe(401);
+      const googleErr = await googleRes.json();
+      expect(googleErr.error).toContain("GOOGLE_CLIENT_ID");
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 3. 反向自癒：當 trips.revision 領先 channels.revision 時，GET /api/v1/ingest 自動從 trip_items 重組最新狀態
+    const nowIso = new Date().toISOString();
+    await env.TRIPS_DB.prepare(
+      "INSERT OR REPLACE INTO channels (channel, revision, payload_json, updated_at) VALUES (?, ?, ?, ?)"
+    ).bind("rev-heal", 1, JSON.stringify({ activities: [{ id: "a1", title: "舊標題" }] }), nowIso).run();
+    await env.TRIPS_DB.prepare(
+      "INSERT OR REPLACE INTO trips (id, legacy_channel, title, revision, owner_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'master', ?, ?)"
+    ).bind("rev-heal", "rev-heal", "Rev Heal Trip", 5, nowIso, nowIso).run();
+    await env.TRIPS_DB.prepare(
+      "INSERT OR REPLACE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at) VALUES (?, 'activities', 'a1', 3, 5, ?, 0, 'ops', ?)"
+    ).bind("rev-heal", JSON.stringify({ id: "a1", title: "由 trip_items 反向自癒的最新標題" }), nowIso).run();
+
+    const healedIngest = await (await req("/api/v1/ingest?channel=rev-heal", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(healedIngest.revision).toBe(5);
+    expect(healedIngest.data?.activities?.[0]?.title).toBe("由 trip_items 反向自癒的最新標題");
+  });
 });

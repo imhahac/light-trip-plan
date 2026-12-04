@@ -53,6 +53,12 @@ function opsToOutboxPayload(ops = []) {
     return payload;
 }
 
+function extractDeleteOps(ops = []) {
+    return ops
+        .filter((item) => item?.op === 'delete' && item?.type && item?.id)
+        .map((item) => ({ type: item.type, id: String(item.id) }));
+}
+
 /**
  * 啟動前端 Auto-Push 防抖監聽器，回傳 { stop, applyRemoteOps, isPendingKey, flushNow }
  * R-02 防護：綁定不可變 tripId 與 channel，絕不將其他旅程寫入事件推錯頻道；未綁定頻道時自動靜默停用。
@@ -119,12 +125,13 @@ export function createAutoPushController({
         const ops = batchEntries.map(([, v]) => v);
         batchEntries.forEach(([k]) => pendingOps.delete(k));
 
-        // 離線時改將變更寫入 syncOutbox 佇列，待恢復連線補送 (F-04)
+        // 離線時改將變更寫入 syncOutbox 佇列，待恢復連線補送 (F-04，含 delete 刪除操作)
         if (isEffectivelyOffline()) {
             const outboxEntry = await enqueueOfflineWrite({
                 channel: syncAuth.channel,
                 mode: 'merge',
                 payload: opsToOutboxPayload(ops),
+                deleteOps: extractDeleteOps(ops),
                 baseRevision: 0,
                 label: `離線自動排隊 (${ops.length} 筆變更)`,
             });
@@ -155,6 +162,7 @@ export function createAutoPushController({
                         channel: syncAuth.channel,
                         mode: 'merge',
                         payload: opsToOutboxPayload(ops),
+                        deleteOps: extractDeleteOps(ops),
                         baseRevision: Number(err.conflict?.expectedVersion) || 0,
                         label: `版本衝突 (${err.conflict?.type || 'item'}:${err.conflict?.id || ''})`,
                     });
@@ -177,6 +185,7 @@ export function createAutoPushController({
                         channel: syncAuth.channel,
                         mode: 'merge',
                         payload: opsToOutboxPayload(ops),
+                        deleteOps: extractDeleteOps(ops),
                         baseRevision: 0,
                         label: `網路異常待補送 (${ops.length} 筆)`,
                     });

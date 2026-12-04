@@ -15,6 +15,7 @@ import {
   getTaipeiDateStr,
   trackMetric,
   sanitizeChannel,
+  resolveAllowedCorsOrigin,
   verifyTurnstileToken,
   stripSensitivePricesFromObject,
   checkNativeRateLimit,
@@ -167,7 +168,13 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
          VALUES (?, '', ?, 'magic_link', ?, ?, 0, ?)`
       ).bind(tokenHash, email, inviteCode, expiresAt, nowMs).run();
 
-      const appBase = String(body.redirectOrigin || "https://trip.imcloud.dev").replace(/\/+$/, "");
+      const rawRedirect = String(body.redirectOrigin || "").trim();
+      const validatedOrigin = rawRedirect ? resolveAllowedCorsOrigin(rawRedirect, env) : "null";
+      const appBase = (
+        validatedOrigin && validatedOrigin !== "null" && validatedOrigin !== "*"
+          ? validatedOrigin
+          : "https://trip.imcloud.dev"
+      ).replace(/\/+$/, "");
       const verifyUrl = `${appBase}/?magicToken=${encodeURIComponent(rawToken)}`;
       if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
         await sendResendEmail(env, {

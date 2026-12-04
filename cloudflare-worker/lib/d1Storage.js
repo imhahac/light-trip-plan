@@ -317,18 +317,67 @@ async function d1EnsureChannelMigrated(env, channel) {
 
 async function d1ReadChannel(env, channel) {
   const row = await d1EnsureChannelMigrated(env, channel);
-  if (!row) {
-    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
-  }
   const tombRes = await env.TRIPS_DB.prepare(
     "SELECT item_type AS type, item_id AS id, deleted_at AS deletedAt FROM tombstones WHERE channel = ? ORDER BY deleted_at ASC"
   ).bind(channel).all();
+
+  let payload = row ? parseJsonSafe(row.payload_json, {}) : null;
+  let revision = row ? (Number(row.revision) || 0) : 0;
+  let updatedAt = row?.updated_at || null;
+  const snapshotId = row?.last_snapshot_id || null;
+  const tombstones = tombRes?.results || [];
+
+  // 雙表反向自癒：若 trips 表版本領先 channels（例如 /ops 寫入回寫曾暫時失敗或超過單列大小），直接從 trip_items 重組最新狀態
+  try {
+    const tripRow = await env.TRIPS_DB.prepare(
+      "SELECT revision, updated_at FROM trips WHERE id = ?"
+    ).bind(channel).first();
+    const tripRev = Number(tripRow?.revision || 0);
+    if (tripRow && tripRev > revision) {
+      const itemsRes = await env.TRIPS_DB.prepare(
+        "SELECT item_type, item_id, data_json, deleted, updated_at FROM trip_items WHERE trip_id = ?"
+      ).bind(channel).all();
+      const rebuilt = { ...(payload && typeof payload === "object" ? payload : {}) };
+      const byType = new Map();
+      for (const r of itemsRes?.results || []) {
+        const chKey = r.item_type === "packing" ? "packingItems" : r.item_type;
+        if (Number(r.deleted) === 1) {
+          tombstones.push({ type: chKey, id: r.item_id, deletedAt: r.updated_at || null });
+          continue;
+        }
+        const parsed = parseJsonSafe(r.data_json, null);
+        if (!parsed) continue;
+        if (r.item_type === "trips") {
+          rebuilt.trip = { ...(rebuilt.trip || {}), ...parsed };
+          continue;
+        }
+        if (r.item_type === "meta") {
+          rebuilt.meta = { ...(rebuilt.meta || {}), ...parsed };
+          continue;
+        }
+        if (!byType.has(chKey)) byType.set(chKey, []);
+        byType.get(chKey).push(parsed);
+      }
+      for (const [k, list] of byType.entries()) {
+        rebuilt[k] = list;
+      }
+      payload = rebuilt;
+      revision = tripRev;
+      updatedAt = tripRow.updated_at || updatedAt;
+    }
+  } catch {
+    // 尚未套用 0004 migration 時安全略過
+  }
+
+  if (!payload && revision === 0) {
+    return { payload: null, revision: 0, updatedAt: null, snapshotId: null, tombstones: [] };
+  }
   return {
-    payload: parseJsonSafe(row.payload_json, {}),
-    revision: Number(row.revision) || 0,
-    updatedAt: row.updated_at || null,
-    snapshotId: row.last_snapshot_id || null,
-    tombstones: tombRes?.results || [],
+    payload: payload || {},
+    revision,
+    updatedAt,
+    snapshotId,
+    tombstones,
   };
 }
 

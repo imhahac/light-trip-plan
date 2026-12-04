@@ -129,7 +129,10 @@ async function verifyGoogleIdToken(env, idToken) {
     if (!["https://accounts.google.com", "accounts.google.com"].includes(payload.iss)) {
       return { ok: false, error: "無效的 Google Token 簽發者 (iss)" };
     }
-    if (env.GOOGLE_CLIENT_ID && payload.aud !== env.GOOGLE_CLIENT_ID) {
+    if (!env?.GOOGLE_CLIENT_ID) {
+      return { ok: false, error: "伺服器尚未配置 GOOGLE_CLIENT_ID，拒絕未指定受眾的 Google 登入" };
+    }
+    if (payload.aud !== env.GOOGLE_CLIENT_ID) {
       return { ok: false, error: "Google Token aud 與本系統 Client ID 不符" };
     }
     if (payload.email_verified !== true || !payload.email) {
@@ -233,10 +236,34 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
 
   const userId = `usr_${uuid().replace(/-/g, "").slice(0, 16)}`;
   const safeName = String(displayName || normEmail.split("@")[0]).slice(0, 60);
-  await env.TRIPS_DB.prepare(
-    `INSERT INTO users (id, email, display_name, avatar_url, auth_provider, role, storage_used_bytes, created_at, last_login_at)
-     VALUES (?, ?, ?, ?, ?, 'user', 0, ?, ?)`
-  ).bind(userId, normEmail, safeName, String(avatarUrl || "").slice(0, 300), authProvider, nowIso, nowIso).run();
+  try {
+    await env.TRIPS_DB.prepare(
+      `INSERT INTO users (id, email, display_name, avatar_url, auth_provider, role, storage_used_bytes, created_at, last_login_at)
+       VALUES (?, ?, ?, ?, ?, 'user', 0, ?, ?)`
+    ).bind(userId, normEmail, safeName, String(avatarUrl || "").slice(0, 300), authProvider, nowIso, nowIso).run();
+  } catch (err) {
+    // 若 INSERT 失敗（例如同 Email 併發註冊觸發 UNIQUE 衝突），立即回補邀請碼名額避免永久外洩
+    await env.TRIPS_DB.prepare(
+      "UPDATE invite_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?"
+    ).bind(code).run();
+    const racedUser = await env.TRIPS_DB.prepare(
+      "SELECT id, email, display_name, avatar_url, role FROM users WHERE email = ?"
+    ).bind(normEmail).first();
+    if (racedUser) {
+      return {
+        ok: true,
+        isNew: false,
+        user: {
+          id: racedUser.id,
+          email: racedUser.email,
+          displayName: racedUser.display_name,
+          avatarUrl: racedUser.avatar_url || "",
+          role: racedUser.role,
+        },
+      };
+    }
+    throw err;
+  }
 
   return {
     ok: true,

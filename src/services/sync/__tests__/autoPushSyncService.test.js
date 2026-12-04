@@ -158,4 +158,30 @@ describe('autoPushSyncService (F-04 & F-05 regressions)', () => {
         expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
         expect(onOutboxQueued).toHaveBeenCalledTimes(1);
     });
+
+    it('preserves deleteOps in syncOutbox when delete mutations fail offline or on network error', async () => {
+        mockPatchTripOps.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+        const ctrl = createAutoPushController({
+            tripId: 'trip_1',
+            channel: 'tokyo-2026',
+        });
+
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: {
+                storeName: STORES.PLACE_ITEMS,
+                id: 'p_del_1',
+                op: 'delete',
+                data: { id: 'p_del_1', tripId: 'trip_1' },
+            },
+        }));
+
+        await ctrl.flushNow();
+        ctrl.stop();
+
+        expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
+        expect(mockEnqueueOfflineWrite.mock.calls[0][0].deleteOps).toEqual([
+            { type: 'places', id: 'p_del_1' },
+        ]);
+    });
 });

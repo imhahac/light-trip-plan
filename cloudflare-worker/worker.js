@@ -114,6 +114,7 @@ export default {
         workflowBound: Boolean(env.DIGEST_WORKFLOW),
         mcpEnabled: true,
         turnstileEnabled: Boolean(env.TURNSTILE_SECRET_KEY),
+        jwtSecretIsolated: Boolean(env.JWT_SECRET),
         emailIngestConfigured: Boolean(env.ALLOWED_EMAIL_SENDERS),
         cronEnabled: true,
         lineConfigured: Boolean(env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_USER_ID),
