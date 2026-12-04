@@ -4,7 +4,7 @@
  * 雙欄佈局視角切換器、以及 Google Drive 雲端同步狀態
  */
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Compass, 
@@ -59,11 +59,11 @@ import {
     useOverrideDataContext,
 } from '../../contexts/DataContext';
 import { CONFIG } from '../../constants/config';
-import ExportImportModal from './ExportImportModal';
+const ExportImportModal = lazy(() => import('./ExportImportModal'));
 import ConflictResolutionModal from './ConflictResolutionModal';
 import AppearanceSettingsModal from './AppearanceSettingsModal';
 import QuickHelpModal from './QuickHelpModal';
-import TeamAuthModal from './TeamAuthModal';
+const TeamAuthModal = lazy(() => import('./TeamAuthModal'));
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
 import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
@@ -1148,11 +1148,15 @@ export default function TrekHeader() {
                 document.body
             )}
 
-            {/* 匯入匯出與手冊 Modal */}
-            <ExportImportModal
-                isOpen={isExportModalOpen}
-                onClose={() => setIsExportModalOpen(false)}
-            />
+            {/* 匯入匯出與手冊 Modal（TD-09 懶載入瘦身首屏） */}
+            {isExportModalOpen && (
+                <Suspense fallback={null}>
+                    <ExportImportModal
+                        isOpen={isExportModalOpen}
+                        onClose={() => setIsExportModalOpen(false)}
+                    />
+                </Suspense>
+            )}
             <ConflictResolutionModal
                 conflict={activeConflict}
                 isResolving={isResolvingConflict}
@@ -1161,12 +1165,16 @@ export default function TrekHeader() {
             />
             <AppearanceSettingsModal isOpen={isAppearanceOpen} onClose={() => setIsAppearanceOpen(false)} />
             <QuickHelpModal isOpen={isHelpOpen} onClose={() => setIsHelpOpen(false)} />
-            <TeamAuthModal
-                isOpen={isTeamAuthOpen}
-                onClose={() => setIsTeamAuthOpen(false)}
-                teamUser={teamUser}
-                onTeamUserChange={setTeamUser}
-            />
+            {isTeamAuthOpen && (
+                <Suspense fallback={null}>
+                    <TeamAuthModal
+                        isOpen={isTeamAuthOpen}
+                        onClose={() => setIsTeamAuthOpen(false)}
+                        teamUser={teamUser}
+                        onTeamUserChange={setTeamUser}
+                    />
+                </Suspense>
+            )}
         </header>
     );
 }

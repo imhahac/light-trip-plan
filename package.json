@@ -7,7 +7,8 @@
     "scripts": {
         "dev": "vite --host",
         "build": "vite build",
-        "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0",
+        "lint": "eslint . --ext js,jsx --report-unused-disable-directives --max-warnings 0 && npm run lint:worker",
+        "lint:worker": "eslint --no-ignore --no-eslintrc --env es2022,worker --global AbortController --global WebSocketPair --global WebSocketRequestResponsePair --parser-options=ecmaVersion:2022,sourceType:module --rule 'no-undef: error' cloudflare-worker/worker.js cloudflare-worker/lib/*.js cloudflare-worker/routes/*.js",
         "preview": "vite preview",
         "test": "vitest run",
         "test:live": "RUN_LIVE_TESTS=true vitest run src/services/__tests__/realServicesVerification.test.js"

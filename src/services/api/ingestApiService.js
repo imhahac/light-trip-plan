@@ -8,6 +8,7 @@
 
 import { STORAGE_KEYS } from '../../constants/storageKeys.js';
 import { isEffectivelyOffline } from '../sync/offlineModeService.js';
+import { enqueueOfflineWrite } from '../sync/offlineOutboxService.js';
 
 const DEFAULT_WORKER_BASE = (
     (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FLIGHT_PROXY_URL) ||
@@ -157,7 +158,6 @@ export async function pushToIngestApi({
 }) {
     const resolvedBase = baseRevision !== undefined ? Number(baseRevision) : getLastSyncedRevision(channel);
     if (isEffectivelyOffline()) {
-        const { enqueueOfflineWrite } = await import('../sync/offlineOutboxService');
         const entry = await enqueueOfflineWrite({
             channel,
             mode,

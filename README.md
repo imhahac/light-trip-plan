@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-42%20Suites%20%C2%B7%20158%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-45%20Suites%20%C2%B7%20178%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.0%20(Beta)-blue)](./docs/release-notes.md)
@@ -73,26 +73,26 @@
 
 ```mermaid
 flowchart TD
-    UI["Light Trip Plan v0.5.0 SPA / PWA (CF Pages / GH Pages)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Outbox"]
-    UI --> V4Modules["i18n JSON (zh-TW/en/ja) / 全地圖搜尋 / Collections / AI Chat / Vacay / Atlas / Journey"]
-    Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard")]
+    UI["Light Trip Plan v0.5.0 SPA / PWA (CF Pages / GH Pages · 懶載入瘦身首屏)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Outbox (含刪除補送)"]
+    UI --> V4Modules["i18n JSON (zh-TW/en/ja) / Photon+Nominatim 雙引擎搜尋 / Collections / AI Chat / Vacay / Atlas / Journey"]
+    Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard + tripId 對齊")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
     UI --> MapEngine["MapLibre 3D + MapPlaceSearchBox + OSRM + Transitous + 2-opt TSP + 依時間排序"]
     UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK or Workers AI"]
 
-    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS"| CFWorker["Cloudflare Worker v0.5.0 (trip-api.domain)"]
-    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 5 Migrations: trip_items 列級 CAS / users / trip_members RBAC")]
-    CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 回退")]
-    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 24h HMAC 批次續簽 + ETag 304")]
+    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS (op_applied 秒同步)"| CFWorker["Cloudflare Worker v0.5.0 (18 ESM 模組 · trip-api.domain)"]
+    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 唯一主庫 SSOT: trips + trip_items 單批原子 CAS / users / trip_members RBAC")]
+    CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 唯讀歷史遷移")]
+    CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔")]
     CFWorker --> AIGW["AI Gateway (default) → Workers AI (每戶每日額度 + 自動直連回退)"]
-    CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS / Presence / 軟鎖 / 唯讀即時觀看"]
+    CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS / op_applied 即時廣播 / Presence / 軟鎖 / 唯讀直播"]
     CFWorker --> AE["Analytics Engine (light_trip_metrics) + Workers Traces (10% 取樣)"]
 
-    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (12 Tools)"| CFWorker
-    ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 / Magic Link"| CFWorker
+    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (13 Tools · 直寫 trip_items + op_applied 秒同步)"| CFWorker
+    ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 (Fail-Closed) / Magic Link (白名單導向)"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
-    CFWorker -.->|"雙 Cron: 每日 08:15 推播 (上限20頻道/次) + 週日 11:00 D1 清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    CFWorker -.->|"雙 Cron: 每日 08:15 推播 (Workflows) + 週日 11:00 D1 & R2 孤兒檔清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     CFWorker -.->|"匿名 /share 與 Magic Link 人機驗證"| Turnstile["Cloudflare Turnstile"]
     CFWorker -.->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["Aviation / AirLabs / Unshorten"]
 
@@ -128,16 +128,16 @@ npm run build
 ### 2. 品質門禁與自動化測試 (CI Gate)
 本專案透過 `.github/workflows/deploy.yml` 執行嚴格發布門禁（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）：
 ```bash
-# 靜態代碼檢查 (強制 0 錯誤、0 警告)
+# 靜態代碼檢查 (含前端 ESLint ＋ Worker 18 支 ESM 模組 lint:worker，強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (42 個測試套件 · 158 項測試，含 D1 node:sqlite 整合測試)
+# 單元與整合測試 (45 個測試套件 · 178 項測試，含 D1 node:sqlite 整合測試)
 npm test -- --run
 
 # 正式依賴弱點掃描 (0 vulnerabilities)
 npm audit --omit=dev --audit-level=moderate
 
-# Worker 模組化腳本語法檢查 (worker.js 入口 258 行 + lib/ 9 模組 + routes/ 5 模組)
+# Worker 模組化腳本語法檢查 (worker.js 入口 + lib/ 12 模組 + routes/ 5 模組 = 18 檔)
 node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js cloudflare-worker/routes/*.js; do node --check "$f"; done
 ```
 
@@ -147,9 +147,9 @@ node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js 
 
 1. **零追蹤、零中心儲存**：未啟用雲端同步時，旅客之航班、護照、住宿與花費 100% 留存於個人裝置 IndexedDB，BYOK AI 金鑰僅存本機不經中繼。
 2. **Cloudflare Worker 全棧多租戶即時協作閘道 (v0.5.0)**：
-   * **多租戶認證、邀請碼與 `trip_members` RBAC**：支援 **Google OAuth（Web Crypto RS256 JWKS Edge 快取驗證）** 與 **Resend Email Magic Link（Turnstile + 15 分鐘 2 封限流 + 原子單次核銷）**，核發 First-Party `HttpOnly; Secure; SameSite=Lax` Session Cookie (`ltp_session`) 與 HS256 JWT，完整相容既有 Master Token 與 Sub-Keys；透過 `invite_codes` 控管註冊、`trip_members`（`owner` / `editor` / `viewer`）控管行程權限，並以 `/api/v1/user/global` 嚴格隔離個人全域資料。
-   * **D1 項目列正規化 (`trip_items`) 與 20 人零衝突併發**：`GET / PATCH /api/v1/trips/:channel/ops` 採單列樂觀鎖 CAS 與 `db.batch()` 原子懶遷移，突破既有單格 JSON `900 KB` 上限並支援 20 人同時編輯不同景點零 `409` 互蓋；同時保留 `/api/v1/ingest` 完整向下相容與 `_global` 系統隔離頻道。
-   * **Durable Objects 即時協作與唯讀直播觀看 (`TripRoomDO`)**：支援 Hibernatable WebSockets、`ping`/`pong` 零喚醒心跳、成員在線 Presence 與欄位軟鎖 (`focus`)；`/api/v1/trips/:channel/live-share` 與 `/live-ops` 讓未登入旅伴秒級同步觀看行程並於後端自動剝離費用與預算欄位。
+   * **多租戶認證、邀請碼與 `trip_members` RBAC**：支援 **Google OAuth（Web Crypto RS256 JWKS Edge 快取驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）** 與 **Resend Email Magic Link（Turnstile + 15 分鐘 2 封限流 + `ALLOWED_ORIGINS` 白名單防釣魚轉址 + 原子單次核銷）**，核發 First-Party `HttpOnly; Secure; SameSite=Lax` Session Cookie (`ltp_session`) 與 HS256 JWT（建議獨立配置 `JWT_SECRET`），完整相容既有 Master Token 與 Sub-Keys；透過 `invite_codes`（失敗自動回補名額）控管註冊、`trip_members`（`owner` / `editor` / `viewer`）控管行程權限，並以 `/api/v1/user/global` 嚴格隔離個人全域資料。
+   * **D1 唯一主庫 SSOT (`trips + trip_items`) 與單批原子 CAS**：所有端點（`/api/v1/trips/:channel/ops`、`/api/v1/ingest`、`/mcp`、Email Workers）全面收斂直連 `trips + trip_items`（徹底移除 `channels.payload_json` 雙寫與 1 MB 單列上限），前置版本檢核＋單批原子 `db.batch()` CAS 支援 20 人並發零衝突；舊 `channels` 與 KV 僅保留一次性唯讀懶遷移。
+   * **Durable Objects 即時協作、MCP 秒同步與唯讀直播觀看 (`TripRoomDO`)**：支援 Hibernatable WebSockets、`ping`/`pong` 零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與回前景自動補齊；MCP 與 `/ingest` 異動直接廣播 `op_applied`，前端即時更新 `DataContext` 並連動原地刷新 `place_<actId>` 時間軸卡片（自動對齊本機 `tripId`）；`/live-share` 與 `/live-ops` 於後端強制剝離費用、單價與 `tripBudgets`。
    * **AI Gateway、Analytics Engine 與 Traces 可觀測性**：Workers AI 經 Cloudflare AI Gateway (`default`) 路由（異常自動直連回退）並具每戶每日額度保護 (`ai_user_daily_usage`)；R2 實施每頻道 `50 MB` 配額保護 (`413`) 與單次 SQL `IN (...)` 批次續簽；整合 Workers Analytics Engine (`light_trip_metrics`) 與 `10%` 取樣 Traces。
    * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作，內建 13 組旅遊工具（含 `search_trip_docs` 與 `list_channels` 子金鑰安全過濾）供 Claude / Gemini / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷，完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管。
    * **Email Workers 防偽收信與 Cron 批次保護**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF 驗證後自動入庫並透過 Resend 回信；每日 08:15 TW (`15 0 * * *`) 推播 LINE 與 Resend 摘要（單次上限 20 頻道防逾時），每週日 11:00 TW (`0 3 * * SUN`) 自動批次清理過期 D1 紀錄與 `auth_sessions`。

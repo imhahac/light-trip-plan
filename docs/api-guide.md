@@ -27,14 +27,14 @@ sequenceDiagram
     Viewer->>Worker: GET /api/v1/realtime/viewer-ticket?liveToken= → WS 升級
     DO-->>Editor: 廣播 presence (N 人在線 + 編輯軟鎖 focus)
 
-    Note over Editor,Viewer: 3. 列級增量同步 (20人並發零 409) 與後端隱私剝離
-    Editor->>Worker: PATCH /api/v1/trips/:channel/ops (單筆 itemId + itemVersion)
-    Worker->>D1: 驗證 trip_members RBAC → 原子 CAS 更新 trip_items
-    Worker->>DO: 廣播 item_patch / revision_bumped
-    DO-->>Editor: 推送增量通知 (withRemoteSyncGuard 防迴圈)
-    DO-->>Viewer: 推送即時更新通知
+    Note over Editor,Viewer: 3. 唯一主庫 SSOT (trips + trip_items) 單批原子 CAS 與 MCP 秒同步
+    Editor->>Worker: PATCH /api/v1/trips/:channel/ops 或 POST /mcp (patch_item / add_activity)
+    Worker->>D1: 驗證 trip_members RBAC → 前置檢核＋單批原子 CAS 更新 trip_items
+    Worker->>DO: 廣播 op_applied (含更新項目與連動 place_<actId>)
+    DO-->>Editor: 秒級推送 op_applied (對齊 boundTripId ＋ 更新 DataContext & IndexedDB)
+    DO-->>Viewer: 推送已剝離 price / expenses / tripBudgets 之即時更新
     Viewer->>Worker: GET /api/v1/trips/:channel/live-ops?liveToken=
-    Worker-->>Viewer: 回傳即時行程（後端強制剝離 price / expenses / budget）
+    Worker-->>Viewer: 回傳即時行程（後端強制剝離 price / expenses / budget / tripBudgets）
 ```
 
 ---
@@ -74,8 +74,8 @@ npx wrangler secret put API_SECRET_TOKEN
 ### 3.1 權限層級與安全防護
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
 - **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
-- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證）或 Resend Email Magic Link 登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `authGuard.js` **Fail-Closed RBAC**（預設 `allowedChannels: []`、`checkTripMemberAccess` 強制校驗 `trip_members` 與既有 `channels` 擁有權，套用於 `/trips/:channel/ops`、`/ingest`、`/export`、`/media`、`/realtime` 與 `/mcp`，杜絕跨頻道存取或搶佔），個人全域資料則強制隔離於 `/api/v1/user/global`。
-- **條件式原子 SQL CAS 與離線衝突保護**：`PATCH /api/v1/trips/:channel/ops` 採單列條件式 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、單批上限 `MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 完整納入 `trips` 與各資料表版本追蹤（`_remoteVersion` / `baseVersion`），遇 `409` 自動彈出 `ConflictResolutionModal`、遇斷網自動入列 `syncOutbox` 佇列。
+- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `authGuard.js` **Fail-Closed RBAC**（預設 `allowedChannels: []`、`checkTripMemberAccess` 強制校驗 `trip_members.trip_id` 與既有歷史頻道擁有權，防併發雙 `owner` 競態與 KV 搶佔，套用於 `/trips/:channel/ops`、`/ingest`、`/export`、`/media`、`/realtime` 與 `/mcp`），個人全域資料則強制隔離於 `/api/v1/user/global`。
+- **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
 - **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
 

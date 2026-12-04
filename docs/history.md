@@ -4,7 +4,13 @@
 
 ---
 
-## v0.5.0 (Beta) — 五大智慧規劃、全景時間軸重構、資安審計加固與全棧模組化 · 2026-12-03 ～ 2026-12-04
+## v0.5.0 (Beta) — SSOT 唯一主庫收斂、MCP 秒同步、五大智慧規劃、全景時間軸重構與全棧技術債清償 · 2026-12-03 ～ 2026-12-04
+
+### 0. 架構收斂 (`trips / trip_items` SSOT)、MCP WebSocket 秒同步、資安紅隊加固與技術債清償（TD-01 ～ TD-10）
+- **D1 唯一主庫 SSOT 與 MCP 即時秒同步**：將 `/api/v1/ingest`、`/mcp`、`/api/v1/trips/:channel/ops` 與 Email Workers 全面收斂至 `trips + trip_items`（免新 SQL Migration，淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；舊 `channels` 與 KV 退居一次性唯讀懶遷移）。MCP 寫入／刪除直接向 `TripRoomDO` 廣播精準 `op_applied`；前端 `autoPushSyncService.applyRemoteOps` 強制對齊本機 `boundTripId`、透過 `onGlobalDataOps` 即時更新 `DataContext`（`activities / hotels / tickets`）並原地連動刷新本機 IndexedDB `place_<actId>` 卡片（另含 `visibilitychange` 休眠回前景補齊）。
+- **深度資安與資料完整性修復**：封鎖 `POST /api/v1/auth/magic-link` 的 `redirectOrigin` Open Redirect 釣魚漏洞；`verifyGoogleIdToken` 強制 `GOOGLE_CLIENT_ID` Fail-Closed；修復 `authGuard.js` 新頻道併發雙 `owner` 競態與 KV 搶佔、`auth.js` 邀請碼併發名額外洩、`authAndTripsRoutes.js` `trip_members.trip_id` SQL 欄位修正；離線 `syncOutbox` 完整保留並補送 `deleteOps`；`CostManager` 接入 `calculateSettleUpReport` 外幣小數位與不平衡警示；`d1ApplyTripOps` 升級前置檢核＋單批原子 `db.batch()` CAS；R2 上傳失敗自動刪檔＋每週日 Cron 清理 >1h 孤兒檔。
+- **Worker 18 檔模組化、ESLint 防線與前端 Bundle 瘦身 43.5%**：`d1Storage.js` 拆出 `kvLegacyReplay.js`、`d1SubKeysRepo.js` 與 JSDoc DTO 合約 `types.js`；`package.json` 新增 `lint:worker` 涵蓋全 18 支 Worker 模組；前端對 `CostManager`、`PackingAndTodoManager`、`ExportImportModal`、`TeamAuthModal` 實作 `React.lazy` 並獨立 `recharts` chunk，主入口 `index-*.js` 由 `1,469 KB` 降至 **`829 KB`**（全倉達 **45 Suites / 178 Tests** 100% 通過）。
+- **地點搜尋雙引擎升級與全地圖修復**：`placeSearchService.js` 升級 Photon + Nominatim 雙引擎融合、台灣防誤轉、座標/短網址直解與 OSM `extratags`；`AddPlaceModal` 升級 3 分頁連續新增；修復 `DayPlanTimeline` 全部 `undoManager` `execute:` 卡死 Bug、`CollectionsView` 富資訊氣泡與 `AtlasView` 移除造訪國 (`status: 'excluded'`)。
 
 ### 1. 旅程全景時間軸 (`TripTimeline`) 介面重構（Phase 1–3）與 8 項審查修復（B-01 ～ B-08）
 - **連續日曆骨架 (`src/hooks/useTripSchedule.js`)**：改採純 UTC 日期遞增（免疫 DST／時區偏移），自動補齊中間自由日與 `stayingHotels`（續住飯店），內建安全折疊閾值（總跨距 > 45 天或空白 > 7 天折疊為間隔條，防止跨年外站票 DOM 爆炸），並依**絕對日期（`YYYY-MM-DD`）**掛載當日景點杜絕跨趟污染。

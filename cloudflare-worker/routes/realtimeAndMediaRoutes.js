@@ -250,8 +250,13 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
             `INSERT INTO media_files (id, channel, r2_key, content_type, size_bytes, created_at)
              VALUES (?, ?, ?, ?, ?, ?)`
           ).bind(id, channel, r2Key, contentType, bytes.byteLength, createdAt).run();
-        } catch {
-          // 尚未執行 0002_ops_and_media.sql 時優雅略過索引寫入
+        } catch (dbErr) {
+          const msg = String(dbErr?.message || "");
+          // 若非「表不存在」而是實質寫入失敗，主動刪除 R2 物件防止產生孤兒檔 (TD-08)
+          if (!msg.includes("no such table")) {
+            await env.TRIP_MEDIA.delete(r2Key).catch(() => {});
+            return json({ error: "媒體索引寫入失敗，請重試" }, 500);
+          }
         }
       }
 

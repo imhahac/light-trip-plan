@@ -13,7 +13,7 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（**0 errors / 0 warnings**）、`npm test -- --run`（**42 Suites / 158 Tests 100% 通過**）與 `npm run build`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 18 支模組，**0 errors / 0 warnings**）、`npm test -- --run`（**45 Suites / 178 Tests 100% 通過**）與 `npm run build`。
 
 ---
 
@@ -38,10 +38,11 @@
      - 重寫 `d1ApplyTripOps` 為條件式原子 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、`MAX_OPS_PER_BATCH = 80`）（F-03）。
      - 前端 `autoPushSyncService` ＋ `TrekHeader` 納入 `STORES.TRIPS`、追蹤 `_remoteVersion`/`baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（F-04 / F-05）。
      - `.github/workflows/deploy.yml` 設 `cancel-in-progress: false` 並加入 `/api/v1/health` 部署後冒煙驗證；升級 `qs@6.17.1` 達成正式依賴 **0 vulnerabilities**（F-06 / F-08）。
-  4. **後端 Worker 與前端核心元件模組化重構**：
-     - `cloudflare-worker/worker.js` 由 **5,782 行精簡至 258 行**（拆分 9 個 `lib/` 核心模組 ＋ 5 個 `routes/` 領域路由與排程模組，保留全部具名匯出與 Wrangler ESM 原生相容）。
-     - `src/components/trek/DayPlanTimeline.jsx` 由 **2,654 行精簡至 2,077 行**，抽離 4 個純 UI 子元件至 `src/components/trek/timeline/`（`DayWeatherAndHotelHeader`、`DayReservationsBanner`、`AddPlaceModal`、`EditPlaceModal`），核心狀態與接線零變動。
-     - 同步修復實機問題：Day 3 活動未自動同步時間軸（新增「同步本日 / 整趟全部同步」）、地圖搜尋跨元件 `useLocalStorage` 同步（`queueMicrotask` `treklite:ls-sync`）、殘留 `v4.0` 字串清理與 `PackingAndTodoManager` 欄位對齊。
+  4. **後端 Worker SSOT 架構收斂、MCP 秒同步與前端效能／技術債清償**：
+     - **D1 唯一主庫 SSOT (`trips + trip_items`) ＋ MCP WebSocket 秒同步**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（零 `channels.payload_json` 雙寫，永久解除 1 MB 單列上限）；MCP `patch_item` / `add_activity` / `delete_item` 改發 `op_applied` 廣播，前端 `autoPushSyncService.applyRemoteOps` 強制對齊本機 `boundTripId`、即時更新 `DataContext` 並原地刷新 `place_<actId>` 卡片（附回前景自動補齊）。
+     - **資安與資料完整性深化加固**：封鎖 Magic Link `redirectOrigin` Open Redirect 釣魚漏洞、強制 `GOOGLE_CLIENT_ID` Fail-Closed、修補新頻道併發雙 `owner` 競態與邀請碼併發名額外洩、離線 `syncOutbox` 完整保留並補送 `deleteOps`、`CostManager` 接入 `calculateSettleUpReport` 外幣精度與不平衡警示、R2 上傳失敗防孤兒檔＋每週 Cron 孤兒對帳清理。
+     - **模組拆分與 Bundle 瘦身**：Worker 重構為 **18 檔案 ESM 模組**（`d1Storage.js` 抽離 `kvLegacyReplay.js`、`d1SubKeysRepo.js`、`types.js` 並納入 `npm run lint:worker`；`d1ApplyTripOps` 升級前置檢核＋單批原子 CAS）；前端對 `CostManager`、`PackingAndTodoManager`、`ExportImportModal`、`TeamAuthModal` 實作 `React.lazy` 並獨立 `recharts` chunk，主入口 `index-*.js` 由 `1,469 KB` 大幅瘦身至 **`829 KB`（-43.5%）**。
+     - **地點搜尋雙引擎升級與全地圖修復**：`placeSearchService` 升級 Photon + Nominatim 雙引擎融合與去重排序、`AddPlaceModal` 3 分頁連續新增、`CollectionsView` 富資訊氣泡與 `AtlasView` 移除已造訪國家（`status: 'excluded'`），並徹底修復 `DayPlanTimeline` Undo/Redo 卡死與 `TeamAuthModal` 401 問題。
 
 ---
 

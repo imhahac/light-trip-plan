@@ -61,7 +61,33 @@ export async function handleScheduled(event, env, ctx) {
             } catch {
               // 尚未套用 0003/0005 migration 時優雅略過
             }
-            auditLog("cron_weekly_cleanup_done", { aiCutoffDate, cronCutoffDate });
+            // TD-08：每週對帳清理 R2 孤兒物件（僅清除超過 1 小時且 D1 media_files 無紀錄者，防誤刪上傳中檔案）
+            let orphanR2Deleted = 0;
+            if (env.TRIP_MEDIA && typeof env.TRIP_MEDIA.list === "function" && typeof env.TRIP_MEDIA.delete === "function") {
+              try {
+                const listed = await env.TRIP_MEDIA.list({ prefix: "media/", limit: 100 });
+                const objects = Array.isArray(listed?.objects) ? listed.objects : [];
+                if (objects.length > 0) {
+                  const dbRows = await env.TRIPS_DB.prepare("SELECT r2_key FROM media_files").all();
+                  const knownKeys = new Set((dbRows?.results || []).map((r) => r.r2_key));
+                  const safeAgeCutoff = nowMs - 60 * 60 * 1000;
+                  const orphanKeys = objects
+                    .filter((obj) => {
+                      if (!obj?.key || knownKeys.has(obj.key)) return false;
+                      const uploadedMs = obj.uploaded ? new Date(obj.uploaded).getTime() : 0;
+                      return !uploadedMs || uploadedMs < safeAgeCutoff;
+                    })
+                    .map((obj) => obj.key);
+                  if (orphanKeys.length > 0) {
+                    await Promise.all(orphanKeys.map((k) => env.TRIP_MEDIA.delete(k)));
+                    orphanR2Deleted = orphanKeys.length;
+                  }
+                }
+              } catch {
+                // R2 對帳清理不阻斷每週 D1 清理
+              }
+            }
+            auditLog("cron_weekly_cleanup_done", { aiCutoffDate, cronCutoffDate, orphanR2Deleted });
           } catch (err) {
             auditLog("cron_weekly_cleanup_error", { error: err?.message || String(err) });
           }

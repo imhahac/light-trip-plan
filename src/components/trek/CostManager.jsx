@@ -56,7 +56,7 @@ import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../
 import { isDateOverlap } from '../../services/reservations/unifiedReservationService';
 import { SUPPORTED_CURRENCIES, getExchangeRate, freezeExchangeRate } from '../../services/costs/currencyService';
 import { splitEqual, splitByWeights, calculateNetBalances, calculatePerPersonSummary } from '../../services/costs/splitCalculator';
-import { calculateSettleUpTransactions } from '../../services/costs/settleUpService';
+import { calculateSettleUpReport } from '../../services/costs/settleUpService';
 import { exportExpensesToCSV } from '../../services/costs/csvExportService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
@@ -517,8 +517,13 @@ export default function CostManager() {
     const budgetRemaining = totalBudget > 0 ? totalBudget - totalSpentTWD : null;
 
     // 6. 智慧清帳撮合與每人花費明細總覽 (Per-Person Summary)
+    const settleDecimals = ['TWD', 'JPY', 'KRW', 'VND'].includes(String(baseCurrency || 'TWD').toUpperCase()) ? 0 : 2;
     const netBalances = useMemo(() => calculateNetBalances(unifiedExpenses), [unifiedExpenses]);
-    const settleTransactions = useMemo(() => calculateSettleUpTransactions(netBalances), [netBalances]);
+    const settleReport = useMemo(
+        () => calculateSettleUpReport(netBalances, null, { decimals: settleDecimals }),
+        [netBalances, settleDecimals]
+    );
+    const settleTransactions = settleReport.transactions;
     const perPersonSummary = useMemo(() => calculatePerPersonSummary(unifiedExpenses), [unifiedExpenses]);
 
     // 7. 圖表分析資料 (直接由已正規化之 unifiedExpenses 依分類統計，精確無重疊)
@@ -1267,7 +1272,11 @@ export default function CostManager() {
                             <div>
                                 <span className="text-xs text-slate-400 font-bold uppercase tracking-wider">旅伴拆帳撮合清帳</span>
                                 <div className="text-sm font-bold text-slate-700 mt-1">
-                                    {settleTransactions.length > 0 ? (
+                                    {settleReport.hasUnresolvedImbalance ? (
+                                        <span className="text-rose-600">
+                                            ⚠️ 帳目差額 {settleReport.imbalance > 0 ? `+${settleReport.imbalance}` : settleReport.imbalance} {baseCurrency}（請檢查分攤總額）
+                                        </span>
+                                    ) : settleTransactions.length > 0 ? (
                                         <span className="text-amber-600">待結清還款 {settleTransactions.length} 筆</span>
                                     ) : (
                                         <span className="text-emerald-600">帳目已全部平衡結清</span>
@@ -1846,6 +1855,12 @@ export default function CostManager() {
                                 債務路徑最小化演算法
                             </span>
                         </div>
+
+                        {settleReport.hasUnresolvedImbalance && (
+                            <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+                                ⚠️ 偵測到帳務不平衡差額（{settleReport.imbalance > 0 ? `+${settleReport.imbalance}` : settleReport.imbalance} {baseCurrency}），系統已略過靜默吸收，請檢查各筆消費的「實付」與「分攤總額」是否一致。
+                            </div>
+                        )}
 
                         {settleTransactions.length === 0 ? (
                             <div className="p-8 text-center text-slate-400">

@@ -1,319 +1,30 @@
 /**
  * d1Storage.js
- * D1 Hybrid 儲存層、舊 KV Append-Only Inbox 重播、子金鑰註冊表與 trip_items 原子 CAS 引擎
+ * Cloudflare D1 trips / trip_items 唯一真相來源 (SSOT) 儲存層與原子 CAS 引擎
+ * - 舊版 KV Inbox 重播已抽離至 ./kvLegacyReplay.js（TD-07）
+ * - 子金鑰註冊表已抽離至 ./d1SubKeysRepo.js（TD-09）
+ * - JSDoc DTO 型別合約定義於 ./types.js（TD-10）
  */
 
 import {
-  SUBKEYS_REGISTRY_KV_KEY,
-  API_KV_TTL_SECONDS,
   IDEM_TTL_MS,
   auditLog,
   parseJsonSafe,
   mergeIngestPayload,
   summarizeIngestPayload,
 } from "./sharedUtils.js";
-
-async function replayChannelInbox(kv, channel, { forceCompact = false } = {}) {
-  const inboxPrefix = `api_inbox:${channel}:`;
-  const legacyKey = `api_sync:${channel}`;
-  let eventKeys = [];
-
-  if (typeof kv.list === "function") {
-    let cursor;
-    do {
-      const page = await kv.list({ prefix: inboxPrefix, cursor });
-      if (Array.isArray(page?.keys)) {
-        eventKeys.push(...page.keys.map((k) => k.name));
-      }
-      cursor = page?.list_complete ? undefined : page?.cursor;
-    } while (cursor);
-  }
-
-  eventKeys.sort(); // 零補齊時間戳前綴保證嚴格時序
-
-  if (eventKeys.length === 0) {
-    // 向下相容：讀取舊版單鍵 api_sync:<channel>
-    const rawLegacy = await kv.get(legacyKey);
-    if (!rawLegacy) {
-      return { revision: 0, updatedAt: null, snapshotId: null, payload: null, tombstones: [], compactedCount: 0 };
-    }
-    try {
-      const parsedLegacy = JSON.parse(rawLegacy);
-      return {
-        revision: Number(parsedLegacy.revision) || 1,
-        updatedAt: parsedLegacy.updatedAt || null,
-        snapshotId: parsedLegacy.snapshotId || null,
-        payload: parsedLegacy.payload || parsedLegacy,
-        tombstones: Array.isArray(parsedLegacy.tombstones) ? parsedLegacy.tombstones : [],
-        compactedCount: 0,
-      };
-    } catch {
-      return { revision: 0, updatedAt: null, snapshotId: null, payload: null, tombstones: [], compactedCount: 0 };
-    }
-  }
-
-  // 讀取既有基底快照（支援歷史版本或自動壓縮後的 checkpoint）
-  let baseRevision = 0;
-  let state = {};
-  let seenKeys = new Set();
-  let tombstones = [];
-  let latestUpdatedAt = null;
-  let latestSnapshotId = null;
-
-  const baseRaw = await kv.get(`api_sync:${channel}`);
-  if (baseRaw) {
-    try {
-      const baseRecord = JSON.parse(baseRaw);
-      baseRevision = Number(baseRecord.revision || 0);
-      state = baseRecord.payload || {};
-      latestUpdatedAt = baseRecord.updatedAt || null;
-      latestSnapshotId = baseRecord.snapshotId || null;
-      if (Array.isArray(baseRecord.seenIdempotencyKeys)) {
-        seenKeys = new Set(baseRecord.seenIdempotencyKeys.slice(-200));
-      }
-      if (Array.isArray(baseRecord.tombstones)) {
-        tombstones = baseRecord.tombstones.slice(-200);
-      }
-    } catch {
-      // ignore malformed base
-    }
-  }
-
-  // 批次讀取所有 Inbox 事件
-  const rawEvents = await Promise.all(eventKeys.map((k) => kv.get(k)));
-  const events = rawEvents
-    .map((raw) => {
-      if (!raw) return null;
-      try {
-        return JSON.parse(raw);
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-
-  // 去重（支援離線 Outbox X-Idempotency-Key 冪等重播）
-  const uniqueEvents = [];
-  for (const ev of events) {
-    if (ev.idempotencyKey) {
-      if (seenKeys.has(ev.idempotencyKey)) continue;
-      seenKeys.add(ev.idempotencyKey);
-    }
-    uniqueEvents.push(ev);
-  }
-
-  // 從最後一次 replace checkpoint 開始重播，大幅加速讀取
-  let startIdx = 0;
-  let hasReplace = false;
-  for (let i = uniqueEvents.length - 1; i >= 0; i--) {
-    if (uniqueEvents[i].mode === "replace") {
-      startIdx = i;
-      hasReplace = true;
-      break;
-    }
-  }
-  if (hasReplace) {
-    state = {};
-    tombstones = [];
-  }
-
-  for (let i = startIdx; i < uniqueEvents.length; i++) {
-    const ev = uniqueEvents[i];
-    if (ev.mode === "delete_item" && ev.targetType && ev.targetId) {
-      if (Array.isArray(state[ev.targetType])) {
-        state[ev.targetType] = state[ev.targetType].filter((item) => String(item?.id) !== String(ev.targetId));
-      }
-      tombstones.push({ type: ev.targetType, id: String(ev.targetId), deletedAt: ev.createdAt || null });
-    } else {
-      state = mergeIngestPayload(state, ev.payload || {}, ev.mode === "replace" ? "replace" : "merge");
-    }
-  }
-
-  const latest = uniqueEvents[uniqueEvents.length - 1];
-  const totalRevision = baseRevision + uniqueEvents.length;
-  const finalUpdatedAt = latest?.createdAt || latestUpdatedAt;
-  const finalSnapshotId = latest?.snapshotId || latestSnapshotId;
-  const cappedTombstones = tombstones.slice(-200);
-
-  // Auto-Compaction（達 20 筆或手動 forceCompact 時壓縮回單一快照鍵）
-  if ((eventKeys.length >= 20 || (forceCompact && eventKeys.length > 0))) {
-    const compacted = {
-      revision: totalRevision,
-      updatedAt: finalUpdatedAt,
-      snapshotId: finalSnapshotId,
-      payload: state,
-      seenIdempotencyKeys: Array.from(seenKeys).slice(-200),
-      tombstones: cappedTombstones,
-    };
-    await kv.put(`api_sync:${channel}`, JSON.stringify(compacted), {
-      expirationTtl: API_KV_TTL_SECONDS,
-    });
-    await Promise.all(eventKeys.map((k) => kv.delete(k)));
-    auditLog("inbox_compacted", { channel, compactedEvents: eventKeys.length, revision: totalRevision });
-  }
-
-  return {
-    revision: totalRevision,
-    updatedAt: finalUpdatedAt,
-    snapshotId: finalSnapshotId,
-    payload: state,
-    tombstones: cappedTombstones,
-    compactedCount: eventKeys.length,
-  };
-}
-
-/**
- * 常數時間字串比對，防範時序旁路攻擊 (Timing Attack)
- */
-
-async function loadSubKeysRegistry(kv) {
-  const raw = await kv.get(SUBKEYS_REGISTRY_KV_KEY);
-  if (!raw) return [];
-  try {
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-async function saveSubKeysRegistry(kv, list) {
-  await kv.put(SUBKEYS_REGISTRY_KV_KEY, JSON.stringify(list));
-}
-
-// ── D1 Hybrid 儲存層 (env.TRIPS_DB 綁定時優先啟用，未綁定時自動回退 KV) ──────
-
-async function d1EnsureSubKeysMigrated(env) {
-  if (!env.TRIPS_DB || !env.SHARED_TRIPS) return;
-  const countRow = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM sub_keys").first();
-  if ((countRow?.cnt || 0) > 0) return;
-  const kvKeys = await loadSubKeysRegistry(env.SHARED_TRIPS);
-  if (!kvKeys.length) return;
-  const stmts = kvKeys
-    .filter((k) => k && k.id && k.tokenHash)
-    .map((k) =>
-      env.TRIPS_DB.prepare(
-        `INSERT OR IGNORE INTO sub_keys
-         (id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at, revoked)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
-      ).bind(
-        k.id,
-        k.tokenHash,
-        k.tokenMask || "",
-        k.label || k.id,
-        JSON.stringify(Array.isArray(k.permissions) ? k.permissions : ["read", "write"]),
-        JSON.stringify(Array.isArray(k.allowedChannels) && k.allowedChannels.length ? k.allowedChannels : ["*"]),
-        k.createdAt || new Date().toISOString(),
-        k.expiresAt || null
-      )
-    );
-  if (stmts.length > 0) {
-    await env.TRIPS_DB.batch(stmts);
-    auditLog("d1_lazy_migrated_subkeys", { count: stmts.length });
-  }
-}
-
-async function d1FindSubKeyByHash(env, tokenHash) {
-  await d1EnsureSubKeysMigrated(env);
-  const row = await env.TRIPS_DB.prepare(
-    `SELECT id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at
-     FROM sub_keys WHERE token_hash = ? AND revoked = 0`
-  ).bind(tokenHash).first();
-  if (!row) return null;
-  return {
-    id: row.id,
-    tokenHash: row.token_hash,
-    tokenMask: row.token_preview,
-    label: row.label,
-    permissions: parseJsonSafe(row.permissions_json, ["read", "write"]),
-    allowedChannels: parseJsonSafe(row.allowed_channels_json, ["*"]),
-    createdAt: row.created_at,
-    expiresAt: row.expires_at || null,
-  };
-}
-
-async function d1ListSubKeys(env) {
-  await d1EnsureSubKeysMigrated(env);
-  const res = await env.TRIPS_DB.prepare(
-    `SELECT id, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at
-     FROM sub_keys WHERE revoked = 0 ORDER BY created_at ASC`
-  ).all();
-  return (res?.results || []).map((row) => ({
-    id: row.id,
-    tokenMask: row.token_preview,
-    label: row.label,
-    permissions: parseJsonSafe(row.permissions_json, ["read", "write"]),
-    allowedChannels: parseJsonSafe(row.allowed_channels_json, ["*"]),
-    createdAt: row.created_at,
-    expiresAt: row.expires_at || null,
-  }));
-}
-
-async function d1CreateSubKey(env, entry) {
-  await d1EnsureSubKeysMigrated(env);
-  await env.TRIPS_DB.prepare(
-    `INSERT INTO sub_keys
-     (id, token_hash, token_preview, label, permissions_json, allowed_channels_json, created_at, expires_at, revoked)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)`
-  ).bind(
-    entry.id,
-    entry.tokenHash,
-    entry.tokenMask,
-    entry.label,
-    JSON.stringify(entry.permissions),
-    JSON.stringify(entry.allowedChannels),
-    entry.createdAt,
-    entry.expiresAt || null
-  ).run();
-}
-
-async function d1RevokeSubKey(env, keyId) {
-  await d1EnsureSubKeysMigrated(env);
-  const res = await env.TRIPS_DB.prepare(
-    "UPDATE sub_keys SET revoked = 1 WHERE id = ? AND revoked = 0"
-  ).bind(keyId).run();
-  const changed = res?.meta?.changes || 0;
-  if (changed === 0) return { found: false, remainingCount: 0 };
-  const cntRow = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM sub_keys WHERE revoked = 0").first();
-  return { found: true, remainingCount: cntRow?.cnt || 0 };
-}
-
-async function d1EnsureChannelMigrated(env, channel) {
-  const existing = await env.TRIPS_DB.prepare(
-    "SELECT channel, revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
-  ).bind(channel).first();
-  if (existing) return existing;
-
-  // 若 D1 尚無此頻道且 KV 有舊資料，自動執行零停機懶遷移 (Lazy Migration)
-  if (env.SHARED_TRIPS) {
-    const kvState = await replayChannelInbox(env.SHARED_TRIPS, channel);
-    if (kvState && kvState.revision > 0 && kvState.payload) {
-      const updatedAt = kvState.updatedAt || new Date().toISOString();
-      const stmts = [
-        env.TRIPS_DB.prepare(
-          `INSERT OR IGNORE INTO channels (channel, revision, payload_json, updated_at, last_snapshot_id)
-           VALUES (?, ?, ?, ?, ?)`
-        ).bind(channel, kvState.revision, JSON.stringify(kvState.payload), updatedAt, kvState.snapshotId || null),
-      ];
-      for (const t of kvState.tombstones || []) {
-        if (t?.type && t?.id) {
-          stmts.push(
-            env.TRIPS_DB.prepare(
-              `INSERT OR IGNORE INTO tombstones (channel, item_type, item_id, deleted_at)
-               VALUES (?, ?, ?, ?)`
-            ).bind(channel, t.type, t.id, t.deletedAt || updatedAt)
-          );
-        }
-      }
-      await env.TRIPS_DB.batch(stmts);
-      auditLog("d1_lazy_migrated_channel", { channel, revision: kvState.revision });
-      return env.TRIPS_DB.prepare(
-        "SELECT channel, revision, payload_json, updated_at, last_snapshot_id FROM channels WHERE channel = ?"
-      ).bind(channel).first();
-    }
-  }
-  return null;
-}
+import {
+  replayChannelInbox,
+  loadSubKeysRegistry,
+  saveSubKeysRegistry,
+} from "./kvLegacyReplay.js";
+import {
+  d1EnsureSubKeysMigrated,
+  d1FindSubKeyByHash,
+  d1ListSubKeys,
+  d1CreateSubKey,
+  d1RevokeSubKey,
+} from "./d1SubKeysRepo.js";
 
 async function d1ReadChannel(env, channel) {
   if (!env?.TRIPS_DB) {
@@ -1104,76 +815,110 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
   }
 
   const nowIso = new Date().toISOString();
-  // F-03 修復：以單一原子 RETURNING 取得遞增後的 revision，並於 SQL 層以條件式 WHERE version = ? 執行真 CAS，杜絕 TOCTOU Lost Update
+  // TD-06 + F-03：先預檢所有 CAS 版本（零寫入即刻回 409，消除 Dirty Read），再以單一原子 db.batch() 執行全批 CAS
   const appliedOps = [];
-  const rollbackItems = [];
+  const casItems = [];
+  const nonCasItems = [];
+  for (const item of normalized) {
+    if (item.baseVersion === null) nonCasItems.push(item);
+    else casItems.push(item);
+  }
 
-  // 先對帶 baseVersion 的項目執行條件式原子 CAS，任一筆不匹配即刻中止回 409（未寫入前絕不遞增 trips.revision）
   const revPreviewRow = await env.TRIPS_DB.prepare(
     "SELECT revision FROM trips WHERE id = ?"
   ).bind(channel).first();
   const tentativeRev = Number(revPreviewRow?.revision || 0) + 1;
 
-  const nonCasItems = [];
-  for (const item of normalized) {
-    if (item.baseVersion === null) {
-      nonCasItems.push(item);
-      continue;
+  if (casItems.length > 0) {
+    // 1. 預先快照所有 CAS 目標列並前置驗證版本，不匹配直接回 409（完全不碰寫入）
+    const snapshots = new Map();
+    for (const item of casItems) {
+      const snap = await env.TRIPS_DB.prepare(
+        "SELECT version, trip_revision, data_json, deleted, updated_by, updated_at FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+      ).bind(channel, item.type, item.id).first();
+      const currentVer = snap ? Number(snap.version) : 0;
+      if (currentVer !== item.baseVersion) {
+        let currentData = null;
+        if (snap?.data_json) {
+          try { currentData = JSON.parse(snap.data_json); } catch { currentData = null; }
+        }
+        return {
+          ok: false,
+          status: 409,
+          error: `單筆版本衝突 (${item.type}:${item.id})：預期 v${item.baseVersion}，雲端目前為 v${currentVer}`,
+          conflict: {
+            type: item.type,
+            id: item.id,
+            expectedVersion: item.baseVersion,
+            currentVersion: currentVer,
+            deleted: Boolean(snap?.deleted),
+            currentData,
+          },
+        };
+      }
+      snapshots.set(`${item.type}:${item.id}`, snap || null);
     }
 
-    // 預先快照更新前的完整列資料，確保同批後續 CAS 失敗 (409) 時能無損還原（杜絕回滾寫入 '{}' 清空資料）
-    const prevSnapshot = item.baseVersion > 0
-      ? await env.TRIPS_DB.prepare(
-          "SELECT version, trip_revision, data_json, deleted, updated_by, updated_at FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-        ).bind(channel, item.type, item.id).first()
-      : null;
-
-    let casRes;
-    if (item.baseVersion === 0) {
-      // 預期為全新列：INSERT OR IGNORE 若已存在則 changes === 0
-      casRes = await env.TRIPS_DB.prepare(
-        `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-         VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`
-      ).bind(
-        channel,
-        item.type,
-        item.id,
-        tentativeRev,
-        item.op === "delete" ? "{}" : item.dataJson,
-        item.op === "delete" ? 1 : 0,
-        actor,
-        nowIso
-      ).run();
-    } else if (item.op === "delete") {
-      casRes = await env.TRIPS_DB.prepare(
-        `UPDATE trip_items
-         SET version = version + 1, trip_revision = ?, deleted = 1, updated_by = ?, updated_at = ?
-         WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = ?`
-      ).bind(tentativeRev, actor, nowIso, channel, item.type, item.id, item.baseVersion).run();
-    } else {
-      casRes = await env.TRIPS_DB.prepare(
+    // 2. 單一 db.batch() 原子執行整批條件式 CAS
+    const casStmts = casItems.map((item) => {
+      if (item.baseVersion === 0) {
+        return env.TRIPS_DB.prepare(
+          `INSERT OR IGNORE INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+           VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?)`
+        ).bind(
+          channel,
+          item.type,
+          item.id,
+          tentativeRev,
+          item.op === "delete" ? "{}" : item.dataJson,
+          item.op === "delete" ? 1 : 0,
+          actor,
+          nowIso
+        );
+      }
+      if (item.op === "delete") {
+        return env.TRIPS_DB.prepare(
+          `UPDATE trip_items
+           SET version = version + 1, trip_revision = ?, deleted = 1, updated_by = ?, updated_at = ?
+           WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = ?`
+        ).bind(tentativeRev, actor, nowIso, channel, item.type, item.id, item.baseVersion);
+      }
+      return env.TRIPS_DB.prepare(
         `UPDATE trip_items
          SET version = version + 1, trip_revision = ?, data_json = ?, deleted = 0, updated_by = ?, updated_at = ?
          WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = ?`
-      ).bind(tentativeRev, item.dataJson, actor, nowIso, channel, item.type, item.id, item.baseVersion).run();
-    }
+      ).bind(tentativeRev, item.dataJson, actor, nowIso, channel, item.type, item.id, item.baseVersion);
+    });
 
-    if (Number(casRes?.meta?.changes || 0) < 1) {
-      // 若同批前面已有成功 CAS 的列，補償回復其舊狀態
-      for (const rb of rollbackItems.reverse()) {
-        if (rb.existed) {
-          await env.TRIPS_DB.prepare(
-            "UPDATE trip_items SET version = ?, trip_revision = ?, data_json = ?, deleted = ?, updated_by = ?, updated_at = ? WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-          ).bind(rb.version, rb.trip_revision, rb.data_json, rb.deleted, rb.updated_by, rb.updated_at, channel, rb.type, rb.id).run();
+    const casResults = await env.TRIPS_DB.batch(casStmts);
+    const failedIdx = casResults.findIndex((r) => Number(r?.meta?.changes || 0) < 1);
+    if (failedIdx !== -1) {
+      // 罕見真併發衝突：以單一原子 db.batch() 無損還原同批已成功之列
+      const rbStmts = [];
+      for (let i = 0; i < casItems.length; i++) {
+        if (Number(casResults[i]?.meta?.changes || 0) < 1) continue;
+        const item = casItems[i];
+        const snap = snapshots.get(`${item.type}:${item.id}`);
+        if (snap) {
+          rbStmts.push(
+            env.TRIPS_DB.prepare(
+              "UPDATE trip_items SET version = ?, trip_revision = ?, data_json = ?, deleted = ?, updated_by = ?, updated_at = ? WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+            ).bind(snap.version, snap.trip_revision, snap.data_json, snap.deleted, snap.updated_by, snap.updated_at, channel, item.type, item.id)
+          );
         } else {
-          await env.TRIPS_DB.prepare(
-            "DELETE FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-          ).bind(channel, rb.type, rb.id).run();
+          rbStmts.push(
+            env.TRIPS_DB.prepare(
+              "DELETE FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+            ).bind(channel, item.type, item.id)
+          );
         }
       }
+      if (rbStmts.length > 0) await env.TRIPS_DB.batch(rbStmts);
+
+      const failedItem = casItems[failedIdx];
       const latestRow = await env.TRIPS_DB.prepare(
         "SELECT version, data_json, deleted FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-      ).bind(channel, item.type, item.id).first();
+      ).bind(channel, failedItem.type, failedItem.id).first();
       const currentVer = latestRow ? Number(latestRow.version) : 0;
       let currentData = null;
       if (latestRow?.data_json) {
@@ -1182,11 +927,11 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
       return {
         ok: false,
         status: 409,
-        error: `單筆版本衝突 (${item.type}:${item.id})：預期 v${item.baseVersion}，雲端目前為 v${currentVer}`,
+        error: `單筆版本衝突 (${failedItem.type}:${failedItem.id})：預期 v${failedItem.baseVersion}，雲端目前為 v${currentVer}`,
         conflict: {
-          type: item.type,
-          id: item.id,
-          expectedVersion: item.baseVersion,
+          type: failedItem.type,
+          id: failedItem.id,
+          expectedVersion: failedItem.baseVersion,
           currentVersion: currentVer,
           deleted: Boolean(latestRow?.deleted),
           currentData,
@@ -1194,23 +939,14 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
       };
     }
 
-    const nextVersion = item.baseVersion + 1;
-    rollbackItems.push({
-      existed: Boolean(prevSnapshot),
-      type: item.type,
-      id: item.id,
-      version: prevSnapshot ? Number(prevSnapshot.version) : item.baseVersion,
-      trip_revision: prevSnapshot ? Number(prevSnapshot.trip_revision) : tentativeRev - 1,
-      data_json: prevSnapshot?.data_json ?? "{}",
-      deleted: prevSnapshot ? Number(prevSnapshot.deleted) : 0,
-      updated_by: prevSnapshot?.updated_by ?? actor,
-      updated_at: prevSnapshot?.updated_at ?? nowIso,
-    });
-    appliedOps.push(
-      item.op === "delete"
-        ? { op: "delete", type: item.type, id: item.id, version: nextVersion, tripRevision: tentativeRev }
-        : { op: "upsert", type: item.type, id: item.id, version: nextVersion, tripRevision: tentativeRev, data: item.data }
-    );
+    for (const item of casItems) {
+      const nextVersion = item.baseVersion + 1;
+      appliedOps.push(
+        item.op === "delete"
+          ? { op: "delete", type: item.type, id: item.id, version: nextVersion, tripRevision: tentativeRev }
+          : { op: "upsert", type: item.type, id: item.id, version: nextVersion, tripRevision: tentativeRev, data: item.data }
+      );
+    }
   }
 
   // 原子遞增 trips.revision 並以單一 db.batch() 寫入其餘無 baseVersion 項目
@@ -1293,7 +1029,6 @@ export {
   d1ListSubKeys,
   d1CreateSubKey,
   d1RevokeSubKey,
-  d1EnsureChannelMigrated,
   d1ReadChannel,
   d1WriteChannel,
   d1DeleteItem,

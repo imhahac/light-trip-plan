@@ -3,9 +3,9 @@
 > 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
 ### 架構分工（v0.5.0 全棧 11 Bindings 條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：專責 `/api/v1/*` 同步頻道、**項目列正規化 (`trips`, `trip_items`, `user_global_items`)**、**多租戶認證與 RBAC (`users`, `invite_codes`, `auth_sessions`, `trip_members`)**、冪等鍵、Tombstone、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`，強一致 ACID、寫完立刻可讀）。未設定 D1 時自動無縫回退 KV。
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
-- **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用、讀取支援 `ETag` / `304 Not Modified`（未綁定時前端自動回退 Base64）。
+- **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、D1 寫入失敗自動刪除 R2 防孤兒檔、每週 Cron 自動清理超過 1 小時之無索引孤兒檔、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用與 `ETag` / `304 Not Modified`。
 - **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），提供免 Key 收據／訂房解析與 AI 旅遊規劃助手（含全站與每戶每日額度保護 `ai_user_daily_usage`）。
 - **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
 - **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint + vitest (42 Suites / 158 Tests) + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (45 Suites / 178 Tests) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]
@@ -56,7 +56,9 @@ flowchart LR
 | 變數名稱 | 類型 | 必填 | 說明 |
 | :--- | :--- | :---: | :--- |
 | `API_SECRET_TOKEN` | **Secret** | 🟢 啟用 `/api/v1/*` 必備 | Master API Key，供外部 cURL / AI Agent / 自動化腳本存取 `/api/v1/*`。支援**逗號分隔多把金鑰**（如 `key_new,key_old`）以實現零停機輪替。 |
-| `ALLOWED_ORIGINS` | Variable | ⚪ 選填 (強烈建議自訂網域時設定) | CORS 允許來源白名單（逗號分隔）。未設定時預設為 `https://imhahac.github.io,http://localhost:5173,http://127.0.0.1:5173`。若您 Fork 本專案至個人 GitHub Pages，請填入 `https://<你的帳號>.github.io`。 |
+| `JWT_SECRET` | **Secret** | 🟢 啟用多租戶強烈建議 | 獨立 HS256 Session JWT 簽章密鑰（避免與 `API_SECRET_TOKEN` 耦合，輪替主金鑰不登出用戶；可於 `/api/v1/health` 檢核 `jwtSecretIsolated: true`）。 |
+| `GOOGLE_CLIENT_ID` | Variable / Secret | 🟢 啟用 Google 登入必備 | Google OAuth Web Client ID（Fail-Closed 驗證 `aud`，未設定時 `/api/v1/auth/google` 一律拒絕）。 |
+| `ALLOWED_ORIGINS` | Variable | ⚪ 選填 (強烈建議自訂網域時設定) | CORS 與 Magic Link `redirectOrigin` 白名單（逗號分隔，防釣魚轉址）。未設定時預設為 `https://trip.imcloud.dev,https://imhahac.github.io,http://localhost:5173,http://127.0.0.1:5173`。 |
 | `SHARE_SECRET_TOKEN` | **Secret** | ⚪ 選填 | 若設定，則 `POST /share` 必須攜帶 `Authorization: Bearer` 或 `X-API-Key` 才允許建立公開快照；若 `API_SECRET_TOKEN` 未設定，亦會回退使用此值。 |
 | `REQUIRE_PROXY_AUTH` | Variable | ⚪ 選填 | 設為 `"true"` 時，付費航班查詢代理（`/?api=aviationstack\|airlabs`）強制要求驗證 API 金鑰以防額度遭盜用；`?api=unshorten` 仍維持公開並受 SSRF 保護。預設不要求。 |
 | `AVIATIONSTACK_API_KEY` | **Secret** | ⚪ 選填 | AviationStack 航班查詢 API 金鑰（用於 `/?api=aviationstack`）。 |
@@ -97,7 +99,7 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint` → `npm test -- --run`（42 Suites / 158 Tests）→ `npm run build`。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（45 Suites / 178 Tests）→ `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
@@ -108,7 +110,7 @@ npx wrangler secret put AIRLABS_API_KEY
 
 ## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-> ⚠️ **注意**：v0.5.0 Worker 已全面重構為 **15 檔案 ESM 模組化架構**（`worker.js` 精簡為 258 行入口分發層，匯入 `lib/` 9 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 5 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+> ⚠️ **注意**：v0.5.0 Worker 已全面重構為 **18 檔案 ESM 模組化架構**（`worker.js` 精簡為入口分發層，匯入 `lib/` 12 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`types.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 5 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
 
 ```bash
 cd cloudflare-worker
@@ -132,7 +134,7 @@ export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
 ```bash
 curl -sS "$WORKER_URL/api/v1/health"
 ```
-預期回傳包含 `"ok": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`，以及選配項目狀態（`r2Bound`、`aiBound`、`aiGatewayId: "default"`、`analyticsBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
+預期回傳包含 `"ok": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`、`"jwtSecretIsolated"`，以及選配項目狀態（`r2Bound`、`aiBound`、`aiGatewayId: "default"`、`analyticsBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
 
 ### 1.5 多租戶登入狀態檢查（免認證）
 ```bash
@@ -207,7 +209,7 @@ curl -sS -X POST "$WORKER_URL/mcp" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-預期回傳 JSON-RPC 2.0 回應且 `result.tools` 包含 12 組旅遊工具。
+預期回傳 JSON-RPC 2.0 回應且 `result.tools` 包含 13 組旅遊工具。
 
 ---
 

@@ -2092,5 +2092,31 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(metaItem?.title).toBe("SSOT Tokyo");
     expect(metaItem?.startDate).toBe("2026-12-23");
     expect(metaItem?.endDate).toBe("2027-01-03");
+
+    // TD-08：驗證每週 Cron 清理會刪除超過 1 小時且無 D1 media_files 紀錄的 R2 孤兒檔，保留合法與剛上傳檔案
+    const deletedR2Keys = [];
+    const oldDate = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
+    const freshDate = new Date().toISOString();
+    await env.TRIPS_DB.prepare(
+      "INSERT OR REPLACE INTO media_files (id, channel, r2_key, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind("med_valid", "ssot-live", "media/ssot-live/med_valid.jpg", "image/jpeg", 1024, oldDate).run();
+    const r2Mock = {
+      list: async () => ({
+        objects: [
+          { key: "media/ssot-live/med_valid.jpg", uploaded: oldDate },
+          { key: "media/ssot-live/med_orphan_old.jpg", uploaded: oldDate },
+          { key: "media/ssot-live/med_inflight.jpg", uploaded: freshDate },
+        ],
+      }),
+      delete: async (k) => { deletedR2Keys.push(k); },
+    };
+    const pendingCron = [];
+    await worker.scheduled(
+      { cron: "0 3 * * SUN" },
+      { ...env, TRIP_MEDIA: r2Mock },
+      { waitUntil: (p) => pendingCron.push(p) }
+    );
+    await Promise.all(pendingCron);
+    expect(deletedR2Keys).toEqual(["media/ssot-live/med_orphan_old.jpg"]);
   });
 });
