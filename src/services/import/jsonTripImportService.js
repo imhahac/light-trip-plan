@@ -478,14 +478,44 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         });
     }
 
-    // 針對「尚無顯式 places 的日程」，自動將該日含日期的 activities 同步轉為每日排程景點（不重複塞入已有顯式 places 的日程）
+    // 連動同步 activities ➔ places：
+    // 1) 若既有 days/places 已存在對應的 place_<act.id> 或 activityId 卡片（例如 MCP 僅更新 activities），原地套用最新 title/time/notes/location
+    // 2) 若該日尚無任何顯式 places，則自動將活動轉為每日排程景點
     if (Array.isArray(activities) && activities.length > 0 && baseStartDate) {
         const daysWithExplicitPlaces = new Set(places.map((p) => p.dayIndex));
+        const linkedPlaceIdxByActId = new Map();
+        places.forEach((p, idx) => {
+            if (p.activityId) {
+                linkedPlaceIdxByActId.set(String(p.activityId), idx);
+            } else if (typeof p.id === 'string' && p.id.startsWith('place_')) {
+                linkedPlaceIdxByActId.set(p.id.slice('place_'.length), idx);
+            }
+        });
+
         const sortedActs = [...activities].sort((a, b) =>
             (a.startDate || '').localeCompare(b.startDate || '') ||
             (a.time || '').localeCompare(b.time || '')
         );
         sortedActs.forEach((act, idx) => {
+            const linkedIdx = linkedPlaceIdxByActId.get(String(act.id));
+            if (linkedIdx !== undefined) {
+                const existingPlace = places[linkedIdx];
+                const nextDayIdx = act.startDate
+                    ? resolveDayIndex({ date: act.startDate }, baseStartDate, existingPlace.dayIndex)
+                    : existingPlace.dayIndex;
+                places[linkedIdx] = {
+                    ...existingPlace,
+                    activityId: act.id,
+                    ...(act.startDate ? { sourceDate: act.startDate } : {}),
+                    dayIndex: nextDayIdx,
+                    name: act.title || existingPlace.name,
+                    time: act.time || existingPlace.time,
+                    notes: act.notes || existingPlace.notes,
+                    address: act.location || existingPlace.address,
+                    category: act.category || existingPlace.category,
+                };
+                return;
+            }
             if (!act.startDate) return;
             const dayIndex = resolveDayIndex({ date: act.startDate }, baseStartDate, 0);
             if (daysWithExplicitPlaces.has(dayIndex)) return;
@@ -966,6 +996,31 @@ export function buildFullJsonExport({
         }))
         : [];
 
+    // 匯出／推送前將前端時間軸對 place_<actId> 的最新修改回寫至 activities，防止下次拉取被舊 activities 蓋回
+    const syncedActivities = Array.isArray(activities)
+        ? (() => {
+            const placeByActId = new Map();
+            (places || []).forEach((p) => {
+                const actId = p?.activityId
+                    ? String(p.activityId)
+                    : (typeof p?.id === 'string' && p.id.startsWith('place_') ? p.id.slice('place_'.length) : '');
+                if (actId) placeByActId.set(actId, p);
+            });
+            return activities.map((act) => {
+                if (!act?.id) return act;
+                const linked = placeByActId.get(String(act.id));
+                if (!linked) return act;
+                return {
+                    ...act,
+                    title: linked.name || act.title,
+                    time: linked.time !== undefined && linked.time !== '' ? linked.time : act.time,
+                    notes: linked.notes !== undefined && linked.notes !== '' ? linked.notes : act.notes,
+                    location: linked.address || act.location,
+                };
+            });
+        })()
+        : activities;
+
     return {
         schemaVersion: 2,
         exportedAt: new Date().toISOString(),
@@ -990,7 +1045,7 @@ export function buildFullJsonExport({
             : {}),
         tickets,
         hotels,
-        activities,
+        activities: syncedActivities,
         tripLabels,
         tripBudgets,
         tripOverrides,

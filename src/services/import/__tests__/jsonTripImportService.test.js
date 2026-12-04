@@ -332,4 +332,45 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(places[0].lat).toBeCloseTo(35.6812, 4);
         expect(places[0].alternatives).toHaveLength(1);
     });
+
+    it('propagates updated MCP activities onto linked place_<actId> even when payload already contains days[*].places', () => {
+        const cloudWithBoth = JSON.stringify({
+            trip: { title: '2026 Tokyo', startDate: '2026-12-23', endDate: '2027-01-03' },
+            days: [
+                {
+                    day: 2,
+                    dayIndex: 1,
+                    date: '2026-12-24',
+                    places: [
+                        {
+                            id: 'place_act-2026-1224-05',
+                            name: '丸之內點燈 2026',
+                            lat: 35.6812,
+                            lng: 139.7649,
+                            time: '20:15',
+                            notes: '舊版備註',
+                            orderIndex: 6,
+                        },
+                    ],
+                },
+            ],
+            activities: [
+                {
+                    id: 'act-2026-1224-05',
+                    title: '丸之內點燈 2026',
+                    startDate: '2026-12-24',
+                    time: '20:00',
+                    location: '丸之內仲通',
+                    notes: '新版備註：21:00–22:00 收攤',
+                },
+            ],
+        });
+
+        const parsed = parseUnifiedJsonInput(cloudWithBoth);
+        expect(parsed.normalized.places).toHaveLength(1);
+        expect(parsed.normalized.places[0].id).toBe('place_act-2026-1224-05');
+        expect(parsed.normalized.places[0].time).toBe('20:00');
+        expect(parsed.normalized.places[0].notes).toBe('新版備註：21:00–22:00 收攤');
+        expect(parsed.normalized.places[0].lat).toBe(35.6812);
+    });
 });

@@ -538,6 +538,53 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     }
   }
 
+  // 連動同步：若外部（如 MCP patch_item / add_activity）僅更新 activities 而未帶 days/places，
+  // 自動將最新 title/time/notes/location 同步至既有 days[*].places 與 places 中關聯之 place_<actId> 卡片
+  if (
+    mode !== "replace" &&
+    Array.isArray(incoming.activities) &&
+    incoming.activities.length > 0 &&
+    !Array.isArray(incoming.days) &&
+    !Array.isArray(incoming.places)
+  ) {
+    const incomingActIds = new Set(
+      incoming.activities.map((a) => (a && a.id ? String(a.id) : "")).filter(Boolean)
+    );
+    const updatedActById = new Map();
+    for (const act of merged.activities || []) {
+      if (act?.id && incomingActIds.has(String(act.id))) {
+        updatedActById.set(String(act.id), act);
+      }
+    }
+    const syncPlaceWithAct = (p) => {
+      if (!p || typeof p !== "object") return p;
+      const linkedActId = p.activityId
+        ? String(p.activityId)
+        : (typeof p.id === "string" && p.id.startsWith("place_") ? p.id.slice("place_".length) : "");
+      if (!linkedActId || !updatedActById.has(linkedActId)) return p;
+      const act = updatedActById.get(linkedActId);
+      return {
+        ...p,
+        activityId: linkedActId,
+        ...(act.title ? { name: act.title } : {}),
+        ...(act.time !== undefined && act.time !== "" ? { time: act.time } : {}),
+        ...(act.notes !== undefined && act.notes !== "" ? { notes: act.notes } : {}),
+        ...(act.location ? { address: act.location } : {}),
+        ...(act.category ? { category: act.category } : {}),
+      };
+    };
+    if (Array.isArray(merged.days) && merged.days.length > 0) {
+      merged.days = merged.days.map((day) =>
+        day && Array.isArray(day.places)
+          ? { ...day, places: day.places.map(syncPlaceWithAct) }
+          : day
+      );
+    }
+    if (Array.isArray(merged.places) && merged.places.length > 0) {
+      merged.places = merged.places.map(syncPlaceWithAct);
+    }
+  }
+
   return merged;
 }
 
