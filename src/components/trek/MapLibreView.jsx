@@ -660,6 +660,23 @@ export default function MapLibreView({
                         onClear={clearSearchMarker}
                         onActionPlace={onAddPoiToDay ? handleAddSearchPlaceToDay : null}
                         actionLabel={targetDayLabel ? `加入 ${targetDayLabel}` : t('map.addToDay', '加入行程')}
+                        biasCenter={(() => {
+                            const valid = (places || []).filter(
+                                (p) =>
+                                    p &&
+                                    Number.isFinite(Number(p.lat)) &&
+                                    Number.isFinite(Number(p.lng)) &&
+                                    !(Number(p.lat) === 0 && Number(p.lng) === 0)
+                            );
+                            if (valid.length > 0) {
+                                return {
+                                    lat: valid.reduce((s, p) => s + Number(p.lat), 0) / valid.length,
+                                    lng: valid.reduce((s, p) => s + Number(p.lng), 0) / valid.length,
+                                };
+                            }
+                            const c = mapRef.current?.getCenter?.();
+                            return c ? { lat: c.lat, lng: c.lng } : null;
+                        })()}
                         className="w-full"
                     />
                 </div>

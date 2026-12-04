@@ -24,6 +24,8 @@ import {
     CheckCircle2,
     Loader2,
     Ticket,
+    Eye,
+    EyeOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CONFIG } from '../../constants/config';
@@ -57,8 +59,15 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
     const [magicLinkSentMsg, setMagicLinkSentMsg] = useState('');
     const [debugMagicToken, setDebugMagicToken] = useState('');
 
-    // 管理員憑證（預設沿用已儲存之 API Sync Token，未設時可手動暫填）
-    const [adminToken, setAdminToken] = useState(() => getStoredApiSyncConfig().apiToken || '');
+    // 管理員憑證（僅於已存金鑰非 ltp_sk_ 子金鑰且非 3 段式 User JWT 時預帶，避免誤送非 Master 金鑰報錯）
+    const getStoredMasterCandidate = () => {
+        const tok = String(getStoredApiSyncConfig().apiToken || '').trim();
+        if (!tok || tok.startsWith('ltp_sk_') || tok.split('.').length === 3) return '';
+        return tok;
+    };
+    const [adminToken, setAdminToken] = useState(getStoredMasterCandidate);
+    const [showAdminToken, setShowAdminToken] = useState(false);
+    const [inviteAuthHint, setInviteAuthHint] = useState('');
     const [invites, setInvites] = useState([]);
     const [isLoadingInvites, setIsLoadingInvites] = useState(false);
     const [newInviteCustomCode, setNewInviteCustomCode] = useState('');
@@ -73,34 +82,48 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
     const [newMemberRole, setNewMemberRole] = useState('editor');
 
     useEffect(() => {
+        setShowAdminToken(false);
         if (!isOpen) return;
         const cfg = getStoredApiSyncConfig();
         setApiUrl(resolveTeamApiBaseUrl());
-        if (!adminToken && cfg.apiToken) setAdminToken(cfg.apiToken);
+        const candidate = getStoredMasterCandidate();
+        if (!adminToken && candidate) setAdminToken(candidate);
         const preferredChannel = String(activeTrip?.syncChannel || cfg.channel || '').trim();
         if (preferredChannel) setMemberChannel(preferredChannel);
         setMagicLinkSentMsg('');
         setDebugMagicToken('');
+        setInviteAuthHint('');
     }, [isOpen, activeTrip?.syncChannel]);
 
     const loadInvites = useCallback(async () => {
         if (!apiUrl) return;
+        const cleanToken = adminToken.trim();
+        if (!cleanToken && teamUser?.role !== 'admin') {
+            toast.info('請先輸入 Cloudflare Worker 的 Master API_SECRET_TOKEN');
+            return;
+        }
         setIsLoadingInvites(true);
+        setInviteAuthHint('');
         try {
-            const list = await listInviteCodes({ endpointUrl: apiUrl, adminToken });
+            const list = await listInviteCodes({ endpointUrl: apiUrl, adminToken: cleanToken });
             setInvites(list);
         } catch (err) {
-            toast.error(err.message);
+            const msg = err.message || '載入邀請碼失敗';
+            if (msg.includes('401') || msg.includes('403')) {
+                setInvites([]);
+                setInviteAuthHint('請確認輸入的是 Cloudflare Worker 的 Master API_SECRET_TOKEN（非子金鑰 ltp_sk_，且未被瀏覽器密碼自動填入覆蓋）。');
+            }
+            toast.error(msg);
         } finally {
             setIsLoadingInvites(false);
         }
-    }, [apiUrl, adminToken]);
+    }, [apiUrl, adminToken, teamUser?.role]);
 
     const loadMembers = useCallback(async () => {
         if (!apiUrl || !memberChannel.trim()) return;
         setIsLoadingMembers(true);
         try {
-            const list = await listTripMembers({ channel: memberChannel, endpointUrl: apiUrl, adminToken });
+            const list = await listTripMembers({ channel: memberChannel, endpointUrl: apiUrl, adminToken: adminToken.trim() });
             setMembers(list);
         } catch (err) {
             toast.error(err.message);
@@ -109,14 +132,15 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         }
     }, [apiUrl, memberChannel, adminToken]);
 
+    // 僅在切換分頁時自動載入一次，絕不因打字修改 adminToken 而逐字發送請求噴 401
     useEffect(() => {
         if (!isOpen) return;
-        if (activeTab === 'invites' && (adminToken || teamUser?.role === 'admin')) {
+        if (activeTab === 'invites' && teamUser?.role === 'admin') {
             loadInvites();
-        } else if (activeTab === 'members' && (adminToken || teamUser)) {
+        } else if (activeTab === 'members' && teamUser) {
             loadMembers();
         }
-    }, [isOpen, activeTab, adminToken, teamUser, loadInvites, loadMembers]);
+    }, [isOpen, activeTab]);
 
     if (!isOpen || typeof document === 'undefined' || !document.body) return null;
 
@@ -185,6 +209,11 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
 
     const handleLogout = async () => {
         await logoutTeamSession({ endpointUrl: apiUrl });
+        setInvites([]);
+        setMembers([]);
+        setAdminToken('');
+        setShowAdminToken(false);
+        setInviteAuthHint('');
         onTeamUserChange?.(null);
         toast.info('已登出團隊帳號');
     };
@@ -202,20 +231,30 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
 
     const handleCreateInvite = async (e) => {
         e.preventDefault();
+        const cleanToken = adminToken.trim();
+        if (!cleanToken && teamUser?.role !== 'admin') {
+            toast.info('請先輸入 Cloudflare Worker 的 Master API_SECRET_TOKEN');
+            return;
+        }
         setIsSubmitting(true);
+        setInviteAuthHint('');
         try {
             const created = await createInviteCode({
                 code: newInviteCustomCode,
                 maxUses: newInviteMaxUses,
                 expiresInDays: newInviteExpireDays,
                 endpointUrl: apiUrl,
-                adminToken,
+                adminToken: cleanToken,
             });
             setNewInviteCustomCode('');
             toast.success(`🎟️ 已建立邀請碼：${created.code}`);
             await loadInvites();
         } catch (err) {
-            toast.error(err.message);
+            const msg = err.message || '建立邀請碼失敗';
+            if (msg.includes('401') || msg.includes('403')) {
+                setInviteAuthHint('請確認輸入的是 Cloudflare Worker 的 Master API_SECRET_TOKEN（非子金鑰 ltp_sk_，且未被瀏覽器密碼自動填入覆蓋）。');
+            }
+            toast.error(msg);
         } finally {
             setIsSubmitting(false);
         }
@@ -223,7 +262,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
 
     const handleRevokeInvite = async (code) => {
         try {
-            await revokeInviteCode({ code, endpointUrl: apiUrl, adminToken });
+            await revokeInviteCode({ code, endpointUrl: apiUrl, adminToken: adminToken.trim() });
             toast.success(`已撤銷邀請碼 ${code}`);
             await loadInvites();
         } catch (err) {
@@ -241,7 +280,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                 email: newMemberEmail,
                 role: newMemberRole,
                 endpointUrl: apiUrl,
-                adminToken,
+                adminToken: adminToken.trim(),
             });
             setNewMemberEmail('');
             toast.success(`✅ 已將 ${newMemberEmail} 設為 ${newMemberRole}`);
@@ -255,7 +294,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
 
     const handleRemoveMember = async (targetEmail) => {
         try {
-            await removeTripMember({ channel: memberChannel, email: targetEmail, endpointUrl: apiUrl, adminToken });
+            await removeTripMember({ channel: memberChannel, email: targetEmail, endpointUrl: apiUrl, adminToken: adminToken.trim() });
             toast.success(`已移除成員 ${targetEmail}`);
             await loadMembers();
         } catch (err) {
@@ -474,24 +513,52 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                     {/* Tab 2: 邀請碼管理 (Admin) */}
                     {activeTab === 'invites' && (
                         <div className="space-y-4">
-                            <div className="flex items-center gap-2">
-                                <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
-                                <input
-                                    type="password"
-                                    value={adminToken}
-                                    onChange={(e) => setAdminToken(e.target.value)}
-                                    placeholder={t('teamAuth.adminTokenPlaceholder')}
-                                    className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono focus:outline-none focus:border-indigo-500"
-                                />
-                                <button
-                                    type="button"
-                                    onClick={loadInvites}
-                                    disabled={isLoadingInvites}
-                                    className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold flex items-center gap-1"
-                                >
-                                    <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInvites ? 'animate-spin' : ''}`} />
-                                    <span>{t('teamAuth.loadBtn')}</span>
-                                </button>
+                            <div className="space-y-1.5">
+                                <div className="flex items-center gap-2">
+                                    <KeyRound className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                                    <div className="relative flex-1">
+                                        <input
+                                            type={showAdminToken ? 'text' : 'password'}
+                                            name="ltp_admin_master_token"
+                                            autoComplete="new-password"
+                                            spellCheck={false}
+                                            autoCapitalize="off"
+                                            value={adminToken}
+                                            onChange={(e) => {
+                                                setAdminToken(e.target.value);
+                                                if (inviteAuthHint) setInviteAuthHint('');
+                                            }}
+                                            onKeyDown={(e) => e.key === 'Enter' && loadInvites()}
+                                            placeholder={t('teamAuth.adminTokenPlaceholder')}
+                                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-3 pr-8 py-1.5 text-xs font-mono focus:outline-none focus:border-indigo-500"
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showAdminToken ? '隱藏金鑰' : '顯示金鑰'}
+                                            onClick={() => setShowAdminToken((v) => !v)}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                                        >
+                                            {showAdminToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                        </button>
+                                    </div>
+                                    <button
+                                        type="button"
+                                        onClick={loadInvites}
+                                        disabled={isLoadingInvites}
+                                        className="px-3 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 font-bold flex items-center gap-1"
+                                    >
+                                        <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInvites ? 'animate-spin' : ''}`} />
+                                        <span>{t('teamAuth.loadBtn')}</span>
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-slate-500 dark:text-slate-400 pl-5">
+                                    需填入 Cloudflare Worker 的 Master <code className="font-mono">API_SECRET_TOKEN</code>（子金鑰 <code className="font-mono">ltp_sk_</code> 無法建立邀請碼），填妥後按「載入」或 Enter。
+                                </p>
+                                {inviteAuthHint && (
+                                    <div className="ml-5 px-2.5 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300">
+                                        {inviteAuthHint}
+                                    </div>
+                                )}
                             </div>
 
                             <form onSubmit={handleCreateInvite} className="grid grid-cols-1 sm:grid-cols-4 gap-2 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
@@ -594,13 +661,28 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono"
                                 />
                                 <div className="flex gap-1.5">
-                                    <input
-                                        type="password"
-                                        value={adminToken}
-                                        onChange={(e) => setAdminToken(e.target.value)}
-                                        placeholder={t('teamAuth.ownerTokenPlaceholder')}
-                                        className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-1.5 text-xs font-mono"
-                                    />
+                                    <div className="relative flex-1">
+                                        <input
+                                            type={showAdminToken ? 'text' : 'password'}
+                                            name="ltp_owner_master_token"
+                                            autoComplete="new-password"
+                                            spellCheck={false}
+                                            autoCapitalize="off"
+                                            value={adminToken}
+                                            onChange={(e) => setAdminToken(e.target.value)}
+                                            onKeyDown={(e) => e.key === 'Enter' && loadMembers()}
+                                            placeholder={t('teamAuth.ownerTokenPlaceholder')}
+                                            className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-3 pr-8 py-1.5 text-xs font-mono"
+                                        />
+                                        <button
+                                            type="button"
+                                            aria-label={showAdminToken ? '隱藏金鑰' : '顯示金鑰'}
+                                            onClick={() => setShowAdminToken((v) => !v)}
+                                            className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                                        >
+                                            {showAdminToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                                        </button>
+                                    </div>
                                     <button
                                         type="button"
                                         onClick={loadMembers}

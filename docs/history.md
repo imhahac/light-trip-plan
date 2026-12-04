@@ -4,8 +4,25 @@
 
 ---
 
-## v0.5.0 (Beta) — 五大智慧規劃核心功能（骨牌時間軸 / Plan B 投票 / AI 抽景點 / 營業預警 / 穿搭與周遊券） · 2026-12-03
+## v0.5.0 (Beta) — 五大智慧規劃、全景時間軸重構、資安審計加固與全棧模組化 · 2026-12-03 ～ 2026-12-04
 
+### 1. 旅程全景時間軸 (`TripTimeline`) 介面重構（Phase 1–3）與 8 項審查修復（B-01 ～ B-08）
+- **連續日曆骨架 (`src/hooks/useTripSchedule.js`)**：改採純 UTC 日期遞增（免疫 DST／時區偏移），自動補齊中間自由日與 `stayingHotels`（續住飯店），內建安全折疊閾值（總跨距 > 45 天或空白 > 7 天折疊為間隔條，防止跨年外站票 DOM 爆炸），並依**絕對日期（`YYYY-MM-DD`）**掛載當日景點杜絕跨趟污染。
+- **滿寬可折疊卡片與登機證航段卡 (`TripCard` / `TripCostPanel` / `FlightItem`)**：移除雙欄模式下壓縮 224px 的左側欄與浮動遮擋徽章，改為「頂部摘要條＋下方滿寬時間軸」並補齊全元件 Dark Mode；`FlightItem` 升級為登機證風格（跨時區真實飛行時長、未填抵達時間絕不捏造 2 小時、紅眼跨夜 `+1` 自動推算、轉機等候膠囊、Inline `⋯` 展開管理列顯示可讀 `tripLabels`）。
+- **雙入口地圖連動與跨分頁整合 (`SplitPlannerView` / `TripTimelineView` / `TripCategoryView` / `HotelStayCard`)**：補齊 `HotelStayCard` `onClick`/`className` 與 Dark Mode；統一傳遞 `(hotel.id, comboKey)` 修復雙入口飯店定位；實作趟次與本日景點地圖聚焦（手機 `< 1024px` 自動切換至地圖視圖）與「每日行程 Day X →」一鍵跳轉。
+- **8 項審查修復與回歸測試 (B-01 ～ B-08)**：修復舊版 `localStorage` 首次點擊「景點」開關無效、紅眼航班無 `arrivalDate` 時長與轉機誤算、關閉篩選誤標「自由日」（改顯「此日項目已篩選隱藏」）、本地搜尋補齊景點名稱、虛擬行程不誤撈全旅程景點、超支顯示真實百分比（如 `150% · 超支`）＋ `Escape` 取消、全景新增 POI 即時刷新與手機自動切地圖；新增 `useTripSchedule.test.js`（4 tests）與 `TripTimeline.test.jsx`（6 tests），全倉達 **42 Suites / 158 Tests** 全綠。
+
+### 2. 後端 Cloudflare Worker 與前端 `DayPlanTimeline` 模組化重構
+- **Cloudflare Worker 15 檔案 ESM 模組化**：將原 5,782 行單體 `cloudflare-worker/worker.js` 精簡為 **258 行**入口與路由分發層（完整保留 `TripRoomDO`、`DailyDigestWorkflow` 與測試具名匯出），拆分為 9 個核心模組（`cloudflare-worker/lib/`：`authGuard.js`、`auth.js`、`d1Storage.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`）與 5 個領域路由／排程模組（`cloudflare-worker/routes/`：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。
+- **`DayPlanTimeline.jsx` 純 UI 子元件抽離**：由 2,654 行精簡至 **2,077 行**，不動核心狀態與 IndexedDB 接線，抽離 4 個純 UI 子元件至 `src/components/trek/timeline/`（`DayWeatherAndHotelHeader.jsx`、`DayReservationsBanner.jsx`、`AddPlaceModal.jsx`、`EditPlaceModal.jsx`）。
+
+### 3. 全棧架構與資安審計 8 項修復（F-01 ～ F-08）與實機缺陷修補
+- **後端 RBAC 與原子併發加固 (F-01 ～ F-03)**：抽出 `cloudflare-worker/lib/authGuard.js` 落實 `role === "user"` Fail-Closed（`allowedChannels: []`），全數 12 條傳統路由與 `mcpHandler.js` 切換至 `checkTripMemberAccess` 並檢查 `channels` 表防搶佔；`d1ApplyTripOps` 重寫為條件式原子 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、`MAX_OPS_PER_BATCH = 80`）；`d1Hybrid.test.mjs` 擴充至 21 項整合測試。
+- **前端 409 衝突與離線佇列閉環 (F-04 / F-05)**：`autoPushSyncService.js` 與 `TrekHeader.jsx` 納入 `STORES.TRIPS` 追蹤 `_remoteVersion`/`baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線失敗自動入列 `syncOutbox`（新增 `autoPushSyncService.test.js` 3 tests）。
+- **CI/CD 與 SCA 加固 (F-06 / F-08)**：`.github/workflows/deploy.yml` 設 `cancel-in-progress: false` 並新增部署後 `/api/v1/health` 冒煙檢查；補齊 D1 Time Travel 復原 SOP；升級 `qs@6.17.1` 使 `npm audit --omit=dev --audit-level=moderate` 達 **0 vulnerabilities**。
+- **實機操作缺陷修復**：修復 Day 3 活動未自動轉入時間軸（`jsonTripImportService.js` 逐日檢查＋`DayPlanTimeline` 一鍵「同步本日 / 整趟全部同步」）、修復地圖搜尋加入錯誤天數（`useLocalStorage.js` 新增 `queueMicrotask` `treklite:ls-sync` 同分頁即時同步＋`useLocalStorage.test.jsx`）、清除殘留 `v4.0` 字串、修復 `PackingAndTodoManager` 讀錯 `isPacked` 與 `routeService` 空座標過濾。
+
+### 4. 五大智慧規劃核心功能（#1 / #2 / #3 / #4 / #8）
 - **#1 停留時間與骨牌式時間軸重算**：新增 `src/utils/placeDurationCascade.js` 與測試，於 `DayPlanTimeline.jsx` 加入 `durationMin` 快選、工具列「⏱️ 依停留重算」（鎖定點不動並重置錨點、支援 `Ctrl+Z`）、編輯時間可選順延後續站點，並升級 `isTransferTight` 納入停留耗時與可捲動暗色編輯 Modal。
 - **#2 雨天備案 Plan B ＋ 旅伴投票**：新增 `src/utils/placeAlternatives.js` 與測試，於景點卡片支援折疊式 Plan B 清單、依帳號/裝置去重 👍 投票與「⇄ 切換為主行程」一鍵對調。
 - **#3 貼文章／URL AI 批次抽景點**：Worker 新增 `POST /api/v1/ai/extract-places`（逐跳 `redirect: "manual"` SSRF 防護、200 KB 串流截斷、Workers AI 萃取上限 25 筆），前端新增 `aiPlaceExtractService.js`（1100ms Nominatim 節流＋取消鈕）與 `AiPlaceExtractorPanel.jsx` 嵌入 `ExportImportModal` 與 `CollectionsView`。

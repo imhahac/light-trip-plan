@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-34%20Test%20Suites-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-42%20Suites%20%C2%B7%20158%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.0%20(Beta)-blue)](./docs/release-notes.md)
@@ -42,6 +42,7 @@
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
 * **TREK 空間介面與單一頂部全域導覽列**：頂部採清爽亮色 5 膠囊全域導覽（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`），進入 `My Trips` 後將旅程切換器 (`TripSwitcher`) 與 4 大工作台合併於單一情境列，大幅釋放地圖與排程視野；頁腳內建 **`BuildFooter` ＋ `version.json`** 即時比對遠端靜態編譯版本並支援一鍵清除 PWA 快取更新。
 * **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：**📔 Journey** 採大片封面 Hero Banner + `ALL JOURNEYS` 卡片牆與撰寫工作台（R2 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，可勾選印入 A4 回憶錄 PDF）；**🗓️ Vacay** 提供 12 個月週一起始互動日曆與底部浮動筆刷列（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）；**🗺️ Atlas** 採全螢幕 Esri 淺灰世界地圖＋頂部搜尋膠囊＋底部毛玻璃統計 HUD（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
+* **旅程全景時間軸 (`TripTimeline`) 全面升級**：採「頂部摘要條＋下方滿寬時間軸」可折疊卡片與完整深色模式，內建 **UTC 連續日曆骨架**（自動標示續住飯店、空白自由日單行顯示、長天期外站票安全折疊間隔條）、**登機證風格航段卡**（跨時區真實飛行時長、紅眼跨夜 `+1` 自動推算、轉機等候膠囊、Inline `⋯` 管理列）、依絕對日期精準整合每日景點摘要與「每日行程 Day X →」一鍵跳轉，並完整雙向連動右側 3D 地圖（手機版定位自動切換地圖視圖）。
 * **手機專屬底部導覽列 (`MobileBottomNav`)**：`< md` 行動裝置自動呈現 5 格底部固定導覽列（支援 iOS `safe-area-inset-bottom` 安全區與「更多」抽屜）。
 * **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節（含旅途日誌回憶錄）之出版級 A4 PDF 手冊 / Markdown 匯出**。
 
@@ -125,16 +126,19 @@ npm run build
 ```
 
 ### 2. 品質門禁與自動化測試 (CI Gate)
-本專案透過 `.github/workflows/deploy.yml` 執行嚴格發布門禁（通過後才會部署 GitHub Pages 與 Cloudflare Worker）：
+本專案透過 `.github/workflows/deploy.yml` 執行嚴格發布門禁（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）：
 ```bash
 # 靜態代碼檢查 (強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (33 個測試套件)
-npm test
+# 單元與整合測試 (42 個測試套件 · 158 項測試，含 D1 node:sqlite 整合測試)
+npm test -- --run
 
-# Worker 腳本語法檢查
-node --check cloudflare-worker/worker.js && node --check cloudflare-worker/lib/mimeParser.js && node --check cloudflare-worker/lib/mcpHandler.js
+# 正式依賴弱點掃描 (0 vulnerabilities)
+npm audit --omit=dev --audit-level=moderate
+
+# Worker 模組化腳本語法檢查 (worker.js 入口 258 行 + lib/ 9 模組 + routes/ 5 模組)
+node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js cloudflare-worker/routes/*.js; do node --check "$f"; done
 ```
 
 ---

@@ -51,7 +51,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
-import { placeItemRepo, dayPlanRepo, packingRepo } from '../../services/db';
+import { placeItemRepo, dayPlanRepo, packingRepo, collectionRepo } from '../../services/db';
 import { optimizeRouteWith2Opt, calculateTotalRouteDistance } from '../../services/map/tspService';
 import { getOSRMRoute, getMultiLegRoute, getGoogleMapsRouteUrl } from '../../services/map/routeService';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
@@ -97,6 +97,8 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
     const [dayPlacesMap, setDayPlacesMap] = useState({}); // { [dayIndex]: places[] }
+    const dayPlacesMapRef = useRef(dayPlacesMap);
+    dayPlacesMapRef.current = dayPlacesMap;
     const [weatherMap, setWeatherMap] = useState({}); // { [dateStr]: weatherObj }
     const [searchQuery, setSearchQuery] = useState('');
     const [searchResults, setSearchResults] = useState([]);
@@ -1188,51 +1190,190 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         }
     };
 
-    // ── 地點搜尋與加入 ──────────────────────────────────────────────────────
+    // ── 地點搜尋與加入（支援地理加權、AbortController 防競態、樂觀即時寫入與背景維基富化） ──
+    const searchAbortRef = useRef(null);
+    const [modalCollections, setModalCollections] = useState([]);
+
+    useEffect(() => {
+        if (!isAddModalOpen) {
+            searchAbortRef.current?.abort();
+            return;
+        }
+        let cancelled = false;
+        collectionRepo
+            .getAll()
+            .then((list) => {
+                if (!cancelled) setModalCollections(Array.isArray(list) ? list : []);
+            })
+            .catch(() => {
+                if (!cancelled) setModalCollections([]);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isAddModalOpen]);
+
+    const searchBiasCenter = useMemo(() => {
+        const collectValid = (arr) =>
+            (arr || []).filter(
+                (p) =>
+                    p &&
+                    Number.isFinite(Number(p.lat)) &&
+                    Number.isFinite(Number(p.lng)) &&
+                    !(Number(p.lat) === 0 && Number(p.lng) === 0)
+            );
+        const targetDayValid = collectValid(dayPlacesMap[addPlaceTargetDayIndex]);
+        const allTripValid =
+            targetDayValid.length > 0
+                ? targetDayValid
+                : collectValid(Object.values(dayPlacesMap).flat());
+        if (allTripValid.length > 0) {
+            const lat =
+                allTripValid.reduce((s, p) => s + Number(p.lat), 0) / allTripValid.length;
+            const lng =
+                allTripValid.reduce((s, p) => s + Number(p.lng), 0) / allTripValid.length;
+            return { lat, lng };
+        }
+        const hotelWithCoord = (unifiedReservations || []).find(
+            (r) =>
+                r &&
+                Number.isFinite(Number(r.lat)) &&
+                Number.isFinite(Number(r.lng)) &&
+                !(Number(r.lat) === 0 && Number(r.lng) === 0)
+        );
+        if (hotelWithCoord) {
+            return { lat: Number(hotelWithCoord.lat), lng: Number(hotelWithCoord.lng) };
+        }
+        const region = extractRegionName(activeTrip?.title || '');
+        const fallback = region ? getCityDefaultCoordinates(region) : null;
+        return fallback ? { lat: fallback.lat, lng: fallback.lng } : null;
+    }, [dayPlacesMap, addPlaceTargetDayIndex, unifiedReservations, activeTrip?.title]);
+
+    const runPlaceSearch = useCallback(
+        async (rawQuery) => {
+            const q = String(rawQuery || '').trim();
+            if (!q) {
+                setSearchResults([]);
+                return;
+            }
+            searchAbortRef.current?.abort();
+            const controller = new AbortController();
+            searchAbortRef.current = controller;
+
+            setIsSearching(true);
+            try {
+                const results = await searchPlaces(q, {
+                    biasLat: searchBiasCenter?.lat,
+                    biasLng: searchBiasCenter?.lng,
+                    signal: controller.signal,
+                });
+                if (!controller.signal.aborted) {
+                    setSearchResults(results);
+                }
+            } finally {
+                if (!controller.signal.aborted) {
+                    setIsSearching(false);
+                }
+            }
+        },
+        [searchBiasCenter]
+    );
 
     const handleSearch = async (e) => {
         e.preventDefault();
         if (!searchQuery.trim()) return;
-        setIsSearching(true);
-        const results = await searchPlaces(searchQuery);
-        setSearchResults(results);
-        setIsSearching(false);
+        await runPlaceSearch(searchQuery);
     };
 
     const handleAddPlace = async (result) => {
-        // 富化維基百科介紹
-        const enrichment = await enrichPlaceWithWikipedia(result.name);
+        if (!activeTrip?.id || !result?.name) return;
         const targetDay = Number(addPlaceTargetDayIndex);
-        const targetPlaces = dayPlacesMap[targetDay] || [];
+        const hasValidLat = result.lat !== null && result.lat !== undefined && Number.isFinite(Number(result.lat));
+        const hasValidLng = result.lng !== null && result.lng !== undefined && Number.isFinite(Number(result.lng));
 
         const newPlace = {
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
             dayIndex: targetDay,
             name: result.name,
-            lat: result.lat,
-            lng: result.lng,
-            address: result.address,
-            orderIndex: targetPlaces.length,
+            lat: hasValidLat ? Number(result.lat) : null,
+            lng: hasValidLng ? Number(result.lng) : null,
+            address: result.cleanAddress || result.address || '',
+            startTime: result.startTime || null,
+            notes: result.notes || '',
+            openingHours: result.openingHours || null,
+            orderIndex: 0,
             isLocked: false,
-            enrichment: enrichment || null,
-            createdAt: Date.now()
+            enrichment: null,
+            createdAt: Date.now(),
         };
 
-        await placeItemRepo.save(newPlace);
-        setDayPlacesMap(prev => ({
-            ...prev,
-            [targetDay]: [...(prev[targetDay] || []), newPlace]
+        // V-01 & V-02：同步從 dayPlacesMapRef 計算前後快照（避免 React 18 批次更新拿到空陣列未落盤），並以標準 Command 格式推入 UndoManager
+        const beforeSnapshot = (dayPlacesMapRef.current[targetDay] || []).map((item, idx) => ({
+            ...item,
+            orderIndex: idx,
         }));
+        const afterSnapshot = newPlace.startTime
+            ? insertPlaceByTime(beforeSnapshot, newPlace).map((item, idx) => ({
+                  ...item,
+                  orderIndex: idx,
+              }))
+            : [...beforeSnapshot, { ...newPlace, orderIndex: beforeSnapshot.length }];
+
+        // 同步更新 ref，避免連續快速連點加入兩筆時 orderIndex 競態
+        dayPlacesMapRef.current = { ...dayPlacesMapRef.current, [targetDay]: afterSnapshot };
+
+        await undoManagerRef.current.push(
+            {
+                label: `新增景點 (${newPlace.name})`,
+                execute: async () => {
+                    await placeItemRepo.saveBatch(afterSnapshot);
+                    setDayPlacesMap((prev) => ({ ...prev, [targetDay]: afterSnapshot }));
+                },
+                undo: async () => {
+                    await placeItemRepo.delete(newPlace.id);
+                    if (beforeSnapshot.length > 0) {
+                        await placeItemRepo.saveBatch(beforeSnapshot);
+                    }
+                    setDayPlacesMap((prev) => ({ ...prev, [targetDay]: beforeSnapshot }));
+                },
+            },
+            true
+        );
 
         const targetDayInfo = tripDays[targetDay];
         const dayLabel = targetDayInfo
             ? `Day ${targetDayInfo.dayIndex} (${formatDateWithWeekday(targetDayInfo.date, lang)})`
             : `Day ${targetDay + 1}`;
         toast.success(`已將「${newPlace.name}」排入 ${dayLabel}`);
-        setIsAddModalOpen(false);
-        setSearchQuery('');
-        setSearchResults([]);
+
+        // V-03：背景非同步補齊維基百科富化；寫回前重讀最新記錄，避免覆蓋編輯或復活已刪除景點
+        enrichPlaceWithWikipedia(newPlace.name)
+            .then(async (enrichment) => {
+                if (!enrichment) return;
+                const latest = await placeItemRepo.get(newPlace.id);
+                if (!latest) return;
+                const enrichedPlace = { ...latest, enrichment };
+                await placeItemRepo.save(enrichedPlace);
+                setDayPlacesMap((prev) => ({
+                    ...prev,
+                    [targetDay]: (prev[targetDay] || []).map((p) =>
+                        p.id === newPlace.id ? { ...p, enrichment } : p
+                    ),
+                }));
+            })
+            .catch(() => {});
+    };
+
+    const handleAddManualPlace = async ({ name, startTime, address, notes }) => {
+        await handleAddPlace({
+            name,
+            startTime: startTime || null,
+            address: address || '',
+            notes: notes || '',
+            lat: null,
+            lng: null,
+        });
     };
 
     const activeDayMeta = getWeekdayMeta(activeDayInfo?.date, lang);
@@ -2022,7 +2163,10 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 isSearching={isSearching}
                 searchResults={searchResults}
                 onSearchSubmit={handleSearch}
+                onAutoSearch={runPlaceSearch}
                 onSelectResult={handleAddPlace}
+                collections={modalCollections}
+                onAddManualPlace={handleAddManualPlace}
             />
 
             {/* 6. 修改景點 Modal */}

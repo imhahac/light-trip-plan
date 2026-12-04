@@ -8,25 +8,40 @@
 
 ## 📌 版本發布與支援政策 (Release Policy)
 
-- **目前階段**：**Pre-1.0 公開測試版 (`v0.4.x` Beta)**；正式 `v1.0.0 GA` 須經專案負責人最終核准後發布。
+- **目前階段**：**Pre-1.0 公開測試版 (`v0.5.0` Beta)**；正式 `v1.0.0 GA` 須經專案負責人最終核准後發布。
 - **版本編號規範**：遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`0.MINOR.PATCH`）。
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=high`、`npm run lint`（0 errors / 0 warnings）、`npm test`（34 Suites / 128 Tests 100% 通過）與 `npm run build`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（**0 errors / 0 warnings**）、`npm test -- --run`（**42 Suites / 158 Tests 100% 通過**）與 `npm run build`。
 
 ---
 
-## 🚀 v0.5.0 (Beta) — 五大智慧規劃核心功能（骨牌時間軸 / Plan B 投票 / AI 抽景點 / 營業預警 / 穿搭與周遊券）
+## 🚀 v0.5.0 (Beta) — 五大智慧規劃、全景時間軸重構、資安審計加固與全棧模組化
 
-- **發布日期**：2026-12-03
+- **發布日期**：2026-12-03 ～ 2026-12-04
 - **定位**：**Pre-1.0 公開測試版（Beta）**，100% 向下相容既有 IndexedDB v5 與 D1 頻道資料（所有新欄位皆為可選屬性）。
 - **核心亮點**：
-  1. **停留時間連動「骨牌式時間軸重算」（#1）**：景點支援 `durationMin` 快選（`30/60/90/120` 分＋自訂），工具列新增 **「⏱️ 依停留重算」**（鎖定點不動並重置錨點、撞期亮橘燈、全程支援 `Ctrl+Z` 復原），同步升級時間緊湊警示納入停留耗時與可捲動暗色編輯 Modal。
-  2. **雨天／臨時備案 Plan B ＋ 旅伴去重投票（#2）**：單景點可掛載折疊式 **「☂️ Plan B」** 清單（無備案零視覺佔用），支援 👍 旅伴去重投票與 **「⇄ 切換為主行程」** 一鍵無損對調（保留原時間與鎖定狀態，`Ctrl+Z` 復原）。
-  3. **貼文章／公開 URL「AI 批次抽景點」（#3）**：後端新增 `POST /api/v1/ai/extract-places`（Workers AI 萃取最多 25 筆＋逐跳 `redirect: "manual"` SSRF 防護＋200 KB 串流截斷＋防反爬引導），整合於「匯入匯出 → 景點匯入」與「Collections 口袋庫」，支援 `1100ms` 限速 Nominatim 定位、進度條取消與未定位保留。
-  4. **景點營業時間＆公休日離線預警（#4）**：雙態相容既有 OSM `opening_hours` 字串與結構化欄位，支援 `24/7`、跨夜營業（`18:00–02:00`）、每週公休日與免費 OSM Overpass 自動查詢（7 天快取、3.5 秒逾時降級）。
-  5. **天氣穿搭建議連動行李 ＋ 交通周遊券回本計算機（#8）**：`weatherService` 補齊 `wmoCode`，點擊每日天氣徽章展開分層穿搭建議與「一鍵加入行李清單」（依 `itemName` 去重寫入 `packingRepo`）；財務中心新增 `TransitPassCalculator` 多張周遊券試算（同步修復 `CostManager` 既有行內預算儲存 Bug，並完整納入 JSON 匯入匯出保留）。
+  1. **五大智慧規劃核心功能（#1 / #2 / #3 / #4 / #8）**：
+     - **停留時間連動「骨牌式時間軸重算」（#1）**：景點支援 `durationMin` 快選（`30/60/90/120` 分＋自訂），工具列新增 **「⏱️ 依停留重算」**（鎖定點不動並重置錨點、撞期亮橘燈、全程支援 `Ctrl+Z` 復原），同步升級時間緊湊警示納入停留耗時與可捲動暗色編輯 Modal。
+     - **雨天／臨時備案 Plan B ＋ 旅伴去重投票（#2）**：單景點可掛載折疊式 **「☂️ Plan B」** 清單（無備案零視覺佔用），支援 👍 旅伴去重投票與 **「⇄ 切換為主行程」** 一鍵無損對調（保留原時間與鎖定狀態，`Ctrl+Z` 復原）。
+     - **貼文章／公開 URL「AI 批次抽景點」（#3）**：後端新增 `POST /api/v1/ai/extract-places`（Workers AI 萃取最多 25 筆＋逐跳 `redirect: "manual"` SSRF 防護＋200 KB 串流截斷＋防反爬引導），整合於「匯入匯出 → 景點匯入」與「Collections 口袋庫」，支援 `1100ms` 限速 Nominatim 定位、進度條取消與未定位保留。
+     - **景點營業時間＆公休日離線預警（#4）**：雙態相容既有 OSM `opening_hours` 字串與結構化欄位，支援 `24/7`、跨夜營業（`18:00–02:00`）、每週公休日與免費 OSM Overpass 自動查詢（7 天快取、3.5 秒逾時降級）。
+     - **天氣穿搭建議連動行李 ＋ 交通周遊券回本計算機（#8）**：`weatherService` 補齊 `wmoCode`，點擊每日天氣徽章展開分層穿搭建議與「一鍵加入行李清單」（依 `itemName` 去重寫入 `packingRepo`）；財務中心新增 `TransitPassCalculator` 多張周遊券試算（同步修復 `CostManager` 既有行內預算儲存 Bug，並完整納入 JSON 匯入匯出保留）。
+  2. **旅程全景時間軸（Trip Panorama Timeline）全面升級（Phase 1–3 ＋ 審查修復 B-01 ～ B-08）**：
+     - 改為 **頂部緊湊摘要條＋下方滿寬可折疊卡片**，解放雙欄模式 224px 寬度並補齊全元件 Dark Mode；超支時顯示真實百分比（如 `150% · 超支`）並支援 `Escape` 取消編輯。
+     - **UTC 連續日曆骨架 (`useTripSchedule.js`)**：補齊中間自由日與 `stayingHotels`（續住飯店），長天期外站票（> 45 天或空白 > 7 天）自動折疊間隔條防 DOM 爆炸；區分「自由日」與「此日項目已篩選隱藏」。
+     - **登機證風格 `FlightItem`**：呈現跨時區真實飛行時長（未填抵達時間絕不捏造 2 小時）、紅眼跨夜 `+1` 自動推算、轉機等候膠囊與 Inline `⋯` 管理列（顯示可讀 `tripLabels`、不受 `overflow-hidden` 裁切）。
+     - **雙向地圖連動與每日行程整合**：修復雙入口（`SplitPlannerView` / `TabContent`）飯店與趟次地圖定位、手機 `<1024px` 自動切換至地圖視圖；依**絕對日期（`YYYY-MM-DD`）**掛載當日景點摘要與「每日行程 Day X →」跳轉，並支援景點名稱本地搜尋與空狀態 CTA。
+  3. **全棧架構與資安審計 8 項修復（F-01 ～ F-08）**：
+     - 抽出 `cloudflare-worker/lib/authGuard.js` 落實 `role === "user"` **Fail-Closed RBAC**（預設 `allowedChannels: []`），全數 12 條傳統路由與 `mcpHandler.js` 改走 `checkTripMemberAccess` 並校驗 `channels` 表防搶佔（F-01 / F-02）。
+     - 重寫 `d1ApplyTripOps` 為條件式原子 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、`MAX_OPS_PER_BATCH = 80`）（F-03）。
+     - 前端 `autoPushSyncService` ＋ `TrekHeader` 納入 `STORES.TRIPS`、追蹤 `_remoteVersion`/`baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（F-04 / F-05）。
+     - `.github/workflows/deploy.yml` 設 `cancel-in-progress: false` 並加入 `/api/v1/health` 部署後冒煙驗證；升級 `qs@6.17.1` 達成正式依賴 **0 vulnerabilities**（F-06 / F-08）。
+  4. **後端 Worker 與前端核心元件模組化重構**：
+     - `cloudflare-worker/worker.js` 由 **5,782 行精簡至 258 行**（拆分 9 個 `lib/` 核心模組 ＋ 5 個 `routes/` 領域路由與排程模組，保留全部具名匯出與 Wrangler ESM 原生相容）。
+     - `src/components/trek/DayPlanTimeline.jsx` 由 **2,654 行精簡至 2,077 行**，抽離 4 個純 UI 子元件至 `src/components/trek/timeline/`（`DayWeatherAndHotelHeader`、`DayReservationsBanner`、`AddPlaceModal`、`EditPlaceModal`），核心狀態與接線零變動。
+     - 同步修復實機問題：Day 3 活動未自動同步時間軸（新增「同步本日 / 整趟全部同步」）、地圖搜尋跨元件 `useLocalStorage` 同步（`queueMicrotask` `treklite:ls-sync`）、殘留 `v4.0` 字串清理與 `PackingAndTodoManager` 欄位對齊。
 
 ---
 

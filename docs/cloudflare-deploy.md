@@ -15,13 +15,13 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit + lint + vitest (34 Suites) + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint + vitest (42 Suites / 158 Tests) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]
     Inject --> Migrate["D1 Remote Migrations (0001 ~ 0005)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署 Worker v0.5.0 (trip-api.domain, --keep-vars)"]
+    DryRun --> Deploy["部署模組化 Worker v0.5.0 (--keep-vars) + /api/v1/health 冒煙檢查"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -96,19 +96,19 @@ npx wrangler secret put AIRLABS_API_KEY
 
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
-- 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml` 會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint` → `npm test` → `npm run build`。
+- 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint` → `npm test -- --run`（42 Suites / 158 Tests）→ `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
      - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0005`）。
-     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數）。
+     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數），並自動向 `/api/v1/health` 執行部署後冒煙驗證。
 
 ---
 
 ## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-> ⚠️ **注意**：v2.5 Worker 為多模組架構（`worker.js` 匯入 `./lib/mimeParser.js` 與 `./lib/mcpHandler.js`），**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+> ⚠️ **注意**：v0.5.0 Worker 已全面重構為 **15 檔案 ESM 模組化架構**（`worker.js` 精簡為 258 行入口分發層，匯入 `lib/` 9 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 5 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
 
 ```bash
 cd cloudflare-worker

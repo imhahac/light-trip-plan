@@ -4,7 +4,7 @@
 
 **Light Trip Plan (v0.5.0 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.0)** 架構：
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
-* **邊緣全棧閘道 (Cloudflare Worker v0.5.0 · `trip-api.<domain>`)**：整合 11 大 Bindings — **D1**（`0001` ～ `0005` 列級 `trip_items` CAS 與多租戶 `users`/`trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽）、**AI Gateway (`default`) → Workers AI**（免 Key 辨識與聊天 + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**（即時廣播、Presence、軟鎖與唯讀即時觀看）、**Native Rate Limiters**（雙級限流）、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine (`light_trip_metrics`) + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 13 Tools)**、**Google RS256 / Resend Magic Link 認證**、**Email Workers** 防偽轉寄入庫與 **Turnstile** 防護（所有進階綁定皆支援條件式開關與優雅降級）。
+* **邊緣全棧閘道 (Cloudflare Worker v0.5.0 · `trip-api.<domain>`)**：採 15 檔案 ESM 模組化架構（`worker.js` 258 行入口 ＋ `lib/` 9 個核心模組 ＋ `routes/` 5 個領域路由模組），整合 11 大 Bindings — **D1**（`0001` ～ `0005` 條件式原子 SQL CAS `trip_items` 與 Fail-Closed `authGuard.js` / `trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽）、**AI Gateway (`default`) → Workers AI**（免 Key 辨識、文章抽景點與聊天 + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**（即時廣播、Presence、軟鎖與唯讀即時觀看）、**Native Rate Limiters**（雙級限流）、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine (`light_trip_metrics`) + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 13 Tools)**、**Google RS256 / Resend Magic Link 認證**、**Email Workers** 防偽轉寄入庫與 **Turnstile** 防護（所有進階綁定皆支援條件式開關與優雅降級）。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
 * **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程（優先透過 `DailyDigestWorkflow` 分批處理）並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；每週日 11:00 TW 自動清理過期 D1 紀錄與 `auth_sessions`；亦保留 GitHub Actions Google Drive 備援排程。
 
@@ -105,7 +105,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD 會通過 `build` 門禁後自動注入 KV ID、執行 `wrangler deploy --dry-run` 驗證並完成發布。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` 0 錯誤、`42 Suites / 158 Tests` 全綠）後自動注入 KV ID、執行 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。

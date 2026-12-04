@@ -74,7 +74,8 @@ npx wrangler secret put API_SECRET_TOKEN
 ### 3.1 權限層級與安全防護
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
 - **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
-- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證）或 Resend Email Magic Link 登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `trip_members`（`owner` / `editor` / `viewer`）RBAC 控管，個人全域資料則強制隔離於 `/api/v1/user/global`。
+- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證）或 Resend Email Magic Link 登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `authGuard.js` **Fail-Closed RBAC**（預設 `allowedChannels: []`、`checkTripMemberAccess` 強制校驗 `trip_members` 與既有 `channels` 擁有權，套用於 `/trips/:channel/ops`、`/ingest`、`/export`、`/media`、`/realtime` 與 `/mcp`，杜絕跨頻道存取或搶佔），個人全域資料則強制隔離於 `/api/v1/user/global`。
+- **條件式原子 SQL CAS 與離線衝突保護**：`PATCH /api/v1/trips/:channel/ops` 採單列條件式 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、單批上限 `MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 完整納入 `trips` 與各資料表版本追蹤（`_remoteVersion` / `baseVersion`），遇 `409` 自動彈出 `ConflictResolutionModal`、遇斷網自動入列 `syncOutbox` 佇列。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
 - **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
 
