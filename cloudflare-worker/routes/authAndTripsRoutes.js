@@ -534,10 +534,10 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
         if (env.TRIPS_DB && auth.userId) {
           try {
             const memRes = await env.TRIPS_DB.prepare(
-              "SELECT channel FROM trip_members WHERE user_id = ?"
+              "SELECT trip_id FROM trip_members WHERE user_id = ?"
             ).bind(auth.userId).all();
             for (const row of memRes?.results || []) {
-              if (row?.channel) userAllowedSet.add(String(row.channel));
+              if (row?.trip_id) userAllowedSet.add(String(row.trip_id));
             }
           } catch {
             // trip_members 表尚未建立時回傳空集合（Fail-Closed）

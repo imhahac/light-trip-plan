@@ -277,7 +277,7 @@ function normalizeTodo(raw, idx) {
         priority: ['high', 'medium', 'low'].includes(raw.priority) ? raw.priority : 'medium',
         dueDate: toDateOnly(raw.dueDate || ''),
         assignee: raw.assignee || '我',
-        completed: Boolean(raw.completed ?? raw.done),
+        completed: Boolean(raw.completed ?? raw.done ?? raw.isDone),
         createdAt: raw.createdAt || Date.now(),
     };
 }
@@ -494,6 +494,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
                 {
                     id: `place_${act.id}`,
                     activityId: act.id,
+                    sourceDate: act.startDate,
                     name: act.title,
                     lat: act.lat,
                     lng: act.lng,
@@ -666,6 +667,60 @@ export async function executeUnifiedJsonImport({
             });
         }
 
+        // 預先抓取舊 placeItems（供 replace 保留座標/Plan B/維基富化，以及 merge 智慧比對 activityId / 同日同名）
+        const priorPlaces = targetTripId && tripTarget !== 'new'
+            ? await repos.placeItemRepo.getByTrip(targetTripId).catch(() => [])
+            : [];
+
+        const findMatchingPlace = (incomingPlace, pool) => {
+            if (!Array.isArray(pool) || pool.length === 0) return null;
+            const byId = pool.find((e) => e.id === incomingPlace.id);
+            if (byId) return byId;
+            if (incomingPlace.activityId) {
+                const byActId = pool.find(
+                    (e) => e.activityId === incomingPlace.activityId || e.id === `place_${incomingPlace.activityId}`
+                );
+                if (byActId) return byActId;
+            }
+            const normName = String(incomingPlace.name || '').trim().toLowerCase();
+            if (normName) {
+                return pool.find(
+                    (e) =>
+                        (e.dayIndex ?? 0) === (incomingPlace.dayIndex ?? 0) &&
+                        String(e.name || '').trim().toLowerCase() === normName
+                ) || null;
+            }
+            return null;
+        };
+
+        const mergePlaceFields = (existing, incoming, keepExistingId = true) => {
+            if (!existing) return incoming;
+            const hasIncomingLat = Number.isFinite(Number(incoming.lat)) && incoming.lat !== null;
+            const hasIncomingLng = Number.isFinite(Number(incoming.lng)) && incoming.lng !== null;
+            return {
+                ...existing,
+                ...incoming,
+                id: keepExistingId ? existing.id : incoming.id,
+                tripId: targetTripId,
+                lat: hasIncomingLat ? incoming.lat : (existing.lat ?? null),
+                lng: hasIncomingLng ? incoming.lng : (existing.lng ?? null),
+                address: incoming.address || existing.address || '',
+                notes: incoming.notes || existing.notes || '',
+                time: incoming.time || existing.time || '',
+                durationMin: incoming.durationMin ?? existing.durationMin ?? null,
+                openingHours: incoming.openingHours ?? existing.openingHours ?? null,
+                alternatives:
+                    Array.isArray(incoming.alternatives) && incoming.alternatives.length > 0
+                        ? incoming.alternatives
+                        : (existing.alternatives || []),
+                enrichment: incoming.enrichment || existing.enrichment || null,
+                customPhotoUrl: incoming.customPhotoUrl || existing.customPhotoUrl || null,
+                rating: incoming.rating || existing.rating || 0,
+                isLocked: incoming.isLocked || existing.isLocked || false,
+                orderIndex: existing.orderIndex,
+            };
+        };
+
         // 若為覆寫模式，先於 IndexedDB BACKUPS 建立自動還原快照，再清除目標旅程既有且本次 JSON 有帶入的子集合
         if (mode === 'replace' && targetTripId && tripTarget === 'current') {
             try {
@@ -678,9 +733,8 @@ export async function executeUnifiedJsonImport({
                 const oldPlans = await repos.dayPlanRepo.getByTrip(targetTripId);
                 await Promise.all(oldPlans.map((p) => repos.dayPlanRepo.delete(p.id)));
             }
-            if (normalized.places.length > 0) {
-                const oldPlaces = await repos.placeItemRepo.getByTrip(targetTripId);
-                await Promise.all(oldPlaces.map((p) => repos.placeItemRepo.delete(p.id)));
+            if (normalized.places.length > 0 && priorPlaces.length > 0) {
+                await Promise.all(priorPlaces.map((p) => repos.placeItemRepo.delete(p.id)));
             }
             if (normalized.reservations.length > 0) {
                 const oldRes = await repos.reservationRepo.getByTrip(targetTripId);
@@ -710,32 +764,52 @@ export async function executeUnifiedJsonImport({
             await repos.dayPlanRepo.saveBatch(plansToSave);
         }
 
-        // 3. 寫入 PlaceItems（合併模式自動依預計時間插入對應位置，無時間則接續尾端；若 ID 已存在則原地更新）
+        // 3. 寫入 PlaceItems（合併模式依 id / activityId / 同日同名原地更新，保留座標、Plan B 與維基富化；覆寫模式亦延續匹配點之富化欄位）
         if (normalized.places.length > 0) {
+            const effectiveTripStart = activeTrip?.startDate || normalized.trip?.startDate || '';
+            const resolveIncomingDay = (rawP) => (
+                rawP.sourceDate && effectiveTripStart
+                    ? resolveDayIndex({ date: rawP.sourceDate }, effectiveTripStart, rawP.dayIndex ?? 0)
+                    : (rawP.dayIndex ?? 0)
+            );
+
             if (mode === 'merge' && tripTarget !== 'new') {
-                const existingPlaces = await repos.placeItemRepo.getByTrip(targetTripId).catch(() => []);
-                const existingPlaceMap = new Map(existingPlaces.map((p) => [p.id, p]));
                 const dayListMap = new Map();
-                existingPlaces.forEach((p) => {
+                priorPlaces.forEach((p) => {
                     const d = p.dayIndex ?? 0;
                     if (!dayListMap.has(d)) dayListMap.set(d, []);
                     dayListMap.get(d).push(p);
                 });
                 const touchedDays = new Set();
 
-                normalized.places.forEach((p) => {
-                    const d = p.dayIndex ?? 0;
+                normalized.places.forEach((rawP) => {
+                    const d = resolveIncomingDay(rawP);
+                    const p = { ...rawP, dayIndex: d };
                     touchedDays.add(d);
-                    const existing = existingPlaceMap.get(p.id);
-                    const incoming = {
-                        ...p,
-                        tripId: targetTripId,
-                        orderIndex: existing ? existing.orderIndex : p.orderIndex,
-                    };
+                    const currentPool = Array.from(dayListMap.values()).flat();
+                    const existing = findMatchingPlace(p, currentPool);
+                    const incoming = mergePlaceFields(
+                        existing,
+                        { ...p, tripId: targetTripId },
+                        true
+                    );
                     if (existing) {
-                        const list = dayListMap.get(d) || [];
-                        const replaced = list.map((item) => (item.id === incoming.id ? incoming : item));
-                        dayListMap.set(d, replaced);
+                        const existingDay = existing.dayIndex ?? d;
+                        touchedDays.add(existingDay);
+                        if (existingDay !== d) {
+                            // 活動跨天移動：從原日移除並依時間插入新日程
+                            const remaining = (dayListMap.get(existingDay) || [])
+                                .filter((item) => item.id !== existing.id)
+                                .map((item, i) => ({ ...item, orderIndex: i }));
+                            dayListMap.set(existingDay, remaining);
+                            const nextTarget = insertPlaceByTime(dayListMap.get(d) || [], { ...incoming, dayIndex: d });
+                            dayListMap.set(d, nextTarget);
+                        } else {
+                            const list = (dayListMap.get(existingDay) || []).map((item) =>
+                                item.id === existing.id ? incoming : item
+                            );
+                            dayListMap.set(existingDay, list);
+                        }
                     } else {
                         const nextList = insertPlaceByTime(dayListMap.get(d) || [], incoming);
                         dayListMap.set(d, nextList);
@@ -749,12 +823,18 @@ export async function executeUnifiedJsonImport({
                 });
                 await repos.placeItemRepo.saveBatch(placesToSave);
             } else {
-                const placesToSave = normalized.places.map((p, idx) => ({
-                    ...p,
-                    id: tripTarget === 'new' ? makeId('place', idx) : p.id,
-                    tripId: targetTripId,
-                    orderIndex: p.orderIndex,
-                }));
+                const placesToSave = normalized.places.map((rawP, idx) => {
+                    const p = { ...rawP, dayIndex: resolveIncomingDay(rawP) };
+                    const existing = tripTarget !== 'new' ? findMatchingPlace(p, priorPlaces) : null;
+                    const merged = existing
+                        ? mergePlaceFields(existing, { ...p, tripId: targetTripId, orderIndex: p.orderIndex }, false)
+                        : { ...p, tripId: targetTripId, orderIndex: p.orderIndex };
+                    return {
+                        ...merged,
+                        id: tripTarget === 'new' ? makeId('place', idx) : merged.id,
+                        orderIndex: p.orderIndex,
+                    };
+                });
                 await repos.placeItemRepo.saveBatch(placesToSave);
             }
         }

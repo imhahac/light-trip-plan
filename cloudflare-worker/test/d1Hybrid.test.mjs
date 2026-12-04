@@ -1810,4 +1810,131 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     const statuses = [r1.status, r2.status].sort((a, b) => a - b);
     expect(statuses).toEqual([200, 409]);
   });
+
+  it("Dual-table sync & self-heal: mirrors /api/v1/ingest PATCH writes & DELETE tombstones into initialized trip_items and catches up lagging trips", async () => {
+    // 1. 先透過 /ingest 寫入初始活動並初始化 trips/trip_items
+    const seedRes = await req("/api/v1/ingest?channel=dual-sync&mode=merge", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        activities: [
+          { id: "act-1224-05", title: "丸之內點燈", startDate: "2026-12-24", time: "20:15", notes: "舊版備註" },
+        ],
+      },
+    });
+    expect(seedRes.status).toBe(200);
+
+    const initOps = await (await req("/api/v1/trips/dual-sync/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(initOps.revision).toBe(1);
+    expect(initOps.items.find((i) => i.id === "act-1224-05")?.data?.notes).toBe("舊版備註");
+
+    // 2. 模擬外部 AI / MCP 透過 PATCH /api/v1/ingest 更新該活動
+    const patchRes = await req("/api/v1/ingest?channel=dual-sync", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: {
+        activities: [
+          { id: "act-1224-05", time: "20:00", notes: "新版備註：21:00–22:00 收攤" },
+        ],
+      },
+    });
+    expect(patchRes.status).toBe(200);
+
+    // 3. 驗證 /api/v1/trips/dual-sync/ops 立即看到最新備註與 revision = 2
+    const afterOps = await (await req("/api/v1/trips/dual-sync/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(afterOps.revision).toBe(2);
+    const syncedItem = afterOps.items.find((i) => i.id === "act-1224-05");
+    expect(syncedItem?.data?.time).toBe("20:00");
+    expect(syncedItem?.data?.notes).toBe("新版備註：21:00–22:00 收攤");
+
+    // 4. 模擬舊版殘留情境：人為把 channels.revision 推進到 10 而 trips.revision 仍為 2，驗證讀取 ops 自動自癒追平
+    await env.TRIPS_DB.prepare(
+      "UPDATE channels SET revision = 10, payload_json = ? WHERE channel = ?"
+    ).bind(
+      JSON.stringify({
+        activities: [
+          { id: "act-1224-05", title: "丸之內點燈", startDate: "2026-12-24", time: "19:45", notes: "自癒後最新備註" },
+        ],
+      }),
+      "dual-sync"
+    ).run();
+
+    const healedOps = await (await req("/api/v1/trips/dual-sync/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(healedOps.revision).toBe(10);
+    expect(healedOps.items.find((i) => i.id === "act-1224-05")?.data?.notes).toBe("自癒後最新備註");
+
+    // 5. 反向雙表同步：透過 PATCH /ops 編輯項目後，GET /api/v1/ingest 也應立即讀到最新內容
+    const opsPatchRes = await req("/api/v1/trips/dual-sync/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ops: [
+          {
+            op: "upsert",
+            type: "activities",
+            id: "act-1224-05",
+            data: { id: "act-1224-05", title: "丸之內點燈", startDate: "2026-12-24", time: "19:30", notes: "由前端 /ops 編輯回寫" },
+          },
+        ],
+      }),
+    });
+    expect(opsPatchRes.status).toBe(200);
+    const ingestAfterOps = await (await req("/api/v1/ingest?channel=dual-sync", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(ingestAfterOps.revision).toBe(11);
+    expect(ingestAfterOps.data?.activities?.find((a) => a.id === "act-1224-05")?.notes).toBe("由前端 /ops 編輯回寫");
+
+    // 6. 同批多筆 CAS 衝突 (409) 回滾時，必須無損還原前一筆之原始 data_json（不可清空為 {}）
+    const curOps = await (await req("/api/v1/trips/dual-sync/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const actVer = curOps.items.find((i) => i.id === "act-1224-05")?.version;
+    const conflictRes = await req("/api/v1/trips/dual-sync/ops", {
+      method: "PATCH",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ops: [
+          {
+            op: "upsert",
+            type: "activities",
+            id: "act-1224-05",
+            baseVersion: actVer,
+            data: { id: "act-1224-05", title: "不應留存的暫態更新" },
+          },
+          {
+            op: "upsert",
+            type: "activities",
+            id: "nonexistent-item",
+            baseVersion: 99,
+            data: { id: "nonexistent-item", title: "觸發 409" },
+          },
+        ],
+      }),
+    });
+    expect(conflictRes.status).toBe(409);
+    const afterRollback = await (await req("/api/v1/trips/dual-sync/ops", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const rolledBackItem = afterRollback.items.find((i) => i.id === "act-1224-05");
+    expect(rolledBackItem?.version).toBe(actVer);
+    expect(rolledBackItem?.data?.notes).toBe("由前端 /ops 編輯回寫");
+
+    // 7. DELETE /api/v1/ingest?channel=dual-sync 清空頻道時，trips 與 trip_items 也必須同步清除
+    const clearRes = await req("/api/v1/ingest?channel=dual-sync", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    expect(clearRes.status).toBe(200);
+    const tripRowAfterClear = await env.TRIPS_DB.prepare("SELECT id FROM trips WHERE id = ?").bind("dual-sync").first();
+    const itemCountAfterClear = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM trip_items WHERE trip_id = ?").bind("dual-sync").first();
+    expect(tripRowAfterClear).toBeNull();
+    expect(Number(itemCountAfterClear?.cnt || 0)).toBe(0);
+  });
 });

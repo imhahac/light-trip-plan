@@ -322,7 +322,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
 
       if (toolName === "get_budget_summary") {
         const expenses = p.expenses || [];
-        const totalExpenseTWD = expenses.reduce((sum, e) => sum + (Number(e.amountTWD || e.amount) || 0), 0);
+        const totalExpenseTWD = expenses.reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount) || 0), 0);
         return {
           status: 200,
           body: rpcOk(id, toolText({
@@ -400,7 +400,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             title: String(args.title).slice(0, 160),
             dueDate: String(args.dueDate || "").slice(0, 10),
             priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
-            isDone: false,
+            completed: false,
           },
         };
       } else if (toolName === "patch_item") {

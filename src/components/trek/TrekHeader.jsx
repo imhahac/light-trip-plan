@@ -208,15 +208,17 @@ export default function TrekHeader() {
     const realtimePullRef = useRef(null);
     realtimePullRef.current = async (targetRev) => {
         const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const targetChannel = boundChannel;
         const targetTripId = activeTrip?.id || null;
-        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel || !targetTripId) return;
+        if (!endpointUrl || !effectiveToken || !targetChannel || !targetTripId) return;
         const localRev = getLastSyncedRevision(targetChannel);
         if (targetRev && targetRev <= localRev) return;
         try {
             const res = await pullFromIngestApi({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
+                endpointUrl,
+                apiToken: effectiveToken,
                 channel: targetChannel,
                 sinceRevision: localRev,
             });
@@ -355,8 +357,10 @@ export default function TrekHeader() {
 
     const handleQuickKvPull = async () => {
         const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const targetChannel = boundChannel;
-        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel) {
+        if (!endpointUrl || !effectiveToken || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -364,8 +368,8 @@ export default function TrekHeader() {
         setIsKvSyncing(true);
         try {
             const res = await pullFromIngestApi({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
+                endpointUrl,
+                apiToken: effectiveToken,
                 channel: targetChannel,
                 sinceRevision: -1,
             });
@@ -403,8 +407,10 @@ export default function TrekHeader() {
 
     const handleQuickKvPush = async () => {
         const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const targetChannel = boundChannel;
-        if (!cfg.endpointUrl || !cfg.apiToken || !targetChannel) {
+        if (!endpointUrl || !effectiveToken || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -436,16 +442,16 @@ export default function TrekHeader() {
                 tripOverrides: overrideContext.tripOverrides,
             });
             const res = await pushToIngestApi({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
+                endpointUrl,
+                apiToken: effectiveToken,
                 channel: targetChannel,
                 payload,
                 mode: 'replace',
             });
             const rev = res.revision || 1;
-            setLastSyncedRevision(cfg.channel, rev);
+            setLastSyncedRevision(targetChannel, rev);
             setKvSyncMeta((prev) => ({ ...prev, revision: rev, lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) }));
-            toast.success(`☁️ 已推送至雲端 (${cfg.channel})！版本 v${rev}`);
+            toast.success(`☁️ 已推送至雲端 (${targetChannel})！版本 v${rev}`);
             setIsKvMenuOpen(false);
         } catch (err) {
             toast.error(`雲端推送失敗：${err.message}`);
@@ -459,8 +465,10 @@ export default function TrekHeader() {
             setManualOffline(isManual);
             if (!effectiveOffline) {
                 const cfg = getStoredApiSyncConfig();
-                if (cfg.endpointUrl && cfg.apiToken) {
-                    flushOfflineOutbox({ endpointUrl: cfg.endpointUrl, apiToken: cfg.apiToken })
+                const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+                const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+                if (endpointUrl && effectiveToken) {
+                    flushOfflineOutbox({ endpointUrl, apiToken: effectiveToken })
                         .then((res) => {
                             if (res.flushed > 0) toast.success(`已自動同步 ${res.flushed} 筆離線變更`);
                             if (res.conflicts?.length > 0) setActiveConflict(res.conflicts[0]);

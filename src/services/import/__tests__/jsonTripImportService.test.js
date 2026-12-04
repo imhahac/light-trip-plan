@@ -281,4 +281,55 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(savedPlaces.find(p => p.activityId === 'act-2026-1223-01')?.dayIndex).toBe(0);
         expect(savedPlaces.find(p => p.activityId === 'act-2027-0103-01')?.dayIndex).toBe(11);
     });
+
+    it('merges updated cloud activities into existing DayPlanTimeline places by activityId or same-day name without duplicating or losing coordinates/Plan B', async () => {
+        const trip = {
+            id: 'trip_tokyo_sync',
+            title: '2026 Tokyo',
+            startDate: '2026-12-23',
+            endDate: '2027-01-03',
+        };
+        await tripRepo.save(trip);
+        await placeItemRepo.save({
+            id: 'place_random_local_id',
+            tripId: trip.id,
+            dayIndex: 1,
+            name: '丸之內點燈 2026',
+            time: '20:15',
+            notes: '舊備註',
+            lat: 35.6812,
+            lng: 139.7649,
+            alternatives: [{ id: 'alt-1', name: '東京車站一番街' }],
+            orderIndex: 0,
+        });
+
+        const parsed = parseUnifiedJsonInput(JSON.stringify({
+            activities: [
+                {
+                    id: 'act-2026-1224-05',
+                    title: '丸之內點燈 2026',
+                    startDate: '2026-12-24',
+                    time: '20:00',
+                    location: '丸之內仲通',
+                    notes: '補註：21:00–22:00 收攤',
+                },
+            ],
+        }));
+
+        await executeUnifiedJsonImport({
+            parsed,
+            activeTrip: trip,
+            mode: 'merge',
+            tripTarget: 'current',
+        });
+
+        const places = await placeItemRepo.getByTrip(trip.id);
+        expect(places).toHaveLength(1);
+        expect(places[0].id).toBe('place_random_local_id');
+        expect(places[0].time).toBe('20:00');
+        expect(places[0].notes).toBe('補註：21:00–22:00 收攤');
+        // 保留既有座標與 Plan B 備案
+        expect(places[0].lat).toBeCloseTo(35.6812, 4);
+        expect(places[0].alternatives).toHaveLength(1);
+    });
 });

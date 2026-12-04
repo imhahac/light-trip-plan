@@ -273,7 +273,7 @@ function AppContent() {
                 const todos = await todoRepo.getAll().catch(() => []);
                 const today = new Date();
                 const in3Days = new Date(today.getTime() + 3 * 86400000).toISOString().slice(0, 10);
-                const urgent = todos.filter((td) => !td.isDone && td.dueDate && td.dueDate <= in3Days);
+                const urgent = todos.filter((td) => !(td.completed ?? td.isDone) && td.dueDate && td.dueDate <= in3Days);
                 if (urgent.length > 0) {
                     toast.warning(`⏰ 您有 ${urgent.length} 項行前待辦已逾期或將於 3 天內到期`, {
                         description: urgent.slice(0, 2).map((u) => `${u.title} (${u.dueDate})`).join('、'),
