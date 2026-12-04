@@ -356,7 +356,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             const afterSnapshot = cascadeRes.places;
             await undoManagerRef.current.push({
                 label: '修改景點並順延時間軸',
-                do: async () => {
+                execute: async () => {
                     await placeItemRepo.saveBatch(afterSnapshot);
                     setDayPlacesMap((prev) => ({ ...prev, [originDayIndex]: afterSnapshot }));
                 },
@@ -364,7 +364,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                     await placeItemRepo.saveBatch(beforeSnapshot);
                     setDayPlacesMap((prev) => ({ ...prev, [originDayIndex]: beforeSnapshot }));
                 },
-            });
+            }, true);
             const warnMap = {};
             cascadeRes.warnings.forEach((w) => { warnMap[w.placeId] = w; });
             setCascadeWarningsMap(warnMap);
@@ -439,7 +439,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         const afterSnapshot = cascadeRes.places;
         await undoManagerRef.current.push({
             label: '依停留重算時間軸',
-            do: async () => {
+            execute: async () => {
                 await placeItemRepo.saveBatch(afterSnapshot);
                 setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
             },
@@ -448,7 +448,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
                 setCascadeWarningsMap({});
             },
-        });
+        }, true);
 
         const collisionCount = cascadeRes.warnings.filter((w) => w.type === 'locked_collision').length;
         if (collisionCount > 0) {
@@ -504,7 +504,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         const dayIdx = selectedDayIndex;
         await undoManagerRef.current.push({
             label: `切換 Plan B：${swapped.name}`,
-            do: async () => {
+            execute: async () => {
                 await placeItemRepo.save(swapped);
                 setDayPlacesMap((prev) => ({
                     ...prev,
@@ -518,7 +518,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                     [dayIdx]: (prev[dayIdx] || []).map((p) => (p.id === beforePlace.id ? beforePlace : p)),
                 }));
             },
-        });
+        }, true);
         toast.success(`已將「${swapped.name}」切換為主行程（原「${beforePlace.name}」退回備案，可 Ctrl+Z 復原）`);
     };
 
@@ -702,7 +702,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         const merged = sortPlacesByTime([...currentPlaces, ...converted]);
         await undoManagerRef.current.push({
             label: `同步 ${converted.length} 筆活動至時間軸`,
-            do: async () => {
+            execute: async () => {
                 await placeItemRepo.saveBatch(merged);
                 setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: merged }));
             },
@@ -715,7 +715,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 }
                 setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
             },
-        });
+        }, true);
         toast.success(`已將 ${converted.length} 筆當日活動整合進時間軸（支援停留重算、Plan B 與 Ctrl+Z 復原）`);
     };
 
