@@ -82,14 +82,25 @@ export async function computeAtlasStats({ trips = [], tickets = [], hotels = [],
         }
     }
 
+    const autoVisitedCountries = new Set(visitedCountries);
     const bucketCountries = new Set();
+    const excludedCountries = new Set();
     for (const m of Array.isArray(manualBucket) ? manualBucket : []) {
         const cc = String(m?.countryCode || m?.id || '').trim().toUpperCase();
         if (!/^[A-Z]{2}$/.test(cc)) continue;
-        if (m.status === 'visited') visitedCountries.add(cc);
-        else bucketCountries.add(cc);
+        if (m.status === 'visited') {
+            visitedCountries.add(cc);
+        } else if (m.status === 'excluded') {
+            excludedCountries.add(cc);
+        } else {
+            bucketCountries.add(cc);
+        }
     }
-    // 已造訪自動移出願望清單
+    // 排除使用者手動移除的國家（含機票自動推導者）
+    for (const cc of excludedCountries) {
+        visitedCountries.delete(cc);
+    }
+    // 已造訪自動移出願望清單（訂票後自動畢業）
     for (const cc of visitedCountries) bucketCountries.delete(cc);
 
     let topAirline = '—';
@@ -111,6 +122,7 @@ export async function computeAtlasStats({ trips = [], tickets = [], hotels = [],
         totalSpendTWD: Math.round(totalSpendTWD),
         topAirline,
         visitedCountries: Array.from(visitedCountries).sort(),
+        autoVisitedCountries: Array.from(autoVisitedCountries).sort(),
         bucketCountries: Array.from(bucketCountries).sort(),
         visitedAirports: Array.from(visitedAirports.values()),
     };

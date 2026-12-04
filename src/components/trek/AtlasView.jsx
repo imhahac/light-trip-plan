@@ -227,20 +227,20 @@ export default function AtlasView() {
             setPlaceResults([]);
             return undefined;
         }
-        let cancelled = false;
+        const controller = new AbortController();
         const timer = setTimeout(async () => {
             setIsSearchingPlaces(true);
             try {
-                const res = await searchPlaces(q);
-                if (!cancelled) setPlaceResults((res || []).slice(0, 5));
+                const res = await searchPlaces(q, { signal: controller.signal });
+                if (!controller.signal.aborted) setPlaceResults((res || []).slice(0, 5));
             } catch {
-                if (!cancelled) setPlaceResults([]);
+                if (!controller.signal.aborted) setPlaceResults([]);
             } finally {
-                if (!cancelled) setIsSearchingPlaces(false);
+                if (!controller.signal.aborted) setIsSearchingPlaces(false);
             }
-        }, 450);
+        }, 350);
         return () => {
-            cancelled = true;
+            controller.abort();
             clearTimeout(timer);
         };
     }, [search]);
@@ -256,6 +256,21 @@ export default function AtlasView() {
 
     const handleRemoveCountry = async (cc) => {
         await atlasBucketRepo.delete(cc);
+        await refreshStats();
+    };
+
+    const handleRemoveVisitedCountry = async (cc) => {
+        const isAutoDerived = (stats?.autoVisitedCountries || []).includes(cc);
+        if (isAutoDerived) {
+            await atlasBucketRepo.save({
+                countryCode: cc,
+                name: getCountryDisplayName(cc),
+                status: 'excluded',
+            });
+        } else {
+            await atlasBucketRepo.delete(cc);
+        }
+        toast.info(`已從已造訪移除 ${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)}`);
         await refreshStats();
     };
 
@@ -462,14 +477,27 @@ export default function AtlasView() {
                                 {stats.visitedCountries.length === 0 ? (
                                     <span className="text-[11px] text-slate-400">{t('atlas.visitedEmpty')}</span>
                                 ) : stats.visitedCountries.map((cc) => (
-                                    <button
+                                    <span
                                         key={cc}
-                                        type="button"
-                                        onClick={() => flyToCountry(cc)}
-                                        className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 flex items-center gap-1 hover:bg-emerald-100"
+                                        className="px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-800 flex items-center gap-1.5 hover:bg-emerald-100/80 transition"
                                     >
-                                        <span>{countryCodeToFlag(cc)} {getCountryDisplayName(cc)}</span>
-                                    </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => flyToCountry(cc)}
+                                            className="flex items-center gap-1"
+                                        >
+                                            <span>{countryCodeToFlag(cc)} {getCountryDisplayName(cc)}</span>
+                                        </button>
+                                        <button
+                                            type="button"
+                                            aria-label={`移除已造訪 ${getCountryDisplayName(cc)}`}
+                                            onClick={() => handleRemoveVisitedCountry(cc)}
+                                            title={t('atlas.removeTitle')}
+                                            className="text-emerald-600/70 hover:text-rose-500 transition"
+                                        >
+                                            <Trash2 className="w-3 h-3" />
+                                        </button>
+                                    </span>
                                 ))}
                             </div>
                             <div className="flex flex-wrap gap-1.5 items-center pt-1">

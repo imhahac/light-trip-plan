@@ -21,6 +21,7 @@ import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
+import { enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 
 const COLLECTIONS_MAP_STYLE = {
@@ -184,9 +185,35 @@ export default function CollectionsView() {
             el.textContent = meta.emoji;
             el.onclick = () => setFocusedId(it.id);
 
+            const savedPopupEl = document.createElement('div');
+            savedPopupEl.style.cssText = 'min-width:170px;max-width:240px;font-family:system-ui,sans-serif;padding:2px 0;';
+            const savedTitle = document.createElement('div');
+            savedTitle.style.cssText = 'font-weight:800;font-size:13px;color:#0f172a;margin-bottom:3px;';
+            savedTitle.textContent = `${meta.emoji} ${it.name}`;
+            savedPopupEl.appendChild(savedTitle);
+            if (it.address) {
+                const savedAddr = document.createElement('div');
+                savedAddr.style.cssText = 'font-size:11px;color:#64748b;margin-bottom:4px;word-break:break-word;';
+                savedAddr.textContent = it.address;
+                savedPopupEl.appendChild(savedAddr);
+            }
+            if (it.notes) {
+                const savedNotes = document.createElement('div');
+                savedNotes.style.cssText = 'font-size:11px;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px 6px;margin-bottom:6px;word-break:break-word;';
+                savedNotes.textContent = it.notes;
+                savedPopupEl.appendChild(savedNotes);
+            }
+            const savedGmaps = document.createElement('a');
+            savedGmaps.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${it.name} ${Number(it.lat)},${Number(it.lng)}`)}`;
+            savedGmaps.target = '_blank';
+            savedGmaps.rel = 'noopener noreferrer';
+            savedGmaps.style.cssText = 'display:inline-block;padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;';
+            savedGmaps.textContent = '🗺️ 在 Google Maps 查看 ↗';
+            savedPopupEl.appendChild(savedGmaps);
+
             const m = new maplibregl.Marker({ element: el })
                 .setLngLat([Number(it.lng), Number(it.lat)])
-                .setPopup(new maplibregl.Popup({ offset: 18 }).setText(`${it.name}${it.address ? ` · ${it.address}` : ''}`))
+                .setPopup(new maplibregl.Popup({ offset: 18 }).setDOMContent(savedPopupEl))
                 .addTo(map);
             markersRef.current.push(m);
             bounds.extend([Number(it.lng), Number(it.lat)]);
@@ -215,15 +242,132 @@ export default function CollectionsView() {
         }
     };
 
-    const handlePreviewSearchResult = (place) => {
+    const handlePreviewSearchResult = (place, alreadySaved = false) => {
         if (!mapRef.current || !hasValidCoord(place.lat) || !hasValidCoord(place.lng)) return;
         const lng = Number(place.lng);
         const lat = Number(place.lat);
         clearSearchMarker();
         const el = document.createElement('div');
-        el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;';
-        el.textContent = '📍';
-        const popup = new maplibregl.Popup({ offset: 18 }).setText(`${place.name}${place.address ? ` · ${place.address}` : ''}`);
+        el.style.cssText = 'width:34px;height:34px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:15px;cursor:pointer;';
+        el.textContent = place.categoryIcon || '📍';
+
+        // 以安全 DOM 節點建構 Popup（含分類、地址、營業時間／電話／官網、維基簡介、Google Maps 連結與一鍵收藏）
+        const popupEl = document.createElement('div');
+        popupEl.style.cssText = 'min-width:210px;max-width:270px;font-family:system-ui,sans-serif;padding:2px 0;';
+
+        const headerEl = document.createElement('div');
+        headerEl.style.cssText = 'display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;';
+        const titleEl = document.createElement('div');
+        titleEl.style.cssText = 'font-weight:800;font-size:13px;color:#0f172a;line-height:1.35;';
+        titleEl.textContent = `${place.categoryIcon ? `${place.categoryIcon} ` : ''}${place.name}`;
+        headerEl.appendChild(titleEl);
+        if (place.categoryLabel) {
+            const badge = document.createElement('span');
+            badge.style.cssText = 'font-size:10px;font-weight:700;padding:1px 6px;border-radius:999px;background:#eef2ff;color:#4338ca;';
+            badge.textContent = place.categoryLabel;
+            headerEl.appendChild(badge);
+        }
+        popupEl.appendChild(headerEl);
+
+        const addrText = place.cleanAddress || place.address || '';
+        if (addrText) {
+            const addrEl = document.createElement('div');
+            addrEl.style.cssText = 'font-size:11px;color:#64748b;line-height:1.35;margin-bottom:6px;word-break:break-word;';
+            addrEl.textContent = addrText;
+            popupEl.appendChild(addrEl);
+        }
+
+        // 店家／地點詳細資訊（營業時間、料理、電話、官網）
+        const metaLines = [];
+        if (place.openingHours) metaLines.push(`🕒 ${place.openingHours}`);
+        if (place.cuisine) metaLines.push(`🍴 ${place.cuisine}`);
+        if (place.phone) metaLines.push(`📞 ${place.phone}`);
+        if (metaLines.length > 0 || place.website) {
+            const metaBox = document.createElement('div');
+            metaBox.style.cssText = 'font-size:11px;color:#334155;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:6px 8px;margin-bottom:7px;display:flex;flex-direction:column;gap:3px;';
+            metaLines.forEach((line) => {
+                const row = document.createElement('div');
+                row.style.cssText = 'word-break:break-word;';
+                row.textContent = line;
+                metaBox.appendChild(row);
+            });
+            if (place.website && /^https?:\/\//i.test(place.website)) {
+                const webLink = document.createElement('a');
+                webLink.href = place.website;
+                webLink.target = '_blank';
+                webLink.rel = 'noopener noreferrer';
+                webLink.style.cssText = 'color:#4f46e5;font-weight:700;text-decoration:none;word-break:break-all;';
+                webLink.textContent = '🌐 官方網站 ↗';
+                metaBox.appendChild(webLink);
+            }
+            popupEl.appendChild(metaBox);
+        }
+
+        // 背景非同步載入維基百科簡介（寫入前確認節點仍在 DOM 中，避免離線／關窗後操作游離節點）
+        const wikiSlot = document.createElement('div');
+        popupEl.appendChild(wikiSlot);
+        enrichPlaceWithWikipedia(place.name)
+            .then((wiki) => {
+                if (!wiki?.description || !wikiSlot.isConnected) return;
+                wikiSlot.style.cssText = 'font-size:11px;color:#475569;line-height:1.4;margin-bottom:7px;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;';
+                wikiSlot.textContent = wiki.description;
+            })
+            .catch(() => {});
+
+        // M-07：同名或 50 公尺內同座標即視為已在口袋收藏，避免「東京車站 / 東京駅」重複疊加
+        const isSavedInList = alreadySaved || items.some(
+            (it) =>
+                it.name === place.name ||
+                (hasValidCoord(it.lat) &&
+                    hasValidCoord(it.lng) &&
+                    Math.abs(Number(it.lat) - lat) < 0.0005 &&
+                    Math.abs(Number(it.lng) - lng) < 0.0005)
+        );
+
+        const actionsRow = document.createElement('div');
+        actionsRow.style.cssText = 'display:flex;gap:6px;align-items:center;';
+
+        const saveBtn = document.createElement('button');
+        saveBtn.type = 'button';
+        saveBtn.disabled = isSavedInList;
+        saveBtn.style.cssText = isSavedInList
+            ? 'flex:1;padding:6px 10px;border-radius:8px;border:none;background:#10b981;color:#fff;font-size:11px;font-weight:700;cursor:default;'
+            : 'flex:1;padding:6px 10px;border-radius:8px;border:none;background:#4f46e5;color:#fff;font-size:11px;font-weight:700;cursor:pointer;';
+        saveBtn.textContent = isSavedInList ? '✓ 已在口袋收藏' : '📌 加入口袋收藏';
+        if (!isSavedInList) {
+            saveBtn.addEventListener('click', async () => {
+                saveBtn.disabled = true;
+                saveBtn.textContent = '儲存中...';
+                try {
+                    // M-02：原地更新按鈕狀態，不銷毀重建 Marker 或重跑 flyTo 閃爍
+                    await handleSaveSearchResult(place, { skipPreviewRefresh: true });
+                    if (saveBtn.isConnected) {
+                        saveBtn.style.background = '#10b981';
+                        saveBtn.style.cursor = 'default';
+                        saveBtn.textContent = '✓ 已在口袋收藏';
+                    }
+                } catch {
+                    if (saveBtn.isConnected) {
+                        saveBtn.disabled = false;
+                        saveBtn.textContent = '📌 加入口袋收藏';
+                    }
+                }
+            });
+        }
+        actionsRow.appendChild(saveBtn);
+
+        const gmapsLink = document.createElement('a');
+        gmapsLink.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${place.name} ${lat},${lng}`)}`;
+        gmapsLink.target = '_blank';
+        gmapsLink.rel = 'noopener noreferrer';
+        gmapsLink.style.cssText = 'padding:6px 8px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;white-space:nowrap;';
+        gmapsLink.textContent = '🗺️ 詳情';
+        gmapsLink.title = '於 Google Maps 查看評論、照片與最新營業資訊';
+        actionsRow.appendChild(gmapsLink);
+
+        popupEl.appendChild(actionsRow);
+
+        const popup = new maplibregl.Popup({ offset: 18 }).setDOMContent(popupEl);
         popup.on('close', clearSearchMarker);
         searchMarkerRef.current = new maplibregl.Marker({ element: el })
             .setLngLat([lng, lat])
@@ -233,7 +377,7 @@ export default function CollectionsView() {
         mapRef.current.flyTo({ center: [lng, lat], zoom: 15, duration: 800 });
     };
 
-    const handleSaveSearchResult = async (place) => {
+    const handleSaveSearchResult = async (place, { skipPreviewRefresh = false } = {}) => {
         const catMap = {
             restaurant: 'restaurant',
             fast_food: 'restaurant',
@@ -245,20 +389,27 @@ export default function CollectionsView() {
             supermarket: 'shopping',
         };
         const listTarget = selectedList !== 'ALL' ? selectedList : (draft.listName || '預設清單');
+        const noteParts = [
+            place.openingHours ? `營業時間: ${place.openingHours}` : '',
+            place.phone ? `電話: ${place.phone}` : '',
+            place.website ? `官網: ${place.website}` : '',
+        ].filter(Boolean);
         await collectionRepo.save({
             name: place.name,
             listName: listTarget,
             category: catMap[place.category] || 'attraction',
             status: 'want',
             rating: 0,
-            address: place.address || '',
-            notes: '',
+            address: place.cleanAddress || place.address || '',
+            notes: noteParts.join(' · '),
             ...(hasValidCoord(place.lat) ? { lat: Number(place.lat) } : {}),
             ...(hasValidCoord(place.lng) ? { lng: Number(place.lng) } : {}),
         });
         toast.success(t('collections.mapSavedToast', { name: place.name }));
-        handlePreviewSearchResult(place);
         await loadItems();
+        if (!skipPreviewRefresh) {
+            handlePreviewSearchResult(place, true);
+        }
     };
 
     const handleAdd = async (e) => {
@@ -716,6 +867,17 @@ export default function CollectionsView() {
                                 onClear={clearSearchMarker}
                                 onActionPlace={handleSaveSearchResult}
                                 actionLabel={t('collections.mapSaveSpot')}
+                                biasCenter={(() => {
+                                    const valid = (items || []).filter((it) => hasValidCoord(it.lat) && hasValidCoord(it.lng));
+                                    if (valid.length > 0) {
+                                        return {
+                                            lat: valid.reduce((s, it) => s + Number(it.lat), 0) / valid.length,
+                                            lng: valid.reduce((s, it) => s + Number(it.lng), 0) / valid.length,
+                                        };
+                                    }
+                                    const c = mapRef.current?.getCenter?.();
+                                    return c ? { lat: c.lat, lng: c.lng } : null;
+                                })()}
                                 className="w-full"
                             />
                         </div>

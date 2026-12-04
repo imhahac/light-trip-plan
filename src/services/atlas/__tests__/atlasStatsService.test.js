@@ -31,4 +31,27 @@ describe('atlasStatsService - Atlas world footprint & flight stats', () => {
         expect(stats.bucketCountries).not.toContain('JP');
         expect(countryCodeToFlag('JP')).toBe('🇯🇵');
     });
+
+    it('excludes auto-derived visited countries when explicitly marked status=excluded', async () => {
+        const stats = await computeAtlasStats({
+            trips: [],
+            tickets: [{
+                id: 'tk1',
+                airline: 'China Airlines',
+                departRegion: 'TSA (Taipei Songshan)',
+                returnRegion: 'HND (Haneda)',
+                outboundDate: '2026-12-23',
+                type: 'oneway',
+                priceTWD: 9000,
+            }],
+            hotels: [],
+            manualBucket: [
+                { countryCode: 'TW', status: 'excluded' },
+            ],
+        });
+
+        expect(stats.autoVisitedCountries).toContain('TW');
+        expect(stats.visitedCountries).not.toContain('TW');
+        expect(stats.visitedCountries).toContain('JP');
+    });
 });

@@ -25,43 +25,43 @@ export default function MapPlaceSearchBox({
     const [isOpen, setIsOpen] = useState(false);
     const boxRef = useRef(null);
     const abortRef = useRef(null);
+    const biasCenterRef = useRef(biasCenter);
+    biasCenterRef.current = biasCenter;
 
-    const runSearch = useCallback(
-        async (rawQ) => {
-            const q = String(rawQ || '').trim();
-            if (!q) {
-                abortRef.current?.abort();
-                setResults([]);
-                setIsOpen(false);
-                return;
-            }
+    const runSearch = useCallback(async (rawQ) => {
+        const q = String(rawQ || '').trim();
+        if (!q) {
             abortRef.current?.abort();
-            const controller = new AbortController();
-            abortRef.current = controller;
+            setResults([]);
+            setIsOpen(false);
+            return;
+        }
+        abortRef.current?.abort();
+        const controller = new AbortController();
+        abortRef.current = controller;
 
-            setIsSearching(true);
-            setIsOpen(true);
-            try {
-                const list = await searchPlaces(q, {
-                    biasLat: biasCenter?.lat,
-                    biasLng: biasCenter?.lng,
-                    signal: controller.signal,
-                });
-                if (!controller.signal.aborted) {
-                    setResults(Array.isArray(list) ? list : []);
-                }
-            } catch {
-                if (!controller.signal.aborted) {
-                    setResults([]);
-                }
-            } finally {
-                if (!controller.signal.aborted) {
-                    setIsSearching(false);
-                }
+        setIsSearching(true);
+        setIsOpen(true);
+        try {
+            const center = biasCenterRef.current;
+            const list = await searchPlaces(q, {
+                biasLat: center?.lat,
+                biasLng: center?.lng,
+                signal: controller.signal,
+            });
+            if (!controller.signal.aborted) {
+                setResults(Array.isArray(list) ? list : []);
             }
-        },
-        [biasCenter?.lat, biasCenter?.lng]
-    );
+        } catch {
+            if (!controller.signal.aborted) {
+                setResults([]);
+            }
+        } finally {
+            if (!controller.signal.aborted) {
+                setIsSearching(false);
+            }
+        }
+    }, []);
 
     useEffect(() => {
         const q = query.trim();

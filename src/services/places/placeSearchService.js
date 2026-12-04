@@ -351,6 +351,7 @@ async function queryNominatim(q, options = {}) {
         q,
         format: 'json',
         addressdetails: '1',
+        extratags: '1',
         limit: String(Math.min(12, Math.max(8, (options.limit || 8) + 2))),
         'accept-language': 'zh-TW,zh,ja,en',
     });
@@ -386,6 +387,9 @@ async function queryNominatim(q, options = {}) {
                 const name = item.name || String(item.display_name || '').split(',')[0] || '';
                 if (!name) return null;
                 const cat = classifyPlaceCategory(item.class, item.type);
+                const extra = item.extratags || {};
+                const rawWebsite = extra.website || extra['contact:website'] || extra.url || '';
+                const safeWebsite = /^https?:\/\//i.test(rawWebsite) ? rawWebsite : null;
                 return {
                     id: `osm_${item.place_id}`,
                     name,
@@ -400,6 +404,10 @@ async function queryNominatim(q, options = {}) {
                     categoryIcon: cat.categoryIcon,
                     categoryLabel: cat.categoryLabel,
                     categoryScore: cat.categoryScore,
+                    openingHours: extra.opening_hours || null,
+                    phone: extra.phone || extra['contact:phone'] || null,
+                    website: safeWebsite,
+                    cuisine: extra.cuisine || null,
                     importance: Number(item.importance) || 0,
                     source: 'nominatim',
                 };
@@ -520,6 +528,10 @@ function mergeAndRankCandidates(rawList, rawQuery, matchTokens, options = {}) {
             } else if (!duplicate.cleanAddress && cand.cleanAddress) {
                 duplicate.cleanAddress = cand.cleanAddress;
             }
+            if (!duplicate.openingHours && cand.openingHours) duplicate.openingHours = cand.openingHours;
+            if (!duplicate.phone && cand.phone) duplicate.phone = cand.phone;
+            if (!duplicate.website && cand.website) duplicate.website = cand.website;
+            if (!duplicate.cuisine && cand.cuisine) duplicate.cuisine = cand.cuisine;
         }
     }
 
