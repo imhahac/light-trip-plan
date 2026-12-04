@@ -1457,9 +1457,9 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 onSyncAllTripActivities={handleSyncAllTripActivitiesToTimeline}
             />
 
-            {/* 3. 工具列：Undo/Redo、智慧最佳化、大眾運輸、公路旅行模式、外部導航 */}
-            <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+            {/* 3. 工具列：Undo/Redo、智慧最佳化、大眾運輸、公路旅行模式、外部導航（手機版單列橫向滑動省垂直空間） */}
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap max-w-full [&>*]:shrink-0">
                     <button
                         type="button"
                         onClick={handleUndo}
@@ -1682,8 +1682,8 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 </div>
             )}
 
-            {/* 4. 景點列表 (依 orderIndex 排序) */}
-            <div className="space-y-2.5">
+            {/* 4. 景點列表 (依 orderIndex 排序；手機版底部預留空間避免被底部導覽列與 AI 浮動鈕遮擋) */}
+            <div className="space-y-2.5 pb-24 md:pb-4">
                 {activeDayPlaces.length === 0 ? (
                     <div className="bg-white dark:bg-slate-900 rounded-xl p-8 text-center text-slate-400 border border-gray-200 dark:border-slate-700 border-dashed">
                         <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
@@ -1738,7 +1738,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                             onDragEnd={() => { setDraggedPlaceId(null); setDragOverDayIdx(null); }}
                             onDragOver={(e) => e.preventDefault()}
                             onDrop={(e) => { e.preventDefault(); handleDropOnPlace(idx); }}
-                            className={`bg-white dark:bg-slate-900 rounded-xl p-3.5 border transition-all shadow-sm flex items-start justify-between gap-3 cursor-grab active:cursor-grabbing ${
+                            className={`bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-3.5 border transition-all shadow-sm flex flex-col sm:flex-row items-stretch sm:items-start justify-between gap-2.5 sm:gap-3 cursor-grab active:cursor-grabbing ${
                                 draggedPlaceId === place.id
                                     ? 'opacity-50 ring-2 ring-indigo-400'
                                     : rtStop?.exceedsWindow
@@ -1768,7 +1768,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                                 <button
                                                     type="button"
                                                     onClick={() => setOpenNavPlaceId((prev) => (prev === place.id ? null : place.id))}
-                                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5"
+                                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
                                                     title="開啟 7 款導航 App"
                                                 >
                                                     <Compass className="w-3 h-3" />
@@ -1802,7 +1802,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                                 ⏱️ {dwellMin}分
                                             </span>
                                         )}
-                                        <span className="font-bold text-sm text-slate-800 dark:text-slate-100 truncate">{place.name}</span>
+                                        <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
                                         {place.isLocked && (
                                             <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
                                                 <Lock className="w-2.5 h-2.5" /> 鎖定
@@ -1987,8 +1987,8 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                 </div>
                             </div>
 
-                            {/* 景點右側操作按鈕 */}
-                            <div className="flex items-center gap-1.5 shrink-0">
+                            {/* 景點操作列（手機版置底滿寬分層不擠壓內文；桌機版靠右並排） */}
+                            <div className="flex items-center flex-wrap sm:flex-nowrap justify-between sm:justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800/80">
                                 {/* v0.5.0 快速新增/展開雨天備案 Plan B */}
                                 <button
                                     type="button"

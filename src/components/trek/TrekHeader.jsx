@@ -645,12 +645,12 @@ export default function TrekHeader() {
                         <Palette className="w-3.5 h-3.5" />
                     </button>
 
-                    {/* 頂部 ? 快速上手指南 */}
+                    {/* 頂部 ? 快速上手指南（手機版隱藏以釋放頂部空間） */}
                     <button
                         type="button"
                         onClick={() => setIsHelpOpen(true)}
                         title={t('help.title', '快速上手指南')}
-                        className="p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-500 hover:text-slate-900 transition"
+                        className="hidden sm:inline-flex p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-500 hover:text-slate-900 transition"
                     >
                         <HelpCircle className="w-3.5 h-3.5" />
                     </button>
@@ -918,11 +918,9 @@ export default function TrekHeader() {
                                     ) : (
                                         <LogIn className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
                                     )}
-                                    {teamUser ? (
+                                    {isAnyConnected && (
                                         <Users className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                    ) : accessToken ? (
-                                        <Cloud className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                                    ) : null}
+                                    )}
                                     <span className="hidden lg:inline max-w-[104px] truncate">
                                         {teamUser
                                             ? (teamUser.displayName || teamUser.email)
