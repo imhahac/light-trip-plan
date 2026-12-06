@@ -7,6 +7,60 @@
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 
+const ALL_MEMBER_TOKENS = new Set(["all", "全體", "全部", "everyone", "all members"]);
+
+export function normalizeMembers(raw) {
+  const list = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+      ? raw.split(/[,，、;\n]+/)
+      : [];
+  const seen = new Set();
+  const out = [];
+  for (const item of list) {
+    const cleaned = String(item ?? "").trim().slice(0, 40);
+    if (!cleaned || ALL_MEMBER_TOKENS.has(cleaned.toLowerCase())) continue;
+    if (!seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= 30) break;
+    }
+  }
+  return out;
+}
+
+export function matchesMemberPerspective(item, memberFilter) {
+  const target = String(memberFilter ?? "").trim();
+  if (!target || ALL_MEMBER_TOKENS.has(target.toLowerCase())) return true;
+  const itemMembers = normalizeMembers(item?.members ?? item?.travellers);
+  if (itemMembers.length === 0) return true;
+  return itemMembers.includes(target);
+}
+
+function collectChannelMembers(payload = {}) {
+  const all = [];
+  const push = (arr) => {
+    for (const m of normalizeMembers(arr)) all.push(m);
+  };
+  push(payload.trip?.members);
+  for (const key of ["places", "tickets", "hotels", "activities", "reservations"]) {
+    const items = Array.isArray(payload[key]) ? payload[key] : [];
+    for (const item of items) {
+      push(item?.members ?? item?.travellers);
+    }
+  }
+  return normalizeMembers(all);
+}
+
+function resolveDayIndexForDate(tripStartDate, dateStr) {
+  const start = String(tripStartDate || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
+  const [sy, sm, sd] = start.split("-").map(Number);
+  const [dy, dm, dd] = dateStr.split("-").map(Number);
+  const diff = Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(sy, sm - 1, sd)) / 86400000);
+  return diff >= 0 ? diff : null;
+}
+
 export const MCP_TOOLS = [
   {
     name: "list_channels",
@@ -24,22 +78,26 @@ export const MCP_TOOLS = [
   },
   {
     name: "get_day_plan",
-    description: "Get activities, hotels, and places for a specific date (YYYY-MM-DD) in a channel.",
+    description: "Get places, activities, hotels, and todos for a specific date (YYYY-MM-DD) in a channel. Supports optional member perspective filtering.",
     inputSchema: {
       type: "object",
       properties: {
         channel: { type: "string" },
         date: { type: "string", description: "Date in YYYY-MM-DD format" },
+        member: { type: "string", description: "Optional member name to filter perspective (untagged shared items are always included)." },
       },
       required: ["channel", "date"],
     },
   },
   {
     name: "list_bookings",
-    description: "List tickets, hotels, and reservations in a channel.",
+    description: "List tickets, hotels, and reservations in a channel. Supports optional member perspective filtering.",
     inputSchema: {
       type: "object",
-      properties: { channel: { type: "string" } },
+      properties: {
+        channel: { type: "string" },
+        member: { type: "string", description: "Optional member name to filter perspective (untagged shared bookings are always included)." },
+      },
       required: ["channel"],
     },
   },
@@ -81,6 +139,11 @@ export const MCP_TOOLS = [
         time: { type: "string", description: "HH:mm" },
         location: { type: "string" },
         notes: { type: "string" },
+        members: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional member names assigned to this activity (omit or empty = shared by all members).",
+        },
       },
       required: ["channel", "title", "startDate"],
     },
@@ -97,6 +160,11 @@ export const MCP_TOOLS = [
         checkOut: { type: "string", description: "YYYY-MM-DD" },
         address: { type: "string" },
         confirmationNo: { type: "string" },
+        members: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional member names assigned to this hotel stay (omit or empty = shared by all members).",
+        },
       },
       required: ["channel", "name", "checkIn", "checkOut"],
     },
@@ -117,13 +185,13 @@ export const MCP_TOOLS = [
   },
   {
     name: "patch_item",
-    description: "Partially update an existing item by type and id (requires write permission).",
+    description: "Partially update an existing item by type and id (requires write permission). Supports updating members: string[] tags on places, tickets, hotels, activities, reservations, and trips.",
     inputSchema: {
       type: "object",
       properties: {
         channel: { type: "string" },
-        type: { type: "string", description: "e.g. activities, hotels, todos, expenses" },
-        item: { type: "object", description: "Must include id and fields to update" },
+        type: { type: "string", description: "e.g. places, tickets, activities, hotels, reservations, todos, expenses, trips" },
+        item: { type: "object", description: "Must include id and fields to update (e.g. members: ['Alice', 'Bob'])" },
       },
       required: ["channel", "type", "item"],
     },
@@ -190,7 +258,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       body: rpcOk(id, {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
-        serverInfo: { name: "light-trip-plan-mcp", version: "0.4.2" },
+        serverInfo: { name: "light-trip-plan-mcp", version: "0.5.0" },
       }),
     };
   }
@@ -292,6 +360,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             revision: state.revision || 0,
             updatedAt: state.updatedAt || null,
             trip: p.trip || null,
+            members: collectChannelMembers(p),
             summary: summarizePayload(p),
           })),
         };
@@ -302,20 +371,48 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
           return { status: 200, body: rpcErr(id, -32602, "date 須為 YYYY-MM-DD 格式") };
         }
-        const activities = (p.activities || []).filter((a) => String(a.startDate || "").slice(0, 10) === date);
-        const hotels = (p.hotels || []).filter((h) => h.checkIn && h.checkOut && date >= h.checkIn && date <= h.checkOut);
-        const todos = (p.todos || []).filter((t) => String(t.dueDate || "").slice(0, 10) === date);
-        return { status: 200, body: rpcOk(id, toolText({ channel, date, activities, hotels, todos })) };
-      }
-
-      if (toolName === "list_bookings") {
+        const memberFilter = String(args.member || "").trim();
+        const targetDayIndex = resolveDayIndexForDate(p.trip?.startDate, date);
+        const places = (p.places || [])
+          .filter((pl) => {
+            const plDate = String(pl?.date || "").slice(0, 10);
+            const dateMatch = plDate === date || (targetDayIndex !== null && Number(pl?.dayIndex) === targetDayIndex);
+            return dateMatch && matchesMemberPerspective(pl, memberFilter);
+          })
+          .sort((a, b) => (Number(a?.orderIndex) || 0) - (Number(b?.orderIndex) || 0));
+        const activities = (p.activities || []).filter(
+          (a) => String(a.startDate || "").slice(0, 10) === date && matchesMemberPerspective(a, memberFilter)
+        );
+        const hotels = (p.hotels || []).filter(
+          (h) => h.checkIn && h.checkOut && date >= h.checkIn && date <= h.checkOut && matchesMemberPerspective(h, memberFilter)
+        );
+        const todos = (p.todos || []).filter(
+          (t) => String(t.dueDate || "").slice(0, 10) === date && matchesMemberPerspective(t, memberFilter)
+        );
         return {
           status: 200,
           body: rpcOk(id, toolText({
             channel,
-            tickets: p.tickets || [],
-            hotels: p.hotels || [],
-            reservations: p.reservations || [],
+            date,
+            ...(memberFilter ? { member: memberFilter } : {}),
+            places,
+            activities,
+            hotels,
+            todos,
+          })),
+        };
+      }
+
+      if (toolName === "list_bookings") {
+        const memberFilter = String(args.member || "").trim();
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            ...(memberFilter ? { member: memberFilter } : {}),
+            tickets: (p.tickets || []).filter((t) => matchesMemberPerspective(t, memberFilter)),
+            hotels: (p.hotels || []).filter((h) => matchesMemberPerspective(h, memberFilter)),
+            reservations: (p.reservations || []).filter((r) => matchesMemberPerspective(r, memberFilter)),
           })),
         };
       }
@@ -366,6 +463,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         if (!args.title || !args.startDate) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title 或 startDate") };
         }
+        const members = normalizeMembers(args.members);
         payload = {
           activity: {
             id: `act_mcp_${Date.now()}`,
@@ -374,12 +472,14 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             time: String(args.time || "").slice(0, 10),
             location: String(args.location || "").slice(0, 160),
             notes: String(args.notes || "").slice(0, 500),
+            ...(members.length > 0 ? { members } : {}),
           },
         };
       } else if (toolName === "add_hotel") {
         if (!args.name || !args.checkIn || !args.checkOut) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 name / checkIn / checkOut") };
         }
+        const members = normalizeMembers(args.members);
         payload = {
           hotel: {
             id: `hotel_mcp_${Date.now()}`,
@@ -388,6 +488,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             checkOut: String(args.checkOut).slice(0, 10),
             address: String(args.address || "").slice(0, 200),
             confirmationNo: String(args.confirmationNo || "").slice(0, 80),
+            ...(members.length > 0 ? { members } : {}),
           },
         };
       } else if (toolName === "add_todo") {
@@ -408,7 +509,10 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         if (!allowedItemTypes.has(type) || !args.item || !args.item.id) {
           return { status: 200, body: rpcErr(id, -32602, "patch_item 需要合法 type 與含 id 的 item 物件") };
         }
-        payload = { [type]: [args.item] };
+        const normalizedItem = args.item.members !== undefined
+          ? { ...args.item, members: normalizeMembers(args.item.members) }
+          : args.item;
+        payload = { [type]: [normalizedItem] };
       }
 
       const writeRes = await writeChannel(channel, payload);
