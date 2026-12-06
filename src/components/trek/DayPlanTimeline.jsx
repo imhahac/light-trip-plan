@@ -1539,7 +1539,7 @@ export default function DayPlanTimeline({
                         title="透過 2-opt 演算法重排未鎖定之景點，最小化繞路距離"
                     >
                         <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                        <span>智慧最佳化 (2-opt)</span>
+                        <span>{t('timeline.optimizeTsp')}</span>
                     </button>
 
                     <button
@@ -1551,10 +1551,10 @@ export default function DayPlanTimeline({
                                 ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700 shadow-xs animate-pulse'
                                 : 'bg-white hover:bg-slate-50 border-gray-200 text-slate-700'
                         }`}
-                        title="依景點預計時間（HH:mm）由早到晚重新排序，支援 Ctrl+Z 復原"
+                        title={t('timeline.sortByTimeHint')}
                     >
                         <Clock className={`w-3.5 h-3.5 ${hasDayTimeInversion ? 'text-rose-600' : 'text-indigo-600'}`} />
-                        <span>依時間排序</span>
+                        <span>{t('timeline.sortByTime')}</span>
                     </button>
 
                     <button
@@ -1574,7 +1574,7 @@ export default function DayPlanTimeline({
                         className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
                     >
                         <Navigation className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>繪製路線</span>
+                        <span>{t('timeline.drawRoute')}</span>
                     </button>
 
                     <button
@@ -1636,7 +1636,7 @@ export default function DayPlanTimeline({
                         className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1"
                     >
                         <Plus className="w-3.5 h-3.5" />
-                        <span>加入景點</span>
+                        <span>{t('timeline.addPlace')}</span>
                     </button>
                 </div>
             </div>
@@ -1740,8 +1740,8 @@ export default function DayPlanTimeline({
                 {activeDayPlaces.length === 0 ? (
                     <div className="bg-white dark:bg-slate-900 rounded-xl p-8 text-center text-slate-400 border border-gray-200 dark:border-slate-700 border-dashed">
                         <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
-                        <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">這一天尚未安排任何景點</p>
-                        <p className="text-xs text-slate-400 mt-1">點擊上方「加入景點」以搜尋並排入行程</p>
+                        <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{t('timeline.emptyTitle')}</p>
+                        <p className="text-xs text-slate-400 mt-1">{t('timeline.emptySubtitle')}</p>
                         {unmergedDayActivities.length > 0 && (
                             <button
                                 type="button"
@@ -1749,7 +1749,7 @@ export default function DayPlanTimeline({
                                 className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer"
                             >
                                 <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                                <span>一鍵將上方 {unmergedDayActivities.length} 筆活動同步至時間軸</span>
+                                <span>{t('timeline.syncUnmergedBtn', { count: unmergedDayActivities.length })}</span>
                             </button>
                         )}
                     </div>
@@ -1778,12 +1778,12 @@ export default function DayPlanTimeline({
                             : null;
                         const modeBadge =
                             legMode === 'transit'
-                                ? '🚇 大眾運輸'
+                                ? `🚇 ${t('timeline.modeTransit')}`
                                 : legMode === 'walking'
-                                    ? '🚶 步行'
+                                    ? `🚶 ${t('timeline.modeWalking')}`
                                     : legMode === 'cycling'
-                                        ? '🚲 單車'
-                                        : '🚗 開車';
+                                        ? `🚲 ${t('timeline.modeCycling')}`
+                                        : `🚗 ${t('timeline.modeDriving')}`;
                         return (
                         <React.Fragment key={place.id}>
                         <div
@@ -1867,7 +1867,7 @@ export default function DayPlanTimeline({
                                         )}
                                         {place.isLocked && (
                                             <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
-                                                <Lock className="w-2.5 h-2.5" /> 鎖定
+                                                <Lock className="w-2.5 h-2.5" /> {t('timeline.lockedBadge')}
                                             </span>
                                         )}
                                         {ohWarning && (
@@ -2084,7 +2084,7 @@ export default function DayPlanTimeline({
                                                 const m = getWeekdayMeta(d.date, lang);
                                                 return (
                                                     <option key={d.date} value={dIdx}>
-                                                        移至 Day {d.dayIndex} ({m ? `${m.shortDate} ${m.label}` : d.date.slice(5)})
+                                                        {t('timeline.moveToDay', { day: d.dayIndex, date: m ? `${m.shortDate} ${m.label}` : d.date.slice(5) })}
                                                     </option>
                                                 );
                                             })}
@@ -2185,10 +2185,10 @@ export default function DayPlanTimeline({
                                 {openLegPickerId === place.id && (
                                     <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-md animate-in fade-in zoom-in-95 duration-100">
                                         {[
-                                            { id: 'driving', label: '🚗 開車' },
-                                            { id: 'transit', label: '🚇 大眾運輸' },
-                                            { id: 'walking', label: '🚶 步行' },
-                                            { id: 'cycling', label: '🚲 單車' },
+                                            { id: 'driving', label: `🚗 ${t('timeline.modeDriving')}` },
+                                            { id: 'transit', label: `🚇 ${t('timeline.modeTransit')}` },
+                                            { id: 'walking', label: `🚶 ${t('timeline.modeWalking')}` },
+                                            { id: 'cycling', label: `🚲 ${t('timeline.modeCycling')}` },
                                         ].map((opt) => (
                                             <button
                                                 key={opt.id}

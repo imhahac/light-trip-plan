@@ -1128,18 +1128,18 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     </div>
 
                                     <p className="text-[11px] text-slate-500 leading-relaxed">
-                                        為降低 XSS 外洩風險，<b>Master Admin Token 僅暫存於記憶體</b>（關閉視窗即自動清空，絕不寫入 <code className="font-mono">localStorage</code>）。日常開頁自動拉取請使用下方簽發的受限子金鑰 (<code className="font-mono">ltp_sk_...</code>)。
+                                        {t('exportModal.subKeyMemoryHint')}
                                     </p>
 
                                     <div className="bg-amber-50/70 border border-amber-200 rounded-xl p-2.5">
                                         <label className="block text-[10px] font-bold text-amber-900 mb-1">
-                                            🛡️ Master Admin Token（僅本次操作使用，不落盤儲存）
+                                            {t('exportModal.masterAdminTokenLabel')}
                                         </label>
                                         <input
                                             type="password"
                                             value={masterAdminToken}
                                             onChange={(e) => setMasterAdminToken(e.target.value)}
-                                            placeholder="輸入 Worker 的 API_SECRET_TOKEN 以管理子金鑰"
+                                            placeholder={t('exportModal.masterAdminTokenPlaceholder')}
                                             className="w-full border border-amber-300 bg-white rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-amber-500"
                                         />
                                     </div>
@@ -1147,48 +1147,48 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     {/* 簽發新子金鑰表單 */}
                                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 bg-white p-3 rounded-xl border border-slate-200">
                                         <div className="sm:col-span-4">
-                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">名稱／用途</label>
+                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">{t('exportModal.keyLabel')}</label>
                                             <input
                                                 type="text"
                                                 value={newKeyLabel}
                                                 onChange={(e) => setNewKeyLabel(e.target.value)}
-                                                placeholder="例：旅伴小明 / iOS 捷徑"
+                                                placeholder={t('exportModal.keyLabelPlaceholder')}
                                                 className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
                                             />
                                         </div>
                                         <div className="sm:col-span-3">
-                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">授權權限</label>
+                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">{t('exportModal.keyPermissions')}</label>
                                             <select
                                                 value={newKeyPermMode}
                                                 onChange={(e) => setNewKeyPermMode(e.target.value)}
                                                 className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs bg-white font-bold text-slate-700"
                                             >
-                                                <option value="read_write">讀寫 (read + write)</option>
-                                                <option value="write_only">僅寫入 (write-only)</option>
-                                                <option value="read_only">唯讀 (read-only)</option>
+                                                <option value="read_write">{t('exportModal.permReadWrite')}</option>
+                                                <option value="write_only">{t('exportModal.permWriteOnly')}</option>
+                                                <option value="read_only">{t('exportModal.permReadOnly')}</option>
                                             </select>
                                         </div>
                                         <div className="sm:col-span-3">
-                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">允許通道 (逗號分隔)</label>
+                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">{t('exportModal.keyAllowedChannels')}</label>
                                             <input
                                                 type="text"
                                                 value={newKeyChannels}
                                                 onChange={(e) => setNewKeyChannels(e.target.value)}
-                                                placeholder="* 或 default,tokyo2026"
+                                                placeholder={t('exportModal.keyAllowedChannelsPlaceholder')}
                                                 className="w-full border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs font-mono focus:outline-none focus:border-indigo-500"
                                             />
                                         </div>
                                         <div className="sm:col-span-2">
-                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">效期</label>
+                                            <label className="block text-[10px] font-bold text-slate-600 mb-1">{t('exportModal.keyExpiry')}</label>
                                             <select
                                                 value={newKeyExpiresDays}
                                                 onChange={(e) => setNewKeyExpiresDays(Number(e.target.value))}
                                                 className="w-full border border-gray-300 rounded-lg px-2 py-1.5 text-xs bg-white font-bold text-slate-700"
                                             >
-                                                <option value={0}>永久</option>
-                                                <option value={7}>7 天</option>
-                                                <option value={30}>30 天</option>
-                                                <option value={90}>90 天</option>
+                                                <option value={0}>{t('exportModal.expiryForever')}</option>
+                                                <option value={7}>{t('exportModal.expiryDays', { days: 7 })}</option>
+                                                <option value={30}>{t('exportModal.expiryDays', { days: 30 })}</option>
+                                                <option value={90}>{t('exportModal.expiryDays', { days: 90 })}</option>
                                             </select>
                                         </div>
                                         <div className="sm:col-span-12 flex justify-end pt-1">
@@ -1199,7 +1199,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                 className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-bold flex items-center gap-1 transition"
                                             >
                                                 <Plus className="w-3.5 h-3.5" />
-                                                <span>簽發新子金鑰</span>
+                                                <span>{t('exportModal.issueSubKeyBtn')}</span>
                                             </button>
                                         </div>
                                     </div>
@@ -1209,22 +1209,22 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         <div className="p-3 bg-emerald-50 border border-emerald-300 rounded-xl space-y-2">
                                             <div className="flex items-center justify-between gap-2">
                                                 <span className="text-xs font-bold text-emerald-900">
-                                                    🎉 已簽發「{newlyIssuedKey.label}」（明文僅顯示這一次，請立即複製保存！）
+                                                    {t('exportModal.issuedOnceBanner', { label: newlyIssuedKey.label })}
                                                 </span>
                                                 <button
                                                     type="button"
                                                     onClick={async () => {
                                                         try {
                                                             await navigator.clipboard.writeText(newlyIssuedKey.token);
-                                                            toast.success('已複製子金鑰明文！');
+                                                            toast.success(t('exportModal.copiedSubKeyToast'));
                                                         } catch {
-                                                            toast.error('請手動選取下方金鑰複製');
+                                                            toast.error(t('exportModal.copyManualFallback'));
                                                         }
                                                     }}
                                                     className="px-2.5 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-[11px] font-bold flex items-center gap-1 shrink-0"
                                                 >
                                                     <Copy className="w-3 h-3" />
-                                                    <span>複製子金鑰</span>
+                                                    <span>{t('exportModal.copySubKeyBtn')}</span>
                                                 </button>
                                             </div>
                                             <div className="p-2 bg-white border border-emerald-200 rounded-lg font-mono text-xs text-slate-900 select-all break-all">
@@ -1251,17 +1251,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                                 {(k.permissions || []).join(' + ')}
                                                             </span>
                                                             <span className="text-[10px] font-mono bg-emerald-50 text-emerald-700 px-1.5 py-0.5 rounded">
-                                                                通道: {(k.allowedChannels || ['*']).join(', ')}
+                                                                {t('exportModal.channelPrefix')} {(k.allowedChannels || ['*']).join(', ')}
                                                             </span>
                                                             {k.isExpired && (
                                                                 <span className="text-[10px] font-bold bg-rose-100 text-rose-700 px-1.5 py-0.5 rounded">
-                                                                    已過期
+                                                                    {t('exportModal.expiredBadge')}
                                                                 </span>
                                                             )}
                                                         </div>
                                                         <div className="text-[10px] text-slate-400 mt-0.5">
-                                                            建立於 {k.createdAt ? k.createdAt.slice(0, 10) : '-'}
-                                                            {k.expiresAt ? ` · 到期日 ${k.expiresAt.slice(0, 10)}` : ' · 永久有效'}
+                                                            {t('exportModal.createdAtLabel')} {k.createdAt ? k.createdAt.slice(0, 10) : '-'}
+                                                            {k.expiresAt ? ` · ${t('exportModal.expiresAtLabel')} ${k.expiresAt.slice(0, 10)}` : ` · ${t('exportModal.validForever')}`}
                                                         </div>
                                                     </div>
                                                     <button
@@ -1271,14 +1271,14 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                         className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-lg text-[11px] font-bold flex items-center gap-1 transition shrink-0"
                                                     >
                                                         <Trash2 className="w-3 h-3" />
-                                                        <span>撤銷</span>
+                                                        <span>{t('exportModal.revokeBtn')}</span>
                                                     </button>
                                                 </div>
                                             ))}
                                         </div>
                                     ) : (
                                         <div className="text-center py-3 text-[11px] text-slate-400 bg-white rounded-xl border border-dashed border-slate-200">
-                                            尚未載入或尚未簽發任何子金鑰（點擊右上角「重新載入清單」或於上方直接簽發）
+                                            {t('exportModal.noSubKeysHint')}
                                         </div>
                                     )}
                                 </div>
@@ -1295,14 +1295,14 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                         onClick={() => setPlaceImportMode('geo')}
                                         className={`px-3 py-1.5 rounded-lg transition ${placeImportMode === 'geo' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                                     >
-                                        📍 GPX / KML / 地圖連結
+                                        {t('exportModal.importGeoMode')}
                                     </button>
                                     <button
                                         type="button"
                                         onClick={() => setPlaceImportMode('ai')}
                                         className={`px-3 py-1.5 rounded-lg transition ${placeImportMode === 'ai' ? 'bg-violet-600 text-white shadow-xs' : 'text-slate-600 hover:text-slate-900'}`}
                                     >
-                                        ✨ AI 從文章／網址批次抽景點
+                                        {t('exportModal.importAiMode')}
                                     </button>
                                 </div>
 

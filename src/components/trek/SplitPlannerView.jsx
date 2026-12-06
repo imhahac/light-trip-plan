@@ -621,10 +621,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                         ? 'bg-emerald-500 text-white border-emerald-400'
                                                         : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
                                                 }`}
-                                                title="開啟非同步旅伴共筆（筆記、連結、投票、What's Next）"
+                                                title={t('splitPlanner.collabHint')}
                                             >
                                                 <MessageSquare className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">旅伴共筆</span>
+                                                <span className="hidden sm:inline">{t('splitPlanner.collabBtn')}</span>
                                             </button>
                                         )}
                                         <ShareButton variant="header" />
@@ -632,42 +632,42 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                             <button
                                                 onClick={importSharedTripToLocal}
                                                 className="px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition flex items-center gap-1 shadow-xs"
-                                                title="複製此分享行程至您的本地旅程庫"
+                                                title={t('splitPlanner.importCopyHint')}
                                             >
                                                 <Download className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">匯入副本</span>
+                                                <span className="hidden sm:inline">{t('splitPlanner.importCopyBtn')}</span>
                                             </button>
                                         ) : (
                                             <>
                                                 <button
                                                     onClick={handleOpenEditTrip}
                                                     className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1 border border-white/20"
-                                                    title="編輯旅程名稱、日期與預算"
+                                                    title={t('splitPlanner.editTripHint')}
                                                 >
                                                     <Edit2 className="w-3.5 h-3.5" />
-                                                    <span className="hidden sm:inline">編輯</span>
+                                                    <span className="hidden sm:inline">{t('splitPlanner.editTripBtn')}</span>
                                                 </button>
                                                 <button
                                                     onClick={() => toggleArchiveTrip(activeTrip.id)}
                                                     className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1 border border-white/20"
-                                                    title={isTripArchivedOrEnded(activeTrip) ? "解除封存（移回規劃中）" : "封存旅程"}
+                                                    title={isTripArchivedOrEnded(activeTrip) ? t('splitPlanner.unarchiveHint') : t('splitPlanner.archiveHint')}
                                                 >
                                                     {isTripArchivedOrEnded(activeTrip) ? (
                                                         <>
                                                             <ArchiveRestore className="w-3.5 h-3.5 text-emerald-300" />
-                                                            <span className="hidden sm:inline">解除封存</span>
+                                                            <span className="hidden sm:inline">{t('splitPlanner.unarchiveBtn')}</span>
                                                         </>
                                                     ) : (
                                                         <>
                                                             <Archive className="w-3.5 h-3.5 text-amber-300" />
-                                                            <span className="hidden sm:inline">封存</span>
+                                                            <span className="hidden sm:inline">{t('splitPlanner.archiveBtn')}</span>
                                                         </>
                                                     )}
                                                 </button>
                                                 <button
                                                     onClick={handleDeleteCurrentTrip}
                                                     className="p-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 hover:text-white text-xs font-bold transition border border-rose-500/30"
-                                                    title="刪除此旅程"
+                                                    title={t('splitPlanner.deleteTripHint')}
                                                 >
                                                     <Trash2 className="w-3.5 h-3.5" />
                                                 </button>
@@ -678,27 +678,27 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                             if (st === 'ongoing') {
                                                 return (
                                                     <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/30 text-emerald-200 font-bold border border-emerald-400/40">
-                                                        進行中
+                                                        {t('splitPlanner.statusOngoing')}
                                                     </span>
                                                 );
                                             }
                                             if (st === 'completed') {
                                                 return (
                                                     <span className="text-xs px-2.5 py-1 rounded-full bg-slate-700/80 text-slate-300 font-bold border border-slate-600">
-                                                        已結束
+                                                        {t('splitPlanner.statusCompleted')}
                                                     </span>
                                                 );
                                             }
                                             if (st === 'archived') {
                                                 return (
                                                     <span className="text-xs px-2.5 py-1 rounded-full bg-amber-500/30 text-amber-200 font-bold border border-amber-400/40">
-                                                        已封存
+                                                        {t('splitPlanner.statusArchived')}
                                                     </span>
                                                 );
                                             }
                                             return (
                                                 <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/30 text-indigo-200 font-bold border border-indigo-400/30">
-                                                    規劃中
+                                                    {t('splitPlanner.statusPlanning')}
                                                 </span>
                                             );
                                         })()}
@@ -724,7 +724,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     })()}
                                     <span className="flex items-center gap-1">
                                         <Ticket className="w-3.5 h-3.5 text-emerald-300" />
-                                        {unifiedReservations.length} 個預訂項目
+                                        {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
                                     </span>
                                 </div>
                                 {/* 預算水位進度條（僅於有設定預算時顯示） */}
@@ -740,12 +740,17 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         <div className="mt-3 pt-2.5 border-t border-white/10">
                                             <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1">
                                                 <span>
-                                                    預算進度：{spent.toLocaleString()} / {budget.toLocaleString()} {activeTrip.baseCurrency || 'TWD'} ({pct}%)
+                                                    {t('splitPlanner.budgetProgress', {
+                                                        spent: spent.toLocaleString(),
+                                                        budget: budget.toLocaleString(),
+                                                        currency: activeTrip.baseCurrency || 'TWD',
+                                                        pct,
+                                                    })}
                                                 </span>
                                                 <span className={remaining < 0 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
                                                     {remaining < 0
-                                                        ? `超支 ${Math.abs(remaining).toLocaleString()}`
-                                                        : `剩餘 ${remaining.toLocaleString()}`}
+                                                        ? t('splitPlanner.budgetOver', { amount: Math.abs(remaining).toLocaleString() })
+                                                        : t('splitPlanner.budgetRemaining', { amount: remaining.toLocaleString() })}
                                                 </span>
                                             </div>
                                             <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
@@ -825,8 +830,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 flex flex-wrap items-center justify-between gap-2">
                                     <span>
                                         💡 {showAllTripsInTimeline
-                                            ? `目前顯示全部 ${filteredItinerary.length} 趟配對行程（含歷史行程）`
-                                            : `僅顯示當前旅程「${activeTrip?.title || '本行程'}」之時間軸，已隱藏其他與歷史行程`}
+                                            ? t('splitPlanner.showingAllTrips', { count: filteredItinerary.length })
+                                            : t('splitPlanner.showingCurrentTripOnly', { title: activeTrip?.title || t('splitPlanner.currentTripFallback') })}
                                     </span>
                                     <div className="flex items-center gap-3 shrink-0 ml-auto">
                                         {filteredItinerary.length > activeTripItinerary.length || showAllTripsInTimeline ? (
@@ -836,8 +841,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                 className="font-bold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-300 hover:underline"
                                             >
                                                 {showAllTripsInTimeline
-                                                    ? '只看當前旅程'
-                                                    : `檢視全部 ${filteredItinerary.length} 趟`}
+                                                    ? t('splitPlanner.onlyCurrentTripBtn')
+                                                    : t('splitPlanner.viewAllTripsBtn', { count: filteredItinerary.length })}
                                             </button>
                                         ) : null}
                                         <button
@@ -845,7 +850,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                             onClick={loadAllTripPlaces}
                                             className="font-bold text-indigo-600 dark:text-indigo-300 hover:underline"
                                         >
-                                            重置地圖視野
+                                            {t('splitPlanner.resetMapBounds')}
                                         </button>
                                     </div>
                                 </div>

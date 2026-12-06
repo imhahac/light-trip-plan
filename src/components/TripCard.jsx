@@ -12,6 +12,7 @@ import { TripPropType } from '../types/propTypes';
 import TripCostPanel from './trip/TripCostPanel';
 import TripTimelineView from './trip/TripTimelineView';
 import TripCategoryView from './trip/TripCategoryView';
+import { useI18n } from '../i18n';
 
 const categoryIcon = {
     attraction: '🎢',
@@ -52,6 +53,7 @@ const TripCard = ({
     onJumpToDay = null,
     onSelectDayPlacesForMap = null,
 }) => {
+    const { t } = useI18n();
     const comboKey = trip.id;
     const segments = useMemo(() => trip.segments || [], [trip.segments]);
     const totalCostTWD = trip.totalCostTWD ?? 0;
@@ -92,14 +94,14 @@ const TripCard = ({
               : 'bg-emerald-500';
 
     const badgeLabel = isVirtual
-        ? '獨立項目'
+        ? t('tripCard.badgeVirtual')
         : isExternalOnly
-          ? '外站獨立行程'
+          ? t('tripCard.badgeExternal')
           : !trip.isComplete
-            ? '未完結行程'
+            ? t('tripCard.badgeIncomplete')
             : isOpenJaw
-              ? '不同點進出'
-              : '配對成功';
+              ? t('tripCard.badgeOpenJaw')
+              : t('tripCard.badgeMatched');
 
     const BadgeIcon = isVirtual ? (
         <Ticket className="w-3 h-3 mr-1" />

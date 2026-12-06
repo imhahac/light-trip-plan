@@ -10,6 +10,7 @@ import {
     Hotel,
 } from 'lucide-react';
 import { useTicketDataContext } from '../../contexts/DataContext';
+import { useI18n } from '../../i18n';
 
 /**
  * TripCostPanel.jsx ── 趟次頂部緊湊摘要條（支援折疊、名稱編輯、狀態徽章與微型預算水位）
@@ -35,6 +36,7 @@ export default function TripCostPanel({
     onSaveLabel,
     onCancelEditing,
 }) {
+    const { t } = useI18n();
     const { tripBudgets, setTripBudgets } = useTicketDataContext();
     const [isEditingBudget, setIsEditingBudget] = React.useState(false);
     const [budgetInput, setBudgetInput] = React.useState('');
@@ -142,7 +144,7 @@ export default function TripCostPanel({
                                     <span>{badgeLabel}</span>
                                     {tripDays > 0 && (
                                         <span className="ml-1.5 pl-1.5 border-l border-white/30">
-                                            共 {tripDays} 天
+                                            {t('tripCost.totalDays', { days: tripDays })}
                                         </span>
                                     )}
                                 </span>
@@ -154,18 +156,18 @@ export default function TripCostPanel({
                             {segmentsCount > 0 && (
                                 <span className="inline-flex items-center gap-1 bg-white dark:bg-slate-900/70 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700">
                                     <Plane className="w-3 h-3 text-indigo-500" />
-                                    {segmentsCount} 段航班
+                                    {t('tripCost.segmentsCount', { count: segmentsCount })}
                                 </span>
                             )}
                             {hotelsCount > 0 && (
                                 <span className="inline-flex items-center gap-1 bg-white dark:bg-slate-900/70 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700">
                                     <Hotel className="w-3 h-3 text-teal-500" />
-                                    {hotelsCount} 筆住宿
+                                    {t('tripCost.hotelsCount', { count: hotelsCount })}
                                 </span>
                             )}
                             {tripDays > 0 && grandTotalTWD > 0 && (
                                 <span className="inline-flex items-center gap-1 text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 px-2 py-0.5 rounded-md border border-indigo-200/70 dark:border-indigo-800/70">
-                                    日均 NT$ {Math.round(grandTotalTWD / tripDays).toLocaleString()}
+                                    {t('tripCost.dailyAvg', { amount: Math.round(grandTotalTWD / tripDays).toLocaleString() })}
                                 </span>
                             )}
                         </div>
@@ -180,8 +182,10 @@ export default function TripCostPanel({
                         </div>
                         {totalHotelCostTWD > 0 && (
                             <div className="text-[10px] text-slate-500 dark:text-slate-400">
-                                機票 {Math.round(totalCostTWD).toLocaleString()} + 住宿{' '}
-                                {Math.round(totalHotelCostTWD).toLocaleString()}
+                                {t('tripCost.flightPlusHotel', {
+                                    flight: Math.round(totalCostTWD).toLocaleString(),
+                                    hotel: Math.round(totalHotelCostTWD).toLocaleString(),
+                                })}
                             </div>
                         )}
                     </div>
@@ -229,13 +233,17 @@ export default function TripCostPanel({
                                         : 'text-slate-500 dark:text-slate-400 hover:text-emerald-600 dark:hover:text-emerald-400'
                                 }`}
                                 onClick={handleStartEditBudget}
-                                title="設定此配對趟次獨立預算"
+                                title={t('tripCost.setTripBudgetHint')}
                             >
                                 <PiggyBank className="w-3.5 h-3.5 shrink-0" />
                                 <span>
                                     {currentBudget > 0
-                                        ? `趟次預算 NT$ ${currentBudget.toLocaleString()} (${rawBudgetPct}%${isOverBudget ? ' · 超支' : ''})`
-                                        : '設定趟次預算'}
+                                        ? t('tripCost.tripBudgetText', {
+                                            budget: currentBudget.toLocaleString(),
+                                            pct: rawBudgetPct,
+                                            over: isOverBudget ? ` · ${t('tripCost.overBudget')}` : '',
+                                        })
+                                        : t('tripCost.setTripBudget')}
                                 </span>
                             </button>
                         )}

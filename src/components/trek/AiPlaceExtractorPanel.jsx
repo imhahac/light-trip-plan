@@ -144,7 +144,7 @@ export default function AiPlaceExtractorPanel({
                         }`}
                     >
                         <FileText className="w-3 h-3" />
-                        <span>貼上文章</span>
+                        <span>{t('aiExtract.modeText')}</span>
                     </button>
                     <button
                         type="button"
@@ -154,7 +154,7 @@ export default function AiPlaceExtractorPanel({
                         }`}
                     >
                         <Link2 className="w-3 h-3" />
-                        <span>公開網址</span>
+                        <span>{t('aiExtract.modeUrl')}</span>
                     </button>
                 </div>
             </div>
@@ -164,7 +164,7 @@ export default function AiPlaceExtractorPanel({
                     rows={4}
                     value={articleText}
                     onChange={(e) => setArticleText(e.target.value)}
-                    placeholder="貼上部落格攻略、Threads / Dcard / IG 旅遊筆記（例：早上先去築地場外市場吃海鮮丼，接著搭車去麻布台之丘看東京鐵塔，晚上逛六本木聖誕市集...）"
+                    placeholder={t('aiExtract.textPlaceholder')}
                     className="w-full border border-violet-200 dark:border-slate-700 rounded-xl p-2.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500 resize-y"
                 />
             ) : (
@@ -177,7 +177,7 @@ export default function AiPlaceExtractorPanel({
                         className="w-full border border-violet-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500"
                     />
                     <p className="text-[10px] text-slate-500 dark:text-slate-400">
-                        由 Cloudflare Worker 安全抓取公開純文字（防 SSRF）；若該網站有防爬蟲保護，請切回「貼上文章」直接複製內文。
+                        {t('aiExtract.urlHint')}
                     </p>
                 </div>
             )}
@@ -194,14 +194,14 @@ export default function AiPlaceExtractorPanel({
                             <Loader2 className="w-3.5 h-3.5 animate-spin" />
                             <span>
                                 {geocodeProgress
-                                    ? `自動定位中 ${geocodeProgress.done} / ${geocodeProgress.total}...`
-                                    : 'Workers AI 萃取景點中...'}
+                                    ? t('aiExtract.geocodingProgress', { done: geocodeProgress.done, total: geocodeProgress.total })
+                                    : t('aiExtract.extracting')}
                             </span>
                         </>
                     ) : (
                         <>
                             <Sparkles className="w-3.5 h-3.5" />
-                            <span>開始 AI 萃取並自動定位</span>
+                            <span>{t('aiExtract.startBtn')}</span>
                         </>
                     )}
                 </button>
@@ -212,7 +212,7 @@ export default function AiPlaceExtractorPanel({
                         className="px-3 py-2 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 rounded-xl text-xs font-bold flex items-center gap-1"
                     >
                         <X className="w-3.5 h-3.5" />
-                        <span>取消</span>
+                        <span>{t('aiExtract.cancelBtn')}</span>
                     </button>
                 )}
             </div>
@@ -221,11 +221,11 @@ export default function AiPlaceExtractorPanel({
                 <div className="pt-2 border-t border-violet-200/70 dark:border-slate-700 space-y-2.5">
                     <div className="flex items-center justify-between text-xs">
                         <span className="font-bold text-slate-800 dark:text-slate-100">
-                            已抽出 {extractedPlaces.length} 個景點（已勾選 {selectedPlaces.length}）
+                            {t('aiExtract.extractedSummary', { total: extractedPlaces.length, selected: selectedPlaces.length })}
                         </span>
                         <div className="flex items-center gap-2 text-[11px] font-bold">
-                            <button type="button" onClick={() => toggleAll(true)} className="text-indigo-600 dark:text-indigo-400 hover:underline">全選</button>
-                            <button type="button" onClick={() => toggleAll(false)} className="text-slate-500 hover:underline">取消全選</button>
+                            <button type="button" onClick={() => toggleAll(true)} className="text-indigo-600 dark:text-indigo-400 hover:underline">{t('aiExtract.selectAll')}</button>
+                            <button type="button" onClick={() => toggleAll(false)} className="text-slate-500 hover:underline">{t('aiExtract.deselectAll')}</button>
                         </div>
                     </div>
 
@@ -249,7 +249,7 @@ export default function AiPlaceExtractorPanel({
                                     <div className="flex items-center gap-1.5 flex-wrap">
                                         <span className="font-bold text-slate-800 dark:text-slate-100">{p.name}</span>
                                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-violet-50 dark:bg-violet-950/60 text-violet-700 dark:text-violet-300 font-semibold">
-                                            {p.category} · ⏱️{p.durationMin}分
+                                            {p.category} · ⏱️{p.durationMin}{t('aiExtract.minUnit')}
                                         </span>
                                         {p.geocoded ? (
                                             <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-mono flex items-center gap-0.5">
@@ -258,7 +258,7 @@ export default function AiPlaceExtractorPanel({
                                             </span>
                                         ) : (
                                             <span className="text-[10px] text-amber-600 dark:text-amber-400 font-semibold">
-                                                ⚠️ 尚未定位（仍可入庫後補點）
+                                                {t('aiExtract.notGeocoded')}
                                             </span>
                                         )}
                                     </div>
@@ -275,7 +275,7 @@ export default function AiPlaceExtractorPanel({
                                     type="text"
                                     value={targetListName}
                                     onChange={(e) => setTargetListName(e.target.value)}
-                                    placeholder="口袋清單名稱"
+                                    placeholder={t('aiExtract.listNamePlaceholder')}
                                     className="w-32 px-2 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
                                 />
                                 <button
@@ -285,7 +285,7 @@ export default function AiPlaceExtractorPanel({
                                     className="flex-1 py-1.5 px-2.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1"
                                 >
                                     <Bookmark className="w-3.5 h-3.5" />
-                                    <span>存入口袋庫 ({selectedPlaces.length})</span>
+                                    <span>{t('aiExtract.saveToCollectionsBtn', { count: selectedPlaces.length })}</span>
                                 </button>
                             </div>
                         )}
@@ -310,7 +310,7 @@ export default function AiPlaceExtractorPanel({
                                 >
                                     {isSaving ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
                                     <Calendar className="w-3.5 h-3.5" />
-                                    <span>排入 Day {targetDayIndex + 1}</span>
+                                    <span>{t('aiExtract.importToDayBtn', { day: targetDayIndex + 1 })}</span>
                                 </button>
                             </div>
                         )}

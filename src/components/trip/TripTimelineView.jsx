@@ -12,6 +12,7 @@ import {
 import { formatDateWithDay } from '../../utils/dateHelpers';
 import FlightItem from './FlightItem';
 import HotelStayCard from '../../features/hotels/components/HotelStayCard';
+import { useI18n } from '../../i18n';
 
 const categoryIcon = {
     attraction: '🎢',
@@ -38,6 +39,7 @@ export default function TripTimelineView({
     onJumpToDay,
     onSelectDayPlacesForMap,
 }) {
+    const { t, lang } = useI18n();
     const showPlaces = displayOptions.places !== false;
 
     return (
@@ -142,7 +144,7 @@ export default function TripTimelineView({
                                     Day {day.dayNum}
                                 </h4>
                                 <span className="text-xs sm:text-sm font-bold text-slate-500 dark:text-slate-400">
-                                    {formatDateWithDay(day.dateStr)}
+                                    {formatDateWithDay(day.dateStr, lang)}
                                 </span>
                             </div>
 
@@ -152,10 +154,10 @@ export default function TripTimelineView({
                                         type="button"
                                         onClick={() => onSelectDayPlacesForMap(day.dayPlaces, day.dateStr)}
                                         className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-950/60 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 border border-slate-200/80 dark:border-slate-700 transition"
-                                        title="在右側地圖高亮本日景點"
+                                        title={t('tripTimeline.dayMapHint')}
                                     >
                                         <MapPin className="w-3 h-3" />
-                                        <span className="hidden sm:inline">本日地圖</span>
+                                        <span className="hidden sm:inline">{t('tripTimeline.dayMapBtn')}</span>
                                     </button>
                                 )}
                                 {onJumpToDay && day.dayPlacesIndex !== null && (
@@ -165,7 +167,7 @@ export default function TripTimelineView({
                                         className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 transition"
                                     >
                                         <Calendar className="w-3 h-3" />
-                                        <span>每日行程 Day {day.dayPlacesIndex + 1}</span>
+                                        <span>{t('tripTimeline.jumpToDayBtn', { day: day.dayPlacesIndex + 1 })}</span>
                                         <ArrowUpRight className="w-3 h-3" />
                                     </button>
                                 )}

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { formatDateWithDay } from '../../utils/dateHelpers';
 import { getFlightAwareUrl } from '../../utils/flightUtils';
+import { useI18n } from '../../i18n';
 
 const FlightItem = ({
     seg,
@@ -27,6 +28,7 @@ const FlightItem = ({
     comboKey,
     tripIdOptions = [],
 }) => {
+    const { t, lang } = useI18n();
     const [showActions, setShowActions] = useState(false);
 
     const singleLegPrice = Math.round(
@@ -65,7 +67,7 @@ const FlightItem = ({
                             </a>
                         )}
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                            {formatDateWithDay(seg.date)}
+                            {formatDateWithDay(seg.date, lang)}
                         </span>
                         {Array.isArray(seg.ticket?.members) && seg.ticket.members.length > 0 && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-700/70">
@@ -77,7 +79,7 @@ const FlightItem = ({
                     <div className="flex items-center gap-1.5 shrink-0">
                         {singleLegPrice > 0 && (
                             <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400 bg-white/80 dark:bg-slate-900/70 px-2 py-0.5 rounded-md border border-slate-200/80 dark:border-slate-700">
-                                單段 NT$ {singleLegPrice.toLocaleString()}
+                                {t('tripTimeline.singleLegPrice', { price: singleLegPrice.toLocaleString() })}
                             </span>
                         )}
                         {onSelectMap && (
@@ -85,10 +87,10 @@ const FlightItem = ({
                                 type="button"
                                 onClick={() => onSelectMap?.(comboKey)}
                                 className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-1 rounded-lg border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 transition"
-                                title="在地圖上查看此趟次"
+                                title={t('tripTimeline.viewTripOnMapHint')}
                             >
                                 <MapPin className="w-3 h-3" />
-                                <span className="hidden sm:inline">地圖</span>
+                                <span className="hidden sm:inline">{t('tripTimeline.mapBtn')}</span>
                             </button>
                         )}
                         {(onRemove || onMove) && (

@@ -41,7 +41,7 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { importBookingFile } from '../../services/import';
 
 export default function ReservationManager({ unifiedReservations = null }) {
-    const { lang } = useI18n();
+    const { t, lang } = useI18n();
     const { activeTrip, reservations, refreshTrips } = useTrek();
     const { setActiveTab } = useUIContext();
     const [selectedCategory, setSelectedCategory] = useLocalStorage(STORAGE_KEYS.RESERVATION_CATEGORY, 'all');
@@ -323,10 +323,10 @@ export default function ReservationManager({ unifiedReservations = null }) {
                         {isUploading ? <Loader2 className="w-6 h-6 animate-spin" /> : <UploadCloud className="w-6 h-6" />}
                     </div>
                     <p className="text-sm font-bold text-slate-800">
-                        {isUploading ? '正在結構化辨識票券...' : '點擊或拖曳票券至此自動辨識匯入'}
+                        {isUploading ? t('reservations.uploadingTitle') : t('reservations.uploadTitle')}
                     </p>
                     <p className="text-xs text-slate-500 mt-1">
-                        支援 Apple Wallet <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.pkpass</code>、電子機票與飯店憑證 <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.pdf</code>、確認郵件 <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.eml / .html</code>
+                        {t('reservations.uploadSupportedPrefix')} <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.pkpass</code>, <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.pdf</code>, <code className="bg-white px-1.5 py-0.5 rounded border text-indigo-600 font-bold">.eml / .html</code>
                     </p>
                 </div>
             </div>
@@ -342,7 +342,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-gray-200'
                         }`}
                     >
-                        全部 ({activeReservationsList.length})
+                        {t('reservations.allFilter', { count: activeReservationsList.length })}
                     </button>
                     {Object.entries(RESERVATION_TYPE_CONFIG).map(([typeKey, cfg]) => {
                         const count = activeReservationsList.filter(r => r.type === typeKey).length;
@@ -357,7 +357,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                 }`}
                             >
                                 <span>{cfg.emoji}</span>
-                                <span>{cfg.shortLabel}</span>
+                                <span>{t(`resType.${typeKey}.shortLabel`, cfg.shortLabel)}</span>
                                 {count > 0 && <span className="opacity-80 text-[10px]">({count})</span>}
                             </button>
                         );
@@ -369,7 +369,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                     className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 shrink-0"
                 >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>手動新增預訂</span>
+                    <span>{t('reservations.addManualBtn')}</span>
                 </button>
             </div>
 
@@ -378,13 +378,14 @@ export default function ReservationManager({ unifiedReservations = null }) {
                 {filteredReservations.length === 0 ? (
                     <div className="bg-white rounded-xl p-10 text-center text-slate-400 border border-gray-200">
                         <Tag className="w-10 h-10 mx-auto mb-2 text-slate-300" />
-                        <p className="text-sm font-semibold">此分類尚無預訂項目</p>
-                        <p className="text-xs text-slate-400 mt-1">請上傳票券檔案或於頂部『票券憑證』新增機票、住宿與活動</p>
+                        <p className="text-sm font-semibold">{t('reservations.emptyTitle')}</p>
+                        <p className="text-xs text-slate-400 mt-1">{t('reservations.emptySubtitle')}</p>
                     </div>
                 ) : (
                     filteredReservations.map(res => {
                         const cfg = RESERVATION_TYPE_CONFIG[res.type] || RESERVATION_TYPE_CONFIG.other;
-                        const statusObj = RESERVATION_STATUS[res.status?.toUpperCase()] || RESERVATION_STATUS.CONFIRMED;
+                        const statusKey = (res.status || 'CONFIRMED').toUpperCase();
+                        const statusObj = RESERVATION_STATUS[statusKey] || RESERVATION_STATUS.CONFIRMED;
 
                         return (
                             <div
@@ -398,15 +399,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                     <div className="min-w-0 flex-1">
                                         <div className="flex flex-wrap items-center gap-2">
                                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${cfg.badgeColor}`}>
-                                                {cfg.label}
+                                                {t(`resType.${res.type || 'other'}.label`, cfg.label)}
                                             </span>
                                             {res.sourceLabel && (
                                                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200">
-                                                    🔗 {res.sourceLabel}
+                                                    🔗 {res.source ? t(`resSource.${res.source}`, res.sourceLabel) : res.sourceLabel}
                                                 </span>
                                             )}
                                             <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${statusObj.color}`}>
-                                                {statusObj.label}
+                                                {t(`resStatus.${statusKey}`, statusObj.label)}
                                             </span>
                                             <h4 className="font-bold text-sm text-slate-900 truncate">
                                                 {res.title}
@@ -419,9 +420,9 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                                 <button
                                                     onClick={() => handleCopyCode(res.confirmationCode, res.id)}
                                                     className="flex items-center gap-1 font-mono text-indigo-600 bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded transition"
-                                                    title="點擊複製確認碼"
+                                                    title={t('reservations.copyCodeHint')}
                                                 >
-                                                    <span>代碼: {res.confirmationCode}</span>
+                                                    <span>{t('reservations.codeLabel')}: {res.confirmationCode}</span>
                                                     {copiedId === res.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                                                 </button>
                                             )}
@@ -429,14 +430,14 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                             {res.flightDetails?.departureTime && (
                                                 <span className="flex items-center gap-1 text-slate-600 font-medium bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
                                                     <Clock className="w-3 h-3 text-indigo-500" />
-                                                    出發: {res.flightDetails.departureTime}
+                                                    {t('reservations.departureLabel')}: {res.flightDetails.departureTime}
                                                 </span>
                                             )}
 
                                             {res.flightDetails?.arrivalTime && (
                                                 <span className="flex items-center gap-1 text-slate-600 font-medium bg-slate-50 px-2 py-0.5 rounded border border-slate-100">
                                                     <Clock className="w-3 h-3 text-emerald-500" />
-                                                    抵達: {res.flightDetails.arrivalTime}
+                                                    {t('reservations.arrivalLabel')}: {res.flightDetails.arrivalTime}
                                                 </span>
                                             )}
 
@@ -453,10 +454,10 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                                 return (
                                                     <span className="flex items-center gap-1 text-slate-600 dark:text-slate-300 font-medium">
                                                         <Calendar className="w-3 h-3 text-indigo-500" />
-                                                        <span>入住: {formatDateRangeWithWeekday(ci, co, lang)}</span>
+                                                        <span>{t('reservations.checkInLabel')}: {formatDateRangeWithWeekday(ci, co, lang)}</span>
                                                         {nights && (
                                                             <span className="text-[10px] px-1.5 py-0.2 rounded bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 font-bold">
-                                                                {nights} 晚
+                                                                {t('reservations.nightsCount', { nights })}
                                                             </span>
                                                         )}
                                                     </span>
@@ -496,9 +497,9 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                             type="button"
                                             onClick={() => setActiveTab('costs')}
                                             className="px-2.5 py-1 text-xs font-bold text-indigo-700 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition flex items-center gap-1 shadow-sm shrink-0"
-                                            title="前往財務中心設定旅伴分帳"
+                                            title={t('reservations.splitCostHint')}
                                         >
-                                            <span>👥 分帳</span>
+                                            <span>👥 {t('reservations.splitCostBtn')}</span>
                                         </button>
                                     )}
                                     <button

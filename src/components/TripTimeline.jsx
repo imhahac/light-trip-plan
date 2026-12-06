@@ -21,6 +21,7 @@ import TripCard from './TripCard';
 import { TripPropType } from '../types/propTypes';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { getAirportTimeZone } from '../utils/googleSync/mapper';
+import { useI18n } from '../i18n';
 
 export default function TripTimeline({
     trips,
@@ -41,6 +42,7 @@ export default function TripTimeline({
     stickyOffsetClass = 'top-[64px]',
     scopedToActiveTrip = false,
 }) {
+    const { t } = useI18n();
     const [editingLabelId, setEditingLabelId] = useState(null);
     const [editLabelValue, setEditLabelValue] = useState('');
     const [localQuery, setLocalQuery] = useState('');
@@ -88,15 +90,15 @@ export default function TripTimeline({
 
     const displayOptionsConfig = useMemo(() => {
         const base = [
-            { key: 'flights', label: '航班', icon: Plane },
-            { key: 'hotels', label: '住宿', icon: Hotel },
-            { key: 'activities', label: '票券', icon: Ticket },
+            { key: 'flights', label: t('tripTimeline.optFlights'), icon: Plane },
+            { key: 'hotels', label: t('tripTimeline.optHotels'), icon: Hotel },
+            { key: 'activities', label: t('tripTimeline.optActivities'), icon: Ticket },
         ];
         if (hasPlacesIntegration) {
-            base.push({ key: 'places', label: '景點', icon: MapPin });
+            base.push({ key: 'places', label: t('tripTimeline.optPlaces'), icon: MapPin });
         }
         return base;
-    }, [hasPlacesIntegration]);
+    }, [hasPlacesIntegration, t]);
 
     const getOptionClass = (key) => {
         const isActive = displayOptions[key] !== false;
@@ -275,10 +277,10 @@ export default function TripTimeline({
         const totalMin = Math.round(ms / 60000);
         const h = Math.floor(totalMin / 60);
         const m = totalMin % 60;
-        if (h <= 0) return `${m} 分`;
-        if (m === 0) return `${h} 小時`;
-        return `${h} 小時 ${m} 分`;
-    }, []);
+        if (h <= 0) return t('tripTimeline.durMin', { m });
+        if (m === 0) return t('tripTimeline.durHour', { h });
+        return t('tripTimeline.durHourMin', { h, m });
+    }, [t]);
 
     const handleStartEditing = useCallback((tripId, currentLabel) => {
         setEditingLabelId(tripId);
@@ -353,10 +355,10 @@ export default function TripTimeline({
                     <Plane className="w-6 h-6" />
                 </div>
                 <div className="text-sm font-bold text-slate-700 dark:text-slate-200">
-                    尚無完整的配對行程
+                    {t('tripTimeline.emptyTitle')}
                 </div>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                    新增機票、飯店或活動憑證後，系統會自動配對趟次並在此串聯為全景時間軸。
+                    {t('tripTimeline.emptySubtitle')}
                 </p>
                 {onGoToReservations && (
                     <button
@@ -390,7 +392,7 @@ export default function TripTimeline({
                                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                             }`}
                         >
-                            <Clock className="w-3.5 h-3.5" /> 時間軸
+                            <Clock className="w-3.5 h-3.5" /> {t('tripTimeline.viewTime')}
                         </button>
                         <button
                             type="button"
@@ -401,7 +403,7 @@ export default function TripTimeline({
                                     : 'text-slate-500 dark:text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
                             }`}
                         >
-                            <LayoutList className="w-3.5 h-3.5" /> 類別分組
+                            <LayoutList className="w-3.5 h-3.5" /> {t('tripTimeline.viewCategory')}
                         </button>
                     </div>
 
@@ -443,13 +445,13 @@ export default function TripTimeline({
                                     type="text"
                                     value={localQuery}
                                     onChange={(e) => setLocalQuery(e.target.value)}
-                                    placeholder="搜尋航司、機場、飯店、票券或景點..."
+                                    placeholder={t('tripTimeline.searchPlaceholder')}
                                     className="w-full pl-8 pr-7 py-1.5 text-xs rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-800 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
                                 />
                                 {localQuery && (
                                     <button
                                         type="button"
-                                        aria-label="清除搜尋"
+                                        aria-label={t('tripTimeline.clearSearch')}
                                         onClick={() => setLocalQuery('')}
                                         className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
                                     >
@@ -460,8 +462,12 @@ export default function TripTimeline({
                         )}
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 whitespace-nowrap">
                             {scopedToActiveTrip
-                                ? `本旅程${totalGrandTWD > 0 ? `機酒合計 NT$ ${Math.round(totalGrandTWD).toLocaleString()}` : ''}`
-                                : `共 ${visibleTrips.length} 趟${totalGrandTWD > 0 ? ` · 機酒合計 NT$ ${Math.round(totalGrandTWD).toLocaleString()}` : ''}`}
+                                ? (totalGrandTWD > 0
+                                    ? t('tripTimeline.scopedGrandTotal', { total: Math.round(totalGrandTWD).toLocaleString() })
+                                    : t('tripTimeline.scopedLabel'))
+                                : (totalGrandTWD > 0
+                                    ? t('tripTimeline.allTripsGrandTotal', { count: visibleTrips.length, total: Math.round(totalGrandTWD).toLocaleString() })
+                                    : t('tripTimeline.allTripsCount', { count: visibleTrips.length }))}
                         </span>
                     </div>
 
@@ -473,7 +479,7 @@ export default function TripTimeline({
                                 className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition"
                             >
                                 <ChevronsUpDown className="w-3.5 h-3.5" />
-                                {allCollapsed ? '全部展開' : '全部收合'}
+                                {allCollapsed ? t('tripTimeline.expandAll') : t('tripTimeline.collapseAll')}
                             </button>
                         )}
                         {hasOverrides && (
@@ -482,7 +488,7 @@ export default function TripTimeline({
                                 onClick={onClearAllOverrides}
                                 className="text-[11px] font-bold px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-600 dark:text-slate-300 transition"
                             >
-                                清除手動重組
+                                {t('tripTimeline.clearOverrides')}
                             </button>
                         )}
                     </div>
