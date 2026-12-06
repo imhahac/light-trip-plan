@@ -68,49 +68,136 @@ const BUILTIN_TW_HOLIDAYS = {
 };
 
 export const SUPPORTED_HOLIDAY_COUNTRIES = [
-    { code: 'TW', label: '🇹🇼 台灣 (內建離線表)' },
-    { code: 'JP', label: '🇯🇵 日本 (Nager.Date)' },
-    { code: 'KR', label: '🇰🇷 韓國 (Nager.Date)' },
-    { code: 'SG', label: '🇸🇬 新加坡 (Nager.Date)' },
-    { code: 'US', label: '🇺🇸 美國 (Nager.Date)' },
+    { code: 'TW', labelKey: 'vacay.countryTW', label: '🇹🇼 台灣 (自動更新＋離線保底)' },
+    { code: 'JP', labelKey: 'vacay.countryJP', label: '🇯🇵 日本 (Nager.Date)' },
+    { code: 'KR', labelKey: 'vacay.countryKR', label: '🇰🇷 韓國 (Nager.Date)' },
+    { code: 'SG', labelKey: 'vacay.countrySG', label: '🇸🇬 新加坡 (Nager.Date)' },
+    { code: 'US', labelKey: 'vacay.countryUS', label: '🇺🇸 美國 (Nager.Date)' },
 ];
 
 const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const REMOTE_TIMEOUT_MS = 2500;
 
-export async function fetchPublicHolidays(year, countryCode = 'TW') {
-    const y = Number(year) || new Date().getFullYear();
-    const cc = String(countryCode || 'TW').toUpperCase();
+export function getDefaultVacayYear(now = new Date()) {
+    return now.getFullYear();
+}
 
-    if (cc === 'TW') {
-        return (BUILTIN_TW_HOLIDAYS[y] || []).map((h) => ({ ...h, countryCode: 'TW', source: 'builtin' }));
+export function getVacayYearRange(baseYear = getDefaultVacayYear()) {
+    return {
+        minYear: baseYear - 2,
+        maxYear: baseYear + 3,
+        quickYears: [baseYear - 1, baseYear, baseYear + 1],
+    };
+}
+
+/**
+ * 解析 ruyut/TaiwanCalendar 年度 JSON：
+ * 僅擷取 isHoliday === true 且具備假日名稱 (description) 之國定假日／補假，排除一般週末與補班日。
+ */
+export function parseTaiwanCalendarJson(rawList, targetYear) {
+    if (!Array.isArray(rawList)) return [];
+    const prefix = `${targetYear}-`;
+    const seen = new Set();
+    const out = [];
+    for (const item of rawList) {
+        if (!item || item.isHoliday !== true) continue;
+        const desc = String(item.description || '').trim();
+        if (!desc || desc.includes('補行上班')) continue;
+        const rawDate = String(item.date || '').replace(/[^0-9]/g, '');
+        if (rawDate.length !== 8) continue;
+        const isoDate = `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`;
+        if (!isoDate.startsWith(prefix) || seen.has(isoDate)) continue;
+        seen.add(isoDate);
+        out.push({
+            date: isoDate,
+            localName: desc,
+            name: desc,
+            countryCode: 'TW',
+            source: 'taiwan-calendar',
+        });
     }
+    return out.sort((a, b) => a.date.localeCompare(b.date));
+}
 
-    const cacheKey = `ltp_holidays_${cc}_${y}`;
+async function fetchJsonWithTimeout(url, timeoutMs = REMOTE_TIMEOUT_MS) {
+    if (typeof fetch !== 'function') return null;
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
+        const res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        if (!res || res.status === 204 || !res.ok) return null;
+        return await res.json();
+    } catch {
+        return null;
+    } finally {
+        if (timer) clearTimeout(timer);
+    }
+}
+
+async function fetchTaiwanHolidaysFromRemote(year) {
+    const urls = [
+        `https://cdn.jsdelivr.net/gh/ruyut/TaiwanCalendar/data/${year}.json`,
+        `https://raw.githubusercontent.com/ruyut/TaiwanCalendar/master/data/${year}.json`,
+    ];
+    for (const url of urls) {
+        const data = await fetchJsonWithTimeout(url);
+        const parsed = parseTaiwanCalendarJson(data, year);
+        if (parsed.length > 0) return parsed;
+    }
+    return null;
+}
+
+function readHolidayCache(cacheKey) {
+    try {
+        if (typeof window === 'undefined' || !window.localStorage) return null;
         const cached = JSON.parse(window.localStorage.getItem(cacheKey) || 'null');
         if (cached && Array.isArray(cached.items) && Date.now() - cached.ts < CACHE_TTL_MS) {
             return cached.items;
         }
     } catch { /* ignore */ }
+    return null;
+}
 
+function writeHolidayCache(cacheKey, items) {
     try {
-        const res = await fetch(`https://date.nager.at/api/v3/PublicHolidays/${y}/${cc}`);
-        if (res.status === 204 || !res.ok) return [];
-        const data = await res.json();
-        const items = (Array.isArray(data) ? data : []).map((h) => ({
-            date: h.date,
-            localName: h.localName || h.name,
-            name: h.name,
-            countryCode: cc,
-            source: 'nager',
-        }));
-        try {
-            window.localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
-        } catch { /* ignore */ }
-        return items;
-    } catch {
-        return [];
+        if (typeof window === 'undefined' || !window.localStorage) return;
+        window.localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), items }));
+    } catch { /* ignore */ }
+}
+
+export async function fetchPublicHolidays(year, countryCode = 'TW', options = {}) {
+    const y = Number(year) || getDefaultVacayYear();
+    const cc = String(countryCode || 'TW').toUpperCase();
+    const forceRefresh = Boolean(options?.forceRefresh);
+    const cacheKey = `ltp_holidays_${cc}_${y}`;
+
+    if (!forceRefresh) {
+        const cached = readHolidayCache(cacheKey);
+        if (cached) return cached;
     }
+
+    if (cc === 'TW') {
+        const remoteTw = await fetchTaiwanHolidaysFromRemote(y);
+        if (remoteTw && remoteTw.length > 0) {
+            writeHolidayCache(cacheKey, remoteTw);
+            return remoteTw;
+        }
+        return (BUILTIN_TW_HOLIDAYS[y] || []).map((h) => ({ ...h, countryCode: 'TW', source: 'builtin' }));
+    }
+
+    const data = await fetchJsonWithTimeout(`https://date.nager.at/api/v3/PublicHolidays/${y}/${cc}`);
+    if (!data) return [];
+    const items = (Array.isArray(data) ? data : []).map((h) => ({
+        date: h.date,
+        localName: h.localName || h.name,
+        name: h.name,
+        countryCode: cc,
+        source: 'nager',
+    }));
+    if (items.length > 0) {
+        writeHolidayCache(cacheKey, items);
+    }
+    return items;
 }
 
 function addDays(dateStr, delta) {

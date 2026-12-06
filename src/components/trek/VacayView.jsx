@@ -9,13 +9,15 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
     ChevronLeft, ChevronRight, Sparkles, Rocket, CloudUpload, CloudDownload,
-    Loader2, Eraser, Settings2, Calendar,
+    Loader2, Eraser, Settings2, Calendar, RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
     fetchPublicHolidays,
     computeBridgeSuggestions,
     SUPPORTED_HOLIDAY_COUNTRIES,
+    getDefaultVacayYear,
+    getVacayYearRange,
 } from '../../services/vacay/holidayService';
 import { vacayLeaveRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
@@ -68,11 +70,13 @@ function expandLeaveDates(leave) {
 export default function VacayView() {
     const { createTrip } = useTrek();
     const { setActiveTab } = useUIContext();
-    const { t } = useI18n();
+    const { t, lang } = useI18n();
     const monthNames = useMemo(() => t('vacay.months').split(','), [t]);
     const weekdays = useMemo(() => t('vacay.weekdays').split(','), [t]);
 
-    const [year, setYear] = useState(2026);
+    const currentYear = useMemo(() => getDefaultVacayYear(), []);
+    const { minYear, maxYear, quickYears } = useMemo(() => getVacayYearRange(currentYear), [currentYear]);
+    const [year, setYear] = useState(currentYear);
     const [country, setCountry] = useState('TW');
     const [holidays, setHolidays] = useState([]);
     const [loadingHolidays, setLoadingHolidays] = useState(false);
@@ -104,10 +108,25 @@ export default function VacayView() {
     const holidayMap = useMemo(() => {
         const map = new Map();
         (holidays || []).forEach((h) => {
-            if (h?.date) map.set(h.date, h.localName || h.name || '國定假日');
+            if (!h?.date) return;
+            const label = lang === 'en'
+                ? (h.name || h.localName || t('vacay.legendHoliday'))
+                : (h.localName || h.name || t('vacay.legendHoliday'));
+            map.set(h.date, label);
         });
         return map;
-    }, [holidays]);
+    }, [holidays, lang, t]);
+
+    const handleRefreshHolidays = async () => {
+        setLoadingHolidays(true);
+        try {
+            const list = await fetchPublicHolidays(year, country, { forceRefresh: true });
+            setHolidays(list);
+            toast.success(t('vacay.holidaysRefreshed', { year, count: list.length }));
+        } finally {
+            setLoadingHolidays(false);
+        }
+    };
 
     const leaveByDate = useMemo(() => {
         const map = new Map();
@@ -233,7 +252,7 @@ export default function VacayView() {
                         <div className="flex items-center justify-between">
                             <button
                                 type="button"
-                                onClick={() => setYear((y) => Math.max(2025, y - 1))}
+                                onClick={() => setYear((y) => Math.max(minYear, y - 1))}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
                                 aria-label={t('vacay.prevYear')}
                             >
@@ -242,7 +261,7 @@ export default function VacayView() {
                             <span className="text-xl font-black tracking-tight text-slate-900">{year}</span>
                             <button
                                 type="button"
-                                onClick={() => setYear((y) => Math.min(2028, y + 1))}
+                                onClick={() => setYear((y) => Math.min(maxYear, y + 1))}
                                 className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
                                 aria-label={t('vacay.nextYear')}
                             >
@@ -250,7 +269,7 @@ export default function VacayView() {
                             </button>
                         </div>
                         <div className="flex items-center gap-1.5">
-                            {[2025, 2026, 2027].map((y) => (
+                            {quickYears.map((y) => (
                                 <button
                                     key={y}
                                     type="button"
@@ -265,16 +284,25 @@ export default function VacayView() {
                                 </button>
                             ))}
                         </div>
-                        <div className="pt-1">
+                        <div className="pt-1 flex items-center gap-1.5">
                             <select
                                 value={country}
                                 onChange={(e) => setCountry(e.target.value)}
-                                className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
+                                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-slate-50 text-xs font-bold text-slate-700"
                             >
                                 {SUPPORTED_HOLIDAY_COUNTRIES.map((c) => (
-                                    <option key={c.code} value={c.code}>{c.label}</option>
+                                    <option key={c.code} value={c.code}>{t(c.labelKey, c.label)}</option>
                                 ))}
                             </select>
+                            <button
+                                type="button"
+                                onClick={handleRefreshHolidays}
+                                disabled={loadingHolidays}
+                                title={t('vacay.refreshHolidaysHint')}
+                                className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition disabled:opacity-50"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${loadingHolidays ? 'animate-spin' : ''}`} />
+                            </button>
                         </div>
                     </div>
 
