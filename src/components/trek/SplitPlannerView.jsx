@@ -21,7 +21,8 @@ import {
     Download,
     X,
     Mountain,
-    MessageSquare
+    MessageSquare,
+    Users
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -50,6 +51,13 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
 import { parseIsoDateUtc, formatIsoDateUtc } from '../../hooks/useTripSchedule';
+import {
+    ALL_MEMBERS_VALUE,
+    normalizeMembers,
+    collectAvailableMembers,
+    filterItemsByMember,
+    matchesMemberPerspective,
+} from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
 
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
@@ -58,7 +66,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
-    const { activeTab, setActiveTab } = useUIContext();
+    const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter } = useUIContext();
 
     // 智能雙欄的子視圖由 activeTab 同步驅動：'daily' | 'timeline' | 'reservations'
     const currentSubTab = useMemo(() => {
@@ -110,7 +118,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         endDate: '',
         baseCurrency: 'TWD',
         budget: 0,
-        status: 'planning'
+        status: 'planning',
+        membersText: ''
     });
 
     const handleOpenEditTrip = () => {
@@ -121,7 +130,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             endDate: activeTrip.endDate || '',
             baseCurrency: activeTrip.baseCurrency || 'TWD',
             budget: activeTrip.budget || 0,
-            status: activeTrip.status || 'planning'
+            status: activeTrip.status || 'planning',
+            membersText: Array.isArray(activeTrip.members) ? activeTrip.members.join(', ') : ''
         });
         setIsEditTripModalOpen(true);
     };
@@ -136,7 +146,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             endDate: editTripForm.endDate,
             baseCurrency: editTripForm.baseCurrency,
             budget: Number(editTripForm.budget) || 0,
-            status: editTripForm.status
+            status: editTripForm.status,
+            members: normalizeMembers(editTripForm.membersText)
         });
         setIsEditTripModalOpen(false);
     };
@@ -269,20 +280,48 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         }
     }, [currentSubTab, loadAllTripPlaces]);
 
-    // 篩選僅屬於當前 activeTrip 日期區間（前後寬容 ±2 天含跨夜航班）的配對行程，避免在單一旅程管理中混入其他／歷史行程造成誤會
+    // 收集當前旅程可用成員清單（trip.members + 景點 / 機票 / 活動 / 預訂標籤），切換旅程時自動重置無效視角
+    const availableMembers = useMemo(
+        () => collectAvailableMembers({
+            trip: activeTrip,
+            places: allTripPlaces,
+            tickets,
+            activities,
+            reservations,
+        }),
+        [activeTrip, allTripPlaces, tickets, activities, reservations]
+    );
+
+    useEffect(() => {
+        if (activeMemberFilter !== ALL_MEMBERS_VALUE && !availableMembers.includes(activeMemberFilter)) {
+            setActiveMemberFilter(ALL_MEMBERS_VALUE);
+        }
+    }, [activeTrip?.id, availableMembers, activeMemberFilter, setActiveMemberFilter]);
+
+    // 篩選僅屬於當前 activeTrip 日期區間（前後寬容 ±2 天含跨夜航班）的配對行程，並套用成員視角過濾
     const activeTripItinerary = useMemo(() => {
         if (!filteredItinerary || filteredItinerary.length === 0) return [];
-        if (showAllTripsInTimeline) return filteredItinerary;
+        const applyMemberFilterToTrips = (list) => {
+            if (!activeMemberFilter || activeMemberFilter === ALL_MEMBERS_VALUE) return list;
+            return list
+                .map((tr) => {
+                    const segs = (tr.segments || []).filter((s) => matchesMemberPerspective(s?.ticket, activeMemberFilter));
+                    const acts = filterItemsByMember(tr.matchedActivities || [], activeMemberFilter);
+                    return { ...tr, segments: segs, matchedActivities: acts };
+                })
+                .filter((tr) => (tr.segments || []).length > 0 || (tr.matchedHotels || []).length > 0 || (tr.matchedActivities || []).length > 0);
+        };
+        if (showAllTripsInTimeline) return applyMemberFilterToTrips(filteredItinerary);
         const startMs = parseIsoDateUtc(activeTrip?.startDate);
         const endMs = parseIsoDateUtc(activeTrip?.endDate || activeTrip?.startDate);
         if (startMs === null || endMs === null) {
-            return filteredItinerary.filter((t) => !t.isPast);
+            return applyMemberFilterToTrips(filteredItinerary.filter((t) => !t.isPast));
         }
         const padMs = 2 * 86400000;
         const winStart = formatIsoDateUtc(startMs - padMs);
         const winEnd = formatIsoDateUtc(endMs + padMs);
 
-        return filteredItinerary.filter((t) => {
+        const scoped = filteredItinerary.filter((t) => {
             const dates = [
                 t.startDate,
                 t.endDate,
@@ -300,9 +339,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             const maxD = dates[dates.length - 1];
             return minD <= winEnd && maxD >= winStart;
         });
-    }, [filteredItinerary, showAllTripsInTimeline, activeTrip?.startDate, activeTrip?.endDate]);
+        return applyMemberFilterToTrips(scoped);
+    }, [filteredItinerary, showAllTripsInTimeline, activeTrip?.startDate, activeTrip?.endDate, activeMemberFilter]);
 
-    // 依絕對日期 (YYYY-MM-DD) 整理當前旅程的每日景點，供全景時間軸精準對應（避免跨趟張冠李戴）
+    // 依絕對日期 (YYYY-MM-DD) 整理當前旅程的每日景點，供全景時間軸精準對應（支援成員視角篩選）
     const placesByDateMap = useMemo(() => {
         if (!activeTrip?.startDate) return null;
         const startMs = parseIsoDateUtc(activeTrip.startDate);
@@ -320,7 +360,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             map[dateStr] = { dayIndex: idx, places: [] };
         }
 
-        const sorted = [...(allTripPlaces || [])].sort(
+        const memberFiltered = filterItemsByMember(allTripPlaces || [], activeMemberFilter);
+        const sorted = [...memberFiltered].sort(
             (a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0)
         );
         for (const p of sorted) {
@@ -333,7 +374,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         }
 
         return map;
-    }, [activeTrip?.startDate, activeTrip?.endDate, allTripPlaces]);
+    }, [activeTrip?.startDate, activeTrip?.endDate, allTripPlaces, activeMemberFilter]);
 
     // 點選時間軸上的飯店時，在地圖上高亮該飯店（同時相容 hotelId 字串與 hotel 物件）
     const handleSelectHotelForTimeline = useCallback(
@@ -724,12 +765,58 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             <CollabPanel tripId={activeTrip.id} onManualSync={handleSyncCollab} />
                         )}
 
+                        {/* 多人分組視角篩選列（僅於旅程已設定成員或標記成員標籤時自動顯示，單人行程零干擾） */}
+                        {availableMembers.length > 0 && (
+                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-700/80 rounded-xl px-3 py-2 shadow-2xs">
+                                <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-500 dark:text-slate-400 shrink-0 mr-1">
+                                    <Users className="w-3.5 h-3.5 text-indigo-500" />
+                                    <span>檢視視角</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveMemberFilter(ALL_MEMBERS_VALUE)}
+                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shrink-0 ${
+                                        activeMemberFilter === ALL_MEMBERS_VALUE
+                                            ? 'bg-indigo-600 text-white shadow-xs'
+                                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40'
+                                    }`}
+                                >
+                                    全體
+                                </button>
+                                {availableMembers.map((member) => (
+                                    <button
+                                        key={member}
+                                        type="button"
+                                        onClick={() => setActiveMemberFilter(member)}
+                                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition shrink-0 ${
+                                            activeMemberFilter === member
+                                                ? 'bg-indigo-600 text-white shadow-xs'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40'
+                                        }`}
+                                    >
+                                        {member}
+                                    </button>
+                                ))}
+                                {!isSharedView && (
+                                    <button
+                                        type="button"
+                                        onClick={handleOpenEditTrip}
+                                        className="ml-auto px-2 py-1 rounded-lg text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 transition shrink-0"
+                                        title="於旅程設定管理同行成員名單"
+                                    >
+                                        + 管理成員
+                                    </button>
+                                )}
+                            </div>
+                        )}
+
                         {/* SubTab 核心內容區 */}
                         {currentSubTab === 'daily' && (
                             <DayPlanTimeline 
                                 onSelectDayPlaces={setSelectedPlaces} 
                                 onRouteCalculated={setRouteGeometry} 
                                 unifiedReservations={unifiedReservations}
+                                availableMembers={availableMembers}
                             />
                         )}
 
@@ -950,6 +1037,19 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     min="0"
                                     value={editTripForm.budget}
                                     onChange={(e) => setEditTripForm(p => ({ ...p, budget: e.target.value }))}
+                                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                />
+                            </div>
+
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 mb-1">
+                                    👥 同行成員名單（選填，逗號分隔）
+                                </label>
+                                <input
+                                    type="text"
+                                    value={editTripForm.membersText}
+                                    onChange={(e) => setEditTripForm(p => ({ ...p, membersText: e.target.value }))}
+                                    placeholder="例如：小明, 小華, 阿美（供分組行程／航班視角篩選）"
                                     className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                 />
                             </div>

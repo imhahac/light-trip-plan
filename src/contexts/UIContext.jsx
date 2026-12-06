@@ -47,6 +47,7 @@ export function UIProvider({ children }) {
     const [searchTerm, setSearchTerm] = useState('');
     const [filterStatus, setFilterStatus] = useLocalStorage(STORAGE_KEYS.UI_FILTER_STATUS, 'all');
     const [ticketScope, setTicketScope] = useLocalStorage(STORAGE_KEYS.UI_TICKET_SCOPE, 'trip'); // 'trip' | 'all'
+    const [activeMemberFilter, setActiveMemberFilter] = useState('all'); // 'all' | memberName
     const [configWarnings, setConfigWarnings] = useState([]);
     
     // Map selection states
@@ -99,6 +100,7 @@ export function UIProvider({ children }) {
         searchTerm, setSearchTerm,
         filterStatus, setFilterStatus,
         ticketScope, setTicketScope,
+        activeMemberFilter, setActiveMemberFilter,
         configWarnings, setConfigWarnings,
         selectedHotelIdForMap, setSelectedHotelIdForMap,
         selectedTripIdForMap, setSelectedTripIdForMap,

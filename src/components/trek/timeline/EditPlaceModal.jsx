@@ -3,7 +3,7 @@
  * 修改景點資訊 Modal（v0.5.0：可捲動暗色、停留時間快選、骨牌順延、營業時間/公休日＋OSM 查詢，純 UI 元件）
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
     Edit2,
     Calendar,
@@ -13,7 +13,9 @@ import {
     ChevronDown,
     Loader2,
     Search,
+    Users,
 } from 'lucide-react';
+import { normalizeMembers } from '../../../utils/memberFilter';
 
 export default function EditPlaceModal({
     editingPlace,
@@ -51,8 +53,29 @@ export default function EditPlaceModal({
     editPlacePhotoUrl,
     setEditPlacePhotoUrl,
     onUploadCustomPhoto,
+    availableMembers = [],
+    editPlaceMembers = [],
+    setEditPlaceMembers,
 }) {
+    const [newMemberInput, setNewMemberInput] = useState('');
     if (!editingPlace) return null;
+
+    const mergedMemberOptions = normalizeMembers([...availableMembers, ...editPlaceMembers]);
+
+    const handleToggleMember = (name) => {
+        if (!setEditPlaceMembers) return;
+        setEditPlaceMembers((prev) =>
+            prev.includes(name) ? prev.filter((m) => m !== name) : [...prev, name]
+        );
+    };
+
+    const handleAddCustomMember = () => {
+        if (!setEditPlaceMembers) return;
+        const parsed = normalizeMembers(newMemberInput);
+        if (parsed.length === 0) return;
+        setEditPlaceMembers((prev) => normalizeMembers([...prev, ...parsed]));
+        setNewMemberInput('');
+    };
 
     return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
@@ -259,6 +282,74 @@ export default function EditPlaceModal({
                                 </div>
                             )}
                         </div>
+
+                        {/* 同行成員標籤（未勾選＝全體共同行程） */}
+                        {setEditPlaceMembers && (
+                            <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2 bg-slate-50/60 dark:bg-slate-800/40">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                        <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                                        <span>同行成員標籤</span>
+                                    </label>
+                                    <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                                        {editPlaceMembers.length === 0 ? '未勾選＝全體共同行程' : `已指派 ${editPlaceMembers.length} 人`}
+                                    </span>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setEditPlaceMembers([])}
+                                        className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                                            editPlaceMembers.length === 0
+                                                ? 'bg-indigo-600 text-white border-indigo-600'
+                                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                        }`}
+                                    >
+                                        全體
+                                    </button>
+                                    {mergedMemberOptions.map((member) => {
+                                        const selected = editPlaceMembers.includes(member);
+                                        return (
+                                            <button
+                                                key={member}
+                                                type="button"
+                                                onClick={() => handleToggleMember(member)}
+                                                className={`px-2.5 py-1 rounded-full text-[11px] font-bold border transition ${
+                                                    selected
+                                                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-violet-400'
+                                                }`}
+                                            >
+                                                {member}
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="flex items-center gap-1.5">
+                                    <input
+                                        type="text"
+                                        value={newMemberInput}
+                                        onChange={(e) => setNewMemberInput(e.target.value)}
+                                        onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                handleAddCustomMember();
+                                            }
+                                        }}
+                                        placeholder="快速新增成員（例：小明、小美）"
+                                        className="flex-1 border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-1 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleAddCustomMember}
+                                        disabled={!newMemberInput.trim()}
+                                        className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-bold shrink-0"
+                                    >
+                                        + 加入
+                                    </button>
+                                </div>
+                            </div>
+                        )}
 
                         <div className="grid grid-cols-2 gap-3">
                             <div>

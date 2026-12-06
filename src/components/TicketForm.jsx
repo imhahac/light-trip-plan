@@ -6,6 +6,7 @@ import { autoFixArrival } from '../utils/formUtils';
 import { validateTicketForm, buildTicketPayload } from '../utils/ticketFormUtils';
 import { useSystemDataContext, useTicketDataContext } from '../contexts/DataContext';
 import { getAirportCoordinates } from '../utils/geoUtils';
+import { normalizeMembers } from '../utils/memberFilter';
 
 // 匯入子組件
 import FlightSegmentInput from './ticket/FlightSegmentInput';
@@ -39,18 +40,22 @@ export default function TicketForm() {
         inboundFlightNo: '',
         type: 'normal',
         isPaid: false,
+        members: [],
     };
 
     const [formData, setFormData] = useState(defaultFormData);
+    const [membersInput, setMembersInput] = useState('');
     const [isFormExpanded, setIsFormExpanded] = useState(false);
     const [isFetchingFlight, setIsFetchingFlight] = useState(false);
 
     React.useEffect(() => {
         if (editingTicket) {
             setFormData({ ...defaultFormData, ...editingTicket });
+            setMembersInput(normalizeMembers(editingTicket.members).join(', '));
             setIsFormExpanded(true);
         } else {
             setFormData(defaultFormData);
+            setMembersInput('');
         }
     }, [editingTicket]);
 
@@ -141,7 +146,7 @@ export default function TicketForm() {
         }
 
         const newTicket = buildTicketPayload({
-            formData,
+            formData: { ...formData, members: normalizeMembers(membersInput) },
             editingTicket,
             seg1Fix,
             seg2Fix,
@@ -157,6 +162,7 @@ export default function TicketForm() {
 
         onAddTicket(newTicket);
         setFormData(defaultFormData);
+        setMembersInput('');
         setIsFormExpanded(false);
     };
 
@@ -280,17 +286,32 @@ export default function TicketForm() {
                             )}
                         </div>
 
-                        <div className="col-span-1 md:col-span-2 lg:col-span-4 mt-2 flex items-center bg-indigo-50 p-3 rounded-lg border border-indigo-100">
-                            <input 
-                                type="checkbox" 
-                                id="ticket-isPaid"
-                                checked={formData.isPaid}
-                                onChange={e => setFormData({ ...formData, isPaid: e.target.checked })}
-                                className="w-5 h-5 text-indigo-600 bg-white border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
-                            />
-                            <label htmlFor="ticket-isPaid" className="ml-3 block text-sm font-bold text-indigo-900 cursor-pointer">
-                                ✅ 此筆訂單已完成付款
-                            </label>
+                        <div className="col-span-1 md:col-span-2 lg:col-span-4 mt-2 flex flex-col sm:flex-row sm:items-center gap-3 bg-indigo-50 p-3 rounded-lg border border-indigo-100">
+                            <div className="flex items-center shrink-0">
+                                <input 
+                                    type="checkbox" 
+                                    id="ticket-isPaid"
+                                    checked={formData.isPaid}
+                                    onChange={e => setFormData({ ...formData, isPaid: e.target.checked })}
+                                    className="w-5 h-5 text-indigo-600 bg-white border-gray-300 rounded focus:ring-indigo-500 cursor-pointer"
+                                />
+                                <label htmlFor="ticket-isPaid" className="ml-3 block text-sm font-bold text-indigo-900 cursor-pointer">
+                                    ✅ 此筆訂單已完成付款
+                                </label>
+                            </div>
+                            <div className="flex-1 flex items-center gap-2 sm:border-l sm:border-indigo-200 sm:pl-3">
+                                <label htmlFor="ticket-members" className="text-xs font-bold text-indigo-900 whitespace-nowrap">
+                                    👥 搭乘成員（選填）
+                                </label>
+                                <input
+                                    id="ticket-members"
+                                    type="text"
+                                    value={membersInput}
+                                    onChange={(e) => setMembersInput(e.target.value)}
+                                    placeholder="留空＝全體，多人請用逗號分隔（例：小明, 小美）"
+                                    className="flex-1 bg-white border border-indigo-200 rounded-md px-2.5 py-1.5 text-xs text-slate-700 focus:outline-none focus:border-indigo-500"
+                                />
+                            </div>
                         </div>
 
                         <div className="col-span-1 md:col-span-2 lg:col-span-4 mt-2 flex flex-col sm:flex-row gap-3">

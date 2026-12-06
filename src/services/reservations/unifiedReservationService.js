@@ -1,3 +1,5 @@
+import { normalizeMembers } from '../../utils/memberFilter';
+
 /**
  * unifiedReservationService.js
  * 整合「機票管理 / 飯店管理 / 票券活動」與「旅程預訂總覽 (Reservations)」
@@ -159,6 +161,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
                 originalCurrency,
                 startDate: segDate ? (seg.time ? `${segDate}T${seg.time}` : segDate) : tripStart,
                 endDate: seg.arrivalDate ? (seg.arrivalTime ? `${seg.arrivalDate}T${seg.arrivalTime}` : seg.arrivalDate) : undefined,
+                members: normalizeMembers(ticket.members || ticket.travellers),
                 notes: `${ticket.airline ? `航空公司: ${ticket.airline}` : ''}${seg.segmentType ? ` · ${seg.segmentType}` : ''}`.trim(),
                 flightDetails: {
                     airline: ticket.airline || seg.airline || '',
@@ -208,6 +211,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             originalCurrency: hotelOriginalCurrency,
             startDate: checkIn,
             endDate: checkOut,
+            members: normalizeMembers(hotel.members || hotel.travellers),
             notes: hotel.address ? `地址: ${hotel.address}` : '',
             accommodationDetails: {
                 name: hotel.name,
@@ -259,6 +263,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             originalCurrency: actOriginalCurrency,
             startDate: actStart,
             endDate: actEnd,
+            members: normalizeMembers(act.members || act.travellers),
             notes: act.notes || (act.location ? `地點: ${act.location}` : ''),
             activityDetails: {
                 location: act.location,

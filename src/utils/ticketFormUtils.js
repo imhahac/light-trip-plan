@@ -1,6 +1,7 @@
 import { ERRORS } from '../constants/errors';
 import { buildLocalDateTimeStr, validateFlightNo, validatePositiveNumber } from './formUtils';
 import { createStableId } from './id';
+import { normalizeMembers } from './memberFilter';
 
 /**
  * 回傳第一個驗證錯誤訊息；若通過則回傳 null。
@@ -70,4 +71,5 @@ export const buildTicketPayload = ({ formData, editingTicket, seg1Fix, seg2Fix }
     priceTWD: Math.round(Number(formData.price) * Number(formData.exchangeRate)),
     outboundFlightNo: (formData.outboundFlightNo || '').toUpperCase(),
     inboundFlightNo: (formData.inboundFlightNo || '').toUpperCase(),
+    members: normalizeMembers(formData.members),
 });

@@ -67,6 +67,11 @@ const FlightItem = ({
                         <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                             {formatDateWithDay(seg.date)}
                         </span>
+                        {Array.isArray(seg.ticket?.members) && seg.ticket.members.length > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-700/70">
+                                👥 {seg.ticket.members.join('、')}
+                            </span>
+                        )}
                     </div>
 
                     <div className="flex items-center gap-1.5 shrink-0">

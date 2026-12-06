@@ -51,6 +51,15 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { useUIContext } from '../../contexts/UIContext';
+import {
+    ALL_MEMBERS_VALUE,
+    filterItemsByMember,
+    matchesMemberPerspective,
+    areDisjointMemberGroups,
+    mergeFilteredDayPlaces,
+    normalizeMembers,
+} from '../../utils/memberFilter';
 import { placeItemRepo, dayPlanRepo, packingRepo, collectionRepo } from '../../services/db';
 import { optimizeRouteWith2Opt, calculateTotalRouteDistance } from '../../services/map/tspService';
 import { getOSRMRoute, getMultiLegRoute, getGoogleMapsRouteUrl } from '../../services/map/routeService';
@@ -91,9 +100,15 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useI18n } from '../../i18n';
 import { logger } from '../../utils/logger';
 
-export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, unifiedReservations = null }) {
+export default function DayPlanTimeline({
+    onSelectDayPlaces,
+    onRouteCalculated,
+    unifiedReservations = null,
+    availableMembers = [],
+}) {
     const { t, lang } = useI18n();
     const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips } = useTrek();
+    const { activeMemberFilter = ALL_MEMBERS_VALUE } = useUIContext();
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
     const [dayPlacesMap, setDayPlacesMap] = useState({}); // { [dayIndex]: places[] }
@@ -184,6 +199,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     const [editPlaceDayIndex, setEditPlaceDayIndex] = useState(0);
     const [editPlaceRating, setEditPlaceRating] = useState(0);
     const [editPlacePhotoUrl, setEditPlacePhotoUrl] = useState('');
+    const [editPlaceMembers, setEditPlaceMembers] = useState([]);
 
     // v0.5.0：骨牌碰撞警示、Plan B 展開/新增、天氣穿搭建議
     const [cascadeWarningsMap, setCascadeWarningsMap] = useState({});
@@ -240,6 +256,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         setEditPlaceDayIndex(place.dayIndex ?? selectedDayIndex);
         setEditPlaceRating(Number(place.rating) || 0);
         setEditPlacePhotoUrl(place.customPhotoUrl || '');
+        setEditPlaceMembers(normalizeMembers(place.members));
     };
 
     const handleUploadCustomPhoto = async (e) => {
@@ -341,6 +358,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             address: editPlaceAddress.trim(),
             rating: Number(editPlaceRating) || 0,
             customPhotoUrl: safePhoto || null,
+            members: normalizeMembers(editPlaceMembers),
             dayIndex: targetDayIndex,
             orderIndex: isDayChanged ? targetPlaces.length : (editingPlace.orderIndex || 0)
         };
@@ -348,12 +366,13 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         // R-06：若同日修改時間/停留且勾選「順延後續未鎖定景點」，先依原順序執行骨牌重算（避免被 insertPlaceByTime 跳位）
         if (!isDayChanged && editCascadeFollowing) {
             const beforeSnapshot = targetPlaces.map((p) => ({ ...p }));
-            const editIdx = targetPlaces.findIndex((p) => p.id === updated.id);
-            const replacedList = targetPlaces.map((p) => (p.id === updated.id ? updated : p));
-            const cascadeRes = recalculateDayTimeline(replacedList, legStatsMap, {
+            const replacedFull = targetPlaces.map((p) => (p.id === updated.id ? updated : p));
+            const visibleList = filterItemsByMember(replacedFull, activeMemberFilter);
+            const editIdx = visibleList.findIndex((p) => p.id === updated.id);
+            const cascadeRes = recalculateDayTimeline(visibleList, legStatsMap, {
                 startIndex: editIdx >= 0 ? editIdx : 0,
             });
-            const afterSnapshot = cascadeRes.places;
+            const afterSnapshot = mergeFilteredDayPlaces(replacedFull, cascadeRes.places, activeMemberFilter);
             await undoManagerRef.current.push({
                 label: '修改景點並順延時間軸',
                 execute: async () => {
@@ -419,13 +438,14 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
 
     // v0.5.0 功能 #1：工具列「⏱️ 依停留重算」骨牌重算（支援 Ctrl+Z 復原）
     const handleRecalculateTimeline = async () => {
-        const currentPlaces = dayPlacesMap[selectedDayIndex] || [];
-        if (currentPlaces.length < 2) {
+        const fullPlaces = dayPlacesMap[selectedDayIndex] || [];
+        const visiblePlaces = filterItemsByMember(fullPlaces, activeMemberFilter);
+        if (visiblePlaces.length < 2) {
             toast.info('至少需要 2 個景點才能依停留時間重算時間軸');
             return;
         }
-        const beforeSnapshot = currentPlaces.map((p) => ({ ...p }));
-        const cascadeRes = recalculateDayTimeline(currentPlaces, legStatsMap);
+        const beforeSnapshot = fullPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const cascadeRes = recalculateDayTimeline(visiblePlaces, legStatsMap);
         const warnMap = {};
         cascadeRes.warnings.forEach((w) => { warnMap[w.placeId] = w; });
         setCascadeWarningsMap(warnMap);
@@ -436,7 +456,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         }
 
         const dayIdx = selectedDayIndex;
-        const afterSnapshot = cascadeRes.places;
+        const afterSnapshot = mergeFilteredDayPlaces(fullPlaces, cascadeRes.places, activeMemberFilter);
         await undoManagerRef.current.push({
             label: '依停留重算時間軸',
             execute: async () => {
@@ -620,25 +640,40 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         loadPlaces();
     }, [activeTrip?.id, dataVersion]);
 
-    // 3. 當選中特定天時，將該天景點傳遞給父層地圖視窗
-    useEffect(() => {
-        const currentPlaces = dayPlacesMap[selectedDayIndex] || [];
-        if (onSelectDayPlaces) {
-            onSelectDayPlaces(currentPlaces);
-        }
-    }, [selectedDayIndex, dayPlacesMap, onSelectDayPlaces]);
-
-    const activeDayPlaces = dayPlacesMap[selectedDayIndex] || [];
+    const fullActiveDayPlaces = useMemo(
+        () => dayPlacesMap[selectedDayIndex] || [],
+        [dayPlacesMap, selectedDayIndex]
+    );
+    const activeDayPlaces = useMemo(
+        () => filterItemsByMember(fullActiveDayPlaces, activeMemberFilter),
+        [fullActiveDayPlaces, activeMemberFilter]
+    );
     const activeDayInfo = tripDays[selectedDayIndex] || { dayIndex: 1, date: activeTrip?.startDate };
 
-    // ── 整合當日預訂 (機票、飯店、以及尚未轉入當日景點列表之活動) ──────────────────────────
+    // 3. 當選中特定天或切換成員視角時，將篩選後的當日景點傳遞給父層地圖視窗
+    useEffect(() => {
+        if (onSelectDayPlaces) {
+            onSelectDayPlaces(activeDayPlaces);
+        }
+    }, [activeDayPlaces, onSelectDayPlaces]);
+
+    // 切換成員視角時清除舊路線與大眾運輸快取，避免殘留其他成員路徑
+    useEffect(() => {
+        setRouteStats(null);
+        setLegStatsMap({});
+        setTransitResult(null);
+        if (onRouteCalculated) onRouteCalculated(null);
+    }, [activeMemberFilter]);
+
+    // ── 整合當日預訂 (機票、飯店、以及尚未轉入當日景點列表之活動；尊重成員視角篩選) ──────────
     const dayReservations = useMemo(() => {
         if (!activeDayInfo?.date || !activeReservations || activeReservations.length === 0) return [];
         const dateStr = activeDayInfo.date;
-        const placeNameSet = new Set((activeDayPlaces || []).map(p => (p.name || '').trim()));
-        const placeIdSet = new Set((activeDayPlaces || []).flatMap(p => [p.id, p.activityId].filter(Boolean)));
+        const placeNameSet = new Set((fullActiveDayPlaces || []).map(p => (p.name || '').trim()));
+        const placeIdSet = new Set((fullActiveDayPlaces || []).flatMap(p => [p.id, p.activityId].filter(Boolean)));
 
         return activeReservations.filter(r => {
+            if (!matchesMemberPerspective(r, activeMemberFilter)) return false;
             if (r.type === 'flight') {
                 const depDate = r.flightDetails?.departureTime?.slice(0, 10) || r.startDate?.slice(0, 10);
                 const arrDate = r.flightDetails?.arrivalTime?.slice(0, 10) || r.endDate?.slice(0, 10);
@@ -651,7 +686,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 if (checkIn && checkOut && dateStr > checkIn && dateStr < checkOut) return true;
                 return false;
             }
-            // 若該活動已存在於下方當日景點排程列表 (activeDayPlaces)，不再重複顯示於頂部黑框
+            // 若該活動已存在於下方當日景點排程列表 (fullActiveDayPlaces)，不再重複顯示於頂部黑框
             if (
                 (r.legacyId && (placeIdSet.has(r.legacyId) || placeIdSet.has(`place_${r.legacyId}`))) ||
                 (r.title && placeNameSet.has(r.title.trim()))
@@ -661,7 +696,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             const eventDate = r.activityDetails?.date?.slice(0, 10) || r.startDate?.slice(0, 10);
             return eventDate === dateStr;
         });
-    }, [activeDayInfo?.date, activeReservations, activeDayPlaces]);
+    }, [activeDayInfo?.date, activeReservations, fullActiveDayPlaces, activeMemberFilter]);
 
     // 尚未轉入當日下方時間軸的活動項目（排除機票與住宿）
     const unmergedDayActivities = useMemo(
@@ -693,6 +728,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 notes: res.notes || '',
                 time: actTime,
                 category: res.activityDetails?.category || res.category || 'attraction',
+                members: normalizeMembers(res.members),
                 isLocked: false,
                 orderIndex: currentPlaces.length + idx,
                 createdAt: Date.now(),
@@ -757,6 +793,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 notes: res.notes || '',
                 time: actTime,
                 category: res.activityDetails?.category || res.category || 'attraction',
+                members: normalizeMembers(res.members),
                 isLocked: false,
                 orderIndex: curDayPlaces.length,
                 createdAt: Date.now(),
@@ -905,11 +942,11 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         if (targetIndex < 0 || targetIndex >= activeDayPlaces.length) return;
 
         const dayIdx = selectedDayIndex;
-        const beforeSnapshot = activeDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const updated = [...beforeSnapshot];
-        const [moved] = updated.splice(index, 1);
-        updated.splice(targetIndex, 0, moved);
-        const afterSnapshot = updated.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const updatedVisible = [...activeDayPlaces];
+        const [moved] = updatedVisible.splice(index, 1);
+        updatedVisible.splice(targetIndex, 0, moved);
+        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, updatedVisible, activeMemberFilter);
 
         await undoManagerRef.current.push({
             label: `調整順序 (${moved.name})`,
@@ -996,19 +1033,31 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
     }, [roadTripEnabled, activeDayPlaces, roadTripStart, roadTripEnd, roadTripDwell]);
 
     const dayNavLinks = useMemo(() => getDayNavigationLinks(activeDayPlaces, 'driving'), [activeDayPlaces]);
-    const hasDayTimeInversion = useMemo(() => hasTimeInversion(activeDayPlaces), [activeDayPlaces]);
+    const hasDayTimeInversion = useMemo(() => {
+        if (activeDayPlaces.length < 2) return false;
+        for (let i = 0; i < activeDayPlaces.length - 1; i++) {
+            const cur = activeDayPlaces[i];
+            const nxt = activeDayPlaces[i + 1];
+            if (areDisjointMemberGroups(cur, nxt)) continue;
+            const cMin = parseTimeToMinutes(cur.time);
+            const nMin = parseTimeToMinutes(nxt.time);
+            if (cMin !== null && nMin !== null && nMin < cMin) return true;
+        }
+        return false;
+    }, [activeDayPlaces]);
 
     // ── 一鍵依預計時間排序（支援 Ctrl+Z 復原）──────────────────────────────
     const handleSortByTime = async () => {
         if (activeDayPlaces.length < 2) return;
         const dayIdx = selectedDayIndex;
-        const beforeSnapshot = activeDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const afterSnapshot = sortPlacesByTime(beforeSnapshot);
-        const changed = afterSnapshot.some((p, idx) => p.id !== beforeSnapshot[idx]?.id);
+        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const sortedVisible = sortPlacesByTime(activeDayPlaces);
+        const changed = sortedVisible.some((p, idx) => p.id !== activeDayPlaces[idx]?.id);
         if (!changed) {
             toast.info('目前景點已依時間順序排列');
             return;
         }
+        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, sortedVisible, activeMemberFilter);
 
         setRouteStats(null);
         setLegStatsMap({});
@@ -1040,9 +1089,9 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         setIsOptimizing(true);
         try {
             const dayIdx = selectedDayIndex;
-            const beforeSnapshot = activeDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+            const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
             const { optimizedPlaces, improvedKm } = optimizeRouteWith2Opt(activeDayPlaces);
-            const afterSnapshot = optimizedPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+            const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, optimizedPlaces, activeMemberFilter);
 
             await undoManagerRef.current.push({
                 label: '2-opt 智慧路徑最佳化',
@@ -1056,7 +1105,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 },
             }, true);
 
-            const invertedAfter = hasTimeInversion(afterSnapshot);
+            const invertedAfter = hasTimeInversion(optimizedPlaces);
             if (invertedAfter) {
                 toast.warning(
                     improvedKm > 0
@@ -1069,8 +1118,8 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 toast.success('當前順序已是最優路徑！');
             }
 
-            // 自動觸發 OSRM 繪製路線
-            handleCalculateOSRM(afterSnapshot);
+            // 自動觸發 OSRM 繪製路線（僅繪製目前視角的可見站點）
+            handleCalculateOSRM(optimizedPlaces);
         } catch (err) {
             logger.error('TSP optimization error:', err);
         } finally {
@@ -1086,11 +1135,11 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         if (fromIdx === -1 || fromIdx === targetIdx) return;
 
         const dayIdx = selectedDayIndex;
-        const beforeSnapshot = activeDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const updated = [...beforeSnapshot];
-        const [moved] = updated.splice(fromIdx, 1);
-        updated.splice(targetIdx, 0, moved);
-        const afterSnapshot = updated.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const updatedVisible = [...activeDayPlaces];
+        const [moved] = updatedVisible.splice(fromIdx, 1);
+        updatedVisible.splice(targetIdx, 0, moved);
+        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, updatedVisible, activeMemberFilter);
 
         setRouteStats(null);
         setLegStatsMap({});
@@ -1128,9 +1177,12 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
         if ((place.travelModeToNext || 'driving') === nextMode) return;
         const updated = { ...place, travelModeToNext: nextMode };
         await placeItemRepo.save(updated);
-        const nextList = activeDayPlaces.map((p) => (p.id === place.id ? updated : p));
-        setDayPlacesMap((prev) => ({ ...prev, [selectedDayIndex]: nextList }));
-        handleCalculateOSRM(nextList);
+        const nextVisible = activeDayPlaces.map((p) => (p.id === place.id ? updated : p));
+        setDayPlacesMap((prev) => ({
+            ...prev,
+            [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) => (p.id === place.id ? updated : p)),
+        }));
+        handleCalculateOSRM(nextVisible);
     };
 
     // 當晚住宿與換宿自動偵測（貼心管家提示）
@@ -1302,6 +1354,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
             startTime: result.startTime || null,
             notes: result.notes || '',
             openingHours: result.openingHours || null,
+            members: activeMemberFilter !== ALL_MEMBERS_VALUE ? [activeMemberFilter] : [],
             orderIndex: 0,
             isLocked: false,
             enrichment: null,
@@ -1385,7 +1438,7 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 {tripDays.map((day, idx) => {
                     const meta = getWeekdayMeta(day.date, lang);
                     const isSelected = selectedDayIndex === idx;
-                    const count = (dayPlacesMap[idx] || []).length;
+                    const count = filterItemsByMember(dayPlacesMap[idx] || [], activeMemberFilter).length;
                     const weekdayColorClass = isSelected
                         ? (meta?.isSunday ? 'text-rose-200' : meta?.isSaturday ? 'text-sky-200' : 'text-indigo-100')
                         : (meta?.isSunday ? 'text-rose-500 dark:text-rose-400' : meta?.isSaturday ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400');
@@ -1707,14 +1760,15 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                         const legMode = place.travelModeToNext || 'driving';
                         const legStat = legStatsMap[place.id];
                         const nextPlace = activeDayPlaces[idx + 1] || null;
+                        const isDisjointNext = Boolean(nextPlace && areDisjointMemberGroups(place, nextPlace));
                         const curMin = parseTimeToMinutes(place.time);
                         const nextMin = nextPlace ? parseTimeToMinutes(nextPlace.time) : null;
                         const timeGapMin = curMin !== null && nextMin !== null ? nextMin - curMin : null;
-                        const isTimeInverted = timeGapMin !== null && timeGapMin < 0;
+                        const isTimeInverted = !isDisjointNext && timeGapMin !== null && timeGapMin < 0;
                         const dwellMin = Number.isFinite(Number(place.durationMin)) && Number(place.durationMin) > 0 ? Number(place.durationMin) : 0;
                         const transitMin = legStat?.durationMinutes > 0 ? legStat.durationMinutes : 0;
                         const requiredGapMin = dwellMin + transitMin;
-                        const isTransferTight = !isTimeInverted && timeGapMin !== null && requiredGapMin > 0 && timeGapMin < requiredGapMin;
+                        const isTransferTight = !isDisjointNext && !isTimeInverted && timeGapMin !== null && requiredGapMin > 0 && timeGapMin < requiredGapMin;
                         const ohWarning = evaluateOpeningHours(place, activeDayInfo.date);
                         const cascadeWarn = cascadeWarningsMap[place.id] || null;
                         const placeAlts = Array.isArray(place.alternatives) ? place.alternatives : [];
@@ -1803,6 +1857,14 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                                             </span>
                                         )}
                                         <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
+                                        {Array.isArray(place.members) && place.members.length > 0 && (
+                                            <span
+                                                className="text-[10px] bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200 border border-violet-200/80 dark:border-violet-700/70 font-bold px-1.5 py-0.2 rounded-full shrink-0"
+                                                title={`指定成員：${place.members.join('、')}`}
+                                            >
+                                                👥 {place.members.join('、')}
+                                            </span>
+                                        )}
                                         {place.isLocked && (
                                             <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
                                                 <Lock className="w-2.5 h-2.5" /> 鎖定
@@ -2206,6 +2268,9 @@ export default function DayPlanTimeline({ onSelectDayPlaces, onRouteCalculated, 
                 editPlacePhotoUrl={editPlacePhotoUrl}
                 setEditPlacePhotoUrl={setEditPlacePhotoUrl}
                 onUploadCustomPhoto={handleUploadCustomPhoto}
+                availableMembers={availableMembers}
+                editPlaceMembers={editPlaceMembers}
+                setEditPlaceMembers={setEditPlaceMembers}
             />
             {/* 7. 給計程車司機看大字地址卡 */}
             <TaxiCardModal

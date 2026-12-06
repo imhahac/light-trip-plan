@@ -103,6 +103,7 @@ function normalizeTicket(raw, idx) {
         inboundArrivalTime: raw.inboundArrivalTime || '',
         inboundFlightNo: String(raw.inboundFlightNo || '').toUpperCase(),
         isPaid: Boolean(raw.isPaid),
+        ...(Array.isArray(raw.members) && raw.members.length > 0 ? { members: raw.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
     };
 }
 
@@ -183,6 +184,7 @@ function normalizePlace(raw, dayIndex, orderIndex, idx) {
         time: raw.time || raw.startTime || '',
         category: raw.category || '',
         isLocked: Boolean(raw.isLocked),
+        ...(Array.isArray(raw.members) && raw.members.length > 0 ? { members: raw.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
         orderIndex: Number.isInteger(raw.orderIndex) ? raw.orderIndex : orderIndex,
         createdAt: raw.createdAt || Date.now(),
     };
@@ -424,6 +426,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             budget: Number(data.trip.budget) || 0,
             destination: data.trip.destination || '',
             status: data.trip.status || 'planning',
+            ...(Array.isArray(data.trip.members) ? { members: data.trip.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
             ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
         }
         : inferredTripMeta;
@@ -676,6 +679,7 @@ export async function executeUnifiedJsonImport({
                 budget: normalized.trip?.budget || 0,
                 destination: normalized.trip?.destination || '',
                 status: normalized.trip?.status || 'planning',
+                ...(Array.isArray(normalized.trip?.members) ? { members: normalized.trip.members } : {}),
                 ...(Array.isArray(normalized.trip?.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
@@ -692,6 +696,7 @@ export async function executeUnifiedJsonImport({
                 ...(normalized.trip.baseCurrency ? { baseCurrency: normalized.trip.baseCurrency } : {}),
                 ...(normalized.trip.budget ? { budget: normalized.trip.budget } : {}),
                 ...(normalized.trip.destination ? { destination: normalized.trip.destination } : {}),
+                ...(Array.isArray(normalized.trip.members) ? { members: normalized.trip.members } : {}),
                 ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 updatedAt: Date.now(),
             });
@@ -989,6 +994,7 @@ export function buildFullJsonExport({
                 ...(p.durationMin ? { durationMin: p.durationMin } : {}),
                 ...(p.openingHours ? { openingHours: p.openingHours } : {}),
                 ...(Array.isArray(p.alternatives) && p.alternatives.length > 0 ? { alternatives: p.alternatives } : {}),
+                ...(Array.isArray(p.members) && p.members.length > 0 ? { members: p.members } : {}),
                 category: p.category || '',
                 isLocked: Boolean(p.isLocked),
                 orderIndex: p.orderIndex ?? 0,
@@ -1034,6 +1040,7 @@ export function buildFullJsonExport({
                     budget: trip.budget || 0,
                     destination: trip.destination || '',
                     status: trip.status || 'planning',
+                    ...(Array.isArray(trip.members) && trip.members.length > 0 ? { members: trip.members } : {}),
                     ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
                 },
                 days: assembledDays,
