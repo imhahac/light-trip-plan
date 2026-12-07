@@ -316,9 +316,11 @@ export async function askTripAssistant({
         if (!res.ok) throw new Error(data.error || `Workers AI 對話失敗 (HTTP ${res.status})`);
         return {
             provider: 'workers-ai',
+            model: data.model || null,
             reply: cleanAiReplyText(data.reply || ''),
             proposals: sanitizeAiProposals(data.proposals),
             docSources: Array.isArray(data.docSources) ? data.docSources : [],
+            grounding: data.grounding || null,
             remainingToday: data.remainingToday,
         };
     }
@@ -328,7 +330,10 @@ export async function askTripAssistant({
     }
 
     const systemPrompt =
-        'You are a concise Traditional Chinese travel assistant. Return ONLY valid JSON: {"reply": string, "proposals": Array}. ' +
+        'You are a concise, well-organized Traditional Chinese travel assistant. ' +
+        'STRICT FACTUALITY: Base route, transit, address, and walking time answers ONLY on the Trip Context (addresses, notes, and any Transitous Verified Transit Route data provided); NEVER invent subway lines or walking times. ' +
+        'Format "reply" clearly with at most 3 numbered options (include line/transfer station, travel time, and exit/walking tips, <= 500 Chinese characters total) plus a 1-line summary recommendation at the end. ' +
+        'Return ONLY valid JSON: {"reply": string, "proposals": Array}. ' +
         'Allowed actions: add_place ({dayIndex, name, time?, address?, notes?}), add_todo ({title, dueDate?, priority?}), ' +
         'add_expense ({title, amount, currency, category?}), add_collection ({name, listName?, address?, notes?}). Each proposal has {id, action, summary, payload}.';
 
@@ -348,6 +353,7 @@ export async function askTripAssistant({
                     },
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}\n\nUser:\n${message}` }] }],
+                        generationConfig: { temperature: 0.3 },
                     }),
                 }
             );
@@ -379,6 +385,7 @@ export async function askTripAssistant({
                 },
                 body: JSON.stringify({
                     model,
+                    temperature: 0.3,
                     messages: [
                         { role: 'system', content: systemPrompt },
                         { role: 'user', content: `Context:\n${tripContext}\n\nUser:\n${message}` },

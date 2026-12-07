@@ -165,6 +165,8 @@ export default function AiAssistantDrawer() {
                     text: res.reply || '已整理建議如下：',
                     proposals: res.proposals || [],
                     docSources: res.docSources || [],
+                    grounding: res.grounding || null,
+                    model: res.model || null,
                 },
             ]);
         } catch (err) {
@@ -324,6 +326,26 @@ export default function AiAssistantDrawer() {
                                                 ? m.text
                                                 : <FormattedAiMessage text={m.text} />}
                                     </div>
+
+                                    {(m.grounding || m.model) && m.role === 'assistant' && m.id !== 'welcome' && (
+                                        <div className="mt-1 flex flex-wrap items-center gap-1 max-w-[88%] text-[10px]">
+                                            {m.grounding?.d1Facts && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-semibold">
+                                                    ✓ 行程事實
+                                                </span>
+                                            )}
+                                            {m.grounding?.transitousVerified && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200/80 font-semibold">
+                                                    ✓ Transitous 實查路線
+                                                </span>
+                                            )}
+                                            {m.model && (
+                                                <span className="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-500 font-mono">
+                                                    {String(m.model).split('/').pop()}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
 
                                     {Array.isArray(m.docSources) && m.docSources.length > 0 && (
                                         <div className="mt-1.5 flex flex-wrap items-center gap-1 max-w-[88%]">

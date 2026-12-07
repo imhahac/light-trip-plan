@@ -24,6 +24,11 @@ import {
   consumeAiDailyQuota,
   searchChannelR2Docs,
 } from "../lib/mediaAndAi.js";
+import {
+  buildServerTripFacts,
+  resolveServerTransitGrounding,
+  verifyAndRefineAiReply,
+} from "../lib/aiGrounding.js";
 
 export async function handleAiRoutes({ request, env, url, json }) {
     // ── Phase CF-2 路由：Workers AI 收據辨識與訂房信解析 (/api/v1/ai/*) ─────────
@@ -157,6 +162,8 @@ export async function handleAiRoutes({ request, env, url, json }) {
               { role: "user", content: text.slice(0, 12000) },
             ],
             max_tokens: 1024,
+            temperature: 0.1,
+            repetition_penalty: 1.1,
           },
         }));
       } catch (err) {
@@ -401,11 +408,13 @@ export async function handleAiRoutes({ request, env, url, json }) {
                 content:
                   "You extract concrete travel places (attractions, restaurants, cafes, shops, parks, hotels) from travel articles or notes into strict JSON ONLY (no markdown, no explanation). " +
                   "Return an object: {\"places\": [{\"name\": \"\", \"city\": \"\", \"category\": \"attraction|restaurant|cafe|shopping|nature|hotel\", \"suggestedDurationMin\": 60, \"note\": \"\"}]}. " +
-                  "Extract at most 25 distinct, real places. Keep name concise and searchable on OpenStreetMap/Google Maps, include city/region for accurate geocoding, and keep note under 60 chars.",
+                  "Extract at most 25 distinct, real places that are EXPLICITLY mentioned in the provided text; NEVER invent, guess, or add places not present in the source text. Keep name concise and searchable on OpenStreetMap/Google Maps, include city/region for accurate geocoding, and keep note under 60 chars.",
               },
               { role: "user", content: sourceText.slice(0, 12000) },
             ],
             max_tokens: 1536,
+            temperature: 0.2,
+            repetition_penalty: 1.1,
           },
         }));
       } catch (err) {
@@ -495,7 +504,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       if (includeDocs && env.TRIP_SEARCH) {
         try {
           const docRes = await searchChannelR2Docs(env, channel, userMessage, 3);
-          docSources = docRes.results || [];
+          docSources = (docRes.results || []).filter((d) => d && String(d.snippet || "").trim().length >= 15);
           if (docSources.length > 0) {
             docContextBlock = "\n\nUploaded Trip Documents (from R2):\n" + docSources
               .map((d, idx) => `[Doc ${idx + 1}: ${d.filename}]\n${d.snippet}`)
@@ -505,6 +514,29 @@ export async function handleAiRoutes({ request, env, url, json }) {
           auditLog("ai_search_rag_warn", { channel, error: err?.message || String(err) });
         }
       }
+
+      // v0.5.0 Server-Side Grounding：從 D1 讀取最新行程事實 + 後端 Transitous 實查交通
+      let serverFacts = { text: "", hasFacts: false };
+      let serverTransit = { text: "", distKm: null, transitousVerified: false };
+      try {
+        const d1State = await d1ReadChannel(env, channel);
+        if (d1State?.payload) {
+          serverFacts = buildServerTripFacts(d1State.payload, userMessage);
+          if (!tripContext.includes("[實查交通參考]")) {
+            serverTransit = await resolveServerTransitGrounding(d1State.payload, userMessage);
+          }
+        }
+      } catch (err) {
+        auditLog("ai_grounding_warn", { channel, error: err?.message || String(err) });
+      }
+
+      const clientDistMatch = tripContext.match(/直線距離：約\s*([\d.]+)\s*km/);
+      const effectiveDistKm = serverTransit.distKm ?? (clientDistMatch ? Number(clientDistMatch[1]) : null);
+      const effectiveTransitousVerified = Boolean(
+        serverTransit.transitousVerified || tripContext.includes("Transitous 實查方案")
+      );
+      const serverFactsBlock = serverFacts.hasFacts ? `\n\n[Verified D1 Trip Facts]\n${serverFacts.text}` : "";
+      const serverTransitBlock = serverTransit.text ? `\n\n${serverTransit.text}` : "";
 
       let aiResp;
       let aiModelUsed = null;
@@ -521,9 +553,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
                 role: "system",
                 content:
                   "You are a concise, well-organized Traditional Chinese travel planning assistant for Light Trip Plan. " +
-                  "STRICT FACTUALITY: Base route, transit, address, and walking time answers ONLY on the Trip Context (addresses, notes, and any Transitous Verified Transit Route data provided). " +
+                  "STRICT FACTUALITY: Base route, transit, address, and walking time answers ONLY on the Trip Context (Verified D1 Trip Facts, addresses, notes, and any Transitous Verified Transit Route data provided). " +
                   "NEVER invent or guess subway/train lines, transfers, or walking times if not supported by context; if missing, honestly advise checking Google Maps / Transitous in the Day Planner. " +
-                  "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (<= 300 Chinese characters total; NEVER repeat or list endless route permutations). " +
+                  "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (include line/transfer station, travel time, and exit/walking tips, <= 500 Chinese characters total; NEVER repeat or list endless route permutations), and end with a 1-line summary recommendation (e.g., which option is best or a reminder to tap Google Maps / Transit details on the trip card). " +
                   "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
                   "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
                   "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
@@ -534,7 +566,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
               },
               {
                 role: "user",
-                content: `Trip Context:\n${tripContext || "(none)"}${docContextBlock}\n\nUser Request:\n${userMessage}`,
+                content: `Trip Context:\n${tripContext || "(none)"}${serverFactsBlock}${serverTransitBlock}${docContextBlock}\n\nUser Request:\n${userMessage}`,
               },
             ],
             max_tokens: 1024,
@@ -549,10 +581,10 @@ export async function handleAiRoutes({ request, env, url, json }) {
 
       const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText);
-      const reply = cleanAiChatReply(rawText, parsed);
+      const reply = verifyAndRefineAiReply(cleanAiChatReply(rawText, parsed), { distKm: effectiveDistKm });
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
-      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, remaining: quota.remaining });
+      auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, d1Facts: serverFacts.hasFacts, transitousVerified: effectiveTransitousVerified, remaining: quota.remaining });
       trackMetric(env, { event: "ai_chat", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
       return json({
         success: true,
@@ -562,6 +594,12 @@ export async function handleAiRoutes({ request, env, url, json }) {
         reply,
         proposals,
         docSources,
+        grounding: {
+          d1Facts: serverFacts.hasFacts,
+          transitousVerified: effectiveTransitousVerified,
+          distKm: Number.isFinite(effectiveDistKm) ? Number(effectiveDistKm.toFixed(1)) : null,
+          docSourcesCount: docSources.length,
+        },
         remainingToday: quota.remaining,
       });
     }
@@ -612,10 +650,12 @@ export async function handleAiRoutes({ request, env, url, json }) {
             cacheTtl: 180,
             payload: {
               messages: [
-                { role: "system", content: "You are a concise travel document assistant. Answer ONLY based on the provided snippets from the user's trip documents." },
+                { role: "system", content: "You are a concise travel document assistant. Answer ONLY based on the provided snippets from the user's trip documents; NEVER invent dates, booking codes, or transit routes." },
                 { role: "user", content: `Documents:\n${contextText}\n\nQuestion: ${query}` },
               ],
               max_tokens: 400,
+              temperature: 0.2,
+              repetition_penalty: 1.1,
             },
           });
           answer = typeof aiOut.resp?.response === "string" ? aiOut.resp.response.trim() : null;
