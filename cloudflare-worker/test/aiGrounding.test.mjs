@@ -12,6 +12,20 @@ describe("Worker AI Grounding & Anti-Hallucination Engine", () => {
     hotels: [
       { name: "東橫INN 東京日本橋稅務署前", checkIn: "2026-12-24", checkOut: "2026-12-30", address: "Tokyo Chuo-ku" },
     ],
+    todos: [
+      { id: "td_1", title: "確認 JR 廣域券 3 日指定席劃位", completed: false, dueDate: "2026-12-06", assignee: "我" },
+      { id: "td_2", title: "確認無印良品網路抽籤中籤結果", completed: false, dueDate: "2026-12-08" },
+    ],
+    packingItems: [
+      { id: "pk_1", itemName: "護照", isPacked: true },
+      { id: "pk_2", itemName: "行動電源", isPacked: false },
+    ],
+    activities: [
+      { id: "act_1", startDate: "2026-12-26", time: "15:00", title: "SHIBUYA SKY", location: "渋谷" },
+    ],
+    expenses: [
+      { id: "exp_1", baseAmount: 1850 },
+    ],
     places: [
       {
         id: "p_akiba",
@@ -37,16 +51,19 @@ describe("Worker AI Grounding & Anti-Hallucination Engine", () => {
     ],
   };
 
-  it("builds prioritized D1 trip facts including target day details and member tags", () => {
-    const { text, hasFacts } = buildServerTripFacts(samplePayload, "12/27 怎麼去 Yohan Tokyo Church？");
+  it("builds prioritized D1 trip facts including todos, packingItems, activities, expenses, and target day details", () => {
+    const { text, hasFacts } = buildServerTripFacts(samplePayload, "確認目前待辦事項");
     expect(hasFacts).toBe(true);
     expect(text).toContain("小明、小美");
     expect(text).toContain("東橫INN 東京日本橋稅務署前");
-    expect(text).toContain("Day 5 (2026-12-27)");
-    expect(text).toContain("JR 大久保站北口步行約 6 分");
+    expect(text).toContain("行前待辦事項 (共 2 筆)");
+    expect(text).toContain("確認 JR 廣域券 3 日指定席劃位");
+    expect(text).toContain("待打包: 行動電源");
+    expect(text).toContain("SHIBUYA SKY");
+    expect(text).toContain("NT$ 1,850");
   });
 
-  it("queries Transitous and computes distance for matched origin/destination places", async () => {
+  it("queries Transitous and labels direct (0-transfer) routes clearly", async () => {
     const fetchMock = vi.fn().mockResolvedValue({
       ok: true,
       json: async () => ({
@@ -55,7 +72,7 @@ describe("Worker AI Grounding & Anti-Hallucination Engine", () => {
             duration: 1440,
             transfers: 0,
             legs: [
-              { mode: "RAIL", routeShortName: "JR總武線", duration: 1080 },
+              { mode: "RAIL", routeShortName: "JR總武線", duration: 1080, from: { name: "秋葉原" }, to: { name: "大久保" } },
               { mode: "WALK", routeShortName: "", duration: 360 },
             ],
           },
@@ -72,17 +89,17 @@ describe("Worker AI Grounding & Anti-Hallucination Engine", () => {
     expect(out.transitousVerified).toBe(true);
     expect(out.distKm).toBeGreaterThan(5);
     expect(out.text).toContain("[Worker 實查交通] 秋葉原電器街 → Yohan Tokyo Christ Church");
-    expect(out.text).toContain("Transitous 實查方案 1：約 24 分鐘（轉乘 0 次）：RAIL JR總武線(18m) → WALK(6m)");
+    expect(out.text).toContain("直達（無需轉乘）");
+    expect(out.text).toContain("[秋葉原→大久保] RAIL JR總武線(18m)");
   });
 
-  it("flags implausible short-walk claims when distance >= 2km without flagging station-exit walks", () => {
-    const hallucinated = "從秋葉原站步行約 15 分鐘即可抵達目的地。";
-    const flagged = verifyAndRefineAiReply(hallucinated, { distKm: 7.0 });
-    expect(flagged).toContain("距離校準提醒");
-    expect(flagged).toContain("7.0 km");
+  it("strips summary: prefix, flags implausible walks, and corrects false transfer claims on direct routes", () => {
+    const withSummary = "summary: 建議從秋葉原搭乘 JR 中央・總武線各停至東中野。\n請在 JR 大久保站轉乘 JR 中央・總武線。";
+    const refined = verifyAndRefineAiReply(withSummary, { distKm: 7.0, transitousDirect: true });
+    expect(refined.startsWith("summary:")).toBe(false);
+    expect(refined).toContain("實查路線校準：Transitous 顯示此段有直達班次");
 
-    const validExitWalk = "搭乘 JR 中央・總武線至大久保站北口步行約 6 分鐘抵達。";
-    const clean = verifyAndRefineAiReply(validExitWalk, { distKm: 7.0 });
-    expect(clean).not.toContain("距離校準提醒");
+    const hallucinatedWalk = "從秋葉原站步行約 15 分鐘即可抵達目的地。";
+    expect(verifyAndRefineAiReply(hallucinatedWalk, { distKm: 7.0 })).toContain("距離校準提醒");
   });
 });

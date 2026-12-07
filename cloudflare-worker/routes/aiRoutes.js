@@ -535,6 +535,10 @@ export async function handleAiRoutes({ request, env, url, json }) {
       const effectiveTransitousVerified = Boolean(
         serverTransit.transitousVerified || tripContext.includes("Transitous 實查方案")
       );
+      const transitousDirect = Boolean(
+        (serverTransit.text && serverTransit.text.includes("直達（無需轉乘）"))
+        || tripContext.includes("轉乘 0 次")
+      );
       const serverFactsBlock = serverFacts.hasFacts ? `\n\n[Verified D1 Trip Facts]\n${serverFacts.text}` : "";
       const serverTransitBlock = serverTransit.text ? `\n\n${serverTransit.text}` : "";
 
@@ -553,9 +557,10 @@ export async function handleAiRoutes({ request, env, url, json }) {
                 role: "system",
                 content:
                   "You are a concise, well-organized Traditional Chinese travel planning assistant for Light Trip Plan. " +
-                  "STRICT FACTUALITY: Base route, transit, address, and walking time answers ONLY on the Trip Context (Verified D1 Trip Facts, addresses, notes, and any Transitous Verified Transit Route data provided). " +
-                  "NEVER invent or guess subway/train lines, transfers, or walking times if not supported by context; if missing, honestly advise checking Google Maps / Transitous in the Day Planner. " +
-                  "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (include line/transfer station, travel time, and exit/walking tips, <= 500 Chinese characters total; NEVER repeat or list endless route permutations), and end with a 1-line summary recommendation (e.g., which option is best or a reminder to tap Google Maps / Transit details on the trip card). " +
+                  "STRICT FACTUALITY: Base route, transit, todos, packing, bookings, address, and walking time answers ONLY on the Trip Context (Verified D1 Trip Facts, addresses, notes, and Transitous Verified Transit Route data). " +
+                  "When planning a NEW itinerary or proposing add_place, ONLY suggest real, well-known, searchable landmarks/stations/restaurants with accurate district/city names; group same-day stops geographically to avoid long-distance zigzags, and NEVER invent fake store names, exact prices, or unverified train departure times. " +
+                  "NEVER invent or guess subway/train lines, transfers (NEVER claim transferring to the SAME line at an intermediate station when a route is direct), or walking times. " +
+                  "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (<= 500 Chinese characters total; NEVER repeat route permutations), and end with one natural Traditional Chinese sentence of advice (DO NOT output literal prefixes like 'summary:' or 'note:'). " +
                   "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
                   "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
                   "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
@@ -570,7 +575,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
               },
             ],
             max_tokens: 1024,
-            temperature: 0.3,
+            temperature: 0.15,
             repetition_penalty: 1.15,
           },
         }));
@@ -581,7 +586,10 @@ export async function handleAiRoutes({ request, env, url, json }) {
 
       const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText);
-      const reply = verifyAndRefineAiReply(cleanAiChatReply(rawText, parsed), { distKm: effectiveDistKm });
+      const reply = verifyAndRefineAiReply(cleanAiChatReply(rawText, parsed), {
+        distKm: effectiveDistKm,
+        transitousDirect,
+      });
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
       auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, d1Facts: serverFacts.hasFacts, transitousVerified: effectiveTransitousVerified, remaining: quota.remaining });

@@ -12,10 +12,12 @@ import { toast } from 'sonner';
 import {
     buildCompactTripContext,
     buildTransitGroundingHint,
+    resolveTripBiasCenter,
+    verifyAiProposalsWithOsm,
     askTripAssistant,
     applyAiProposal,
 } from '../../services/ai/tripAssistantService';
-import { placeItemRepo } from '../../services/db';
+import { placeItemRepo, todoRepo } from '../../services/db';
 import { resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
@@ -145,9 +147,14 @@ export default function AiAssistantDrawer() {
         setIsSending(true);
 
         try {
-            const places = activeTrip ? await placeItemRepo.getByTrip(activeTrip.id).catch(() => []) : [];
-            const baseContext = buildCompactTripContext({ activeTrip, dayPlans, places });
-            const transitHint = await buildTransitGroundingHint(trimmed, places, dayPlans).catch(() => '');
+            const [places, todos] = activeTrip
+                ? await Promise.all([
+                    placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                ])
+                : [[], []];
+            const baseContext = buildCompactTripContext({ activeTrip, dayPlans, places, todos });
+            const transitHint = await buildTransitGroundingHint(trimmed, places, dayPlans, activeTrip).catch(() => '');
             const tripContext = transitHint ? `${baseContext}\n\n${transitHint}` : baseContext;
             const res = await askTripAssistant({
                 provider,
@@ -156,6 +163,8 @@ export default function AiAssistantDrawer() {
                 tripContext,
                 includeDocs: provider === 'workers-ai' && aiSearchBound && includeDocs,
             });
+            const biasCenter = resolveTripBiasCenter(activeTrip, places);
+            const verifiedProposals = await verifyAiProposalsWithOsm(res.proposals || [], biasCenter).catch(() => res.proposals || []);
             if (typeof res.remainingToday === 'number') setRemainingToday(res.remainingToday);
             setMessages((prev) => [
                 ...prev,
@@ -163,7 +172,7 @@ export default function AiAssistantDrawer() {
                     id: `a_${Date.now()}`,
                     role: 'assistant',
                     text: res.reply || '已整理建議如下：',
-                    proposals: res.proposals || [],
+                    proposals: verifiedProposals,
                     docSources: res.docSources || [],
                     grounding: res.grounding || null,
                     model: res.model || null,
@@ -369,9 +378,21 @@ export default function AiAssistantDrawer() {
                                                 return (
                                                     <div key={prop.id} className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-xs space-y-2">
                                                         <div className="flex items-center justify-between gap-2">
-                                                            <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
-                                                                {actionBadge[prop.action] || prop.action}
-                                                            </span>
+                                                            <div className="flex items-center gap-1.5 flex-wrap">
+                                                                <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
+                                                                    {actionBadge[prop.action] || prop.action}
+                                                                </span>
+                                                                {prop.osmVerified === true && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
+                                                                        ✓ OSM 實地驗證
+                                                                    </span>
+                                                                )}
+                                                                {prop.osmVerified === false && (
+                                                                    <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
+                                                                        ⚠️ OSM 查無座標
+                                                                    </span>
+                                                                )}
+                                                            </div>
                                                             {st?.status === 'applied' && (
                                                                 <span className="text-[10px] font-bold text-emerald-700">{t('ai.statusApplied')}</span>
                                                             )}

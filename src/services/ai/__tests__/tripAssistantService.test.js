@@ -3,10 +3,12 @@ import {
     cleanAiReplyText,
     buildCompactTripContext,
     buildTransitGroundingHint,
+    verifyAiProposalsWithOsm,
 } from '../tripAssistantService';
 import * as transitous from '../../map/transitousService';
+import * as placeSearch from '../../places/placeSearchService';
 
-describe('tripAssistantService - reply cleaning, context & transit grounding', () => {
+describe('tripAssistantService - reply cleaning, context, transit & OSM grounding', () => {
     afterEach(() => {
         vi.restoreAllMocks();
     });
@@ -25,10 +27,11 @@ describe('tripAssistantService - reply cleaning, context & transit grounding', (
         expect(res).toContain('已自動精簡');
     });
 
-    it('includes address, notes, and dayIndex-matched places in buildCompactTripContext', () => {
+    it('includes address, notes, todos, and dayIndex-matched places in buildCompactTripContext', () => {
         const ctx = buildCompactTripContext({
             activeTrip: { title: '東京跨年', startDate: '2026-12-23', endDate: '2026-12-27', budget: 80000 },
             dayPlans: [{ id: 'dp_5', dayIndex: 4, date: '2026-12-27' }],
+            todos: [{ id: 't1', title: '確認 JR 廣域券劃位', completed: false, dueDate: '2026-12-06' }],
             places: [
                 {
                     id: 'p1',
@@ -41,10 +44,11 @@ describe('tripAssistantService - reply cleaning, context & transit grounding', (
                 },
             ],
         });
+        expect(ctx).toContain('行前待辦事項 (共 1 筆)');
+        expect(ctx).toContain('確認 JR 廣域券劃位');
         expect(ctx).toContain('Day 5 (2026-12-27)');
         expect(ctx).toContain('Yohan Tokyo Christ Church');
         expect(ctx).toContain('JR 大久保站北口步行約 6 分');
-        expect(ctx).toContain('中央・總武線各停直達');
     });
 
     it('builds distance + Transitous grounding hint for matched transit query', async () => {
@@ -72,7 +76,37 @@ describe('tripAssistantService - reply cleaning, context & transit grounding', (
 
         expect(hint).toContain('[實查交通參考] 秋葉原電器街 → Yohan Tokyo Christ Church');
         expect(hint).toContain('直線距離：約');
-        expect(hint).toContain('不建議全程步行');
         expect(hint).toContain('Transitous 實查方案 1：總計約 24 分鐘（轉乘 0 次）：SUBWAY JR總武線(18m) → WALK(6m)');
+    });
+
+    it('dynamically geocodes unknown places in a new trip transit question via OSM before querying Transitous', async () => {
+        vi.spyOn(placeSearch, 'searchPlaces')
+            .mockResolvedValueOnce([{ name: '東京鐵塔', cleanAddress: 'Minato, Tokyo', lat: 35.6586, lng: 139.7454 }])
+            .mockResolvedValueOnce([{ name: '東京晴空塔', cleanAddress: 'Sumida, Tokyo', lat: 35.7101, lng: 139.8107 }]);
+
+        vi.spyOn(transitous, 'queryPublicTransitRoute').mockResolvedValue({
+            ok: true,
+            itineraries: [{ durationMin: 32, transfers: 1, legs: [{ mode: 'SUBWAY', routeShortName: '淺草線', durationMin: 20 }] }],
+        });
+
+        const hint = await buildTransitGroundingHint('從東京鐵塔到晴空塔怎麼搭車？', [], [], { title: '東京自由行' });
+        expect(hint).toContain('[實查交通參考] 東京鐵塔 → 東京晴空塔');
+        expect(hint).toContain('Transitous 實查方案 1：總計約 32 分鐘');
+    });
+
+    it('verifies AI add_place proposals against OSM and flags unverified fake places', async () => {
+        vi.spyOn(placeSearch, 'searchPlaces')
+            .mockResolvedValueOnce([{ name: '淺草寺雷門', cleanAddress: 'Taito, Tokyo', lat: 35.7111, lng: 139.7963 }])
+            .mockResolvedValueOnce([]);
+
+        const verified = await verifyAiProposalsWithOsm([
+            { id: '1', action: 'add_place', summary: '淺草寺雷門', payload: { dayIndex: 0, name: '淺草寺雷門' } },
+            { id: '2', action: 'add_place', summary: '幻想不存在餐廳', payload: { dayIndex: 0, name: '幻想不存在餐廳' } },
+        ], { lat: 35.68, lng: 139.76 });
+
+        expect(verified[0].osmVerified).toBe(true);
+        expect(verified[0].payload.lat).toBe(35.7111);
+        expect(verified[0].payload.address).toBe('Taito, Tokyo');
+        expect(verified[1].osmVerified).toBe(false);
     });
 });

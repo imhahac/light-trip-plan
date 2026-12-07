@@ -10,8 +10,9 @@ import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
 import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
-import { getDistanceFromLatLonInKm } from '../../utils/geoUtils';
+import { getDistanceFromLatLonInKm, getCityDefaultCoordinates } from '../../utils/geoUtils';
 import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../map/transitousService';
+import { searchPlaces } from '../places/placeSearchService';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
@@ -25,13 +26,21 @@ function isValidCoord(p) {
  * 裁剪精簡旅程摘要作為 AI 上下文（絕不傳送護照、確認碼等敏感資訊）
  * 同時帶入 address 與精簡 notes，確保模型讀得到車站／步行提示；相容 dayPlanId 與 dayIndex。
  */
-export function buildCompactTripContext({ activeTrip, dayPlans = [], places = [] }) {
+export function buildCompactTripContext({ activeTrip, dayPlans = [], places = [], todos = [] }) {
     if (!activeTrip) return '目前尚未建立作用中旅程。';
     const lines = [
         `旅程名稱：${activeTrip.title || '未命名旅程'}`,
         `日期範圍：${activeTrip.startDate || '?'} ~ ${activeTrip.endDate || '?'} (共 ${dayPlans.length} 天)`,
         `預算：${activeTrip.budget || 0} ${activeTrip.baseCurrency || 'TWD'}`,
     ];
+    if (Array.isArray(todos) && todos.length > 0) {
+        lines.push(`行前待辦事項 (共 ${todos.length} 筆)：`);
+        for (const td of todos.slice(0, 15)) {
+            const status = td.completed ? '已完成' : '未完成';
+            const due = td.dueDate ? ` (截止:${String(td.dueDate).slice(0, 10)})` : '';
+            lines.push(`- [${status}] ${td.title || '未命名待辦'}${due}`);
+        }
+    }
     for (const d of dayPlans.slice(0, 14)) {
         const dayPlaces = places
             .filter((p) => p.dayPlanId === d.id || (p.dayIndex !== undefined && p.dayIndex === d.dayIndex))
@@ -51,63 +60,146 @@ export function buildCompactTripContext({ activeTrip, dayPlans = [], places = []
 
 const TRANSIT_INTENT_RE = /(交通|路線|怎麼去|如何去|搭車|轉乘|地鐵|電車|jr|route|transit|train|subway|metro|->|到)/i;
 
-function scorePlaceMatch(place, queryLower) {
+function matchPlaceInQuery(place, queryLower) {
     const name = String(place?.name || '').toLowerCase();
     const addr = String(place?.address || '').toLowerCase();
     const notes = String(place?.notes || '').toLowerCase();
-    if (!name && !addr) return -1;
-    // 完整名稱命中或英文詞彙／漢字片段命中
-    if (name && queryLower.includes(name)) return 100 + name.length;
+    if (!name && !addr) return { score: -1, firstHitIndex: -1 };
+    if (name && queryLower.includes(name)) {
+        return { score: 100 + name.length, firstHitIndex: queryLower.indexOf(name) };
+    }
     const tokens = `${name} ${addr} ${notes}`
         .split(/[\s,，、()（）/・|]+/)
         .map((t) => t.trim())
         .filter((t) => t.length >= 2);
     let score = 0;
+    let firstHitIndex = Infinity;
     for (const tok of tokens) {
-        if (queryLower.includes(tok)) {
+        const idx = queryLower.indexOf(tok);
+        if (idx !== -1) {
             score += tok.length;
+            if (idx < firstHitIndex) firstHitIndex = idx;
+        }
+        if (tok.length > 3) {
+            const sub3 = tok.slice(0, 3);
+            const subIdx = queryLower.indexOf(sub3);
+            if (subIdx !== -1 && idx === -1) {
+                score += 3;
+                if (subIdx < firstHitIndex) firstHitIndex = subIdx;
+            }
         }
     }
-    return score > 0 ? score : -1;
+    return score > 0 ? { score, firstHitIndex } : { score: -1, firstHitIndex: -1 };
+}
+
+export function resolveTripBiasCenter(activeTrip = null, places = []) {
+    const valid = (places || []).filter(isValidCoord);
+    if (valid.length > 0) {
+        return {
+            lat: valid.reduce((s, p) => s + Number(p.lat), 0) / valid.length,
+            lng: valid.reduce((s, p) => s + Number(p.lng), 0) / valid.length,
+        };
+    }
+    const cityFallback = getCityDefaultCoordinates(activeTrip?.destination || activeTrip?.title || '');
+    return cityFallback ? { lat: cityFallback.lat, lng: cityFallback.lng } : null;
+}
+
+function extractOriginDestQueries(message) {
+    const cleaned = String(message || '')
+        .replace(/\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2}|day\s*\d+/gi, ' ')
+        .replace(/(交通規劃|怎麼去|如何去|搭車|轉乘|路線|請問|幫我|規劃|從)/g, ' ')
+        .trim();
+    const arrowMatch = cleaned.match(/([^\n,，。!?？]{2,30}?)\s*(?:->|→|到|至)\s*([^\n,，。!?？]{2,30})/);
+    if (!arrowMatch) return null;
+    const fromQ = arrowMatch[1].trim();
+    const toQ = arrowMatch[2].replace(/(怎麼去|交通|路線|方式|嗎|呢).*$/, '').trim();
+    if (fromQ.length < 2 || toQ.length < 2) return null;
+    return { fromQ, toQ };
+}
+
+async function geocodeUnknownPlace(query, biasCenter) {
+    if (!query || query.length < 2) return null;
+    try {
+        const res = await Promise.race([
+            searchPlaces(query, {
+                biasLat: biasCenter?.lat,
+                biasLng: biasCenter?.lng,
+            }),
+            new Promise((resolve) => setTimeout(() => resolve([]), 3000)),
+        ]);
+        const hit = Array.isArray(res) ? res.find(isValidCoord) : null;
+        if (!hit) return null;
+        return {
+            id: `osm_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+            name: hit.name || query,
+            address: hit.cleanAddress || hit.address || '',
+            lat: Number(hit.lat),
+            lng: Number(hit.lng),
+        };
+    } catch {
+        return null;
+    }
 }
 
 /**
- * 當問題涉及交通路線且行程中有相符起訖景點時，即時查詢 Transitous 真實轉乘與距離作為 Grounding，
+ * 當問題涉及交通路線且行程中有相符起訖景點（或為尚未加入行程的新地點）時，
+ * 透過行程座標或免費 OSM 定位並即時查詢 Transitous 真實轉乘與距離作為 Grounding，
  * 避免 AI 在無路線資訊下憑空編造地鐵線與步行時間。
  */
-export async function buildTransitGroundingHint(message, places = [], dayPlans = []) {
+export async function buildTransitGroundingHint(message, places = [], dayPlans = [], activeTrip = null) {
     const msg = String(message || '').trim();
-    if (!msg || !TRANSIT_INTENT_RE.test(msg) || !Array.isArray(places) || places.length < 2) {
+    if (!msg || !TRANSIT_INTENT_RE.test(msg)) {
         return '';
     }
     const queryLower = msg.toLowerCase();
+    const safePlaces = Array.isArray(places) ? places : [];
+    const biasCenter = resolveTripBiasCenter(activeTrip, safePlaces);
 
-    // 1. 優先以名稱／地址關鍵字比對兩個不同景點，並依在問句中出現的先後順序排列起訖
-    const scored = places
-        .map((p) => ({ place: p, score: scorePlaceMatch(p, queryLower) }))
+    // 1. 優先以名稱／地址關鍵字比對行程中兩個不同景點，並依在問句中出現的先後順序排列起訖
+    const scored = safePlaces
+        .map((p) => ({ place: p, ...matchPlaceInQuery(p, queryLower) }))
         .filter((x) => x.score > 0)
         .sort((a, b) => b.score - a.score);
 
     let fromPlace = null;
     let toPlace = null;
     if (scored.length >= 2) {
-        const p1 = scored[0].place;
-        const p2 = scored.find((x) => x.place.id !== p1.id)?.place;
+        const p1 = scored[0];
+        const p2 = scored.find((x) => x.place.id !== p1.place.id);
         if (p1 && p2) {
-            const idx1 = queryLower.indexOf(String(p1.name || '').toLowerCase().slice(0, 4));
-            const idx2 = queryLower.indexOf(String(p2.name || '').toLowerCase().slice(0, 4));
-            if (idx1 !== -1 && idx2 !== -1 && idx2 < idx1) {
-                fromPlace = p2;
-                toPlace = p1;
+            if (p1.firstHitIndex !== -1 && p2.firstHitIndex !== -1 && p2.firstHitIndex < p1.firstHitIndex) {
+                fromPlace = p2.place;
+                toPlace = p1.place;
             } else {
-                fromPlace = p1;
-                toPlace = p2;
+                fromPlace = p1.place;
+                toPlace = p2.place;
+            }
+        }
+    } else if (scored.length === 1) {
+        fromPlace = scored[0].place;
+    }
+
+    // 2. 若問句包含「A 到 B」但其中一點或兩點不在現有行程（新行程／新地點），自動以 OSM 實地定位
+    if (!fromPlace || !toPlace) {
+        const od = extractOriginDestQueries(msg);
+        if (od) {
+            const [geoFrom, geoTo] = await Promise.all([
+                fromPlace && matchPlaceInQuery(fromPlace, od.fromQ.toLowerCase()).score > 0
+                    ? Promise.resolve(fromPlace)
+                    : geocodeUnknownPlace(od.fromQ, biasCenter),
+                toPlace && matchPlaceInQuery(toPlace, od.toQ.toLowerCase()).score > 0
+                    ? Promise.resolve(toPlace)
+                    : geocodeUnknownPlace(od.toQ, biasCenter),
+            ]);
+            if (geoFrom && geoTo) {
+                fromPlace = geoFrom;
+                toPlace = geoTo;
             }
         }
     }
 
-    // 2. 若未同時命中兩站但提到了日期（如 12/27）或 Day N，取該日有座標的相鄰站作為輔助參考
-    if ((!fromPlace || !toPlace) && Array.isArray(dayPlans) && dayPlans.length > 0) {
+    // 3. 若仍未同時命中兩站但提到了日期（如 12/27）或 Day N，取該日有座標的相鄰站作為輔助參考
+    if ((!fromPlace || !toPlace) && Array.isArray(dayPlans) && dayPlans.length > 0 && safePlaces.length >= 2) {
         const md = msg.match(/(\d{1,2})\/(\d{1,2})/);
         const dayNum = msg.match(/day\s*(\d+)/i);
         let targetDay = null;
@@ -118,7 +210,7 @@ export async function buildTransitGroundingHint(message, places = [], dayPlans =
             targetDay = dayPlans.find((d) => Number(d.dayIndex) + 1 === Number(dayNum[1]));
         }
         if (targetDay) {
-            const dayPlaces = places
+            const dayPlaces = safePlaces
                 .filter((p) => p.dayPlanId === targetDay.id || p.dayIndex === targetDay.dayIndex)
                 .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
             if (dayPlaces.length >= 2) {
@@ -128,7 +220,7 @@ export async function buildTransitGroundingHint(message, places = [], dayPlans =
         }
     }
 
-    if (!fromPlace || !toPlace || fromPlace.id === toPlace.id) return '';
+    if (!fromPlace || !toPlace || (fromPlace.id && fromPlace.id === toPlace.id)) return '';
 
     const lines = [`[實查交通參考] ${fromPlace.name} → ${toPlace.name}`];
     if (isValidCoord(fromPlace) && isValidCoord(toPlace)) {
@@ -156,6 +248,45 @@ export async function buildTransitGroundingHint(message, places = [], dayPlans =
         }
     }
     return lines.join('\n');
+}
+
+/**
+ * 新行程提案實地驗證：透過 OSM Nominatim 驗證 AI 建議的景點名稱與位置，
+ * 自動補齊真實座標 (lat/lng) 與標準化地址；若查無結果則標記 osmVerified: false 供用戶把關。
+ */
+export async function verifyAiProposalsWithOsm(proposals = [], biasCenter = null) {
+    if (!Array.isArray(proposals) || proposals.length === 0) return [];
+    const verified = await Promise.all(
+        proposals.slice(0, 8).map(async (prop) => {
+            if (!prop || (prop.action !== 'add_place' && prop.action !== 'add_collection')) {
+                return prop;
+            }
+            const name = String(prop.payload?.name || '').trim();
+            if (!name) return prop;
+            const query = prop.payload?.address ? `${name} ${prop.payload.address}` : name;
+            let hit = await geocodeUnknownPlace(query, biasCenter);
+            if (!hit && prop.payload?.address) {
+                hit = await geocodeUnknownPlace(name, biasCenter);
+            }
+            if (!hit) {
+                return {
+                    ...prop,
+                    osmVerified: false,
+                };
+            }
+            return {
+                ...prop,
+                osmVerified: true,
+                payload: {
+                    ...prop.payload,
+                    lat: hit.lat,
+                    lng: hit.lng,
+                    address: prop.payload.address || hit.address || '',
+                },
+            };
+        })
+    );
+    return verified;
 }
 
 /**
@@ -233,7 +364,10 @@ export function cleanAiReplyText(rawText, parsed = null) {
         reply = String(rawText);
     }
 
-    reply = reply.replace(/\\n/g, '\n').trim();
+    reply = reply
+        .replace(/\\n/g, '\n')
+        .replace(/^\s*summary\s*[:：]\s*/gim, '')
+        .trim();
     if (!reply) return '';
 
     const lines = reply.split(/\r?\n/);
@@ -435,6 +569,8 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
             address: String(payload.address || '').trim(),
             time: String(payload.time || '').trim(),
             notes: String(payload.notes || '').trim(),
+            lat: Number.isFinite(Number(payload.lat)) ? Number(payload.lat) : null,
+            lng: Number.isFinite(Number(payload.lng)) ? Number(payload.lng) : null,
             orderIndex: existing.length,
             isLocked: false,
         };
@@ -489,6 +625,9 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
             listName: String(payload.listName || 'AI 推薦口袋名單').trim(),
             address: String(payload.address || '').trim(),
             notes: String(payload.notes || '').trim(),
+            ...(Number.isFinite(Number(payload.lat)) && Number.isFinite(Number(payload.lng))
+                ? { lat: Number(payload.lat), lng: Number(payload.lng) }
+                : {}),
             status: 'want',
         });
         return async () => {

@@ -70,6 +70,43 @@ export function buildServerTripFacts(payload = {}, userMessage = "") {
     }
   }
 
+  const todos = Array.isArray(payload.todos) ? payload.todos : [];
+  lines.push(`行前待辦事項 (共 ${todos.length} 筆):`);
+  if (todos.length > 0) {
+    for (const td of todos.slice(0, 20)) {
+      const status = td.completed ? "已完成" : "未完成";
+      const due = td.dueDate ? ` | 截止:${String(td.dueDate).slice(0, 10)}` : "";
+      const owner = td.assignee ? ` | 負責:${td.assignee}` : "";
+      lines.push(`- [${status}] ${td.title || "未命名待辦"}${due}${owner}`);
+    }
+  }
+
+  const packingItems = Array.isArray(payload.packingItems) ? payload.packingItems : [];
+  if (packingItems.length > 0) {
+    const packed = packingItems.filter((x) => x?.isPacked).length;
+    const unpackedNames = packingItems
+      .filter((x) => !x?.isPacked)
+      .slice(0, 12)
+      .map((x) => x.itemName || x.name)
+      .filter(Boolean);
+    lines.push(`行李清單: 已打包 ${packed}/${packingItems.length} 項${unpackedNames.length > 0 ? ` | 待打包: ${unpackedNames.join("、")}` : ""}`);
+  }
+
+  const activities = Array.isArray(payload.activities) ? payload.activities : [];
+  if (activities.length > 0) {
+    lines.push("票券與活動:");
+    for (const act of activities.slice(0, 15)) {
+      const loc = act.location ? ` (${String(act.location).slice(0, 50)})` : "";
+      lines.push(`- ${act.startDate || "?"} ${act.time || ""} ${act.title || "活動"}${loc}`.trim());
+    }
+  }
+
+  const expenses = Array.isArray(payload.expenses) ? payload.expenses : [];
+  if (expenses.length > 0) {
+    const totalTwd = Math.round(expenses.reduce((s, e) => s + (Number(e.baseAmount ?? e.amountTWD ?? e.amount) || 0), 0));
+    lines.push(`記帳明細: 共 ${expenses.length} 筆，累計約 NT$ ${totalTwd.toLocaleString()}`);
+  }
+
   const places = Array.isArray(payload.places) ? payload.places : [];
   if (places.length > 0) {
     // 若使用者提到特定日期 (MM/DD) 或 Day N，優先置頂該日景點
@@ -116,8 +153,11 @@ export function buildServerTripFacts(payload = {}, userMessage = "") {
     }
   }
 
-  const text = lines.join("\n").slice(0, 5500);
-  return { text, hasFacts: lines.length > 1 || places.length > 0 || hotels.length > 0 || tickets.length > 0 };
+  const text = lines.join("\n").slice(0, 6500);
+  return {
+    text,
+    hasFacts: lines.length > 1 || places.length > 0 || hotels.length > 0 || tickets.length > 0 || todos.length > 0 || activities.length > 0,
+  };
 }
 
 function matchNodeInQuery(node, queryLower) {
@@ -224,10 +264,16 @@ export async function resolveServerTransitGrounding(payload = {}, userMessage = 
         itineraries.slice(0, 2).forEach((it, idx) => {
           const durationMin = Math.round((Number(it.duration) || 0) / 60);
           const transfers = Number(it.transfers) || 0;
+          const transferLabel = transfers === 0 ? "直達（無需轉乘）" : `轉乘 ${transfers} 次`;
           const legsText = (Array.isArray(it.legs) ? it.legs : [])
-            .map((l) => `${l.mode || "TRANSIT"}${l.routeShortName ? ` ${l.routeShortName}` : ""}(${Math.round((Number(l.duration) || 0) / 60)}m)`)
+            .map((l) => {
+              const fromN = l.from?.name ? `${l.from.name}→` : "";
+              const toN = l.to?.name ? `${l.to.name}` : "";
+              const segStops = fromN || toN ? `[${fromN}${toN}] ` : "";
+              return `${segStops}${l.mode || "TRANSIT"}${l.routeShortName ? ` ${l.routeShortName}` : ""}(${Math.round((Number(l.duration) || 0) / 60)}m)`;
+            })
             .join(" → ");
-          lines.push(`Transitous 實查方案 ${idx + 1}：約 ${durationMin} 分鐘（轉乘 ${transfers} 次）：${legsText}`);
+          lines.push(`Transitous 實查方案 ${idx + 1}（僅限上述兩點，勿混用其他景點備註）：約 ${durationMin} 分鐘（${transferLabel}）：${legsText}`);
         });
       }
     }
@@ -241,17 +287,25 @@ export async function resolveServerTransitGrounding(payload = {}, userMessage = 
 }
 
 /**
- * 事後事實驗證：攔截明顯的距離與步行時間矛盾（例如相距 > 2km 卻宣稱全程步行 15 分鐘）
+ * 事後事實驗證：
+ * 1. 剝除偶發的 `summary:` 英文標籤前綴
+ * 2. 攔截明顯的距離與步行時間矛盾（例如相距 >= 2km 卻宣稱全程步行 15 分鐘）
+ * 3. 當 Transitous 實查為「0 次轉乘直達」時，若模型仍幻覺出「請在 ○○站轉乘」則補上直達提醒
  */
-export function verifyAndRefineAiReply(replyText, { distKm = null } = {}) {
-  const text = String(replyText || "").trim();
+export function verifyAndRefineAiReply(replyText, { distKm = null, transitousDirect = false } = {}) {
+  let text = String(replyText || "")
+    .replace(/^\s*summary\s*[:：]\s*/gim, "")
+    .trim();
   if (!text) return text;
   if (Number.isFinite(distKm) && distKm >= 2.0) {
     const hasTransitMention = /(?:搭乘|乘坐|轉乘|直達|地鐵|電車|新幹線|巴士|公車|jr|線|rail|subway|train|bus)/i.test(text);
     const claimsWalk = /(?:步行|走路|散步)[^\n。]{0,12}(?:\d{1,2})\s*(?:分鐘|分|mins?)/i.test(text);
     if (claimsWalk && !hasTransitMention && !text.includes("無法短程步行")) {
-      return `${text}\n\n⚠️ 距離校準提醒：兩地直線距離約 ${distKm.toFixed(1)} km，無法短程步行抵達，建議依行程實查大眾運輸或 Google Maps 導航。`;
+      text = `${text}\n\n⚠️ 距離校準提醒：兩地直線距離約 ${distKm.toFixed(1)} km，無法短程步行抵達，建議依行程實查大眾運輸或 Google Maps 導航。`;
     }
+  }
+  if (transitousDirect && /轉乘/.test(text) && !/無需轉乘|免轉乘|0\s*次轉乘/.test(text)) {
+    text = `${text}\n\nℹ️ 實查路線校準：Transitous 顯示此段有直達班次（無需轉乘同路線），請點擊行程卡片「轉乘詳情」確認最新班次。`;
   }
   return text;
 }
