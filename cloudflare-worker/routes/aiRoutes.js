@@ -521,6 +521,8 @@ export async function handleAiRoutes({ request, env, url, json }) {
                 role: "system",
                 content:
                   "You are a concise, well-organized Traditional Chinese travel planning assistant for Light Trip Plan. " +
+                  "STRICT FACTUALITY: Base route, transit, address, and walking time answers ONLY on the Trip Context (addresses, notes, and any Transitous Verified Transit Route data provided). " +
+                  "NEVER invent or guess subway/train lines, transfers, or walking times if not supported by context; if missing, honestly advise checking Google Maps / Transitous in the Day Planner. " +
                   "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (<= 300 Chinese characters total; NEVER repeat or list endless route permutations). " +
                   "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
                   "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +

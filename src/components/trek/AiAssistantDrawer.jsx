@@ -11,6 +11,7 @@ import { Sparkles, X, Send, Loader2, Check, Ban, RotateCcw, ShieldAlert } from '
 import { toast } from 'sonner';
 import {
     buildCompactTripContext,
+    buildTransitGroundingHint,
     askTripAssistant,
     applyAiProposal,
 } from '../../services/ai/tripAssistantService';
@@ -145,7 +146,9 @@ export default function AiAssistantDrawer() {
 
         try {
             const places = activeTrip ? await placeItemRepo.getByTrip(activeTrip.id).catch(() => []) : [];
-            const tripContext = buildCompactTripContext({ activeTrip, dayPlans, places });
+            const baseContext = buildCompactTripContext({ activeTrip, dayPlans, places });
+            const transitHint = await buildTransitGroundingHint(trimmed, places, dayPlans).catch(() => '');
+            const tripContext = transitHint ? `${baseContext}\n\n${transitHint}` : baseContext;
             const res = await askTripAssistant({
                 provider,
                 byokApiKey: byokKey,

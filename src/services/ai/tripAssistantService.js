@@ -10,11 +10,20 @@ import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
 import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
+import { getDistanceFromLatLonInKm } from '../../utils/geoUtils';
+import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../map/transitousService';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
+function isValidCoord(p) {
+    const lat = Number(p?.lat);
+    const lng = Number(p?.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+}
+
 /**
  * 裁剪精簡旅程摘要作為 AI 上下文（絕不傳送護照、確認碼等敏感資訊）
+ * 同時帶入 address 與精簡 notes，確保模型讀得到車站／步行提示；相容 dayPlanId 與 dayIndex。
  */
 export function buildCompactTripContext({ activeTrip, dayPlans = [], places = [] }) {
     if (!activeTrip) return '目前尚未建立作用中旅程。';
@@ -25,13 +34,128 @@ export function buildCompactTripContext({ activeTrip, dayPlans = [], places = []
     ];
     for (const d of dayPlans.slice(0, 14)) {
         const dayPlaces = places
-            .filter((p) => p.dayPlanId === d.id)
+            .filter((p) => p.dayPlanId === d.id || (p.dayIndex !== undefined && p.dayIndex === d.dayIndex))
             .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0))
-            .map((p) => `${p.time ? `${p.time} ` : ''}${p.name}`)
+            .map((p) => {
+                const head = `${p.time ? `${p.time} ` : ''}${p.name}`;
+                const meta = [];
+                if (p.address) meta.push(`地址:${String(p.address).slice(0, 60)}`);
+                if (p.notes) meta.push(`備註:${String(p.notes).replace(/\s+/g, ' ').slice(0, 100)}`);
+                return meta.length > 0 ? `${head} (${meta.join('；')})` : head;
+            })
             .join(' → ');
         lines.push(`Day ${d.dayIndex + 1} (${d.date || ''}): ${dayPlaces || '（空）'}`);
     }
     return lines.join('\n').slice(0, 9000);
+}
+
+const TRANSIT_INTENT_RE = /(交通|路線|怎麼去|如何去|搭車|轉乘|地鐵|電車|jr|route|transit|train|subway|metro|->|到)/i;
+
+function scorePlaceMatch(place, queryLower) {
+    const name = String(place?.name || '').toLowerCase();
+    const addr = String(place?.address || '').toLowerCase();
+    const notes = String(place?.notes || '').toLowerCase();
+    if (!name && !addr) return -1;
+    // 完整名稱命中或英文詞彙／漢字片段命中
+    if (name && queryLower.includes(name)) return 100 + name.length;
+    const tokens = `${name} ${addr} ${notes}`
+        .split(/[\s,，、()（）/・|]+/)
+        .map((t) => t.trim())
+        .filter((t) => t.length >= 2);
+    let score = 0;
+    for (const tok of tokens) {
+        if (queryLower.includes(tok)) {
+            score += tok.length;
+        }
+    }
+    return score > 0 ? score : -1;
+}
+
+/**
+ * 當問題涉及交通路線且行程中有相符起訖景點時，即時查詢 Transitous 真實轉乘與距離作為 Grounding，
+ * 避免 AI 在無路線資訊下憑空編造地鐵線與步行時間。
+ */
+export async function buildTransitGroundingHint(message, places = [], dayPlans = []) {
+    const msg = String(message || '').trim();
+    if (!msg || !TRANSIT_INTENT_RE.test(msg) || !Array.isArray(places) || places.length < 2) {
+        return '';
+    }
+    const queryLower = msg.toLowerCase();
+
+    // 1. 優先以名稱／地址關鍵字比對兩個不同景點，並依在問句中出現的先後順序排列起訖
+    const scored = places
+        .map((p) => ({ place: p, score: scorePlaceMatch(p, queryLower) }))
+        .filter((x) => x.score > 0)
+        .sort((a, b) => b.score - a.score);
+
+    let fromPlace = null;
+    let toPlace = null;
+    if (scored.length >= 2) {
+        const p1 = scored[0].place;
+        const p2 = scored.find((x) => x.place.id !== p1.id)?.place;
+        if (p1 && p2) {
+            const idx1 = queryLower.indexOf(String(p1.name || '').toLowerCase().slice(0, 4));
+            const idx2 = queryLower.indexOf(String(p2.name || '').toLowerCase().slice(0, 4));
+            if (idx1 !== -1 && idx2 !== -1 && idx2 < idx1) {
+                fromPlace = p2;
+                toPlace = p1;
+            } else {
+                fromPlace = p1;
+                toPlace = p2;
+            }
+        }
+    }
+
+    // 2. 若未同時命中兩站但提到了日期（如 12/27）或 Day N，取該日有座標的相鄰站作為輔助參考
+    if ((!fromPlace || !toPlace) && Array.isArray(dayPlans) && dayPlans.length > 0) {
+        const md = msg.match(/(\d{1,2})\/(\d{1,2})/);
+        const dayNum = msg.match(/day\s*(\d+)/i);
+        let targetDay = null;
+        if (md) {
+            const mmdd = `${md[1].padStart(2, '0')}-${md[2].padStart(2, '0')}`;
+            targetDay = dayPlans.find((d) => String(d.date || '').endsWith(mmdd));
+        } else if (dayNum) {
+            targetDay = dayPlans.find((d) => Number(d.dayIndex) + 1 === Number(dayNum[1]));
+        }
+        if (targetDay) {
+            const dayPlaces = places
+                .filter((p) => p.dayPlanId === targetDay.id || p.dayIndex === targetDay.dayIndex)
+                .sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
+            if (dayPlaces.length >= 2) {
+                fromPlace = fromPlace || dayPlaces[0];
+                toPlace = toPlace || dayPlaces.find((p) => p.id !== fromPlace.id) || dayPlaces[1];
+            }
+        }
+    }
+
+    if (!fromPlace || !toPlace || fromPlace.id === toPlace.id) return '';
+
+    const lines = [`[實查交通參考] ${fromPlace.name} → ${toPlace.name}`];
+    if (isValidCoord(fromPlace) && isValidCoord(toPlace)) {
+        const distKm = getDistanceFromLatLonInKm(
+            Number(fromPlace.lat),
+            Number(fromPlace.lng),
+            Number(toPlace.lat),
+            Number(toPlace.lng)
+        );
+        lines.push(`直線距離：約 ${distKm.toFixed(1)} km${distKm >= 2 ? '（不建議全程步行）' : ''}`);
+        const transit = await Promise.race([
+            queryPublicTransitRoute(fromPlace, toPlace),
+            new Promise((resolve) => setTimeout(() => resolve({ ok: false, itineraries: [] }), 4500)),
+        ]);
+        if (transit?.ok && Array.isArray(transit.itineraries) && transit.itineraries.length > 0) {
+            transit.itineraries.slice(0, 2).forEach((it, idx) => {
+                const legsText = (it.legs || [])
+                    .map((l) => `${l.mode}${l.routeShortName ? ` ${l.routeShortName}` : ''}(${l.durationMin}m)`)
+                    .join(' → ');
+                lines.push(`Transitous 實查方案 ${idx + 1}：總計約 ${it.durationMin} 分鐘（轉乘 ${it.transfers} 次）：${legsText}`);
+            });
+        } else {
+            const gUrl = getGoogleMapsTransitUrl(fromPlace, toPlace);
+            if (gUrl) lines.push(`Transitous 暫無即時時刻表，建議引導使用者於行程點擊 Google Maps 轉乘：${gUrl}`);
+        }
+    }
+    return lines.join('\n');
 }
 
 /**
