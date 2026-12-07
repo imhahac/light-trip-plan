@@ -43,14 +43,20 @@ export async function handleScheduled(event, env, ctx) {
     const runTask = async () => {
       if (!hasApiStorage(env)) return;
 
+      const scheduledDate = new Date(event?.scheduledTime || Date.now());
+      const isHourlyCron = event?.cron === "0 * * * *";
+      const isWeeklyCleanupWindow =
+        event?.cron === "0 3 * * SUN" ||
+        (isHourlyCron && scheduledDate.getUTCDay() === 0 && scheduledDate.getUTCHours() === 3);
+
       // F5：每小時登機前 24h / 3h 提醒（0 * * * *）
-      if (event?.cron === "0 * * * *") {
-        await dispatchPreFlightReminders(env);
-        return;
+      if (isHourlyCron) {
+        await dispatchPreFlightReminders(env, scheduledDate.getTime());
+        if (!isWeeklyCleanupWindow) return;
       }
 
-      // 週期清理任務（每週日 03:00 UTC）
-      if (event?.cron === "0 3 * * SUN") {
+      // 週期清理任務（每週日 03:00 UTC，由每小時 Cron 共用觸發以節省帳號 Cron 配額）
+      if (isWeeklyCleanupWindow) {
         if (env.TRIPS_DB) {
           try {
             const nowMs = Date.now();

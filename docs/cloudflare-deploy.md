@@ -9,7 +9,7 @@
 - **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
 - **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
 - **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
-- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 三 Cron Triggers (3/3 Free 上限)**：內建 **17 組旅遊 MCP Tools**（含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW` 推播 LINE + Resend（`DailyDigestWorkflow`）、每週日 `11:00 TW` 清理過期 D1/R2 孤兒檔、**每小時 (`0 * * * *`) 登機前 24h/3h IATA 時區提醒**（透過既有 `cron_runs` 嚴格去重）。
+- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：內建 **17 組旅遊 MCP Tools**（含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
 
 ### CI/CD 自動化部署與條件式綁定流程
 

@@ -39,10 +39,9 @@ head_sampling_rate = 0.1
 # binding = "ANALYTICS"
 # dataset = "light_trip_metrics"
 
-# ── Cron Triggers（Workers Free 滿額 3/3：每日 08:15 TW 推播 + 每週日清理 + 每小時登機前 24h/3h 提醒） ──
-# 注意：Cloudflare Cron 星期欄位為 1-7 (SUN-SAT)，不支援 0
+# ── Cron Triggers（精簡為 2 組以符合帳號 5 Cron Free 上限：每日 08:15 TW 推播 + 每小時登機提醒暨週日 11:00 TW 清理） ──
 [triggers]
-crons = ["15 0 * * *", "0 3 * * SUN", "0 * * * *"]
+crons = ["15 0 * * *", "0 * * * *"]
 
 # ── KV Namespace 綁定（專責 /share/:uuid 30 天 TTL 唯讀分享快照；未綁定 D1 時亦作 API 回退） ──
 # 步驟：

@@ -6,7 +6,7 @@
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
 * **邊緣全棧閘道 (Cloudflare Worker · `trip-api.<domain>`)**：採 20+ 檔案 ESM 模組化架構（含前後端共用 `lib/sharedPure.js` 與 `lib/preFlightReminder.js`），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0005` `trips + trip_items` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（Gemma 4 對話 6 輪記憶與多模態收據 OCR + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**、**Native Rate Limiters**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 17 Tools)**、**Google RS256 / Resend Magic Link**、**Email Workers** 與 **Turnstile** 防護。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
-* **三組自動化排程 (Workers Free 滿額 3/3 Cron)**：每日 `08:15 TW` 行程摘要推播（`DailyDigestWorkflow` → LINE + Resend）、每週日 `11:00 TW` 清理過期 D1 與 R2 孤兒檔、**每小時 (`0 * * * *`) 登機前 24h/3h 提醒**（依出發機場 IATA 時區換算 UTC 並透過 D1 `cron_runs` 嚴格去重）。
+* **雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額，不超 Cloudflare Free 帳號 5 Cron 上限)**：每日 `08:15 TW`（`15 0 * * *`）行程摘要推播（`DailyDigestWorkflow` → LINE + Resend）；每小時（`0 * * * *`）執行 **登機前 24h/3h 提醒**（IATA IANA 時區含 DST ＋ D1 `cron_runs` 去重），並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1 與 R2 孤兒檔清理。
 
 ---
 
