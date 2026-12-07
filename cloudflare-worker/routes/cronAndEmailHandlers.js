@@ -10,6 +10,7 @@ import {
   escapeHtml,
   hasApiStorage,
   getTaipeiDateStr,
+  extractWorkersAiText,
   extractJsonObjectFromText,
   sanitizeChannel,
   summarizeIngestPayload,
@@ -240,7 +241,7 @@ export async function handleEmail(message, env, ctx) {
         },
       });
 
-      const rawAiText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawAiText = extractWorkersAiText(aiResp);
       const extracted = extractJsonObjectFromText(rawAiText);
       const hasAnyItems = extracted && (
         (Array.isArray(extracted.tickets) && extracted.tickets.length > 0) ||

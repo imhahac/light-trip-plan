@@ -953,8 +953,8 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     const chatBody = await chatRes.json();
     expect(chatBody.remainingToday).toBe(49);
     expect(chatBody.reply).toBe("OK via fallback");
-    expect(triedModels[0]).toBe("@cf/meta/llama-3.3-70b-instruct-fp8-fast");
-    expect(triedModels[1]).toBe("@cf/meta/llama-4-scout-17b-16e-instruct");
+    expect(triedModels[0]).toBe("@cf/google/gemma-4-26b-a4b-it");
+    expect(triedModels[1]).toBe("@cf/qwen/qwen3-30b-a3b-fp8");
 
     // F-06: Sub-Key with delete permission can delete single item, but CANNOT clear entire channel (403)
     const delKeyRes = await req("/api/v1/keys", {

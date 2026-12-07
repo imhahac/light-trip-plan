@@ -1,8 +1,42 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
-import { extractPartialReplyFromText, cleanAiChatReply } from "../lib/sharedUtils.js";
+import {
+  extractWorkersAiText,
+  extractJsonObjectFromText,
+  extractPartialReplyFromText,
+  cleanAiChatReply,
+} from "../lib/sharedUtils.js";
 
 describe("Worker AI Reply Cleaner & Truncated JSON Rescue", () => {
+  it("extracts text from OpenAI choices format (gemma-4 / qwen3) and legacy response format", () => {
+    const gemmaResp = {
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: '<think>checking...</think>{"reply": "已整理完成", "proposals": []}',
+          },
+        },
+      ],
+    };
+    const raw = extractWorkersAiText(gemmaResp);
+    const parsed = extractJsonObjectFromText(raw);
+    expect(parsed).toEqual({ reply: "已整理完成", proposals: [] });
+    expect(cleanAiChatReply(raw, parsed)).toBe("已整理完成");
+
+    expect(extractWorkersAiText({ response: "legacy llama reply" })).toBe("legacy llama reply");
+    expect(extractWorkersAiText({ description: "vision desc" })).toBe("vision desc");
+  });
+
+  it("strips <think> reasoning tags before parsing JSON or cleaning reply", () => {
+    const withThink =
+      '<think>Let me analyze the route carefully...</think>\n```json\n{"reply": "搭乘 JR 總武線直達大久保站。", "proposals": []}\n```';
+    const parsed = extractJsonObjectFromText(withThink);
+    expect(parsed).toEqual({ reply: "搭乘 JR 總武線直達大久保站。", proposals: [] });
+    expect(cleanAiChatReply(withThink, parsed)).toBe("搭乘 JR 總武線直達大久保站。");
+  });
+
   it("rescues reply text from truncated JSON missing closing brace", () => {
     const truncated =
       '{"reply": "有多種路線可前往 Yohan Tokyo Church：\\n1. 秋葉原站 → JR 中央總武線 → 大久保站\\n2. 新宿站 → 山手線 → 新大久保站';

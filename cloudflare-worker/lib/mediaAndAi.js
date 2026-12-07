@@ -103,9 +103,10 @@ async function verifyMediaSignature(mediaId, expStr, sig, env) {
 
 
 const DEFAULT_AI_TEXT_MODELS = [
-  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "@cf/google/gemma-4-26b-a4b-it",
+  "@cf/qwen/qwen3-30b-a3b-fp8",
   "@cf/meta/llama-4-scout-17b-16e-instruct",
-  "@cf/meta/llama-3.1-8b-instruct-fast",
+  "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 ];
 
 const DEFAULT_AI_VISION_MODELS = [

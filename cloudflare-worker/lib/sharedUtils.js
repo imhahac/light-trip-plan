@@ -349,11 +349,43 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+/**
+ * 統一抽取 Cloudflare Workers AI 回應純文字：
+ * 相容新版 vLLM / OpenAI 格式 ({ choices: [{ message: { content } }] })、
+ * 舊版 Llama 格式 ({ response }) 與 Vision 格式 ({ description })。
+ */
+function extractWorkersAiText(aiResp) {
+  if (typeof aiResp === "string") return aiResp;
+  if (!aiResp || typeof aiResp !== "object") return "";
+  const choiceContent = aiResp?.choices?.[0]?.message?.content;
+  if (typeof choiceContent === "string") return choiceContent;
+  if (Array.isArray(choiceContent)) {
+    const joined = choiceContent
+      .map((part) => (typeof part === "string" ? part : part?.text || ""))
+      .join("");
+    if (joined) return joined;
+  }
+  if (typeof aiResp.response === "string") return aiResp.response;
+  if (aiResp.response !== undefined && aiResp.response !== null) {
+    return typeof aiResp.response === "object" ? JSON.stringify(aiResp.response) : String(aiResp.response);
+  }
+  if (typeof aiResp.description === "string") return aiResp.description;
+  return JSON.stringify(aiResp);
+}
+
+function stripAiThinkingTags(rawText) {
+  if (typeof rawText !== "string") return "";
+  return rawText
+    .replace(/<think>[\s\S]*?<\/think>/gi, "")
+    .replace(/<think>[\s\S]*$/i, "")
+    .trim();
+}
+
 function extractJsonObjectFromText(rawText) {
   if (rawText && typeof rawText === "object" && !Array.isArray(rawText)) {
     return rawText;
   }
-  const str = String(rawText || "").trim();
+  const str = stripAiThinkingTags(String(rawText || ""));
   const fenced = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
   const candidate = fenced ? fenced[1].trim() : str;
   const start = candidate.indexOf("{");
@@ -378,7 +410,7 @@ function extractJsonObjectFromText(rawText) {
  */
 function extractPartialReplyFromText(rawText) {
   if (typeof rawText !== "string") return "";
-  const stripped = rawText.replace(/^```(?:json)?\s*/i, "").trim();
+  const stripped = stripAiThinkingTags(rawText).replace(/^```(?:json)?\s*/i, "").trim();
   const keyMatch = stripped.match(/"reply"\s*:\s*"/);
   if (!keyMatch || keyMatch.index === undefined) return "";
   const startIdx = keyMatch.index + keyMatch[0].length;
@@ -416,12 +448,13 @@ function cleanAiChatReply(rawText, parsed = null) {
   if (parsed && typeof parsed === "object" && parsed.reply !== undefined && parsed.reply !== null) {
     reply = typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply);
   } else if (typeof rawText === "string") {
-    reply = extractPartialReplyFromText(rawText) || rawText.trim();
+    const cleanRaw = stripAiThinkingTags(rawText);
+    reply = extractPartialReplyFromText(cleanRaw) || cleanRaw;
   } else if (rawText !== undefined && rawText !== null) {
     reply = JSON.stringify(rawText);
   }
 
-  reply = reply.replace(/\\n/g, "\n").trim();
+  reply = stripAiThinkingTags(reply).replace(/\\n/g, "\n").trim();
   if (!reply) return "";
 
   const lines = reply.split(/\r?\n/);
@@ -787,6 +820,7 @@ export {
   addDaysToYmd,
   getChineseWeekday,
   base64ToUint8Array,
+  extractWorkersAiText,
   extractJsonObjectFromText,
   extractPartialReplyFromText,
   cleanAiChatReply,

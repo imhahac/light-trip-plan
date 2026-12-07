@@ -11,6 +11,7 @@ import {
   recordAuthFailure,
   getTaipeiDateStr,
   base64ToUint8Array,
+  extractWorkersAiText,
   extractJsonObjectFromText,
   cleanAiChatReply,
   trackMetric,
@@ -86,7 +87,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
       }
 
-      const rawText = aiResp?.response || aiResp?.description || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawText = extractWorkersAiText(aiResp);
       const parsed = extractJsonObjectFromText(rawText) || {};
       const receipt = {
         title: String(parsed.title || "收據消費").trim().slice(0, 80),
@@ -171,7 +172,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
       }
 
-      const rawText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawText = extractWorkersAiText(aiResp);
       const parsed = extractJsonObjectFromText(rawText);
       if (!parsed || typeof parsed !== "object") {
         return json({ error: "AI 無法從文字中萃取出結構化預訂資料", rawPreview: String(rawText).slice(0, 200) }, 422);
@@ -422,7 +423,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
       }
 
-      const rawAiText = aiResp?.response || (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawAiText = extractWorkersAiText(aiResp);
       const parsed = extractJsonObjectFromText(rawAiText);
       const rawList = Array.isArray(parsed?.places) ? parsed.places : (Array.isArray(parsed) ? parsed : []);
       const allowedCats = new Set(["attraction", "restaurant", "cafe", "shopping", "nature", "hotel"]);
@@ -549,8 +550,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       try {
         ({ resp: aiResp, model: aiModelUsed, viaGateway } = await runWorkersAiWithFallback(env, {
           kind: "text",
-          skipCache: false,
-          cacheTtl: 300,
+          skipCache: true,
           payload: {
             messages: [
               {
@@ -584,7 +584,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
       }
 
-      const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
+      const rawText = extractWorkersAiText(aiResp);
       const parsed = extractJsonObjectFromText(rawText);
       const reply = verifyAndRefineAiReply(cleanAiChatReply(rawText, parsed), {
         distKm: effectiveDistKm,
@@ -666,7 +666,8 @@ export async function handleAiRoutes({ request, env, url, json }) {
               repetition_penalty: 1.1,
             },
           });
-          answer = typeof aiOut.resp?.response === "string" ? aiOut.resp.response.trim() : null;
+          const extractedAnswer = cleanAiChatReply(extractWorkersAiText(aiOut.resp), null);
+          answer = extractedAnswer || null;
         } catch {
           // 檢索結果仍正常回傳
         }

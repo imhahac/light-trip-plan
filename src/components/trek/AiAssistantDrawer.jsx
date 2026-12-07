@@ -340,12 +340,12 @@ export default function AiAssistantDrawer() {
                                         <div className="mt-1 flex flex-wrap items-center gap-1 max-w-[88%] text-[10px]">
                                             {m.grounding?.d1Facts && (
                                                 <span className="px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200/80 font-semibold">
-                                                    ✓ 行程事實
+                                                    ✓ {t('ai.badgeTripFacts')}
                                                 </span>
                                             )}
                                             {m.grounding?.transitousVerified && (
                                                 <span className="px-1.5 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200/80 font-semibold">
-                                                    ✓ Transitous 實查路線
+                                                    ✓ {t('ai.badgeTransitous')}
                                                 </span>
                                             )}
                                             {m.model && (
@@ -384,12 +384,12 @@ export default function AiAssistantDrawer() {
                                                                 </span>
                                                                 {prop.osmVerified === true && (
                                                                     <span className="px-1.5 py-0.5 rounded bg-emerald-100 text-emerald-800 text-[10px] font-bold">
-                                                                        ✓ OSM 實地驗證
+                                                                        ✓ {t('ai.badgeOsmVerified')}
                                                                     </span>
                                                                 )}
                                                                 {prop.osmVerified === false && (
                                                                     <span className="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 text-[10px] font-bold">
-                                                                        ⚠️ OSM 查無座標
+                                                                        ⚠️ {t('ai.badgeOsmUnverified')}
                                                                     </span>
                                                                 )}
                                                             </div>

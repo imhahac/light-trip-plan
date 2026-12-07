@@ -36,7 +36,7 @@ export function buildCompactTripContext({ activeTrip, dayPlans = [], places = []
     if (Array.isArray(todos) && todos.length > 0) {
         lines.push(`行前待辦事項 (共 ${todos.length} 筆)：`);
         for (const td of todos.slice(0, 15)) {
-            const status = td.completed ? '已完成' : '未完成';
+            const status = (td.completed ?? td.isDone) ? '已完成' : '未完成';
             const due = td.dueDate ? ` (截止:${String(td.dueDate).slice(0, 10)})` : '';
             lines.push(`- [${status}] ${td.title || '未命名待辦'}${due}`);
         }
@@ -252,41 +252,51 @@ export async function buildTransitGroundingHint(message, places = [], dayPlans =
 
 /**
  * 新行程提案實地驗證：透過 OSM Nominatim 驗證 AI 建議的景點名稱與位置，
- * 自動補齊真實座標 (lat/lng) 與標準化地址；若查無結果則標記 osmVerified: false 供用戶把關。
+ * 自動補齊真實座標 (lat/lng) 與標準化地址；採每批併發 2 筆、上限 5 筆以防觸發 Nominatim 429 限流。
  */
 export async function verifyAiProposalsWithOsm(proposals = [], biasCenter = null) {
     if (!Array.isArray(proposals) || proposals.length === 0) return [];
-    const verified = await Promise.all(
-        proposals.slice(0, 8).map(async (prop) => {
-            if (!prop || (prop.action !== 'add_place' && prop.action !== 'add_collection')) {
-                return prop;
-            }
-            const name = String(prop.payload?.name || '').trim();
-            if (!name) return prop;
-            const query = prop.payload?.address ? `${name} ${prop.payload.address}` : name;
-            let hit = await geocodeUnknownPlace(query, biasCenter);
-            if (!hit && prop.payload?.address) {
-                hit = await geocodeUnknownPlace(name, biasCenter);
-            }
-            if (!hit) {
+    const targetList = proposals.slice(0, 8);
+    const out = [];
+    let verifiedBudget = 5;
+
+    for (let i = 0; i < targetList.length; i += 2) {
+        const chunk = targetList.slice(i, i + 2);
+        const chunkRes = await Promise.all(
+            chunk.map(async (prop) => {
+                if (!prop || (prop.action !== 'add_place' && prop.action !== 'add_collection')) {
+                    return prop;
+                }
+                if (verifiedBudget <= 0) return prop;
+                verifiedBudget -= 1;
+                const name = String(prop.payload?.name || '').trim();
+                if (!name) return prop;
+                const query = prop.payload?.address ? `${name} ${prop.payload.address}` : name;
+                let hit = await geocodeUnknownPlace(query, biasCenter);
+                if (!hit && prop.payload?.address) {
+                    hit = await geocodeUnknownPlace(name, biasCenter);
+                }
+                if (!hit) {
+                    return {
+                        ...prop,
+                        osmVerified: false,
+                    };
+                }
                 return {
                     ...prop,
-                    osmVerified: false,
+                    osmVerified: true,
+                    payload: {
+                        ...prop.payload,
+                        lat: hit.lat,
+                        lng: hit.lng,
+                        address: prop.payload.address || hit.address || '',
+                    },
                 };
-            }
-            return {
-                ...prop,
-                osmVerified: true,
-                payload: {
-                    ...prop.payload,
-                    lat: hit.lat,
-                    lng: hit.lng,
-                    address: prop.payload.address || hit.address || '',
-                },
-            };
-        })
-    );
-    return verified;
+            })
+        );
+        out.push(...chunkRes);
+    }
+    return out;
 }
 
 /**
@@ -317,9 +327,17 @@ export function sanitizeAiProposals(rawProposals) {
     return valid.slice(0, 8);
 }
 
+function stripAiThinkingTags(rawText) {
+    if (typeof rawText !== 'string') return '';
+    return rawText
+        .replace(/<think>[\s\S]*?<\/think>/gi, '')
+        .replace(/<think>[\s\S]*$/i, '')
+        .trim();
+}
+
 function extractPartialReply(rawText) {
     if (typeof rawText !== 'string') return '';
-    const stripped = rawText.replace(/^```(?:json)?\s*/i, '').trim();
+    const stripped = stripAiThinkingTags(rawText).replace(/^```(?:json)?\s*/i, '').trim();
     const keyMatch = stripped.match(/"reply"\s*:\s*"/);
     if (!keyMatch || keyMatch.index === undefined) return '';
     const startIdx = keyMatch.index + keyMatch[0].length;
@@ -353,7 +371,7 @@ export function cleanAiReplyText(rawText, parsed = null) {
     if (parsed && typeof parsed === 'object' && parsed.reply !== undefined && parsed.reply !== null) {
         reply = typeof parsed.reply === 'string' ? parsed.reply : JSON.stringify(parsed.reply);
     } else if (typeof rawText === 'string') {
-        const trimmed = rawText.trim();
+        const trimmed = stripAiThinkingTags(rawText);
         const nestedParsed = extractJson(trimmed);
         if (nestedParsed?.reply) {
             reply = typeof nestedParsed.reply === 'string' ? nestedParsed.reply : JSON.stringify(nestedParsed.reply);
@@ -364,7 +382,7 @@ export function cleanAiReplyText(rawText, parsed = null) {
         reply = String(rawText);
     }
 
-    reply = reply
+    reply = stripAiThinkingTags(reply)
         .replace(/\\n/g, '\n')
         .replace(/^\s*summary\s*[:：]\s*/gim, '')
         .trim();
@@ -595,7 +613,7 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
             title: String(payload.title).trim(),
             dueDate: String(payload.dueDate || '').slice(0, 10),
             priority: ['low', 'medium', 'high'].includes(payload.priority) ? payload.priority : 'medium',
-            isDone: false,
+            completed: false,
         });
         return async () => {
             await todoRepo.delete(id);

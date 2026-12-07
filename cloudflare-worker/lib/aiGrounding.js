@@ -74,14 +74,16 @@ export function buildServerTripFacts(payload = {}, userMessage = "") {
   lines.push(`行前待辦事項 (共 ${todos.length} 筆):`);
   if (todos.length > 0) {
     for (const td of todos.slice(0, 20)) {
-      const status = td.completed ? "已完成" : "未完成";
+      const status = (td.completed ?? td.isDone) ? "已完成" : "未完成";
       const due = td.dueDate ? ` | 截止:${String(td.dueDate).slice(0, 10)}` : "";
       const owner = td.assignee ? ` | 負責:${td.assignee}` : "";
       lines.push(`- [${status}] ${td.title || "未命名待辦"}${due}${owner}`);
     }
   }
 
-  const packingItems = Array.isArray(payload.packingItems) ? payload.packingItems : [];
+  const packingItems = Array.isArray(payload.packingItems) && payload.packingItems.length > 0
+    ? payload.packingItems
+    : (Array.isArray(payload.packing) ? payload.packing : []);
   if (packingItems.length > 0) {
     const packed = packingItems.filter((x) => x?.isPacked).length;
     const unpackedNames = packingItems
