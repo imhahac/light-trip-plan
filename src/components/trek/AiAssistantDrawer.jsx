@@ -19,6 +19,53 @@ import { resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 
+/**
+ * 輕量安全文字格式化（支援 **粗體**、`行內程式碼`、編號清單與項目符號，零 XSS 風險）
+ */
+function renderInlineFormatting(line) {
+    const parts = String(line || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
+    return parts.map((part, idx) => {
+        if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+            return <strong key={idx} className="font-bold text-slate-900">{part.slice(2, -2)}</strong>;
+        }
+        if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
+            return <code key={idx} className="px-1 py-0.5 rounded bg-slate-200/70 font-mono text-[11px]">{part.slice(1, -1)}</code>;
+        }
+        return <React.Fragment key={idx}>{part}</React.Fragment>;
+    });
+}
+
+function FormattedAiMessage({ text }) {
+    const lines = String(text || '').split(/\r?\n/);
+    return (
+        <div className="space-y-1.5">
+            {lines.map((rawLine, idx) => {
+                const line = rawLine.trim();
+                if (!line) return <div key={idx} className="h-1" />;
+                const numMatch = line.match(/^(\d+[.)、])\s*(.+)$/);
+                if (numMatch) {
+                    return (
+                        <div key={idx} className="flex items-start gap-1.5 pl-0.5">
+                            <span className="font-bold text-indigo-600 shrink-0 font-mono">{numMatch[1]}</span>
+                            <span className="flex-1 min-w-0 break-words">{renderInlineFormatting(numMatch[2])}</span>
+                        </div>
+                    );
+                }
+                const bulletMatch = line.match(/^[-•*]\s+(.+)$/);
+                if (bulletMatch) {
+                    return (
+                        <div key={idx} className="flex items-start gap-1.5 pl-1">
+                            <span className="text-indigo-500 font-bold shrink-0">•</span>
+                            <span className="flex-1 min-w-0 break-words">{renderInlineFormatting(bulletMatch[1])}</span>
+                        </div>
+                    );
+                }
+                return <p key={idx} className="break-words">{renderInlineFormatting(line)}</p>;
+            })}
+        </div>
+    );
+}
+
 const UNDO_WINDOW_MS = 15 * 60 * 1000;
 
 export default function AiAssistantDrawer() {
@@ -262,13 +309,17 @@ export default function AiAssistantDrawer() {
                             {messages.map((m) => (
                                 <div key={m.id} className={`flex flex-col ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
                                     <div
-                                        className={`max-w-[88%] px-3 py-2 rounded-2xl text-xs whitespace-pre-wrap leading-relaxed ${
+                                        className={`max-w-[88%] px-3 py-2 rounded-2xl text-xs leading-relaxed ${
                                             m.role === 'user'
-                                                ? 'bg-indigo-600 text-white rounded-br-sm'
+                                                ? 'bg-indigo-600 text-white rounded-br-sm whitespace-pre-wrap'
                                                 : 'bg-slate-100 text-slate-800 rounded-bl-sm'
                                         }`}
                                     >
-                                        {m.id === 'welcome' ? welcomeText : m.text}
+                                        {m.id === 'welcome'
+                                            ? welcomeText
+                                            : m.role === 'user'
+                                                ? m.text
+                                                : <FormattedAiMessage text={m.text} />}
                                     </div>
 
                                     {Array.isArray(m.docSources) && m.docSources.length > 0 && (

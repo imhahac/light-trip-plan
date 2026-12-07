@@ -62,6 +62,88 @@ export function sanitizeAiProposals(rawProposals) {
     return valid.slice(0, 8);
 }
 
+function extractPartialReply(rawText) {
+    if (typeof rawText !== 'string') return '';
+    const stripped = rawText.replace(/^```(?:json)?\s*/i, '').trim();
+    const keyMatch = stripped.match(/"reply"\s*:\s*"/);
+    if (!keyMatch || keyMatch.index === undefined) return '';
+    const startIdx = keyMatch.index + keyMatch[0].length;
+    let out = '';
+    let escaped = false;
+    for (let i = startIdx; i < stripped.length; i++) {
+        const ch = stripped[i];
+        if (escaped) {
+            if (ch === 'n') out += '\n';
+            else if (ch === 'r') out += '\r';
+            else if (ch === 't') out += '\t';
+            else out += ch;
+            escaped = false;
+            continue;
+        }
+        if (ch === '\\') {
+            escaped = true;
+            continue;
+        }
+        if (ch === '"') break;
+        out += ch;
+    }
+    return out.trim();
+}
+
+/**
+ * 雙重防護清理 AI 回覆：剝除殘留 {"reply": "..."} 外殼、還原跳脫換行並截斷跳針重複列舉
+ */
+export function cleanAiReplyText(rawText, parsed = null) {
+    let reply = '';
+    if (parsed && typeof parsed === 'object' && parsed.reply !== undefined && parsed.reply !== null) {
+        reply = typeof parsed.reply === 'string' ? parsed.reply : JSON.stringify(parsed.reply);
+    } else if (typeof rawText === 'string') {
+        const trimmed = rawText.trim();
+        const nestedParsed = extractJson(trimmed);
+        if (nestedParsed?.reply) {
+            reply = typeof nestedParsed.reply === 'string' ? nestedParsed.reply : JSON.stringify(nestedParsed.reply);
+        } else {
+            reply = extractPartialReply(trimmed) || trimmed;
+        }
+    } else if (rawText !== undefined && rawText !== null) {
+        reply = String(rawText);
+    }
+
+    reply = reply.replace(/\\n/g, '\n').trim();
+    if (!reply) return '';
+
+    const lines = reply.split(/\r?\n/);
+    const deduped = [];
+    const seenNormalized = new Set();
+    let numberedCount = 0;
+    let truncated = false;
+
+    for (const line of lines) {
+        const t = line.trim();
+        const isNumbered = /^\d+[.)、]\s*/.test(t);
+        const norm = t.replace(/^\d+[.)、]\s*/, '').replace(/\s+/g, ' ').toLowerCase();
+        if (norm && norm.length >= 8 && seenNormalized.has(norm)) {
+            truncated = true;
+            break;
+        }
+        if (isNumbered) {
+            numberedCount += 1;
+            if (numberedCount > 8) {
+                truncated = true;
+                break;
+            }
+        }
+        if (norm) seenNormalized.add(norm);
+        deduped.push(line);
+    }
+
+    let result = deduped.join('\n').trim();
+    if (truncated && result) {
+        result += '\n\n（已自動精簡重複／過多列舉方案）';
+    }
+    return result;
+}
+
 function extractJson(text) {
     const str = String(text || '').trim();
     const fence = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
@@ -110,7 +192,7 @@ export async function askTripAssistant({
         if (!res.ok) throw new Error(data.error || `Workers AI 對話失敗 (HTTP ${res.status})`);
         return {
             provider: 'workers-ai',
-            reply: data.reply || '',
+            reply: cleanAiReplyText(data.reply || ''),
             proposals: sanitizeAiProposals(data.proposals),
             docSources: Array.isArray(data.docSources) ? data.docSources : [],
             remainingToday: data.remainingToday,
@@ -152,7 +234,7 @@ export async function askTripAssistant({
                 return {
                     provider: 'gemini',
                     model,
-                    reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+                    reply: cleanAiReplyText(raw, parsed),
                     proposals: sanitizeAiProposals(parsed?.proposals),
                 };
             }
@@ -186,7 +268,7 @@ export async function askTripAssistant({
                 return {
                     provider: 'openai',
                     model,
-                    reply: parsed?.reply ? String(parsed.reply) : raw.trim(),
+                    reply: cleanAiReplyText(raw, parsed),
                     proposals: sanitizeAiProposals(parsed?.proposals),
                 };
             }

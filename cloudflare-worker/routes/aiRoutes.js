@@ -12,6 +12,7 @@ import {
   getTaipeiDateStr,
   base64ToUint8Array,
   extractJsonObjectFromText,
+  cleanAiChatReply,
   trackMetric,
   sanitizeChannel,
   checkNativeRateLimit,
@@ -519,7 +520,8 @@ export async function handleAiRoutes({ request, env, url, json }) {
               {
                 role: "system",
                 content:
-                  "You are a concise Traditional Chinese travel planning assistant for Light Trip Plan. " +
+                  "You are a concise, well-organized Traditional Chinese travel planning assistant for Light Trip Plan. " +
+                  "Format \"reply\" clearly using short paragraphs, bullet points, or at most 3 numbered options (<= 300 Chinese characters total; NEVER repeat or list endless route permutations). " +
                   "Return ONLY valid JSON with shape: {\"reply\": string, \"proposals\": Array}. " +
                   "Only include proposals when the user asks to add/modify something. Allowed proposal actions: " +
                   "\"add_place\" (payload: {dayIndex: number, name: string, time?: string, address?: string, notes?: string}), " +
@@ -533,7 +535,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
                 content: `Trip Context:\n${tripContext || "(none)"}${docContextBlock}\n\nUser Request:\n${userMessage}`,
               },
             ],
-            max_tokens: 768,
+            max_tokens: 1024,
+            temperature: 0.3,
+            repetition_penalty: 1.15,
           },
         }));
       } catch (err) {
@@ -543,9 +547,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
 
       const rawText = aiResp?.response ?? (typeof aiResp === "string" ? aiResp : JSON.stringify(aiResp));
       const parsed = extractJsonObjectFromText(rawText);
-      const reply = parsed?.reply
-        ? (typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply))
-        : (typeof rawText === "string" ? rawText.trim() : JSON.stringify(rawText));
+      const reply = cleanAiChatReply(rawText, parsed);
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
       auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, remaining: quota.remaining });

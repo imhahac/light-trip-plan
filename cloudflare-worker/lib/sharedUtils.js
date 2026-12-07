@@ -372,6 +372,95 @@ function extractJsonObjectFromText(rawText) {
   }
 }
 
+/**
+ * 當 AI 輸出因達到 max_tokens 被截斷（無法通過 JSON.parse）時，
+ * 以字元狀態機搶救 `"reply": "..."` 中的已生成文字並還原跳脫換行，避免將原始 JSON 外殼露給使用者。
+ */
+function extractPartialReplyFromText(rawText) {
+  if (typeof rawText !== "string") return "";
+  const stripped = rawText.replace(/^```(?:json)?\s*/i, "").trim();
+  const keyMatch = stripped.match(/"reply"\s*:\s*"/);
+  if (!keyMatch || keyMatch.index === undefined) return "";
+  const startIdx = keyMatch.index + keyMatch[0].length;
+  let out = "";
+  let escaped = false;
+  for (let i = startIdx; i < stripped.length; i++) {
+    const ch = stripped[i];
+    if (escaped) {
+      if (ch === "n") out += "\n";
+      else if (ch === "r") out += "\r";
+      else if (ch === "t") out += "\t";
+      else out += ch;
+      escaped = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escaped = true;
+      continue;
+    }
+    if (ch === '"') {
+      break;
+    }
+    out += ch;
+  }
+  return out.trim();
+}
+
+/**
+ * 清理 AI 對話回覆：
+ * 1. 優先取 parsed.reply；若 JSON 被截斷則搶救 partial reply
+ * 2. 過濾重複跳針行（如模型無限排列組合 1..37 條），並限制過度冗長的編號清單
+ */
+function cleanAiChatReply(rawText, parsed = null) {
+  let reply = "";
+  if (parsed && typeof parsed === "object" && parsed.reply !== undefined && parsed.reply !== null) {
+    reply = typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply);
+  } else if (typeof rawText === "string") {
+    reply = extractPartialReplyFromText(rawText) || rawText.trim();
+  } else if (rawText !== undefined && rawText !== null) {
+    reply = JSON.stringify(rawText);
+  }
+
+  reply = reply.replace(/\\n/g, "\n").trim();
+  if (!reply) return "";
+
+  const lines = reply.split(/\r?\n/);
+  const deduped = [];
+  const seenNormalized = new Set();
+  let numberedCount = 0;
+  let truncatedByLoop = false;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    const isNumbered = /^\d+[.)、]\s*/.test(trimmed);
+    const norm = trimmed
+      .replace(/^\d+[.)、]\s*/, "")
+      .replace(/\s+/g, " ")
+      .toLowerCase();
+
+    if (norm && norm.length >= 8 && seenNormalized.has(norm)) {
+      truncatedByLoop = true;
+      break;
+    }
+    if (isNumbered) {
+      numberedCount += 1;
+      // 模型若陷入排列組合跳針，超過 8 條直接截斷避免洗版
+      if (numberedCount > 8) {
+        truncatedByLoop = true;
+        break;
+      }
+    }
+    if (norm) seenNormalized.add(norm);
+    deduped.push(line);
+  }
+
+  let result = deduped.join("\n").trim();
+  if (truncatedByLoop && result) {
+    result += "\n\n（已自動精簡重複／過多列舉方案）";
+  }
+  return result;
+}
+
 
 function trackMetric(env, {
   event = "request",
@@ -699,6 +788,8 @@ export {
   getChineseWeekday,
   base64ToUint8Array,
   extractJsonObjectFromText,
+  extractPartialReplyFromText,
+  cleanAiChatReply,
   trackMetric,
   sanitizeChannel,
   mergeItemsById,
