@@ -7,10 +7,8 @@
  *   t('vacay.bridgeRatio', { leave: 1, total: 4 })
  *   t('header.online', '線上') // backward-compatible string fallback
  */
-import React, { createContext, useContext, useState, useCallback, useMemo, useEffect } from 'react';
+import React, { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import zhTW from './locales/zh-TW.json';
-import en from './locales/en.json';
-import ja from './locales/ja.json';
 
 const STORAGE_KEY = 'ltp_locale';
 
@@ -20,10 +18,15 @@ export const SUPPORTED_LOCALES = [
     { code: 'ja', label: '日本語' },
 ];
 
+const SUPPORTED_CODES = new Set(SUPPORTED_LOCALES.map((l) => l.code));
+
+const LOCALE_LOADERS = {
+    en: () => import('./locales/en.json'),
+    ja: () => import('./locales/ja.json'),
+};
+
 export const DICTIONARIES = {
     'zh-TW': zhTW,
-    en,
-    ja,
 };
 
 function interpolate(template, params) {
@@ -61,22 +64,36 @@ export function I18nProvider({ children }) {
     const [locale, setLocaleState] = useState(() => {
         try {
             const saved = typeof window !== 'undefined' ? window.localStorage?.getItem(STORAGE_KEY) : null;
-            if (saved && DICTIONARIES[saved]) return saved;
+            if (saved && SUPPORTED_CODES.has(saved)) return saved;
         } catch {
             // ignore storage errors
         }
         return 'zh-TW';
     });
+    const [dictVersion, setDictVersion] = useState(0);
+    const latestLocaleRef = useRef(locale);
 
     useEffect(() => {
         if (typeof document !== 'undefined') {
             document.documentElement.lang = locale;
         }
+        if (locale !== 'zh-TW' && !DICTIONARIES[locale] && LOCALE_LOADERS[locale]) {
+            let active = true;
+            LOCALE_LOADERS[locale]()
+                .then((mod) => {
+                    DICTIONARIES[locale] = mod.default || mod;
+                    if (active) setDictVersion((v) => v + 1);
+                })
+                .catch(() => {});
+            return () => { active = false; };
+        }
+        return undefined;
     }, [locale]);
 
+    // 切換語系前先預載目標語系字典，避免 ja → en 期間短暫閃回 zh-TW
     const setLocale = useCallback((next) => {
-        if (!DICTIONARIES[next]) return;
-        setLocaleState(next);
+        if (!SUPPORTED_CODES.has(next)) return;
+        latestLocaleRef.current = next;
         try {
             if (typeof window !== 'undefined') {
                 window.localStorage?.setItem(STORAGE_KEY, next);
@@ -84,11 +101,31 @@ export function I18nProvider({ children }) {
         } catch {
             // ignore
         }
+        if (next === 'zh-TW' || DICTIONARIES[next] || !LOCALE_LOADERS[next]) {
+            setLocaleState(next);
+            return;
+        }
+        LOCALE_LOADERS[next]()
+            .then((mod) => {
+                DICTIONARIES[next] = mod.default || mod;
+                if (latestLocaleRef.current === next) {
+                    setLocaleState(next);
+                    setDictVersion((v) => v + 1);
+                }
+            })
+            .catch(() => {
+                if (latestLocaleRef.current === next) {
+                    setLocaleState(next);
+                }
+            });
     }, []);
 
     const t = useCallback(
-        (key, paramsOrFallback, fallback) => resolveKey(locale, key, paramsOrFallback, fallback),
-        [locale]
+        (key, paramsOrFallback, fallback) => {
+            void dictVersion;
+            return resolveKey(locale, key, paramsOrFallback, fallback);
+        },
+        [locale, dictVersion]
     );
 
     const value = useMemo(

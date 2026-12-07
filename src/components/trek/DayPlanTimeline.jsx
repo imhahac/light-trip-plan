@@ -9,46 +9,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { 
-    Calendar, 
-    Plus, 
-    Sparkles, 
-    Lock, 
-    Unlock, 
-    ArrowUp, 
-    ArrowDown, 
-    Trash2, 
-    MapPin, 
-    ExternalLink, 
-    Navigation, 
-    Search, 
-    Loader2, 
-    Check, 
-    FileText,
-    BookOpen,
-    Plane,
-    Hotel,
-    Ticket,
-    Tag,
-    Building2,
-    Edit2,
-    Undo2,
-    Redo2,
-    Train,
-    Car,
-    Compass,
-    Copy,
-    GripVertical,
-    AlertTriangle,
-    Clock,
-    Umbrella,
-    ThumbsUp,
-    ArrowLeftRight,
-    Timer,
-    Shirt,
-    ChevronDown,
-    ChevronUp
-} from 'lucide-react';
+import { Sparkles, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
@@ -60,37 +21,26 @@ import {
     mergeFilteredDayPlaces,
     normalizeMembers,
 } from '../../utils/memberFilter';
-import { placeItemRepo, dayPlanRepo, packingRepo, collectionRepo } from '../../services/db';
-import { optimizeRouteWith2Opt, calculateTotalRouteDistance } from '../../services/map/tspService';
-import { getOSRMRoute, getMultiLegRoute, getGoogleMapsRouteUrl } from '../../services/map/routeService';
+import { placeItemRepo, packingRepo, collectionRepo } from '../../services/db';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
 import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
-import { getDayNavigationLinks, getPlaceNavigationLinks } from '../../services/map/navigationLinks';
-import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../../services/map/transitousService';
+import { getDayNavigationLinks } from '../../services/map/navigationLinks';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
-import { getOutfitAdvice, isPackingItemDuplicate } from '../../services/weather/outfitAdvisorService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES } from '../../utils/geoUtils';
 import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
-import { hasTimeInversion, sortPlacesByTime, insertPlaceByTime } from '../../utils/placeTimeSort';
+import { sortPlacesByTime, insertPlaceByTime } from '../../utils/placeTimeSort';
 import { recalculateDayTimeline } from '../../utils/placeDurationCascade';
-import {
-    resolveVoterId,
-    addAlternativeToPlace,
-    removeAlternativeFromPlace,
-    toggleAlternativeVote,
-    swapPlaceWithAlternative,
-} from '../../utils/placeAlternatives';
-import {
-    normalizeOpeningHours,
-    evaluateOpeningHours,
-    fetchOsmOpeningHours,
-} from '../../services/places/openingHoursService';
-import { getStoredTeamUser } from '../../services/auth/teamAuthService';
-import { copyToClipboard } from '../../utils/clipboard';
+import { normalizeOpeningHours, fetchOsmOpeningHours } from '../../services/places/openingHoursService';
 import { TaxiCardModal } from './TaxiCardModal';
+import RainyPlanBBanner from './RainyPlanBBanner';
+import DayTabsStrip from './DayTabsStrip';
+import DayTimelineToolbar from './DayTimelineToolbar';
+import DayTransitPanel from './DayTransitPanel';
+import DayPlaceCard from './DayPlaceCard';
+import { useDayTimelineActions } from '../../hooks/useDayTimelineActions';
 import DayWeatherAndHotelHeader from './timeline/DayWeatherAndHotelHeader';
 import DayReservationsBanner from './timeline/DayReservationsBanner';
 import AddPlaceModal from './timeline/AddPlaceModal';
@@ -436,144 +386,7 @@ export default function DayPlanTimeline({
         }
     };
 
-    // v0.5.0 功能 #1：工具列「⏱️ 依停留重算」骨牌重算（支援 Ctrl+Z 復原）
-    const handleRecalculateTimeline = async () => {
-        const fullPlaces = dayPlacesMap[selectedDayIndex] || [];
-        const visiblePlaces = filterItemsByMember(fullPlaces, activeMemberFilter);
-        if (visiblePlaces.length < 2) {
-            toast.info('至少需要 2 個景點才能依停留時間重算時間軸');
-            return;
-        }
-        const beforeSnapshot = fullPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const cascadeRes = recalculateDayTimeline(visiblePlaces, legStatsMap);
-        const warnMap = {};
-        cascadeRes.warnings.forEach((w) => { warnMap[w.placeId] = w; });
-        setCascadeWarningsMap(warnMap);
-
-        if (cascadeRes.changedCount === 0 && cascadeRes.warnings.length === 0) {
-            toast.info('目前各站時間已與停留／交通時間吻合，無須調整');
-            return;
-        }
-
-        const dayIdx = selectedDayIndex;
-        const afterSnapshot = mergeFilteredDayPlaces(fullPlaces, cascadeRes.places, activeMemberFilter);
-        await undoManagerRef.current.push({
-            label: '依停留重算時間軸',
-            execute: async () => {
-                await placeItemRepo.saveBatch(afterSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
-            },
-            undo: async () => {
-                await placeItemRepo.saveBatch(beforeSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
-                setCascadeWarningsMap({});
-            },
-        }, true);
-
-        const collisionCount = cascadeRes.warnings.filter((w) => w.type === 'locked_collision').length;
-        if (collisionCount > 0) {
-            toast.warning(`已重算 ${cascadeRes.changedCount} 個站點，但有 ${collisionCount} 個鎖定站可能趕不上（已亮橘燈提醒，可 Ctrl+Z 復原）`);
-        } else {
-            toast.success(`已依停留與交通時間重算 ${cascadeRes.changedCount} 個站點（可按 Ctrl+Z 復原）`);
-        }
-    };
-
-    // v0.5.0 功能 #2：雨天備案 Plan B 管理與旅伴投票
-    const currentVoterId = useMemo(() => {
-        const teamUser = getStoredTeamUser();
-        return resolveVoterId(teamUser?.email || '');
-    }, []);
-
-    const handleAddAlternative = async (place) => {
-        const name = newAltName.trim();
-        if (!name) return;
-        const updated = addAlternativeToPlace(place, { name, notes: newAltNotes.trim() });
-        await placeItemRepo.save(updated);
-        setDayPlacesMap((prev) => ({
-            ...prev,
-            [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) => (p.id === place.id ? updated : p)),
-        }));
-        setNewAltName('');
-        setNewAltNotes('');
-        setAddingAltPlaceId(null);
-        setExpandedAltPlaceIds((prev) => ({ ...prev, [place.id]: true }));
-        toast.success(`已新增 Plan B 備案：${name}`);
-    };
-
-    const handleRemoveAlternative = async (place, altId) => {
-        const updated = removeAlternativeFromPlace(place, altId);
-        await placeItemRepo.save(updated);
-        setDayPlacesMap((prev) => ({
-            ...prev,
-            [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) => (p.id === place.id ? updated : p)),
-        }));
-    };
-
-    const handleToggleAltVote = async (place, altId) => {
-        const updated = toggleAlternativeVote(place, altId, currentVoterId);
-        await placeItemRepo.save(updated);
-        setDayPlacesMap((prev) => ({
-            ...prev,
-            [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) => (p.id === place.id ? updated : p)),
-        }));
-    };
-
-    const handleSwapAlternative = async (place, altId) => {
-        const beforePlace = { ...place };
-        const swapped = swapPlaceWithAlternative(place, altId);
-        const dayIdx = selectedDayIndex;
-        await undoManagerRef.current.push({
-            label: `切換 Plan B：${swapped.name}`,
-            execute: async () => {
-                await placeItemRepo.save(swapped);
-                setDayPlacesMap((prev) => ({
-                    ...prev,
-                    [dayIdx]: (prev[dayIdx] || []).map((p) => (p.id === swapped.id ? swapped : p)),
-                }));
-            },
-            undo: async () => {
-                await placeItemRepo.save(beforePlace);
-                setDayPlacesMap((prev) => ({
-                    ...prev,
-                    [dayIdx]: (prev[dayIdx] || []).map((p) => (p.id === beforePlace.id ? beforePlace : p)),
-                }));
-            },
-        }, true);
-        toast.success(`已將「${swapped.name}」切換為主行程（原「${beforePlace.name}」退回備案，可 Ctrl+Z 復原）`);
-    };
-
-    // v0.5.0 功能 #8：穿搭建議一鍵加入行李清單（R-04 對齊 packingRepo + itemName 去重）
-    const handleAddOutfitPackingItem = async (suggested) => {
-        if (!activeTrip?.id || !suggested?.itemName) return;
-        setAddingPackingName(suggested.itemName);
-        try {
-            const existing = await packingRepo.getByTrip(activeTrip.id);
-            if (isPackingItemDuplicate(existing, suggested.itemName)) {
-                toast.info(`行李清單中已有「${suggested.itemName}」`);
-                return;
-            }
-            const newPackItem = {
-                id: `pack_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-                tripId: activeTrip.id,
-                category: suggested.category || 'clothes',
-                itemName: suggested.itemName,
-                notes: suggested.notes || '',
-                isPacked: false,
-                assignee: '全體',
-                visibilityTier: 'all',
-                weightGrams: Number(suggested.weightGrams) || 150,
-                bagName: '隨身背包',
-                createdAt: Date.now(),
-            };
-            await packingRepo.save(newPackItem);
-            setExistingPackingItems((prev) => [...prev, newPackItem]);
-            toast.success(`已將「${suggested.itemName}」加入行李清單`);
-        } catch (err) {
-            toast.error(`加入行李清單失敗：${err?.message || '請稍後再試'}`);
-        } finally {
-            setAddingPackingName(null);
-        }
-    };
+    // ── 依停留重算、Plan B、穿搭、排序、最佳化與路線動作（U4 抽離為 useDayTimelineActions） ──
 
     // 快速換日（直接由卡片選取，若有時間則自動依時間插入，支援 Ctrl+Z 復原）
     const handleQuickMoveDay = async (place, targetDayIndex) => {
@@ -890,138 +703,69 @@ export default function DayPlanTimeline({
 
     const currentWeather = weatherMap[activeDayInfo.date];
 
-    // ── 景點操作 ──────────────────────────────────────────────────────────
-
-    const handleToggleLock = async (place) => {
-        const updated = { ...place, isLocked: !place.isLocked };
-        await placeItemRepo.save(updated);
-        setDayPlacesMap(prev => ({
-            ...prev,
-            [selectedDayIndex]: prev[selectedDayIndex].map(p => p.id === place.id ? updated : p)
-        }));
-    };
-
-    const handleUndo = useCallback(async () => {
-        try {
-            const cmd = await undoManagerRef.current.undo();
-            if (cmd) toast.info(`${t('undo.undone', '已復原上一步操作')}：${cmd.label}`);
-        } catch (err) {
-            logger.error('Undo failed:', err);
-            toast.error('復原操作失敗');
-        }
-    }, [t]);
-
-    const handleRedo = useCallback(async () => {
-        try {
-            const cmd = await undoManagerRef.current.redo();
-            if (cmd) toast.info(`${t('undo.redone', '已重做操作')}：${cmd.label}`);
-        } catch (err) {
-            logger.error('Redo failed:', err);
-            toast.error('重做操作失敗');
-        }
-    }, [t]);
-
-    // 快捷鍵支援 Ctrl/Cmd+Z 與 Ctrl/Cmd+Shift+Z
-    useEffect(() => {
-        const onKeyDown = (e) => {
-            if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z' && !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) {
-                e.preventDefault();
-                if (e.shiftKey) {
-                    handleRedo();
-                } else {
-                    handleUndo();
-                }
-            }
-        };
-        window.addEventListener('keydown', onKeyDown);
-        return () => window.removeEventListener('keydown', onKeyDown);
-    }, [handleUndo, handleRedo]);
-
-    const handleMoveOrder = async (index, direction) => {
-        const targetIndex = index + direction;
-        if (targetIndex < 0 || targetIndex >= activeDayPlaces.length) return;
-
-        const dayIdx = selectedDayIndex;
-        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const updatedVisible = [...activeDayPlaces];
-        const [moved] = updatedVisible.splice(index, 1);
-        updatedVisible.splice(targetIndex, 0, moved);
-        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, updatedVisible, activeMemberFilter);
-
-        await undoManagerRef.current.push({
-            label: `調整順序 (${moved.name})`,
-            execute: async () => {
-                await placeItemRepo.saveBatch(afterSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
-            },
-            undo: async () => {
-                await placeItemRepo.saveBatch(beforeSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
-            },
-        }, true);
-    };
-
-    const handleDeletePlace = async (id) => {
-        const dayIdx = selectedDayIndex;
-        const target = activeDayPlaces.find((p) => p.id === id);
-        if (!target) return;
-
-        await undoManagerRef.current.push({
-            label: `刪除景點 (${target.name})`,
-            execute: async () => {
-                await placeItemRepo.delete(id);
-                setDayPlacesMap((prev) => ({
-                    ...prev,
-                    [dayIdx]: (prev[dayIdx] || []).filter((p) => p.id !== id),
-                }));
-            },
-            undo: async () => {
-                await placeItemRepo.save(target);
-                setDayPlacesMap((prev) => {
-                    const restored = [...(prev[dayIdx] || []), target].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
-                    return { ...prev, [dayIdx]: restored };
-                });
-            },
-        }, true);
-        toast.info(`景點「${target.name}」已移除（可按 Ctrl+Z 復原）`);
-    };
-
-    const handleQueryTransit = async () => {
-        if (activeDayPlaces.length < 2) {
-            toast.info('至少需要 2 個景點才能查詢大眾運輸路線');
-            return;
-        }
-        setIsQueryingTransit(true);
-        try {
-            const maxLegs = Math.min(activeDayPlaces.length - 1, 10);
-            const legPairs = [];
-            for (let i = 0; i < maxLegs; i++) {
-                legPairs.push({
-                    legIndex: i + 1,
-                    from: activeDayPlaces[i],
-                    to: activeDayPlaces[i + 1],
-                });
-            }
-            const results = await Promise.all(
-                legPairs.map(async ({ legIndex, from, to }) => {
-                    const res = await queryPublicTransitRoute(from, to);
-                    return {
-                        legIndex,
-                        fromName: from.name || `站點 ${legIndex}`,
-                        toName: to.name || `站點 ${legIndex + 1}`,
-                        ...res,
-                    };
-                })
-            );
-            setTransitResult({
-                totalLegs: results.length,
-                truncated: activeDayPlaces.length - 1 > maxLegs,
-                legs: results,
-            });
-        } finally {
-            setIsQueryingTransit(false);
-        }
-    };
+    // ── 每日排程動作（U4 抽離至 useDayTimelineActions Hook） ──────────────
+    const {
+        currentVoterId,
+        rainySwapPlan,
+        showRainyPlanBPreview,
+        setShowRainyPlanBPreview,
+        rainyCheckedMap,
+        setRainyCheckedMap,
+        rainySelectedAltMap,
+        setRainySelectedAltMap,
+        handleOpenRainyPlanBPreview,
+        handleConfirmBatchRainySwap,
+        handleRecalculateTimeline,
+        handleAddAlternative,
+        handleRemoveAlternative,
+        handleToggleAltVote,
+        handleSwapAlternative,
+        handleAddOutfitPackingItem,
+        handleToggleLock,
+        handleUndo,
+        handleRedo,
+        handleMoveOrder,
+        handleDeletePlace,
+        handleQueryTransit,
+        handleCalculateOSRM,
+        handleSortByTime,
+        handleOptimizeTSP,
+        handleDropOnPlace,
+        handleDropOnDayTab,
+        handleSetLegMode,
+    } = useDayTimelineActions({
+        activeTrip,
+        selectedDayIndex,
+        dayPlacesMap,
+        setDayPlacesMap,
+        fullActiveDayPlaces,
+        activeDayPlaces,
+        activeMemberFilter,
+        currentWeather,
+        legStatsMap,
+        setLegStatsMap,
+        setRouteStats,
+        setCascadeWarningsMap,
+        setExistingPackingItems,
+        setAddingPackingName,
+        setIsOptimizing,
+        setIsQueryingTransit,
+        setTransitResult,
+        setOpenLegPickerId,
+        draggedPlaceId,
+        setDraggedPlaceId,
+        setDragOverDayIdx,
+        newAltName,
+        setNewAltName,
+        newAltNotes,
+        setNewAltNotes,
+        setAddingAltPlaceId,
+        setExpandedAltPlaceIds,
+        undoManagerRef,
+        handleQuickMoveDay,
+        onRouteCalculated,
+        t,
+    });
 
     const roadTripSchedule = useMemo(() => {
         if (!roadTripEnabled || activeDayPlaces.length === 0) return null;
@@ -1045,145 +789,6 @@ export default function DayPlanTimeline({
         }
         return false;
     }, [activeDayPlaces]);
-
-    // ── 一鍵依預計時間排序（支援 Ctrl+Z 復原）──────────────────────────────
-    const handleSortByTime = async () => {
-        if (activeDayPlaces.length < 2) return;
-        const dayIdx = selectedDayIndex;
-        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const sortedVisible = sortPlacesByTime(activeDayPlaces);
-        const changed = sortedVisible.some((p, idx) => p.id !== activeDayPlaces[idx]?.id);
-        if (!changed) {
-            toast.info('目前景點已依時間順序排列');
-            return;
-        }
-        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, sortedVisible, activeMemberFilter);
-
-        setRouteStats(null);
-        setLegStatsMap({});
-        if (onRouteCalculated) onRouteCalculated(null);
-
-        await undoManagerRef.current.push({
-            label: '依時間排序',
-            execute: async () => {
-                await placeItemRepo.saveBatch(afterSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
-            },
-            undo: async () => {
-                await placeItemRepo.saveBatch(beforeSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
-            },
-        }, true);
-
-        toast.success('⏱️ 已依時間順序重新排列（可按 Ctrl+Z 復原）');
-    };
-
-    // ── 智慧 2-opt TSP 排程最佳化 ──────────────────────────────────────────
-
-    const handleOptimizeTSP = async () => {
-        if (activeDayPlaces.length < 3) {
-            toast.info('至少需要 3 個景點才能進行路徑最佳化');
-            return;
-        }
-
-        setIsOptimizing(true);
-        try {
-            const dayIdx = selectedDayIndex;
-            const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-            const { optimizedPlaces, improvedKm } = optimizeRouteWith2Opt(activeDayPlaces);
-            const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, optimizedPlaces, activeMemberFilter);
-
-            await undoManagerRef.current.push({
-                label: '2-opt 智慧路徑最佳化',
-                execute: async () => {
-                    await placeItemRepo.saveBatch(afterSnapshot);
-                    setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
-                },
-                undo: async () => {
-                    await placeItemRepo.saveBatch(beforeSnapshot);
-                    setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
-                },
-            }, true);
-
-            const invertedAfter = hasTimeInversion(optimizedPlaces);
-            if (invertedAfter) {
-                toast.warning(
-                    improvedKm > 0
-                        ? `路徑已最佳化（省 ${improvedKm} km），但產生時間順序倒掛，可點「依時間排序」或按 Ctrl+Z 復原`
-                        : '路徑重排後產生時間順序倒掛，可點「依時間排序」或按 Ctrl+Z 復原'
-                );
-            } else if (improvedKm > 0) {
-                toast.success(`✨ 最佳化完成！預估減少 ${improvedKm} km 繞路距離（可按 Ctrl+Z 復原）`);
-            } else {
-                toast.success('當前順序已是最優路徑！');
-            }
-
-            // 自動觸發 OSRM 繪製路線（僅繪製目前視角的可見站點）
-            handleCalculateOSRM(optimizedPlaces);
-        } catch (err) {
-            logger.error('TSP optimization error:', err);
-        } finally {
-            setIsOptimizing(false);
-        }
-    };
-
-    // Phase 5A.1: 拖曳景點卡片交換當日順序（支援 Undo/Redo 並清除舊路線快取）
-    const handleDropOnPlace = async (targetIdx) => {
-        if (!draggedPlaceId) return;
-        const fromIdx = activeDayPlaces.findIndex((p) => p.id === draggedPlaceId);
-        setDraggedPlaceId(null);
-        if (fromIdx === -1 || fromIdx === targetIdx) return;
-
-        const dayIdx = selectedDayIndex;
-        const beforeSnapshot = fullActiveDayPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
-        const updatedVisible = [...activeDayPlaces];
-        const [moved] = updatedVisible.splice(fromIdx, 1);
-        updatedVisible.splice(targetIdx, 0, moved);
-        const afterSnapshot = mergeFilteredDayPlaces(fullActiveDayPlaces, updatedVisible, activeMemberFilter);
-
-        setRouteStats(null);
-        setLegStatsMap({});
-        if (onRouteCalculated) onRouteCalculated(null);
-
-        await undoManagerRef.current.push({
-            label: `拖曳排序 (${moved.name})`,
-            execute: async () => {
-                await placeItemRepo.saveBatch(afterSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: afterSnapshot }));
-            },
-            undo: async () => {
-                await placeItemRepo.saveBatch(beforeSnapshot);
-                setDayPlacesMap((prev) => ({ ...prev, [dayIdx]: beforeSnapshot }));
-            },
-        }, true);
-    };
-
-    // Phase 5A.1: 拖曳景點卡片放至上方 Day N 分頁標籤直接跨天移動
-    const handleDropOnDayTab = async (targetDayIndex) => {
-        setDragOverDayIdx(null);
-        if (!draggedPlaceId) return;
-        const place = activeDayPlaces.find((p) => p.id === draggedPlaceId);
-        setDraggedPlaceId(null);
-        if (!place) return;
-        setRouteStats(null);
-        setLegStatsMap({});
-        if (onRouteCalculated) onRouteCalculated(null);
-        await handleQuickMoveDay(place, targetDayIndex);
-    };
-
-    // 單段交通模式直選 ('driving' | 'transit' | 'walking' | 'cycling')
-    const handleSetLegMode = async (place, nextMode) => {
-        setOpenLegPickerId(null);
-        if ((place.travelModeToNext || 'driving') === nextMode) return;
-        const updated = { ...place, travelModeToNext: nextMode };
-        await placeItemRepo.save(updated);
-        const nextVisible = activeDayPlaces.map((p) => (p.id === place.id ? updated : p));
-        setDayPlacesMap((prev) => ({
-            ...prev,
-            [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) => (p.id === place.id ? updated : p)),
-        }));
-        handleCalculateOSRM(nextVisible);
-    };
 
     // 當晚住宿與換宿自動偵測（貼心管家提示）
     const hotelSwitchInfo = useMemo(() => {
@@ -1212,35 +817,6 @@ export default function DayPlanTimeline({
         }
         return null;
     }, [activeDayInfo?.date, dayReservations]);
-
-    // ── OSRM 多段交通模式實際道路計算 ──────────────────────────────────────
-
-    const handleCalculateOSRM = async (placesToRoute = activeDayPlaces) => {
-        if (placesToRoute.length < 2) return;
-        const hasCustomModes = placesToRoute.some((p) => p.travelModeToNext && p.travelModeToNext !== 'driving');
-        const osrmResult = hasCustomModes
-            ? await getMultiLegRoute(placesToRoute)
-            : await getOSRMRoute(placesToRoute.map(p => ({ lat: p.lat, lng: p.lng })), 'driving');
-
-        if (osrmResult) {
-            setRouteStats({
-                distanceKm: osrmResult.distanceKm,
-                durationMinutes: osrmResult.durationMinutes
-            });
-            if (Array.isArray(osrmResult.legs)) {
-                const map = {};
-                osrmResult.legs.forEach((leg) => {
-                    map[leg.fromId] = leg;
-                });
-                setLegStatsMap(map);
-            } else {
-                setLegStatsMap({});
-            }
-            if (onRouteCalculated) {
-                onRouteCalculated(osrmResult.geometry);
-            }
-        }
-    };
 
     // ── 地點搜尋與加入（支援地理加權、AbortController 防競態、樂觀即時寫入與背景維基富化） ──
     const searchAbortRef = useRef(null);
@@ -1433,54 +1009,25 @@ export default function DayPlanTimeline({
 
     return (
         <div className="space-y-4">
-            {/* 1. 每日標籤橫向滑動列 (支援拖曳景點卡片直接放上 Day 標籤換日 + 星期週末色標 + 自動置中) */}
-            <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
-                {tripDays.map((day, idx) => {
-                    const meta = getWeekdayMeta(day.date, lang);
-                    const isSelected = selectedDayIndex === idx;
-                    const count = filterItemsByMember(dayPlacesMap[idx] || [], activeMemberFilter).length;
-                    const weekdayColorClass = isSelected
-                        ? (meta?.isSunday ? 'text-rose-200' : meta?.isSaturday ? 'text-sky-200' : 'text-indigo-100')
-                        : (meta?.isSunday ? 'text-rose-500 dark:text-rose-400' : meta?.isSaturday ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400');
-
-                    return (
-                        <button
-                            key={day.date}
-                            ref={(el) => { dayTabRefs.current[idx] = el; }}
-                            onClick={() => { setSelectedDayIndex(idx); setRouteStats(null); setLegStatsMap({}); setOpenLegPickerId(null); }}
-                            onDragOver={(e) => { e.preventDefault(); setDragOverDayIdx(idx); }}
-                            onDragLeave={() => setDragOverDayIdx(null)}
-                            onDrop={(e) => { e.preventDefault(); handleDropOnDayTab(idx); }}
-                            className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
-                                dragOverDayIdx === idx
-                                    ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 scale-105'
-                                    : isSelected
-                                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
-                                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700'
-                            }`}
-                        >
-                            <span>Day {day.dayIndex}</span>
-                            <span className={`text-[11px] font-semibold ${isSelected ? 'opacity-90' : 'text-slate-500 dark:text-slate-400'}`}>
-                                · {meta ? meta.shortDate : day.date.slice(5)}
-                            </span>
-                            {meta && (
-                                <span className={`text-[11px] font-bold ${weekdayColorClass}`}>
-                                    {meta.label}
-                                </span>
-                            )}
-                            {count > 0 && (
-                                <span className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
-                                    isSelected
-                                        ? 'bg-white/20 text-white'
-                                        : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
-                                }`}>
-                                    {count}
-                                </span>
-                            )}
-                        </button>
-                    );
-                })}
-            </div>
+            {/* 1. 每日標籤橫向滑動列（U4 抽離為 DayTabsStrip） */}
+            <DayTabsStrip
+                tripDays={tripDays}
+                lang={lang}
+                selectedDayIndex={selectedDayIndex}
+                dayPlacesMap={dayPlacesMap}
+                activeMemberFilter={activeMemberFilter}
+                dayTabRefs={dayTabRefs}
+                dragOverDayIdx={dragOverDayIdx}
+                onSelectDay={(idx) => {
+                    setSelectedDayIndex(idx);
+                    setRouteStats(null);
+                    setLegStatsMap({});
+                    setOpenLegPickerId(null);
+                }}
+                onDragOverDay={setDragOverDayIdx}
+                onDragLeaveDay={() => setDragOverDayIdx(null)}
+                onDropOnDay={handleDropOnDayTab}
+            />
 
             {/* 2. 當日頂部卡片：日期含星期、天氣預報、穿搭建議與住宿提示 */}
             <DayWeatherAndHotelHeader
@@ -1510,230 +1057,58 @@ export default function DayPlanTimeline({
                 onSyncAllTripActivities={handleSyncAllTripActivitiesToTimeline}
             />
 
-            {/* 3. 工具列：Undo/Redo、智慧最佳化、大眾運輸、公路旅行模式、外部導航（手機版單列橫向滑動省垂直空間） */}
-            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap max-w-full [&>*]:shrink-0">
-                    <button
-                        type="button"
-                        onClick={handleUndo}
-                        disabled={!undoState.canUndo}
-                        className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-40"
-                        title={undoState.undoLabel ? `${t('undo.undo', '復原')}: ${undoState.undoLabel} (Ctrl+Z)` : `${t('undo.undo', '復原')} (Ctrl+Z)`}
-                    >
-                        <Undo2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleRedo}
-                        disabled={!undoState.canRedo}
-                        className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-40"
-                        title={undoState.redoLabel ? `${t('undo.redo', '重做')}: ${undoState.redoLabel} (Ctrl+Shift+Z)` : `${t('undo.redo', '重做')} (Ctrl+Shift+Z)`}
-                    >
-                        <Redo2 className="w-3.5 h-3.5" />
-                    </button>
+            {/* 3. 工具列與公路旅行面板（U4 抽離為 DayTimelineToolbar） */}
+            <DayTimelineToolbar
+                undoState={undoState}
+                onUndo={handleUndo}
+                onRedo={handleRedo}
+                isOptimizing={isOptimizing}
+                activeDayPlaces={activeDayPlaces}
+                onOptimizeTSP={handleOptimizeTSP}
+                hasDayTimeInversion={hasDayTimeInversion}
+                onSortByTime={handleSortByTime}
+                onRecalculateTimeline={handleRecalculateTimeline}
+                onCalculateOSRM={handleCalculateOSRM}
+                isQueryingTransit={isQueryingTransit}
+                onQueryTransit={handleQueryTransit}
+                roadTripEnabled={roadTripEnabled}
+                onToggleRoadTrip={() => setRoadTripEnabled((v) => !v)}
+                roadTripStart={roadTripStart}
+                roadTripEnd={roadTripEnd}
+                roadTripDwell={roadTripDwell}
+                onChangeRoadTripStart={setRoadTripStart}
+                onChangeRoadTripEnd={setRoadTripEnd}
+                onChangeRoadTripDwell={setRoadTripDwell}
+                roadTripSchedule={roadTripSchedule}
+                dayNavLinks={dayNavLinks}
+                onOpenAddPlace={() => {
+                    setAddPlaceTargetDayIndex(selectedDayIndex);
+                    setIsAddModalOpen(true);
+                }}
+            />
 
-                    <button
-                        onClick={handleOptimizeTSP}
-                        disabled={isOptimizing || activeDayPlaces.length < 3}
-                        className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                        title="透過 2-opt 演算法重排未鎖定之景點，最小化繞路距離"
-                    >
-                        <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-                        <span>{t('timeline.optimizeTsp')}</span>
-                    </button>
+            {/* 3.3 Transitous 逐段大眾運輸規劃結果卡片（U4 抽離為 DayTransitPanel） */}
+            <DayTransitPanel
+                transitResult={transitResult}
+                onClose={() => setTransitResult(null)}
+            />
 
-                    <button
-                        type="button"
-                        onClick={handleSortByTime}
-                        disabled={activeDayPlaces.length < 2}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 border disabled:opacity-50 ${
-                            hasDayTimeInversion
-                                ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700 shadow-xs animate-pulse'
-                                : 'bg-white hover:bg-slate-50 border-gray-200 text-slate-700'
-                        }`}
-                        title={t('timeline.sortByTimeHint')}
-                    >
-                        <Clock className={`w-3.5 h-3.5 ${hasDayTimeInversion ? 'text-rose-600' : 'text-indigo-600'}`} />
-                        <span>{t('timeline.sortByTime')}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleRecalculateTimeline}
-                        disabled={activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                        title={t('timeline.cascadeHint', '依各站停留時間與站間交通骨牌式重算未鎖定景點時間（鎖定站不動，支援 Ctrl+Z 復原）')}
-                    >
-                        <Timer className="w-3.5 h-3.5 text-amber-600" />
-                        <span>{t('timeline.cascadeBtn', '依停留重算')}</span>
-                    </button>
-
-                    <button
-                        onClick={() => handleCalculateOSRM()}
-                        disabled={activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                    >
-                        <Navigation className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>{t('timeline.drawRoute')}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={handleQueryTransit}
-                        disabled={isQueryingTransit || activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-sky-50 border border-sky-200 text-sky-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                        title="透過免費 Transitous 查詢首站至末站大眾運輸轉乘"
-                    >
-                        {isQueryingTransit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Train className="w-3.5 h-3.5" />}
-                        <span>{t('transit.title', '大眾運輸')}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={() => setRoadTripEnabled((v) => !v)}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 border ${
-                            roadTripEnabled
-                                ? 'bg-amber-600 text-white border-amber-600'
-                                : 'bg-white hover:bg-amber-50 border-gray-200 text-slate-600'
-                        }`}
-                        title="選用開關：計算自駕行車時段與抵達時間"
-                    >
-                        <Car className="w-3.5 h-3.5" />
-                        <span>{t('roadtrip.title', '公路旅行')}</span>
-                    </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                    {activeDayPlaces.length > 0 && (
-                        <>
-                            <a
-                                href={dayNavLinks.googleMapsUrl || getGoogleMapsRouteUrl(activeDayPlaces)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-bold transition flex items-center gap-1"
-                            >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                <span>Google Maps</span>
-                            </a>
-                            {dayNavLinks.coMapsUrl && (
-                                <a
-                                    href={dayNavLinks.coMapsUrl}
-                                    className="px-2.5 py-1.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-700 rounded-lg text-xs font-bold transition flex items-center gap-1"
-                                    title="在 CoMaps 開啟當日路線"
-                                >
-                                    <Compass className="w-3.5 h-3.5" />
-                                    <span>CoMaps</span>
-                                </a>
-                            )}
-                        </>
-                    )}
-
-                    <button
-                        onClick={() => {
-                            setAddPlaceTargetDayIndex(selectedDayIndex);
-                            setIsAddModalOpen(true);
-                        }}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1"
-                    >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{t('timeline.addPlace')}</span>
-                    </button>
-                </div>
-            </div>
-
-            {/* 3.2 Road Trip 公路旅行模式設定與警示列 (預設關閉) */}
-            {roadTripEnabled && (
-                <div className="bg-amber-50/80 border border-amber-200 rounded-xl p-3 text-xs space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span className="font-extrabold text-amber-900 flex items-center gap-1.5">
-                            <Car className="w-4 h-4 text-amber-600" />
-                            <span>{t('roadtrip.title', '公路旅行模式')}</span>
-                        </span>
-                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
-                            <label className="flex items-center gap-1 text-amber-900 font-semibold">
-                                出發 <input type="time" value={roadTripStart} onChange={(e) => setRoadTripStart(e.target.value)} className="border border-amber-300 rounded px-1.5 py-0.5 bg-white" />
-                            </label>
-                            <label className="flex items-center gap-1 text-amber-900 font-semibold">
-                                結束 <input type="time" value={roadTripEnd} onChange={(e) => setRoadTripEnd(e.target.value)} className="border border-amber-300 rounded px-1.5 py-0.5 bg-white" />
-                            </label>
-                            <label className="flex items-center gap-1 text-amber-900 font-semibold">
-                                停留(分) <input type="number" min="0" max="480" value={roadTripDwell} onChange={(e) => setRoadTripDwell(e.target.value)} className="w-14 border border-amber-300 rounded px-1.5 py-0.5 bg-white" />
-                            </label>
-                        </div>
-                    </div>
-                    {roadTripSchedule && (
-                        <div className="flex flex-wrap items-center gap-3 text-[11px] text-amber-900">
-                            <span>預估總自駕：<strong>{roadTripSchedule.totalDistanceKm} km</strong> · <strong>{roadTripSchedule.totalDriveMin} 分鐘</strong></span>
-                            {roadTripSchedule.hasOverrun && (
-                                <span className="px-2 py-0.5 rounded bg-rose-600 text-white font-bold">
-                                    ⚠️ {t('roadtrip.overrun', '超出當日行車時段')} ({roadTripSchedule.windowEnd})
-                                </span>
-                            )}
-                        </div>
-                    )}
-                </div>
-            )}
-
-            {/* 3.3 Transitous 逐段大眾運輸規劃結果卡片 (1➔2➔3...N) */}
-            {transitResult && Array.isArray(transitResult.legs) && (
-                <div className="bg-sky-50 border border-sky-200 rounded-xl p-3 text-xs space-y-2.5">
-                    <div className="flex items-center justify-between border-b border-sky-200/70 pb-2">
-                        <span className="font-extrabold text-sky-900 flex items-center gap-1.5">
-                            <Train className="w-4 h-4 text-sky-600" />
-                            <span>當日逐段大眾運輸規劃（共 {transitResult.totalLegs} 段接駁）</span>
-                        </span>
-                        <button type="button" onClick={() => setTransitResult(null)} className="text-sky-500 hover:text-sky-800 font-bold text-sm leading-none">&times;</button>
-                    </div>
-
-                    <div className="space-y-2">
-                        {transitResult.legs.map((legRes) => (
-                            <div key={legRes.legIndex} className="bg-white rounded-lg p-2.5 border border-sky-100 space-y-1.5">
-                                <div className="flex flex-wrap items-center justify-between gap-2">
-                                    <div className="font-extrabold text-slate-800 flex items-center gap-1.5 min-w-0">
-                                        <span className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-mono text-[10px] shrink-0">
-                                            {legRes.legIndex} ➔ {legRes.legIndex + 1}
-                                        </span>
-                                        <span className="truncate">{legRes.fromName} ➔ {legRes.toName}</span>
-                                    </div>
-                                    {legRes.fallbackUrl && (
-                                        <a
-                                            href={legRes.fallbackUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="px-2 py-0.5 bg-sky-600 text-white rounded-md text-[11px] font-bold hover:bg-sky-700 shrink-0"
-                                        >
-                                            Google 大眾運輸
-                                        </a>
-                                    )}
-                                </div>
-
-                                {legRes.ok && legRes.itineraries?.length > 0 ? (
-                                    <div className="space-y-1">
-                                        {legRes.itineraries.slice(0, 2).map((it, i) => (
-                                            <div key={i} className="bg-sky-50/60 rounded p-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-                                                <span className="font-bold text-slate-700">
-                                                    方案 {i + 1}：約 {it.durationMin} 分 · 轉乘 {it.transfers} 次
-                                                </span>
-                                                <div className="flex flex-wrap gap-1 text-[10px]">
-                                                    {it.legs.map((sub, li) => (
-                                                        <span key={li} className="px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 font-semibold">
-                                                            {sub.mode}{sub.routeShortName ? ` ${sub.routeShortName}` : ''} ({sub.durationMin}m)
-                                                        </span>
-                                                    ))}
-                                                </div>
-                                            </div>
-                                        ))}
-                                    </div>
-                                ) : (
-                                    <div className="text-[11px] text-slate-500">
-                                        {t('transit.fallback', '查無即時轉乘資料，可點擊右側按鈕於 Google Maps 開啟此段大眾運輸')}
-                                    </div>
-                                )}
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            )}
+            {/* F2：雨天 Plan B 預覽勾選與批次切換橫幅（U4 抽離為獨立子元件） */}
+            <RainyPlanBBanner
+                rainySwapPlan={rainySwapPlan}
+                showPreview={showRainyPlanBPreview}
+                checkedMap={rainyCheckedMap}
+                selectedAltMap={rainySelectedAltMap}
+                onTogglePreview={handleOpenRainyPlanBPreview}
+                onToggleChecked={(placeId, checked) =>
+                    setRainyCheckedMap((prev) => ({ ...prev, [placeId]: checked }))
+                }
+                onSelectAlt={(placeId, altId) =>
+                    setRainySelectedAltMap((prev) => ({ ...prev, [placeId]: altId }))
+                }
+                onCancel={() => setShowRainyPlanBPreview(false)}
+                onConfirmSwap={handleConfirmBatchRainySwap}
+            />
 
             {/* 4. 景點列表 (依 orderIndex 排序；手機版底部預留空間避免被底部導覽列與 AI 浮動鈕遮擋) */}
             <div className="space-y-2.5 pb-24 md:pb-4">
@@ -1754,462 +1129,59 @@ export default function DayPlanTimeline({
                         )}
                     </div>
                 ) : (
-                    activeDayPlaces.map((place, idx) => {
-                        const rtStop = roadTripSchedule?.stops?.[idx];
-                        const navLinks = getPlaceNavigationLinks(place);
-                        const legMode = place.travelModeToNext || 'driving';
-                        const legStat = legStatsMap[place.id];
-                        const nextPlace = activeDayPlaces[idx + 1] || null;
-                        const isDisjointNext = Boolean(nextPlace && areDisjointMemberGroups(place, nextPlace));
-                        const curMin = parseTimeToMinutes(place.time);
-                        const nextMin = nextPlace ? parseTimeToMinutes(nextPlace.time) : null;
-                        const timeGapMin = curMin !== null && nextMin !== null ? nextMin - curMin : null;
-                        const isTimeInverted = !isDisjointNext && timeGapMin !== null && timeGapMin < 0;
-                        const dwellMin = Number.isFinite(Number(place.durationMin)) && Number(place.durationMin) > 0 ? Number(place.durationMin) : 0;
-                        const transitMin = legStat?.durationMinutes > 0 ? legStat.durationMinutes : 0;
-                        const requiredGapMin = dwellMin + transitMin;
-                        const isTransferTight = !isDisjointNext && !isTimeInverted && timeGapMin !== null && requiredGapMin > 0 && timeGapMin < requiredGapMin;
-                        const ohWarning = evaluateOpeningHours(place, activeDayInfo.date);
-                        const cascadeWarn = cascadeWarningsMap[place.id] || null;
-                        const placeAlts = Array.isArray(place.alternatives) ? place.alternatives : [];
-                        const isAltsExpanded = Boolean(expandedAltPlaceIds[place.id] || addingAltPlaceId === place.id);
-                        const transitNavUrl = legMode === 'transit' && nextPlace
-                            ? (legStat?.transitUrl || getGoogleMapsTransitUrl(place, nextPlace))
-                            : null;
-                        const modeBadge =
-                            legMode === 'transit'
-                                ? `🚇 ${t('timeline.modeTransit')}`
-                                : legMode === 'walking'
-                                    ? `🚶 ${t('timeline.modeWalking')}`
-                                    : legMode === 'cycling'
-                                        ? `🚲 ${t('timeline.modeCycling')}`
-                                        : `🚗 ${t('timeline.modeDriving')}`;
-                        return (
-                        <React.Fragment key={place.id}>
-                        <div
-                            draggable
-                            onDragStart={() => setDraggedPlaceId(place.id)}
+                    activeDayPlaces.map((place, idx) => (
+                        <DayPlaceCard
+                            key={place.id}
+                            place={place}
+                            idx={idx}
+                            totalPlaces={activeDayPlaces.length}
+                            nextPlace={activeDayPlaces[idx + 1] || null}
+                            activeDayDate={activeDayInfo.date}
+                            selectedDayIndex={selectedDayIndex}
+                            tripDays={tripDays}
+                            rtStop={roadTripSchedule?.stops?.[idx]}
+                            legStat={legStatsMap[place.id]}
+                            cascadeWarn={cascadeWarningsMap[place.id] || null}
+                            draggedPlaceId={draggedPlaceId}
+                            openNavPlaceId={openNavPlaceId}
+                            openLegPickerId={openLegPickerId}
+                            isAltsExpanded={Boolean(expandedAltPlaceIds[place.id] || addingAltPlaceId === place.id)}
+                            isAddingAlt={addingAltPlaceId === place.id}
+                            currentVoterId={currentVoterId}
+                            newAltName={newAltName}
+                            newAltNotes={newAltNotes}
+                            onDragStart={setDraggedPlaceId}
                             onDragEnd={() => { setDraggedPlaceId(null); setDragOverDayIdx(null); }}
-                            onDragOver={(e) => e.preventDefault()}
-                            onDrop={(e) => { e.preventDefault(); handleDropOnPlace(idx); }}
-                            className={`bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-3.5 border transition-all shadow-sm flex flex-col sm:flex-row items-stretch sm:items-start justify-between gap-2.5 sm:gap-3 cursor-grab active:cursor-grabbing ${
-                                draggedPlaceId === place.id
-                                    ? 'opacity-50 ring-2 ring-indigo-400'
-                                    : rtStop?.exceedsWindow
-                                        ? 'border-rose-300 dark:border-rose-700 bg-rose-50/30 dark:bg-rose-950/20'
-                                        : place.isLocked
-                                            ? 'border-amber-200 dark:border-amber-700/70 bg-amber-50/20 dark:bg-amber-950/20'
-                                            : 'border-gray-200 dark:border-slate-700/80'
-                            }`}
-                        >
-                            <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                                {/* 拖曳把手 + 景點序號 */}
-                                <div className="flex items-center gap-1 shrink-0 mt-0.5">
-                                    <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
-                                    <div className="w-6 h-6 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center text-xs font-black">
-                                        {idx + 1}
-                                    </div>
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                    <div className="flex items-center gap-2 flex-wrap">
-                                        {rtStop && (
-                                            <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${rtStop.exceedsWindow ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
-                                                🚗 {rtStop.arrivalTime}{rtStop.dwellMin > 0 ? `–${rtStop.departureTime}` : ''}
-                                            </span>
-                                        )}
-                                        {navLinks.length > 0 && (
-                                            <div className="relative inline-block">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setOpenNavPlaceId((prev) => (prev === place.id ? null : place.id))}
-                                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
-                                                    title="開啟 7 款導航 App"
-                                                >
-                                                    <Compass className="w-3 h-3" />
-                                                    <span>{t('map.openInNav', '導航')}</span>
-                                                </button>
-                                                {openNavPlaceId === place.id && (
-                                                    <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-1.5 w-36 space-y-0.5">
-                                                        {navLinks.map((lnk) => (
-                                                            <a
-                                                                key={lnk.id}
-                                                                href={lnk.url}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                onClick={() => setOpenNavPlaceId(null)}
-                                                                className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 hover:text-indigo-700 dark:hover:text-indigo-300"
-                                                            >
-                                                                {lnk.label}
-                                                            </a>
-                                                        ))}
-                                                    </div>
-                                                )}
-                                            </div>
-                                        )}
-                                        {place.time && (
-                                            <span className="text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded shrink-0">
-                                                {place.time}{dwellMin > 0 ? ` · ${dwellMin}分` : ''}
-                                            </span>
-                                        )}
-                                        {!place.time && dwellMin > 0 && (
-                                            <span className="text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded shrink-0">
-                                                ⏱️ {dwellMin}分
-                                            </span>
-                                        )}
-                                        <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
-                                        {Array.isArray(place.members) && place.members.length > 0 && (
-                                            <span
-                                                className="text-[10px] bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200 border border-violet-200/80 dark:border-violet-700/70 font-bold px-1.5 py-0.2 rounded-full shrink-0"
-                                                title={`指定成員：${place.members.join('、')}`}
-                                            >
-                                                👥 {place.members.join('、')}
-                                            </span>
-                                        )}
-                                        {place.isLocked && (
-                                            <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
-                                                <Lock className="w-2.5 h-2.5" /> {t('timeline.lockedBadge')}
-                                            </span>
-                                        )}
-                                        {ohWarning && (
-                                            <span
-                                                className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0 border ${
-                                                    ohWarning.severity === 'error'
-                                                        ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
-                                                        : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
-                                                }`}
-                                                title={ohWarning.detail}
-                                            >
-                                                <AlertTriangle className="w-2.5 h-2.5" />
-                                                <span>{ohWarning.detail}</span>
-                                            </span>
-                                        )}
-                                        {cascadeWarn?.type === 'locked_collision' && (
-                                            <span
-                                                className="text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0 bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-300 dark:border-orange-800"
-                                                title={`前站預計 ${cascadeWarn.expectedTime} 抵達，超過鎖定時間 ${cascadeWarn.lockedTime}`}
-                                            >
-                                                <AlertTriangle className="w-2.5 h-2.5" />
-                                                <span>前站延誤 {cascadeWarn.delayMin} 分，恐趕不上鎖定點</span>
-                                            </span>
-                                        )}
-                                    </div>
-                                    {place.address && (
-                                        <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">📍 {place.address}</p>
-                                            <button
-                                                type="button"
-                                                onClick={() => copyToClipboard(place.address, '地點地址')}
-                                                className="shrink-0 p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
-                                                title="複製地址"
-                                            >
-                                                <Copy className="w-3 h-3" />
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={() => setTaxiCardTarget({ title: place.name, address: place.address })}
-                                                className="shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
-                                                title="放大顯示給計程車司機看"
-                                            >
-                                                🚕
-                                            </button>
-                                        </div>
-                                    )}
-                                    {place.notes && (
-                                        <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 leading-relaxed">
-                                            {place.notes}
-                                        </p>
-                                    )}
-
-                                    {/* 維基百科富化簡介 */}
-                                    {place.enrichment?.description && (
-                                        <div className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 flex items-start gap-2">
-                                            {place.enrichment.thumbnailUrl && (
-                                                <img 
-                                                    src={place.enrichment.thumbnailUrl} 
-                                                    alt={place.name}
-                                                    className="w-12 h-12 object-cover rounded shrink-0" 
-                                                />
-                                            )}
-                                            <p className="line-clamp-2 leading-relaxed text-[11px] text-slate-500 dark:text-slate-400">
-                                                {place.enrichment.description}
-                                            </p>
-                                        </div>
-                                    )}
-                                    {/* v0.5.0 功能 #2：雨天備案 Plan B 折疊列（無備案時零高度佔用，UX-02） */}
-                                    {(placeAlts.length > 0 || addingAltPlaceId === place.id) && (
-                                        <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                                            <div className="flex items-center justify-between gap-2">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setExpandedAltPlaceIds((prev) => ({ ...prev, [place.id]: !prev[place.id] }))}
-                                                    className="inline-flex items-center gap-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:text-sky-900 dark:hover:text-sky-200 transition"
-                                                >
-                                                    <Umbrella className="w-3 h-3" />
-                                                    <span>Plan B ({placeAlts.length})</span>
-                                                    {isAltsExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => {
-                                                        setAddingAltPlaceId((prev) => (prev === place.id ? null : place.id));
-                                                        setExpandedAltPlaceIds((prev) => ({ ...prev, [place.id]: true }));
-                                                    }}
-                                                    className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
-                                                >
-                                                    + 新增備案
-                                                </button>
-                                            </div>
-
-                                            {isAltsExpanded && (
-                                                <div className="mt-1.5 space-y-1.5">
-                                                    {placeAlts.map((alt) => {
-                                                        const votes = Array.isArray(alt.votes) ? alt.votes : [];
-                                                        const hasVoted = votes.includes(currentVoterId);
-                                                        return (
-                                                            <div key={alt.id} className="flex items-center justify-between gap-2 bg-sky-50/70 dark:bg-sky-950/30 border border-sky-200/70 dark:border-sky-800/60 rounded-lg px-2.5 py-1.5 text-xs">
-                                                                <div className="min-w-0 flex-1">
-                                                                    <div className="font-bold text-slate-800 dark:text-slate-100 truncate">{alt.name}</div>
-                                                                    {alt.notes && <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">{alt.notes}</div>}
-                                                                </div>
-                                                                <div className="flex items-center gap-1 shrink-0">
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleToggleAltVote(place, alt.id)}
-                                                                        className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-bold border transition ${
-                                                                            hasVoted
-                                                                                ? 'bg-indigo-600 text-white border-indigo-600'
-                                                                                : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
-                                                                        }`}
-                                                                        title="旅伴投票（再次點擊收回）"
-                                                                    >
-                                                                        <ThumbsUp className="w-2.5 h-2.5" />
-                                                                        <span>{votes.length}</span>
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleSwapAlternative(place, alt.id)}
-                                                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-white dark:bg-slate-800 hover:bg-emerald-50 dark:hover:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 text-[10px] font-bold transition"
-                                                                        title="一鍵切換為主行程（原主行程自動退回備案，保留時間與鎖定）"
-                                                                    >
-                                                                        <ArrowLeftRight className="w-2.5 h-2.5" />
-                                                                        <span className="hidden sm:inline">切換為主</span>
-                                                                    </button>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => handleRemoveAlternative(place, alt.id)}
-                                                                        className="p-0.5 text-slate-400 hover:text-rose-500 transition"
-                                                                        title="移除備案"
-                                                                    >
-                                                                        <Trash2 className="w-3 h-3" />
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        );
-                                                    })}
-
-                                                    {addingAltPlaceId === place.id && (
-                                                        <div className="flex flex-wrap items-center gap-1.5 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg p-2">
-                                                            <input
-                                                                type="text"
-                                                                value={newAltName}
-                                                                onChange={(e) => setNewAltName(e.target.value)}
-                                                                placeholder="備案名稱（如：國立西洋美術館）"
-                                                                className="flex-1 min-w-[140px] px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddAlternative(place); } }}
-                                                            />
-                                                            <input
-                                                                type="text"
-                                                                value={newAltNotes}
-                                                                onChange={(e) => setNewAltNotes(e.target.value)}
-                                                                placeholder="備註（選填，例：雨天室內）"
-                                                                className="w-36 px-2 py-1 text-xs rounded border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
-                                                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddAlternative(place); } }}
-                                                            />
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => handleAddAlternative(place)}
-                                                                disabled={!newAltName.trim()}
-                                                                className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 text-white text-[11px] font-bold"
-                                                            >
-                                                                加入
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => { setAddingAltPlaceId(null); setNewAltName(''); setNewAltNotes(''); }}
-                                                                className="px-2 py-1 rounded text-slate-500 hover:bg-slate-200 dark:hover:bg-slate-700 text-[11px] font-bold"
-                                                            >
-                                                                取消
-                                                            </button>
-                                                        </div>
-                                                    )}
-                                                </div>
-                                            )}
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-
-                            {/* 景點操作列（手機版置底滿寬分層不擠壓內文；桌機版靠右並排） */}
-                            <div className="flex items-center flex-wrap sm:flex-nowrap justify-between sm:justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800/80">
-                                {/* v0.5.0 快速新增/展開雨天備案 Plan B */}
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        if (placeAlts.length === 0) {
-                                            setAddingAltPlaceId((prev) => (prev === place.id ? null : place.id));
-                                            setExpandedAltPlaceIds((prev) => ({ ...prev, [place.id]: true }));
-                                        } else {
-                                            setExpandedAltPlaceIds((prev) => ({ ...prev, [place.id]: !prev[place.id] }));
-                                        }
-                                    }}
-                                    title={placeAlts.length > 0 ? `展開/收合 Plan B (${placeAlts.length})` : '新增雨天／臨時備案 (Plan B)'}
-                                    className={`p-1.5 rounded-lg border transition ${
-                                        placeAlts.length > 0
-                                            ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-300 border-sky-200 dark:border-sky-800'
-                                            : 'text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
-                                    }`}
-                                >
-                                    <Umbrella className="w-3.5 h-3.5" />
-                                </button>
-                                {/* 快速更換所屬日程 (含星期) */}
-                                {tripDays.length > 1 && (
-                                    <div className="relative flex items-center">
-                                        <select
-                                            value={place.dayIndex ?? selectedDayIndex}
-                                            onChange={(e) => handleQuickMoveDay(place, Number(e.target.value))}
-                                            className="text-[11px] bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50/70 dark:hover:bg-indigo-900/40 hover:text-indigo-600 dark:hover:text-indigo-300 text-slate-600 dark:text-slate-300 font-bold border border-gray-200 dark:border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer transition focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                                            title="更換日程（快速移動至其他天）"
-                                        >
-                                            {tripDays.map((d, dIdx) => {
-                                                const m = getWeekdayMeta(d.date, lang);
-                                                return (
-                                                    <option key={d.date} value={dIdx}>
-                                                        {t('timeline.moveToDay', { day: d.dayIndex, date: m ? `${m.shortDate} ${m.label}` : d.date.slice(5) })}
-                                                    </option>
-                                                );
-                                            })}
-                                        </select>
-                                    </div>
-                                )}
-
-                                <button
-                                    onClick={() => handleToggleLock(place)}
-                                    title={place.isLocked ? '解鎖排序' : '鎖定此位置 (最佳化時不調動)'}
-                                    className={`p-1.5 rounded-lg border transition ${
-                                        place.isLocked ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
-                                    }`}
-                                >
-                                    {place.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-                                </button>
-                                <button
-                                    onClick={() => handleMoveOrder(idx, -1)}
-                                    disabled={idx === 0}
-                                    className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
-                                >
-                                    <ArrowUp className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                    onClick={() => handleMoveOrder(idx, 1)}
-                                    disabled={idx === activeDayPlaces.length - 1}
-                                    className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
-                                >
-                                    <ArrowDown className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                    onClick={() => handleOpenEditPlace(place)}
-                                    title="修改景點資訊與更換日程"
-                                    className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-gray-200 dark:border-slate-700 rounded-lg transition"
-                                >
-                                    <Edit2 className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                    onClick={() => handleDeletePlace(place.id)}
-                                    className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 border border-gray-200 dark:border-slate-700 rounded-lg"
-                                >
-                                    <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                            </div>
-                        </div>
-                        {idx < activeDayPlaces.length - 1 && (
-                            <div className="flex flex-col items-center justify-center gap-1 py-0.5">
-                                <div className="flex items-center justify-center gap-1.5 flex-wrap">
-                                    <button
-                                        type="button"
-                                        onClick={() => setOpenLegPickerId((prev) => (prev === place.id ? null : place.id))}
-                                        className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold transition flex items-center gap-1.5 ${
-                                            legMode === 'transit'
-                                                ? 'bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
-                                                : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border-slate-200 dark:border-slate-700 hover:border-indigo-200 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300'
-                                        }`}
-                                        title="點擊直接選擇此段交通模式（開車 / 大眾運輸 / 步行 / 單車）"
-                                    >
-                                        <span>{modeBadge}</span>
-                                        {legStat && (
-                                            <span className={`font-mono ${legMode === 'transit' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-600 dark:text-indigo-400'}`}>
-                                                · {legStat.distanceKm} km / {legStat.durationMinutes} 分
-                                                {legStat.transitSummary ? ` (${legStat.transitSummary})` : ''}
-                                                {legStat.estimated ? ' (估)' : ''}
-                                            </span>
-                                        )}
-                                    </button>
-                                    {transitNavUrl && (
-                                        <a
-                                            href={transitNavUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-900/40 border border-sky-200 dark:border-sky-800 text-[10px] font-bold text-sky-600 dark:text-sky-300 hover:text-sky-800 transition"
-                                            title="於 Google Maps 開啟此段大眾運輸即時轉乘路線"
-                                        >
-                                            轉乘詳情 ↗
-                                        </a>
-                                    )}
-                                    {isTimeInverted && (
-                                        <button
-                                            type="button"
-                                            onClick={handleSortByTime}
-                                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-600 dark:text-rose-300 transition cursor-pointer"
-                                            title="點擊一鍵依時間順序重新排列（支援 Ctrl+Z 復原）"
-                                        >
-                                            <AlertTriangle className="w-3 h-3" />
-                                            <span>時間順序倒掛 ({place.time} → {nextPlace.time}) · 點擊排順</span>
-                                        </button>
-                                    )}
-                                    {isTransferTight && (
-                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
-                                            <AlertTriangle className="w-3 h-3" />
-                                            時間緊湊：間隔 {timeGapMin} 分 &lt; {dwellMin > 0 ? `停留 ${dwellMin} 分${transitMin > 0 ? ` + 交通 ${transitMin} 分` : ''}` : `交通 ${transitMin} 分`}
-                                        </span>
-                                    )}
-                                </div>
-                                {/* 展開 4 選 1 直選交通模式氣泡 */}
-                                {openLegPickerId === place.id && (
-                                    <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-md animate-in fade-in zoom-in-95 duration-100">
-                                        {[
-                                            { id: 'driving', label: `🚗 ${t('timeline.modeDriving')}` },
-                                            { id: 'transit', label: `🚇 ${t('timeline.modeTransit')}` },
-                                            { id: 'walking', label: `🚶 ${t('timeline.modeWalking')}` },
-                                            { id: 'cycling', label: `🚲 ${t('timeline.modeCycling')}` },
-                                        ].map((opt) => (
-                                            <button
-                                                key={opt.id}
-                                                type="button"
-                                                onClick={() => handleSetLegMode(place, opt.id)}
-                                                className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition ${
-                                                    legMode === opt.id
-                                                        ? 'bg-indigo-600 text-white shadow-xs'
-                                                        : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-                                                }`}
-                                            >
-                                                {opt.label}
-                                            </button>
-                                        ))}
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                        </React.Fragment>
-                        );
-                    })
+                            onDropOnPlace={handleDropOnPlace}
+                            onToggleNavMenu={(id) => setOpenNavPlaceId((prev) => (prev === id ? null : id))}
+                            onCloseNavMenu={() => setOpenNavPlaceId(null)}
+                            onOpenTaxiCard={setTaxiCardTarget}
+                            onToggleAltsExpand={(id) => setExpandedAltPlaceIds((prev) => ({ ...prev, [id]: !prev[id] }))}
+                            onToggleAddAltForm={(id) => {
+                                setAddingAltPlaceId((prev) => (prev === id ? null : id));
+                                setExpandedAltPlaceIds((prev) => ({ ...prev, [id]: true }));
+                            }}
+                            onToggleAltVote={handleToggleAltVote}
+                            onSwapAlternative={handleSwapAlternative}
+                            onRemoveAlternative={handleRemoveAlternative}
+                            onChangeNewAltName={setNewAltName}
+                            onChangeNewAltNotes={setNewAltNotes}
+                            onAddAlternative={handleAddAlternative}
+                            onCancelAddAlt={() => {
+                                setAddingAltPlaceId(null);
+                                setNewAltName('');
+                                setNewAltNotes('');
+                            }}
+                            onQuickMoveDay={handleQuickMoveDay}
+                            onToggleLock={handleToggleLock}
+                            onMoveOrder={handleMoveOrder}
+                            onOpenEditPlace={handleOpenEditPlace}
+                            onDeletePlace={handleDeletePlace}
+                            onToggleLegPicker={(id) => setOpenLegPickerId((prev) => (prev === id ? null : id))}
+                            onSortByTime={handleSortByTime}
+                            onSetLegMode={handleSetLegMode}
+                        />
+                    ))
                 )}
             </div>
 

@@ -4,6 +4,9 @@ import {
     removeAlternativeFromPlace,
     toggleAlternativeVote,
     swapPlaceWithAlternative,
+    pickRecommendedAlternative,
+    buildRainyDaySwapPlan,
+    applyBatchPlanBSwap,
 } from '../placeAlternatives';
 
 describe('placeAlternatives', () => {
@@ -84,5 +87,33 @@ describe('placeAlternatives', () => {
         expect(swapped.lng).toBeNull();
         expect(swapped.alternatives[0].lat).toBeNull();
         expect(swapped.alternatives[0].lng).toBeNull();
+    });
+
+    it('F2: builds rainy day Plan B swap plan (rainProb >= 60%), picks highest-voted alt, and batch swaps atomically', () => {
+        const p1 = {
+            ...basePlace,
+            id: 'p1',
+            name: '上野公園',
+            alternatives: [
+                { id: 'a1', name: '美術館', votes: ['u1'] },
+                { id: 'a2', name: '國立科學博物館', votes: ['u1', 'u2'] },
+            ],
+        };
+        const p2 = { ...basePlace, id: 'p2', name: '淺草寺', alternatives: [] };
+
+        expect(pickRecommendedAlternative(p1).id).toBe('a2');
+        expect(buildRainyDaySwapPlan([p1, p2], { rainProb: 40 }).isRainy).toBe(false);
+
+        const plan = buildRainyDaySwapPlan([p1, p2], { rainProb: 75 });
+        expect(plan.isRainy).toBe(true);
+        expect(plan.candidates).toHaveLength(1);
+        expect(plan.candidates[0].recommendedAlt.id).toBe('a2');
+
+        const { nextPlaces, changedItems } = applyBatchPlanBSwap([p1, p2], [{ placeId: 'p1', altId: 'a2' }]);
+        expect(changedItems).toHaveLength(1);
+        expect(changedItems[0].before.name).toBe('上野公園');
+        expect(changedItems[0].after.name).toBe('國立科學博物館');
+        expect(nextPlaces[0].name).toBe('國立科學博物館');
+        expect(nextPlaces[1].name).toBe('淺草寺');
     });
 });

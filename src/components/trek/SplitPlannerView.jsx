@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
 import { 
     Calendar, 
     MapPin, 
@@ -22,19 +22,21 @@ import {
     X,
     Mountain,
     MessageSquare,
-    Users
+    Users,
+    ShieldCheck
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import DayPlanTimeline from './DayPlanTimeline';
-import MapLibreView from './MapLibreView';
-import ElevationProfileChart from './ElevationProfileChart';
-import CollabPanel from './CollabPanel';
+const MapLibreView = lazy(() => import('./MapLibreView'));
+const ElevationProfileChart = lazy(() => import('./ElevationProfileChart'));
+const CollabPanel = lazy(() => import('./CollabPanel'));
 import { parseGpxTrack } from '../../services/import/geoImportService';
 import { createStableId } from '../../utils/id';
-import ReservationManager from './ReservationManager';
-import TripTimeline from '../TripTimeline';
+const ReservationManager = lazy(() => import('./ReservationManager'));
+const TripTimeline = lazy(() => import('../TripTimeline'));
+const TripHealthCheckModal = lazy(() => import('./TripHealthCheckModal'));
 import ShareButton from '../ShareButton';
 import { useFilterContext } from '../../contexts/FilterContext';
 import { useUIContext } from '../../contexts/UIContext';
@@ -84,6 +86,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const [gpxTrack, setGpxTrack] = useState(null);
     const [savedTours, setSavedTours] = useState([]);
     const [showCollabPanel, setShowCollabPanel] = useState(false);
+    const [showHealthCheck, setShowHealthCheck] = useState(false);
     const [showAllTripsInTimeline, setShowAllTripsInTimeline] = useState(false);
 
     const loadSavedTours = useCallback(async () => {
@@ -665,6 +668,15 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                     )}
                                                 </button>
                                                 <button
+                                                    type="button"
+                                                    onClick={() => setShowHealthCheck(true)}
+                                                    className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 hover:text-white text-[11px] font-bold transition border border-emerald-400/30 flex items-center gap-1"
+                                                    title={t('healthCheck.openBtnHint')}
+                                                >
+                                                    <ShieldCheck className="w-3.5 h-3.5" />
+                                                    <span className="hidden sm:inline">{t('healthCheck.openBtn')}</span>
+                                                </button>
+                                                <button
                                                     onClick={handleDeleteCurrentTrip}
                                                     className="p-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 hover:text-white text-xs font-bold transition border border-rose-500/30"
                                                     title={t('splitPlanner.deleteTripHint')}
@@ -767,7 +779,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
                         {/* 非同步旅伴共筆面板（筆記 / 連結 / 投票 / What's Next） */}
                         {showCollabPanel && !isSharedView && (
-                            <CollabPanel tripId={activeTrip.id} onManualSync={handleSyncCollab} />
+                            <Suspense fallback={<div className="h-32 rounded-2xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" />}>
+                                <CollabPanel tripId={activeTrip.id} onManualSync={handleSyncCollab} />
+                            </Suspense>
                         )}
 
                         {/* 多人分組視角篩選列（僅於旅程已設定成員或標記成員標籤時自動顯示，單人行程零干擾） */}
@@ -854,29 +868,33 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         </button>
                                     </div>
                                 </div>
-                                <TripTimeline
-                                    trips={activeTripItinerary}
-                                    tripLabels={tripLabels}
-                                    onUpdateLabel={(id, val) => setTripLabels(p => ({ ...p, [id]: val }))}
-                                    overrideState={tripOverrides}
-                                    onRemoveSegment={removeSegment}
-                                    onRestoreSegment={restoreSegment}
-                                    onMoveSegmentToTrip={moveSegmentToTrip}
-                                    onClearAllOverrides={clearAllOverrides}
-                                    onSelectHotelForMap={handleSelectHotelForTimeline}
-                                    onSelectTripForMap={handleSelectTripForTimelineMap}
-                                    placesByDateMap={placesByDateMap}
-                                    onJumpToDay={handleJumpToDayFromTimeline}
-                                    onSelectDayPlacesForMap={handleSelectDayPlacesForMap}
-                                    onGoToReservations={() => setActiveTab('reservations')}
-                                    showLocalSearch={true}
-                                    scopedToActiveTrip={!showAllTripsInTimeline}
-                                />
+                                <Suspense fallback={<div className="space-y-3"><div className="h-24 rounded-2xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" /><div className="h-40 rounded-2xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" /></div>}>
+                                    <TripTimeline
+                                        trips={activeTripItinerary}
+                                        tripLabels={tripLabels}
+                                        onUpdateLabel={(id, val) => setTripLabels(p => ({ ...p, [id]: val }))}
+                                        overrideState={tripOverrides}
+                                        onRemoveSegment={removeSegment}
+                                        onRestoreSegment={restoreSegment}
+                                        onMoveSegmentToTrip={moveSegmentToTrip}
+                                        onClearAllOverrides={clearAllOverrides}
+                                        onSelectHotelForMap={handleSelectHotelForTimeline}
+                                        onSelectTripForMap={handleSelectTripForTimelineMap}
+                                        placesByDateMap={placesByDateMap}
+                                        onJumpToDay={handleJumpToDayFromTimeline}
+                                        onSelectDayPlacesForMap={handleSelectDayPlacesForMap}
+                                        onGoToReservations={() => setActiveTab('reservations')}
+                                        showLocalSearch={true}
+                                        scopedToActiveTrip={!showAllTripsInTimeline}
+                                    />
+                                </Suspense>
                             </div>
                         )}
 
                         {currentSubTab === 'reservations' && (
-                            <ReservationManager unifiedReservations={unifiedReservations} />
+                            <Suspense fallback={<div className="space-y-3"><div className="h-28 rounded-2xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" /><div className="h-28 rounded-2xl bg-slate-100 dark:bg-slate-800/70 animate-pulse" /></div>}>
+                                <ReservationManager unifiedReservations={unifiedReservations} />
+                            </Suspense>
                         )}
                     </div>
                 )}
@@ -927,30 +945,54 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 </div>
                             </div>
                             <div className="flex-1 w-full relative min-h-0 h-full">
-                                <MapLibreView
-                                    places={selectedPlaces}
-                                    routeGeometry={routeGeometry}
-                                    gpxTrackPoints={gpxTrack?.points || null}
-                                    isFullTripMode={isFullTripMode}
-                                    onToggleFullTrip={handleToggleFullTrip}
-                                    onAddPoiToDay={handleAddPoiToDay}
-                                    targetDayLabel={`Day ${currentSelectedDayIndex + 1}`}
-                                />
+                                <Suspense fallback={<div className="w-full h-full bg-slate-100 dark:bg-slate-800/70 animate-pulse flex items-center justify-center text-xs font-semibold text-slate-400">Map loading...</div>}>
+                                    <MapLibreView
+                                        places={selectedPlaces}
+                                        routeGeometry={routeGeometry}
+                                        gpxTrackPoints={gpxTrack?.points || null}
+                                        isFullTripMode={isFullTripMode}
+                                        onToggleFullTrip={handleToggleFullTrip}
+                                        onAddPoiToDay={handleAddPoiToDay}
+                                        targetDayLabel={`Day ${currentSelectedDayIndex + 1}`}
+                                    />
+                                </Suspense>
                             </div>
                             {gpxTrack && (
                                 <div className="p-2.5 bg-slate-50 border-t border-slate-200 shrink-0">
-                                    <ElevationProfileChart
-                                        plannedTrack={gpxTrack}
-                                        onClearPlanned={() => setGpxTrack(null)}
-                                        onSaveTour={handleSaveTourToCollection}
-                                        onAddCorridorPoi={handleAddPoiToDay}
-                                    />
+                                    <Suspense fallback={<div className="h-28 rounded-xl bg-slate-200/70 animate-pulse" />}>
+                                        <ElevationProfileChart
+                                            plannedTrack={gpxTrack}
+                                            onClearPlanned={() => setGpxTrack(null)}
+                                            onSaveTour={handleSaveTourToCollection}
+                                            onAddCorridorPoi={handleAddPoiToDay}
+                                        />
+                                    </Suspense>
                                 </div>
                             )}
                         </div>
                     </div>
                 )}
             </div>
+
+            {/* F6：本地 0 成本行程健檢 Modal */}
+            {showHealthCheck && activeTrip && (
+                <Suspense fallback={null}>
+                    <TripHealthCheckModal
+                        isOpen={showHealthCheck}
+                        onClose={() => setShowHealthCheck(false)}
+                        trip={activeTrip}
+                        dayPlans={dayPlans}
+                        hotels={rawHotels}
+                        reservations={unifiedReservations}
+                        onJumpToFix={(target) => {
+                            if (target?.tab) setActiveTab(target.tab);
+                            if (typeof target?.dayIndex === 'number' && activeTrip?.id) {
+                                setSelectedDayByTrip((prev) => ({ ...prev, [activeTrip.id]: target.dayIndex }));
+                            }
+                        }}
+                    />
+                </Suspense>
+            )}
 
             {/* 編輯旅程 Modal */}
             {isEditTripModalOpen && (

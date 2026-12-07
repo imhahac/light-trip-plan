@@ -8,7 +8,7 @@
  * 5. 專業旅遊手冊：A4 向量列印與 PDF 匯出
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import {
     X,
@@ -21,7 +21,6 @@ import {
     Loader2,
     Share2,
     Compass,
-    Bug,
     FileJson,
     Copy,
     Key,
@@ -52,10 +51,9 @@ import {
     buildIngestCurlExamples,
     buildCategorizedCurlExamples,
 } from '../../services/api/ingestApiService';
-import { generateTripIcs, generateAllTripsIcs, downloadIcsFile } from '../../services/export/icsExportService';
+import { generateTripIcs, downloadIcsFile } from '../../services/export/icsExportService';
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
-import { duplicateTrip } from '../../services/trips/tripDuplicateService';
 import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, collectionRepo } from '../../services/db';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 import { downloadDiagnosticDump } from '../../utils/diagnosticDump';
@@ -67,7 +65,9 @@ import {
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
 import { assembleTripDays } from '../../services/trips/tripExportAssembler';
-import TripBrochureModal from './TripBrochureModal';
+const TripBrochureModal = lazy(() => import('./TripBrochureModal'));
+const ExportTabPanel = lazy(() => import('./ExportTabPanel'));
+import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
 
 function triggerJsonDownload(filename, payload) {
@@ -106,6 +106,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const [placeImportMode, setPlaceImportMode] = useState('geo'); // 'geo' | 'ai' (v0.5.0 UX-03)
     const [isBrochureOpen, setIsBrochureOpen] = useState(false);
     const [tripPlaces, setTripPlaces] = useState([]);
+    const [icsMemberFilter, setIcsMemberFilter] = useState(ALL_MEMBERS_VALUE);
 
     // 計算可用天數清單 (確保無 dayPlan 紀錄時仍能精準選取 Day 1 ~ Day N)
     const tripDays = React.useMemo(() => {
@@ -404,7 +405,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
         }
     };
 
-    // 4. 匯出 ICS 行事曆
+    // 4. 匯出 ICS 行事曆（支援依成員視角匯出個人行事曆）
+    const tripMembersForExport = normalizeMembers(activeTrip?.members);
+
     const handleExportIcs = async () => {
         if (!activeTrip) return;
         try {
@@ -413,8 +416,11 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
             ]);
             const assembledDays = assembleTripDays({ trip: activeTrip, dayPlans, places });
-            const icsContent = generateTripIcs(activeTrip, assembledDays, unifiedReservations, todos);
-            const fileName = `${activeTrip.title || 'trip'}_calendar.ics`;
+            const icsContent = generateTripIcs(activeTrip, assembledDays, unifiedReservations, todos, {
+                memberFilter: icsMemberFilter,
+            });
+            const memberSuffix = icsMemberFilter && icsMemberFilter !== ALL_MEMBERS_VALUE ? `_${icsMemberFilter}` : '';
+            const fileName = `${activeTrip.title || 'trip'}${memberSuffix}_calendar.ics`;
             downloadIcsFile(fileName, icsContent);
             toast.success('已匯出 iCalendar 行事曆檔案 (.ics)！');
         } catch (err) {
@@ -1441,120 +1447,24 @@ export default function ExportImportModal({ isOpen, onClose }) {
                             </div>
                         )}
 
-                        {/* ── Tab 2: 資料匯出 ────────────────────────────────────── */}
+                        {/* ── Tab 2: 資料匯出（U4 抽離為獨立子元件） ─────────────── */}
                         {activeTab === 'export' && (
-                            <div className="space-y-4">
-                                <div className="p-4 rounded-2xl border border-indigo-200 bg-indigo-50/50 space-y-2">
-                                    <div className="flex items-center gap-2 text-indigo-800 font-bold text-xs">
-                                        <FileJson className="w-4 h-4 text-indigo-600" />
-                                        <span>{t('exportModal.exportBackupTitle')}</span>
-                                    </div>
-                                    <p className="text-[11px] text-indigo-900/80 leading-relaxed">
-                                        {t('exportModal.exportBackupDesc')}
-                                    </p>
-                                    <button
-                                        onClick={handleExportFullJson}
-                                        className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
-                                    >
-                                        <Download className="w-4 h-4" />
-                                        <span>{t('exportModal.downloadBackupBtn')}</span>
-                                    </button>
-                                </div>
-
-                                {activeTrip && (
-                                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                                        <div className="p-4 rounded-2xl border border-gray-200 bg-slate-50 space-y-2">
-                                            <div className="flex items-center gap-2 text-indigo-700 font-bold text-xs">
-                                                <Calendar className="w-4 h-4" />
-                                                <span>{t('exportModal.icsTitle')}</span>
-                                            </div>
-                                            <p className="text-[11px] text-slate-500 leading-relaxed">
-                                                {t('exportModal.icsDesc')}
-                                            </p>
-                                            <button
-                                                onClick={handleExportIcs}
-                                                className="w-full py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <Download className="w-4 h-4" />
-                                                <span>{t('exportModal.downloadTripIcsBtn')}</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={async () => {
-                                                    try {
-                                                        const [allTrips, allDays, allRes, allTodos] = await Promise.all([
-                                                            tripRepo.getAll(),
-                                                            dayPlanRepo.getAll().catch(() => []),
-                                                            reservationRepo.getAll().catch(() => []),
-                                                            todoRepo.getAll().catch(() => []),
-                                                        ]);
-                                                        const ics = generateAllTripsIcs(allTrips, allDays, allRes, allTodos);
-                                                        downloadIcsFile('light-trip-plan-all-trips.ics', ics);
-                                                        toast.success(t('exportModal.exportAllIcsSuccess', { count: allTrips.length }));
-                                                    } catch (err) {
-                                                        toast.error(t('exportModal.exportAllIcsError', { message: err.message }));
-                                                    }
-                                                }}
-                                                className="w-full py-1.5 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <Calendar className="w-3.5 h-3.5" />
-                                                <span>{t('exportModal.exportAllIcsBtn')}</span>
-                                            </button>
-                                        </div>
-
-                                        <div className="p-4 rounded-2xl border border-gray-200 bg-slate-50 space-y-2">
-                                            <div className="flex items-center gap-2 text-emerald-700 font-bold text-xs">
-                                                <Compass className="w-4 h-4" />
-                                                <span>{t('exportModal.gpxDupTitle')}</span>
-                                            </div>
-                                            <p className="text-[11px] text-slate-500 leading-relaxed">
-                                                {t('exportModal.gpxDupDesc')}
-                                            </p>
-                                            <button
-                                                onClick={handleExportGpx}
-                                                className="w-full py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <Download className="w-4 h-4" />
-                                                <span>{t('exportModal.downloadGpxBtn')}</span>
-                                            </button>
-                                            <button
-                                                type="button"
-                                                onClick={async () => {
-                                                    try {
-                                                        const res = await duplicateTrip(activeTrip.id);
-                                                        await refreshTrips(res.trip.id);
-                                                        toast.success(t('exportModal.duplicateTripSuccess', { title: res.trip.title, count: res.copiedPlaces }));
-                                                        onClose();
-                                                    } catch (err) {
-                                                        toast.error(t('exportModal.duplicateTripError', { message: err.message }));
-                                                    }
-                                                }}
-                                                className="w-full py-1.5 bg-white hover:bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-xl text-[11px] font-bold transition flex items-center justify-center gap-1.5"
-                                            >
-                                                <Copy className="w-3.5 h-3.5" />
-                                                <span>{t('exportModal.duplicateTripBtn')}</span>
-                                            </button>
-                                        </div>
-                                    </div>
-                                )}
-
-                                <div className="p-4 rounded-2xl border border-amber-200 bg-amber-50/50 space-y-2">
-                                    <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
-                                        <Bug className="w-4 h-4 text-amber-600" />
-                                        <span>{t('exportModal.diagTitle')}</span>
-                                    </div>
-                                    <p className="text-[11px] text-amber-900/80 leading-relaxed">
-                                        {t('exportModal.diagDesc')}
-                                    </p>
-                                    <button
-                                        onClick={handleExportDiagnostic}
-                                        className="w-full py-2 bg-amber-600 hover:bg-amber-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm"
-                                    >
-                                        <Download className="w-4 h-4" />
-                                        <span>{t('exportModal.downloadDiagBtn')}</span>
-                                    </button>
-                                </div>
-                            </div>
+                            <Suspense fallback={<div className="h-48 rounded-2xl bg-slate-100 animate-pulse" />}>
+                                <ExportTabPanel
+                                    activeTrip={activeTrip}
+                                    rawHotels={rawHotels}
+                                    unifiedReservations={unifiedReservations}
+                                    tripMembersForExport={tripMembersForExport}
+                                    icsMemberFilter={icsMemberFilter}
+                                    onChangeIcsMemberFilter={setIcsMemberFilter}
+                                    onExportFullJson={handleExportFullJson}
+                                    onExportIcs={handleExportIcs}
+                                    onExportGpx={handleExportGpx}
+                                    onExportDiagnostic={handleExportDiagnostic}
+                                    refreshTrips={refreshTrips}
+                                    onClose={onClose}
+                                />
+                            </Suspense>
                         )}
 
                         {/* ── Tab 3: 日期平移 ────────────────────────────────────── */}
@@ -1638,17 +1548,19 @@ export default function ExportImportModal({ isOpen, onClose }) {
             </div>
 
             {/* 旅遊手冊 Modal */}
-            {activeTrip && (
-                <TripBrochureModal
-                    isOpen={isBrochureOpen}
-                    onClose={() => setIsBrochureOpen(false)}
-                    trip={activeTrip}
-                    dayPlans={dayPlans}
-                    places={tripPlaces}
-                    reservations={unifiedReservations}
-                    packingItems={packingItems}
-                    expenses={expenses}
-                />
+            {activeTrip && isBrochureOpen && (
+                <Suspense fallback={null}>
+                    <TripBrochureModal
+                        isOpen={isBrochureOpen}
+                        onClose={() => setIsBrochureOpen(false)}
+                        trip={activeTrip}
+                        dayPlans={dayPlans}
+                        places={tripPlaces}
+                        reservations={unifiedReservations}
+                        packingItems={packingItems}
+                        expenses={expenses}
+                    />
+                </Suspense>
             )}
         </>
     );

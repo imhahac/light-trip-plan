@@ -152,3 +152,68 @@ export function swapPlaceWithAlternative(place, altId) {
         alternatives: [demotedOriginal, ...remainingAlts],
     };
 }
+
+/**
+ * 選出單一景點最推薦的 Plan B（票數最高優先，平手取第一筆）
+ */
+export function pickRecommendedAlternative(place) {
+    const alts = Array.isArray(place?.alternatives) ? place.alternatives.filter(Boolean) : [];
+    if (alts.length === 0) return null;
+    let best = alts[0];
+    let bestVotes = Array.isArray(best.votes) ? best.votes.length : 0;
+    for (let i = 1; i < alts.length; i += 1) {
+        const v = Array.isArray(alts[i].votes) ? alts[i].votes.length : 0;
+        if (v > bestVotes) {
+            best = alts[i];
+            bestVotes = v;
+        }
+    }
+    return best;
+}
+
+/**
+ * F2：依當日降雨機率與景點 alternatives 建立雨天 Plan B 預覽切換清單
+ */
+export function buildRainyDaySwapPlan(places = [], weather = null, threshold = 60) {
+    const rainProb = Number(weather?.rainProb ?? 0);
+    const isRainy = Number.isFinite(rainProb) && rainProb >= threshold;
+    const candidates = [];
+    for (const place of (places || [])) {
+        const recommendedAlt = pickRecommendedAlternative(place);
+        if (!recommendedAlt) continue;
+        candidates.push({
+            place,
+            recommendedAlt,
+            allAlts: place.alternatives.filter(Boolean),
+        });
+    }
+    return {
+        isRainy,
+        rainProb,
+        candidates,
+    };
+}
+
+/**
+ * F2：批次套用使用者勾選的 Plan B 切換，並回傳原子性復原所需快照
+ */
+export function applyBatchPlanBSwap(places = [], selections = []) {
+    const selMap = new Map(
+        (selections || [])
+            .filter((s) => s?.placeId && s?.altId)
+            .map((s) => [s.placeId, s.altId])
+    );
+    const changedItems = [];
+    const nextPlaces = (places || []).map((p) => {
+        const altId = selMap.get(p.id);
+        if (!altId) return p;
+        const swapped = swapPlaceWithAlternative(p, altId);
+        if (swapped === p) return p;
+        changedItems.push({ before: { ...p }, after: swapped });
+        return swapped;
+    });
+    return {
+        nextPlaces,
+        changedItems,
+    };
+}

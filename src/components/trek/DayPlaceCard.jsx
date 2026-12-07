@@ -1,0 +1,426 @@
+/**
+ * DayPlaceCard.jsx
+ * U4 模組化拆分：自 DayPlanTimeline.jsx 抽離的單站景點卡片與段間交通連接器
+ */
+
+import React from 'react';
+import {
+    GripVertical,
+    Compass,
+    Lock,
+    Unlock,
+    AlertTriangle,
+    Copy,
+    Umbrella,
+    ArrowUp,
+    ArrowDown,
+    Edit2,
+    Trash2,
+} from 'lucide-react';
+import { getPlaceNavigationLinks } from '../../services/map/navigationLinks';
+import { getGoogleMapsTransitUrl } from '../../services/map/transitousService';
+import { getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
+import { evaluateOpeningHours } from '../../services/places/openingHoursService';
+import { areDisjointMemberGroups } from '../../utils/memberFilter';
+import { copyToClipboard } from '../../utils/clipboard';
+import PlaceAlternativesPanel from './PlaceAlternativesPanel';
+import { useI18n } from '../../i18n';
+
+export default function DayPlaceCard({
+    place,
+    idx,
+    totalPlaces,
+    nextPlace,
+    activeDayDate,
+    selectedDayIndex,
+    tripDays,
+    rtStop,
+    legStat,
+    cascadeWarn,
+    draggedPlaceId,
+    openNavPlaceId,
+    openLegPickerId,
+    isAltsExpanded,
+    isAddingAlt,
+    currentVoterId,
+    newAltName,
+    newAltNotes,
+    onDragStart,
+    onDragEnd,
+    onDropOnPlace,
+    onToggleNavMenu,
+    onCloseNavMenu,
+    onOpenTaxiCard,
+    onToggleAltsExpand,
+    onToggleAddAltForm,
+    onToggleAltVote,
+    onSwapAlternative,
+    onRemoveAlternative,
+    onChangeNewAltName,
+    onChangeNewAltNotes,
+    onAddAlternative,
+    onCancelAddAlt,
+    onQuickMoveDay,
+    onToggleLock,
+    onMoveOrder,
+    onOpenEditPlace,
+    onDeletePlace,
+    onToggleLegPicker,
+    onSortByTime,
+    onSetLegMode,
+}) {
+    const { t, lang } = useI18n();
+
+    const navLinks = getPlaceNavigationLinks(place);
+    const legMode = place.travelModeToNext || 'driving';
+    const isDisjointNext = Boolean(nextPlace && areDisjointMemberGroups(place, nextPlace));
+    const curMin = parseTimeToMinutes(place.time);
+    const nextMin = nextPlace ? parseTimeToMinutes(nextPlace.time) : null;
+    const timeGapMin = curMin !== null && nextMin !== null ? nextMin - curMin : null;
+    const isTimeInverted = !isDisjointNext && timeGapMin !== null && timeGapMin < 0;
+    const dwellMin = Number.isFinite(Number(place.durationMin)) && Number(place.durationMin) > 0 ? Number(place.durationMin) : 0;
+    const transitMin = legStat?.durationMinutes > 0 ? legStat.durationMinutes : 0;
+    const requiredGapMin = dwellMin + transitMin;
+    const isTransferTight = !isDisjointNext && !isTimeInverted && timeGapMin !== null && requiredGapMin > 0 && timeGapMin < requiredGapMin;
+    const ohWarning = evaluateOpeningHours(place, activeDayDate);
+    const placeAlts = Array.isArray(place.alternatives) ? place.alternatives : [];
+    const transitNavUrl = legMode === 'transit' && nextPlace
+        ? (legStat?.transitUrl || getGoogleMapsTransitUrl(place, nextPlace))
+        : null;
+    const modeBadge =
+        legMode === 'transit'
+            ? `🚇 ${t('timeline.modeTransit')}`
+            : legMode === 'walking'
+                ? `🚶 ${t('timeline.modeWalking')}`
+                : legMode === 'cycling'
+                    ? `🚲 ${t('timeline.modeCycling')}`
+                    : `🚗 ${t('timeline.modeDriving')}`;
+
+    return (
+        <>
+            <div
+                draggable
+                onDragStart={() => onDragStart(place.id)}
+                onDragEnd={onDragEnd}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => { e.preventDefault(); onDropOnPlace(idx); }}
+                className={`bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-3.5 border transition-all shadow-sm flex flex-col sm:flex-row items-stretch sm:items-start justify-between gap-2.5 sm:gap-3 cursor-grab active:cursor-grabbing ${
+                    draggedPlaceId === place.id
+                        ? 'opacity-50 ring-2 ring-indigo-400'
+                        : rtStop?.exceedsWindow
+                            ? 'border-rose-300 dark:border-rose-700 bg-rose-50/30 dark:bg-rose-950/20'
+                            : place.isLocked
+                                ? 'border-amber-200 dark:border-amber-700/70 bg-amber-50/20 dark:bg-amber-950/20'
+                                : 'border-gray-200 dark:border-slate-700/80'
+                }`}
+            >
+                <div className="flex items-start gap-2.5 flex-1 min-w-0">
+                    {/* 拖曳把手 + 景點序號 */}
+                    <div className="flex items-center gap-1 shrink-0 mt-0.5">
+                        <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+                        <div className="w-6 h-6 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center text-xs font-black">
+                            {idx + 1}
+                        </div>
+                    </div>
+                    <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                            {rtStop && (
+                                <span className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded ${rtStop.exceedsWindow ? 'bg-rose-600 text-white' : 'bg-amber-100 text-amber-800'}`}>
+                                    🚗 {rtStop.arrivalTime}{rtStop.dwellMin > 0 ? `–${rtStop.departureTime}` : ''}
+                                </span>
+                            )}
+                            {navLinks.length > 0 && (
+                                <div className="relative inline-block">
+                                    <button
+                                        type="button"
+                                        onClick={() => onToggleNavMenu(place.id)}
+                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
+                                        title="開啟 7 款導航 App"
+                                    >
+                                        <Compass className="w-3 h-3" />
+                                        <span>{t('map.openInNav', '導航')}</span>
+                                    </button>
+                                    {openNavPlaceId === place.id && (
+                                        <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-1.5 w-36 space-y-0.5">
+                                            {navLinks.map((lnk) => (
+                                                <a
+                                                    key={lnk.id}
+                                                    href={lnk.url}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    onClick={onCloseNavMenu}
+                                                    className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 hover:text-indigo-700 dark:hover:text-indigo-300"
+                                                >
+                                                    {lnk.label}
+                                                </a>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )}
+                            {place.time && (
+                                <span className="text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded shrink-0">
+                                    {place.time}{dwellMin > 0 ? ` · ${dwellMin}分` : ''}
+                                </span>
+                            )}
+                            {!place.time && dwellMin > 0 && (
+                                <span className="text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded shrink-0">
+                                    ⏱️ {dwellMin}分
+                                </span>
+                            )}
+                            <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
+                            {Array.isArray(place.members) && place.members.length > 0 && (
+                                <span
+                                    className="text-[10px] bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200 border border-violet-200/80 dark:border-violet-700/70 font-bold px-1.5 py-0.2 rounded-full shrink-0"
+                                    title={`指定成員：${place.members.join('、')}`}
+                                >
+                                    👥 {place.members.join('、')}
+                                </span>
+                            )}
+                            {place.isLocked && (
+                                <span className="text-[10px] bg-amber-100 dark:bg-amber-900/60 text-amber-800 dark:text-amber-200 font-bold px-1.5 py-0.2 rounded flex items-center gap-0.5">
+                                    <Lock className="w-2.5 h-2.5" /> {t('timeline.lockedBadge')}
+                                </span>
+                            )}
+                            {ohWarning && (
+                                <span
+                                    className={`text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0 border ${
+                                        ohWarning.severity === 'error'
+                                            ? 'bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border-rose-200 dark:border-rose-800'
+                                            : 'bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-200 dark:border-amber-800'
+                                    }`}
+                                    title={ohWarning.detail}
+                                >
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    <span>{ohWarning.detail}</span>
+                                </span>
+                            )}
+                            {cascadeWarn?.type === 'locked_collision' && (
+                                <span
+                                    className="text-[10px] font-bold px-1.5 py-0.5 rounded flex items-center gap-0.5 shrink-0 bg-orange-50 dark:bg-orange-950/60 text-orange-700 dark:text-orange-300 border border-orange-300 dark:border-orange-800"
+                                    title={`前站預計 ${cascadeWarn.expectedTime} 抵達，超過鎖定時間 ${cascadeWarn.lockedTime}`}
+                                >
+                                    <AlertTriangle className="w-2.5 h-2.5" />
+                                    <span>前站延誤 {cascadeWarn.delayMin} 分，恐趕不上鎖定點</span>
+                                </span>
+                            )}
+                        </div>
+                        {place.address && (
+                            <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
+                                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">📍 {place.address}</p>
+                                <button
+                                    type="button"
+                                    onClick={() => copyToClipboard(place.address, '地點地址')}
+                                    className="shrink-0 p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
+                                    title="複製地址"
+                                >
+                                    <Copy className="w-3 h-3" />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
+                                    className="shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
+                                    title="放大顯示給計程車司機看"
+                                >
+                                    🚕
+                                </button>
+                            </div>
+                        )}
+                        {place.notes && (
+                            <p className="text-xs text-slate-600 dark:text-slate-300 mt-1.5 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 leading-relaxed">
+                                {place.notes}
+                            </p>
+                        )}
+                        {place.enrichment?.description && (
+                            <div className="mt-2 text-xs text-slate-600 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/80 p-2 rounded-lg border border-slate-100 dark:border-slate-700/60 flex items-start gap-2">
+                                {place.enrichment.thumbnailUrl && (
+                                    <img
+                                        src={place.enrichment.thumbnailUrl}
+                                        alt={place.name}
+                                        className="w-12 h-12 object-cover rounded shrink-0"
+                                    />
+                                )}
+                                <p className="line-clamp-2 leading-relaxed text-[11px] text-slate-500 dark:text-slate-400">
+                                    {place.enrichment.description}
+                                </p>
+                            </div>
+                        )}
+                        <PlaceAlternativesPanel
+                            place={place}
+                            placeAlts={placeAlts}
+                            isExpanded={isAltsExpanded}
+                            isAdding={isAddingAlt}
+                            currentVoterId={currentVoterId}
+                            newAltName={newAltName}
+                            newAltNotes={newAltNotes}
+                            onToggleExpand={() => onToggleAltsExpand(place.id)}
+                            onToggleAddForm={() => onToggleAddAltForm(place.id)}
+                            onToggleVote={onToggleAltVote}
+                            onSwap={onSwapAlternative}
+                            onRemove={onRemoveAlternative}
+                            onChangeNewAltName={onChangeNewAltName}
+                            onChangeNewAltNotes={onChangeNewAltNotes}
+                            onSubmitAdd={onAddAlternative}
+                            onCancelAdd={onCancelAddAlt}
+                        />
+                    </div>
+                </div>
+
+                {/* 景點操作列 */}
+                <div className="flex items-center flex-wrap sm:flex-nowrap justify-between sm:justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800/80">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (placeAlts.length === 0) {
+                                onToggleAddAltForm(place.id);
+                            } else {
+                                onToggleAltsExpand(place.id);
+                            }
+                        }}
+                        title={placeAlts.length > 0 ? `展開/收合 Plan B (${placeAlts.length})` : '新增雨天／臨時備案 (Plan B)'}
+                        className={`p-1.5 rounded-lg border transition ${
+                            placeAlts.length > 0
+                                ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-600 dark:text-sky-300 border-sky-200 dark:border-sky-800'
+                                : 'text-slate-400 hover:text-sky-600 hover:bg-sky-50 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
+                        }`}
+                    >
+                        <Umbrella className="w-3.5 h-3.5" />
+                    </button>
+                    {tripDays.length > 1 && (
+                        <div className="relative flex items-center">
+                            <select
+                                value={place.dayIndex ?? selectedDayIndex}
+                                onChange={(e) => onQuickMoveDay(place, Number(e.target.value))}
+                                className="text-[11px] bg-slate-50 dark:bg-slate-800 hover:bg-indigo-50/70 dark:hover:bg-indigo-900/40 hover:text-indigo-600 dark:hover:text-indigo-300 text-slate-600 dark:text-slate-300 font-bold border border-gray-200 dark:border-slate-700 rounded-lg px-2 py-1.5 cursor-pointer transition focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                                title="更換日程（快速移動至其他天）"
+                            >
+                                {tripDays.map((d, dIdx) => {
+                                    const m = getWeekdayMeta(d.date, lang);
+                                    return (
+                                        <option key={d.date} value={dIdx}>
+                                            {t('timeline.moveToDay', { day: d.dayIndex, date: m ? `${m.shortDate} ${m.label}` : d.date.slice(5) })}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                        </div>
+                    )}
+                    <button
+                        onClick={() => onToggleLock(place)}
+                        title={place.isLocked ? '解鎖排序' : '鎖定此位置 (最佳化時不調動)'}
+                        className={`p-1.5 rounded-lg border transition ${
+                            place.isLocked ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
+                        }`}
+                    >
+                        {place.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+                    </button>
+                    <button
+                        onClick={() => onMoveOrder(idx, -1)}
+                        disabled={idx === 0}
+                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
+                    >
+                        <ArrowUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                        onClick={() => onMoveOrder(idx, 1)}
+                        disabled={idx === totalPlaces - 1}
+                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
+                    >
+                        <ArrowDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                        onClick={() => onOpenEditPlace(place)}
+                        title="修改景點資訊與更換日程"
+                        className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-gray-200 dark:border-slate-700 rounded-lg transition"
+                    >
+                        <Edit2 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                        onClick={() => onDeletePlace(place.id)}
+                        className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 border border-gray-200 dark:border-slate-700 rounded-lg"
+                    >
+                        <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                </div>
+            </div>
+
+            {/* 段間交通連接器 */}
+            {idx < totalPlaces - 1 && (
+                <div className="flex flex-col items-center justify-center gap-1 py-0.5">
+                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                        <button
+                            type="button"
+                            onClick={() => onToggleLegPicker(place.id)}
+                            className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold transition flex items-center gap-1.5 ${
+                                legMode === 'transit'
+                                    ? 'bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
+                                    : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border-slate-200 dark:border-slate-700 hover:border-indigo-200 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300'
+                            }`}
+                            title="點擊直接選擇此段交通模式（開車 / 大眾運輸 / 步行 / 單車）"
+                        >
+                            <span>{modeBadge}</span>
+                            {legStat && (
+                                <span className={`font-mono ${legMode === 'transit' ? 'text-sky-700 dark:text-sky-300' : 'text-indigo-600 dark:text-indigo-400'}`}>
+                                    · {legStat.distanceKm} km / {legStat.durationMinutes} 分
+                                    {legStat.transitSummary ? ` (${legStat.transitSummary})` : ''}
+                                    {legStat.estimated ? ' (估)' : ''}
+                                </span>
+                            )}
+                        </button>
+                        {transitNavUrl && (
+                            <a
+                                href={transitNavUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="px-2 py-0.5 rounded-full bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-900/40 border border-sky-200 dark:border-sky-800 text-[10px] font-bold text-sky-600 dark:text-sky-300 hover:text-sky-800 transition"
+                                title="於 Google Maps 開啟此段大眾運輸即時轉乘路線"
+                            >
+                                轉乘詳情 ↗
+                            </a>
+                        )}
+                        {isTimeInverted && (
+                            <button
+                                type="button"
+                                onClick={onSortByTime}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 text-[10px] font-bold text-rose-600 dark:text-rose-300 transition cursor-pointer"
+                                title="點擊一鍵依時間順序重新排列（支援 Ctrl+Z 復原）"
+                            >
+                                <AlertTriangle className="w-3 h-3" />
+                                <span>時間順序倒掛 ({place.time} → {nextPlace.time}) · 點擊排順</span>
+                            </button>
+                        )}
+                        {isTransferTight && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950/60 border border-amber-200 dark:border-amber-800 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                                <AlertTriangle className="w-3 h-3" />
+                                時間緊湊：間隔 {timeGapMin} 分 &lt; {dwellMin > 0 ? `停留 ${dwellMin} 分${transitMin > 0 ? ` + 交通 ${transitMin} 分` : ''}` : `交通 ${transitMin} 分`}
+                            </span>
+                        )}
+                    </div>
+                    {openLegPickerId === place.id && (
+                        <div className="inline-flex items-center gap-1 p-1 rounded-full bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-md animate-in fade-in zoom-in-95 duration-100">
+                            {[
+                                { id: 'driving', label: `🚗 ${t('timeline.modeDriving')}` },
+                                { id: 'transit', label: `🚇 ${t('timeline.modeTransit')}` },
+                                { id: 'walking', label: `🚶 ${t('timeline.modeWalking')}` },
+                                { id: 'cycling', label: `🚲 ${t('timeline.modeCycling')}` },
+                            ].map((opt) => (
+                                <button
+                                    key={opt.id}
+                                    type="button"
+                                    onClick={() => onSetLegMode(place, opt.id)}
+                                    className={`px-2.5 py-1 rounded-full text-[10px] font-bold transition ${
+                                        legMode === opt.id
+                                            ? 'bg-indigo-600 text-white shadow-xs'
+                                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    {opt.label}
+                                </button>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            )}
+        </>
+    );
+}

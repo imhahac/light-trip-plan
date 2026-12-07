@@ -4,11 +4,11 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-45%20Suites%20%C2%B7%20178%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-54%20Suites%20%C2%B7%20217%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
-[![Version](https://img.shields.io/badge/Version-v0.5.0%20(Beta)-blue)](./docs/release-notes.md)
-[![Worker API](https://img.shields.io/badge/Cloudflare%20Worker-11%20Bindings%20%2B%20MCP-cyan)](./docs/api-guide.md)
+[![Version](https://img.shields.io/badge/Version-v0.5.0%20%2B%20v0.6%20Upgrade-blue)](./docs/release-notes.md)
+[![Worker API](https://img.shields.io/badge/Cloudflare%20Worker-11%20Bindings%20%2B%2017%20MCP%20Tools-cyan)](./docs/api-guide.md)
 
 > **Light Trip Plan (`v0.5.0` Beta)** 是一套 **離線優先（Offline-First）** 的智慧旅遊規劃、3D 向量地圖路線與多幣別分帳平台。
 > 預設 100% 本地隱私儲存，支援 **繁體中文 / English / 日本語** 三語介面、旅程與雲端頻道 1:1 自動綁定、AI 旅遊規劃助手、PDF 機票自動辨識與 A4 旅遊手冊匯出；並可選配 **Cloudflare Worker 全棧後端**，啟用多人即時協作、唯讀直播分享與外部 AI MCP 串接。
@@ -37,7 +37,9 @@
 * **原生拖曳排序、時間順序防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**（點擊警示膠囊或工具列「依時間排序」一鍵排順；跨日移動、編輯時間、JSON 合併匯入與 AI 加入皆自動依 `HH:mm` 插入正確順位），並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
 * **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
 * **口袋景點庫 (Collections) & 周邊景點探索 (Explore Nearby)**：地圖支援 7 大類周邊 POI 探索（景點、咖啡、餐飲、觀景、超市、飯店、購物），一鍵「📌 存入口袋景點庫」跨旅程收藏、搜尋篩選並排入任意日程（支援 Worker `_global` 頻道跨裝置同步）。
-* **AI 旅遊規劃助手 (Apply/Discard 變更卡片)**：支援 **Cloudflare Workers AI 免 Key** 與 **BYOK (Gemini / OpenAI)** 對話規劃行程，AI 產出結構化提案卡片後由使用者逐筆確認「✅ 套用」或「捨棄」（附 15 分鐘一鍵撤銷 Undo）。
+* **AI 旅遊規劃助手 (6 輪記憶 ＋ 事實防幻覺 ＋ Apply/Discard 變更卡片)**：預設升級 **Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`)** 與 **BYOK (Gemini / OpenAI)**；支援最近 6 輪對話記憶（嚴格防 Prompt Injection、切換行程自動清空與防串台）、4 階段即時進度、D1/Transitous/OSM 實地防幻覺查核，所有修改皆由使用者逐筆確認「✅ 套用」（附 15 分鐘一鍵撤銷 Undo）。
+* **本地 0 成本行程健檢引擎 (`TripHealthCheckModal`) & 雨天 Plan B 批次切換**：一鍵本地即時掃描漏訂住宿夜、跨區 >15 km 折返、時間倒流／轉場偏緊、單日與複合公休日（如「週一、二公休」「月・火定休」）與逾期待辦（自動排除不同成員分組），提供一鍵修正跳轉與按需「詢問 AI 修正建議」；降雨機率 ≥ 60% 時自動提示雨天 Plan B 預覽勾選與一鍵批次切換（支援 `Ctrl+Z` 復原）。
+* **多人分組視角與輕量離線旅遊包 (`OfflinePackCard`)**：支援全站成員標籤篩選、個人版 PDF 手冊與 `.ics` 匯出，以及 5–30 MB 離線旅遊包（以穩定 Cache Key 封存 R2 憑證免疫 24h 簽名過期，並內建大字體離線計程車地址卡）。
 * **Transitous 多段大眾運輸轉乘 & 7 大導航跳轉**：自動查詢每段連續點對點之大眾運輸轉乘路線，並支援 Google Maps、Apple Maps、Naver Maps、KakaoMap、高德、OsmAnd、Maps.me 一鍵外部導航。
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
 * **TREK 空間介面與單一頂部全域導覽列**：頂部採清爽亮色 5 膠囊全域導覽（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`），進入 `My Trips` 後將旅程切換器 (`TripSwitcher`) 與 4 大工作台合併於單一情境列，大幅釋放地圖與排程視野；頁腳內建 **`BuildFooter` ＋ `version.json`** 即時比對遠端靜態編譯版本並支援一鍵清除 PWA 快取更新。
@@ -50,7 +52,7 @@
 * **Frankfurter API 匯率凍結**：記帳當下即時鎖定國際匯率（Frozen Rate），支援預訂費用自動連動。
 * **多付款人分帳 & 最大餘數法 (Largest Remainder Method)**：支援多人同時墊付、自訂分攤對象，精準計算至最小貨幣單位不留尾差。
 * **個人花費統計 & Settle-up 結算日誌**：即時檢視各成員「已墊付 / 應負擔 / 淨差額」，並提供最小轉帳次數撮合演算法與歷史結算紀錄 (`settlementLogs`)。
-* **AI 收據掃描（Cloudflare Workers AI 免 Key / BYOK）**：支援透過 **☁️ Cloudflare Workers AI**（免填外部 API Key，內建 D1 每日額度保護）或自備金鑰（Gemini / OpenAI，金鑰僅存本機）拍照辨識收據金額、幣別與品項。
+* **AI 收據掃描（Gemma 4 多模態免 Key / BYOK）**：優先透過 **☁️ Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`)** 多模態 Data URI（Magic Bytes 自動判別 MIME、失敗自動降級 Llama 3.2 Vision）或自備金鑰拍照辨識收據金額、幣別、類別與品項／免稅備註，並連動旅程成員自動預填分帳對象與成員明細快篩。
 * **預算水位條與行內編輯**：旅程橫幅與財務頁卡片皆內建預算使用率進度條（綠／琥珀／紅警示）與**行內一鍵設定／修改總預算**。
 * **UTF-8 BOM CSV 匯出**：相容繁體中文 Excel 一鍵匯出開銷明細。
 
@@ -73,8 +75,8 @@
 
 ```mermaid
 flowchart TD
-    UI["Light Trip Plan v0.5.0 SPA / PWA (CF Pages / GH Pages · 懶載入瘦身首屏)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Outbox (含刪除補送)"]
-    UI --> V4Modules["i18n JSON (zh-TW/en/ja) / Photon+Nominatim 雙引擎搜尋 / Collections / AI Chat / Vacay / Atlas / Journey"]
+    UI["Light Trip Plan SPA / PWA (主入口瘦身至 379.7 KB · lazyWithRetry ＋ 語系按需載入)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Offline Pack & Outbox"]
+    UI --> V4Modules["i18n JSON (zh-TW/en/ja 動態載入) / 行程健檢 / 雨天 Plan B / AI 6輪記憶 / Vacay (TW假日自動更新) / Atlas / Journey"]
     Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard + tripId 對齊")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
@@ -89,10 +91,10 @@ flowchart TD
     CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS / op_applied 即時廣播 / Presence / 軟鎖 / 唯讀直播"]
     CFWorker --> AE["Analytics Engine (light_trip_metrics) + Workers Traces (10% 取樣)"]
 
-    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (13 Tools · 直寫 trip_items + op_applied 秒同步)"| CFWorker
+    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (17 Tools · 無損成員保留 + op_applied 秒同步)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 (Fail-Closed) / Magic Link (白名單導向)"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
-    CFWorker -.->|"雙 Cron: 每日 08:15 推播 (Workflows) + 週日 11:00 D1 & R2 孤兒檔清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    CFWorker -.->|"三 Cron (3/3): 每日 08:15 推播 + 週日 11:00 清理 + 每小時登機前 24h/3h 提醒"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     CFWorker -.->|"匿名 /share 與 Magic Link 人機驗證"| Turnstile["Cloudflare Turnstile"]
     CFWorker -.->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["Aviation / AirLabs / Unshorten"]
 

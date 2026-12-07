@@ -6,16 +6,16 @@
 - **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
 - **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、D1 寫入失敗自動刪除 R2 防孤兒檔、每週 Cron 自動清理超過 1 小時之無索引孤兒檔、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用與 `ETag` / `304 Not Modified`。
-- **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），提供免 Key 收據／訂房解析與 AI 旅遊規劃助手（含全站與每戶每日額度保護 `ai_user_daily_usage`）。
+- **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
 - **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
 - **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
-- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron Triggers**：內建 13 組旅遊 MCP Tools（含 `search_trip_docs` 與 `list_channels` 子金鑰安全過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 08:15 TW 推播 LINE + Resend（優先透過 `DailyDigestWorkflow` 耐久批次處理），每週日 11:00 TW 自動批次清理過期 D1 紀錄與 `auth_sessions`。
+- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 三 Cron Triggers (3/3 Free 上限)**：內建 **17 組旅遊 MCP Tools**（含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW` 推播 LINE + Resend（`DailyDigestWorkflow`）、每週日 `11:00 TW` 清理過期 D1/R2 孤兒檔、**每小時 (`0 * * * *`) 登機前 24h/3h IATA 時區提醒**（透過既有 `cron_runs` 嚴格去重）。
 
 ### CI/CD 自動化部署與條件式綁定流程
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (45 Suites / 178 Tests) + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (54 Suites / 217 Tests) + build (<400KB 主包)"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]

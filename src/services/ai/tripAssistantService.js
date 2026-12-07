@@ -13,6 +13,10 @@ import { insertPlaceByTime } from '../../utils/placeTimeSort';
 import { getDistanceFromLatLonInKm, getCityDefaultCoordinates } from '../../utils/geoUtils';
 import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../map/transitousService';
 import { searchPlaces } from '../places/placeSearchService';
+import {
+    cleanAiChatReply,
+    extractJsonObjectFromText as extractJson,
+} from '@shared';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
@@ -327,111 +331,31 @@ export function sanitizeAiProposals(rawProposals) {
     return valid.slice(0, 8);
 }
 
-function stripAiThinkingTags(rawText) {
-    if (typeof rawText !== 'string') return '';
-    return rawText
-        .replace(/<think>[\s\S]*?<\/think>/gi, '')
-        .replace(/<think>[\s\S]*$/i, '')
-        .trim();
-}
-
-function extractPartialReply(rawText) {
-    if (typeof rawText !== 'string') return '';
-    const stripped = stripAiThinkingTags(rawText).replace(/^```(?:json)?\s*/i, '').trim();
-    const keyMatch = stripped.match(/"reply"\s*:\s*"/);
-    if (!keyMatch || keyMatch.index === undefined) return '';
-    const startIdx = keyMatch.index + keyMatch[0].length;
-    let out = '';
-    let escaped = false;
-    for (let i = startIdx; i < stripped.length; i++) {
-        const ch = stripped[i];
-        if (escaped) {
-            if (ch === 'n') out += '\n';
-            else if (ch === 'r') out += '\r';
-            else if (ch === 't') out += '\t';
-            else out += ch;
-            escaped = false;
-            continue;
-        }
-        if (ch === '\\') {
-            escaped = true;
-            continue;
-        }
-        if (ch === '"') break;
-        out += ch;
-    }
-    return out.trim();
-}
-
 /**
- * 雙重防護清理 AI 回覆：剝除殘留 {"reply": "..."} 外殼、還原跳脫換行並截斷跳針重複列舉
+ * 雙重防護清理 AI 回覆（由 @shared 單一真相匯入）
  */
 export function cleanAiReplyText(rawText, parsed = null) {
-    let reply = '';
-    if (parsed && typeof parsed === 'object' && parsed.reply !== undefined && parsed.reply !== null) {
-        reply = typeof parsed.reply === 'string' ? parsed.reply : JSON.stringify(parsed.reply);
-    } else if (typeof rawText === 'string') {
-        const trimmed = stripAiThinkingTags(rawText);
-        const nestedParsed = extractJson(trimmed);
-        if (nestedParsed?.reply) {
-            reply = typeof nestedParsed.reply === 'string' ? nestedParsed.reply : JSON.stringify(nestedParsed.reply);
-        } else {
-            reply = extractPartialReply(trimmed) || trimmed;
-        }
-    } else if (rawText !== undefined && rawText !== null) {
-        reply = String(rawText);
-    }
-
-    reply = stripAiThinkingTags(reply)
-        .replace(/\\n/g, '\n')
-        .replace(/^\s*summary\s*[:：]\s*/gim, '')
-        .trim();
-    if (!reply) return '';
-
-    const lines = reply.split(/\r?\n/);
-    const deduped = [];
-    const seenNormalized = new Set();
-    let numberedCount = 0;
-    let truncated = false;
-
-    for (const line of lines) {
-        const t = line.trim();
-        const isNumbered = /^\d+[.)、]\s*/.test(t);
-        const norm = t.replace(/^\d+[.)、]\s*/, '').replace(/\s+/g, ' ').toLowerCase();
-        if (norm && norm.length >= 8 && seenNormalized.has(norm)) {
-            truncated = true;
-            break;
-        }
-        if (isNumbered) {
-            numberedCount += 1;
-            if (numberedCount > 8) {
-                truncated = true;
-                break;
-            }
-        }
-        if (norm) seenNormalized.add(norm);
-        deduped.push(line);
-    }
-
-    let result = deduped.join('\n').trim();
-    if (truncated && result) {
-        result += '\n\n（已自動精簡重複／過多列舉方案）';
-    }
-    return result;
+    return cleanAiChatReply(rawText, parsed);
 }
 
-function extractJson(text) {
-    const str = String(text || '').trim();
-    const fence = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
-    const candidate = fence ? fence[1].trim() : str;
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start === -1 || end <= start) return null;
-    try {
-        return JSON.parse(candidate.slice(start, end + 1));
-    } catch {
-        return null;
+const MAX_CLIENT_HISTORY_MESSAGES = 12; // 最近 6 輪（user + assistant）
+const MAX_CLIENT_HISTORY_CHARS = 600;
+
+/**
+ * 清理送往 AI 的多輪對話歷史（僅允許 user / assistant，限制最多 12 則、單則 600 字）
+ */
+export function sanitizeClientHistory(rawHistory) {
+    if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
+    const cleaned = [];
+    for (const item of rawHistory) {
+        if (!item || typeof item !== 'object') continue;
+        const role = item.role === 'user' ? 'user' : item.role === 'assistant' ? 'assistant' : null;
+        if (!role) continue;
+        const content = String(item.content ?? item.text ?? '').trim();
+        if (!content) continue;
+        cleaned.push({ role, content: content.slice(0, MAX_CLIENT_HISTORY_CHARS) });
     }
+    return cleaned.slice(-MAX_CLIENT_HISTORY_MESSAGES);
 }
 
 /**
@@ -442,11 +366,13 @@ export async function askTripAssistant({
     byokApiKey = '',
     message,
     tripContext,
+    history = [],
     includeDocs = false,
 }) {
     if (!String(message || '').trim()) {
         throw new Error('請輸入問題或規劃需求');
     }
+    const safeHistory = sanitizeClientHistory(history);
 
     if (provider === 'workers-ai') {
         const cfg = getStoredApiSyncConfig();
@@ -462,7 +388,7 @@ export async function askTripAssistant({
             method: 'POST',
             credentials: 'include',
             headers,
-            body: JSON.stringify({ message, tripContext, includeDocs: Boolean(includeDocs) }),
+            body: JSON.stringify({ message, tripContext, history: safeHistory, includeDocs: Boolean(includeDocs) }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `Workers AI 對話失敗 (HTTP ${res.status})`);
@@ -493,6 +419,24 @@ export async function askTripAssistant({
     const openaiModels = ['gpt-5.4-mini', 'gpt-5.4-nano', 'gpt-4o-mini'];
 
     if (provider === 'gemini') {
+        // 確保 Gemini contents 嚴格交替 user/model，並以原生 systemInstruction 傳遞規則與行程上下文
+        const geminiContents = [];
+        for (const h of safeHistory) {
+            const role = h.role === 'assistant' ? 'model' : 'user';
+            const last = geminiContents[geminiContents.length - 1];
+            if (last && last.role === role) {
+                last.parts[0].text += `\n${h.content}`;
+            } else {
+                geminiContents.push({ role, parts: [{ text: h.content }] });
+            }
+        }
+        const lastTurn = geminiContents[geminiContents.length - 1];
+        if (lastTurn && lastTurn.role === 'user') {
+            lastTurn.parts[0].text += `\n${message}`;
+        } else {
+            geminiContents.push({ role: 'user', parts: [{ text: message }] });
+        }
+
         let lastError = null;
         for (const model of geminiModels) {
             const res = await fetch(
@@ -504,7 +448,10 @@ export async function askTripAssistant({
                         'x-goog-api-key': byokApiKey.trim(),
                     },
                     body: JSON.stringify({
-                        contents: [{ parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}\n\nUser:\n${message}` }] }],
+                        systemInstruction: {
+                            parts: [{ text: `${systemPrompt}\n\nContext:\n${tripContext}` }],
+                        },
+                        contents: geminiContents,
                         generationConfig: { temperature: 0.3 },
                     }),
                 }
@@ -540,7 +487,9 @@ export async function askTripAssistant({
                     temperature: 0.3,
                     messages: [
                         { role: 'system', content: systemPrompt },
-                        { role: 'user', content: `Context:\n${tripContext}\n\nUser:\n${message}` },
+                        { role: 'user', content: `Context:\n${tripContext}` },
+                        ...safeHistory,
+                        { role: 'user', content: message },
                     ],
                 }),
             });

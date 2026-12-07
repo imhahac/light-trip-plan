@@ -4,6 +4,14 @@
 
 ---
 
+## v0.6.0-next — 全棧升級與功能擴充（Phase 1–3：U1–U6 ＋ F1–F6）· 2026-12-07
+
+- **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 379.7 KB（−56.8%）**。
+- **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測與不同成員分組豁免）與按需 AI 修正建議。
+- **Phase 3（U4 / U5 / U6 / F4 / F5）**：`DayPlanTimeline.jsx` 抽離 7 大元件／Hook（`DayPlaceCard`、`useDayTimelineActions`、`DayTabsStrip`、`DayTimelineToolbar`、`DayTransitPanel`、`PlaceAlternativesPanel`、`RainyPlanBBanner`）降至 **1,258 行（−48.6%）**，並抽離 `CostMemberFilterBar` 與 `ExportTabPanel`；建立前後端共用純函式 `cloudflare-worker/lib/sharedPure.js`（`@shared`）；MCP Server 擴充至 **17 工具**（`add_place`、`reorder_day_places` 無損保留、`add_expense`、`get_packing_and_todos`）；啟用第 3 條 Cron `"0 * * * *"` 執行登機前 24h / 3h IATA 時區自動提醒（D1 `cron_runs` 嚴格去重）；新增 Playwright E2E 煙霧測試與非阻斷 CI；全倉測試擴充至 **54 Suites / 217 Tests** 全綠。
+
+---
+
 ## v0.5.0 (Beta) — SSOT 唯一主庫收斂、MCP 秒同步、五大智慧規劃、全景時間軸重構與全棧技術債清償 · 2026-12-03 ～ 2026-12-04
 
 ### 0. 架構收斂 (`trips / trip_items` SSOT)、MCP WebSocket 秒同步、資安紅隊加固與技術債清償（TD-01 ～ TD-10）

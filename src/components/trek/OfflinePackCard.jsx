@@ -1,0 +1,236 @@
+/**
+ * OfflinePackCard.jsx
+ * F3：輕量離線旅遊包（5–30 MB）下載、計程車地址卡檢視、離線憑證開啟與快取清除卡片
+ */
+
+import React, { useState, useEffect } from 'react';
+import { Download, Trash2, WifiOff, Car, FileText, Loader2, CheckCircle2 } from 'lucide-react';
+import { toast } from 'sonner';
+import { placeItemRepo, journalRepo } from '../../services/db';
+import { getStoredApiSyncConfig, signMediaBatch } from '../../services/api/ingestApiService';
+import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import {
+    downloadOfflinePack,
+    getOfflinePackManifest,
+    clearOfflinePack,
+    matchCachedOfflineMedia,
+    formatBytesReadable,
+} from '../../services/offline/offlinePackService';
+import { useI18n } from '../../i18n';
+
+export default function OfflinePackCard({ trip, hotels = [], reservations = [] }) {
+    const { t } = useI18n();
+    const [manifest, setManifest] = useState(null);
+    const [isDownloading, setIsDownloading] = useState(false);
+    const [progress, setProgress] = useState(null);
+    const [showTaxiCards, setShowTaxiCards] = useState(false);
+
+    useEffect(() => {
+        setManifest(trip?.id ? getOfflinePackManifest(trip.id) : null);
+        setShowTaxiCards(false);
+    }, [trip?.id]);
+
+    if (!trip?.id) return null;
+
+    const handleDownload = async () => {
+        setIsDownloading(true);
+        setProgress({ done: 0, total: 0 });
+        try {
+            const [places, journals] = await Promise.all([
+                placeItemRepo.getByTrip(trip.id).catch(() => []),
+                journalRepo.getByTrip(trip.id).catch(() => []),
+            ]);
+
+            // 收集憑證／照片 mediaId（含 R2 續簽）
+            const mediaCandidates = new Map();
+            const collectMedia = (item, fallbackName) => {
+                const mid = item?.mediaId || item?.r2MediaId;
+                if (mid && !mediaCandidates.has(mid)) {
+                    mediaCandidates.set(mid, {
+                        id: mid,
+                        filename: item?.filename || item?.title || item?.name || fallbackName || mid,
+                        signedUrl: item?.signedUrl || item?.url || '',
+                    });
+                }
+                if (Array.isArray(item?.photos)) {
+                    item.photos.forEach((ph, idx) => {
+                        if (ph?.mediaId && !mediaCandidates.has(ph.mediaId)) {
+                            mediaCandidates.set(ph.mediaId, {
+                                id: ph.mediaId,
+                                filename: ph.caption || `photo_${idx + 1}`,
+                                signedUrl: ph.url || '',
+                            });
+                        }
+                    });
+                }
+            };
+
+            (reservations || []).forEach((r) => collectMedia(r, r.title));
+            (places || []).forEach((p) => collectMedia(p, p.name));
+            (journals || []).forEach((j) => collectMedia(j, j.date));
+
+            const idsToSign = Array.from(mediaCandidates.keys());
+            if (idsToSign.length > 0) {
+                const cfg = getStoredApiSyncConfig();
+                const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+                const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+                const hasTeamSession = Boolean(getStoredTeamUser());
+                if (endpointUrl && (effectiveToken || hasTeamSession)) {
+                    const signedRes = await signMediaBatch({
+                        endpointUrl,
+                        apiToken: effectiveToken,
+                        ids: idsToSign,
+                    }).catch(() => ({ urls: {} }));
+                    const urls = signedRes?.urls || {};
+                    Object.entries(urls).forEach(([id, info]) => {
+                        const url = typeof info === 'string' ? info : info?.signedUrl;
+                        if (url && mediaCandidates.has(id)) {
+                            mediaCandidates.get(id).signedUrl = url;
+                        }
+                    });
+                }
+            }
+
+            const saved = await downloadOfflinePack({
+                trip,
+                places,
+                hotels,
+                reservations,
+                mediaItems: Array.from(mediaCandidates.values()),
+                onProgress: setProgress,
+            });
+            setManifest(saved);
+            toast.success(
+                t('offlinePack.downloadSuccess', {
+                    cards: saved.taxiCards.length,
+                    media: saved.mediaCount,
+                    size: formatBytesReadable(saved.totalBytes),
+                })
+            );
+        } catch (err) {
+            toast.error(err?.message || '離線包下載失敗');
+        } finally {
+            setIsDownloading(false);
+            setProgress(null);
+        }
+    };
+
+    const handleClear = async () => {
+        await clearOfflinePack(trip.id);
+        setManifest(null);
+        setShowTaxiCards(false);
+        toast.info(t('offlinePack.cleared'));
+    };
+
+    const handleOpenCachedMedia = async (entry) => {
+        const res = await matchCachedOfflineMedia(entry.mediaId);
+        if (!res) {
+            toast.warning(t('offlinePack.cacheMiss'));
+            return;
+        }
+        const blob = await res.blob();
+        const blobUrl = URL.createObjectURL(blob);
+        window.open(blobUrl, '_blank', 'noopener,noreferrer');
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+    };
+
+    return (
+        <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/60 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 text-teal-800 font-bold text-xs">
+                    <WifiOff className="w-4 h-4 text-teal-600" />
+                    <span>{t('offlinePack.title')}</span>
+                    {manifest && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-700 text-[10px] font-bold">
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>{formatBytesReadable(manifest.totalBytes)}</span>
+                        </span>
+                    )}
+                </div>
+                {manifest && (
+                    <span className="text-[10px] text-teal-700/80 font-mono">
+                        {t('offlinePack.summaryStats', {
+                            media: manifest.mediaCount,
+                            cards: manifest.taxiCards?.length || 0,
+                        })}
+                    </span>
+                )}
+            </div>
+            <p className="text-[11px] text-slate-600 leading-relaxed">
+                {t('offlinePack.desc')}
+            </p>
+            <div className="flex flex-wrap items-center gap-2">
+                <button
+                    type="button"
+                    onClick={handleDownload}
+                    disabled={isDownloading}
+                    className="flex-1 min-w-[150px] py-2 px-3 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 disabled:opacity-50"
+                >
+                    {isDownloading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                    <span>
+                        {isDownloading && progress?.total > 0
+                            ? `${t('offlinePack.downloading')} (${progress.done}/${progress.total})`
+                            : manifest
+                                ? t('offlinePack.refreshBtn')
+                                : t('offlinePack.downloadBtn')}
+                    </span>
+                </button>
+                {manifest && (manifest.taxiCards?.length || 0) > 0 && (
+                    <button
+                        type="button"
+                        onClick={() => setShowTaxiCards((v) => !v)}
+                        className="py-2 px-3 bg-white hover:bg-teal-50 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                    >
+                        <Car className="w-3.5 h-3.5" />
+                        <span>{t('offlinePack.taxiCardsBtn', { count: manifest.taxiCards.length })}</span>
+                    </button>
+                )}
+                {manifest && (
+                    <button
+                        type="button"
+                        onClick={handleClear}
+                        title={t('offlinePack.clearBtn')}
+                        className="p-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-xl transition"
+                    >
+                        <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                )}
+            </div>
+
+            {manifest && manifest.mediaEntries?.length > 0 && (
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                    {manifest.mediaEntries.map((entry) => (
+                        <button
+                            key={entry.mediaId}
+                            type="button"
+                            onClick={() => handleOpenCachedMedia(entry)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-teal-200 hover:bg-teal-100/60 text-[11px] font-semibold text-teal-800 transition"
+                        >
+                            <FileText className="w-3 h-3" />
+                            <span className="truncate max-w-[140px]">{entry.filename}</span>
+                        </button>
+                    ))}
+                </div>
+            )}
+
+            {showTaxiCards && manifest?.taxiCards?.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-teal-200/80 max-h-60 overflow-y-auto">
+                    {manifest.taxiCards.map((card) => (
+                        <div key={card.id} className="p-3 rounded-xl bg-white border border-teal-200/80 space-y-1">
+                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                                <span>{card.type === 'hotel' ? '🏨' : '📍'}</span>
+                                <span>{card.name}</span>
+                            </div>
+                            <div className="text-sm font-bold text-teal-900 select-all leading-snug">
+                                {card.address}
+                            </div>
+                            {card.extra && (
+                                <div className="text-[11px] text-slate-500 font-mono">{card.extra}</div>
+                            )}
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+}

@@ -5,37 +5,10 @@
  * - 提供 11 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
  */
 
+import { normalizeMembers, matchesMemberPerspective } from "./sharedPure.js";
+
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
-
-const ALL_MEMBER_TOKENS = new Set(["all", "全體", "全部", "everyone", "all members"]);
-
-export function normalizeMembers(raw) {
-  const list = Array.isArray(raw)
-    ? raw
-    : typeof raw === "string"
-      ? raw.split(/[,，、;\n]+/)
-      : [];
-  const seen = new Set();
-  const out = [];
-  for (const item of list) {
-    const cleaned = String(item ?? "").trim().slice(0, 40);
-    if (!cleaned || ALL_MEMBER_TOKENS.has(cleaned.toLowerCase())) continue;
-    if (!seen.has(cleaned)) {
-      seen.add(cleaned);
-      out.push(cleaned);
-      if (out.length >= 30) break;
-    }
-  }
-  return out;
-}
-
-export function matchesMemberPerspective(item, memberFilter) {
-  const target = String(memberFilter ?? "").trim();
-  if (!target || ALL_MEMBER_TOKENS.has(target.toLowerCase())) return true;
-  const itemMembers = normalizeMembers(item?.members ?? item?.travellers);
-  if (itemMembers.length === 0) return true;
-  return itemMembers.includes(target);
-}
+export { normalizeMembers, matchesMemberPerspective };
 
 function collectChannelMembers(payload = {}) {
   const all = [];
@@ -221,6 +194,74 @@ export const MCP_TOOLS = [
       required: ["channel", "query"],
     },
   },
+  {
+    name: "add_place",
+    description: "Add a place/stop to a specific day in a trip channel (requires write permission). Supports optional member tags.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0)" },
+        name: { type: "string", description: "Place name" },
+        time: { type: "string", description: "Optional HH:mm" },
+        address: { type: "string" },
+        notes: { type: "string" },
+        lat: { type: "number" },
+        lng: { type: "number" },
+        durationMin: { type: "number" },
+        members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
+      },
+      required: ["channel", "dayIndex", "name"],
+    },
+  },
+  {
+    name: "reorder_day_places",
+    description: "Reorder places within a specific day by orderedPlaceIds while losslessly preserving all existing fields including members and alternatives (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0)" },
+        orderedPlaceIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Ordered list of place IDs for that day; unlisted places on that day are preserved after them.",
+        },
+      },
+      required: ["channel", "dayIndex", "orderedPlaceIds"],
+    },
+  },
+  {
+    name: "add_expense",
+    description: "Add an expense record into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        amount: { type: "number" },
+        currency: { type: "string", description: "3-letter ISO currency code e.g. JPY, TWD, USD" },
+        category: { type: "string", enum: ["food", "transport", "lodging", "ticket", "shopping", "other"] },
+        paidBy: { type: "string" },
+        participants: { type: "array", items: { type: "string" }, description: "Split participants (defaults to ['我'])" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        notes: { type: "string" },
+      },
+      required: ["channel", "title", "amount"],
+    },
+  },
+  {
+    name: "get_packing_and_todos",
+    description: "Get packing list items and pre-trip todos for a trip channel (optionally filtered to incomplete items only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        onlyIncomplete: { type: "boolean", description: "If true, returns only unpacked / uncompleted items" },
+      },
+      required: ["channel"],
+    },
+  },
 ];
 
 function rpcOk(id, result) {
@@ -344,7 +385,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     const channel = sanitizeChannel(args.channel);
 
     // ── Read tools ──
-    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary"].includes(toolName)) {
+    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -431,6 +472,25 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           })),
         };
       }
+
+      if (toolName === "get_packing_and_todos") {
+        const onlyIncomplete = Boolean(args.onlyIncomplete);
+        const rawPacking = Array.isArray(p.packingItems) ? p.packingItems : [];
+        const rawTodos = Array.isArray(p.todos) ? p.todos : [];
+        const packingItems = onlyIncomplete ? rawPacking.filter((item) => !item?.isPacked) : rawPacking;
+        const todos = onlyIncomplete ? rawTodos.filter((item) => !item?.completed && !item?.isDone) : rawTodos;
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            onlyIncomplete,
+            packingCount: packingItems.length,
+            todoCount: todos.length,
+            packingItems,
+            todos,
+          })),
+        };
+      }
     }
 
     // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
@@ -452,7 +512,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     // ── Write tools ──
-    if (["add_activity", "add_hotel", "add_todo", "patch_item"].includes(toolName)) {
+    if (["add_activity", "add_hotel", "add_todo", "add_place", "reorder_day_places", "add_expense", "patch_item"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -503,6 +563,100 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
             completed: false,
           },
+        };
+      } else if (toolName === "add_place") {
+        const dayIndex = Number(args.dayIndex);
+        if (!Number.isInteger(dayIndex) || dayIndex < 0 || !String(args.name || "").trim()) {
+          return { status: 200, body: rpcErr(id, -32602, "add_place 需要合法 dayIndex (>=0) 與 name") };
+        }
+        const members = normalizeMembers(args.members);
+        const lat = Number.isFinite(Number(args.lat)) ? Number(args.lat) : null;
+        const lng = Number.isFinite(Number(args.lng)) ? Number(args.lng) : null;
+        const durationMin = Number.isFinite(Number(args.durationMin)) && Number(args.durationMin) > 0
+          ? Math.round(Number(args.durationMin))
+          : null;
+        const state = await readChannel(channel);
+        const existingDayCount = (Array.isArray(state?.payload?.places) ? state.payload.places : [])
+          .filter((pl) => Number(pl?.dayIndex) === dayIndex).length;
+        const randSuffix = crypto.randomUUID().slice(0, 6);
+        payload = {
+          places: [
+            {
+              id: `place_mcp_${Date.now()}_${randSuffix}`,
+              dayIndex,
+              orderIndex: existingDayCount,
+              name: String(args.name).trim().slice(0, 120),
+              time: String(args.time || "").slice(0, 10),
+              address: String(args.address || "").slice(0, 200),
+              notes: String(args.notes || "").slice(0, 500),
+              lat,
+              lng,
+              ...(durationMin ? { durationMin } : {}),
+              ...(members.length > 0 ? { members } : {}),
+            },
+          ],
+        };
+      } else if (toolName === "reorder_day_places") {
+        const dayIndex = Number(args.dayIndex);
+        const orderedIds = Array.isArray(args.orderedPlaceIds)
+          ? args.orderedPlaceIds.map((x) => String(x || "").trim()).filter(Boolean)
+          : [];
+        if (!Number.isInteger(dayIndex) || dayIndex < 0 || orderedIds.length === 0) {
+          return { status: 200, body: rpcErr(id, -32602, "reorder_day_places 需要合法 dayIndex 與非空 orderedPlaceIds") };
+        }
+        const state = await readChannel(channel);
+        const allPlaces = Array.isArray(state?.payload?.places) ? state.payload.places : [];
+        const dayPlaces = allPlaces
+          .filter((pl) => Number(pl?.dayIndex) === dayIndex)
+          .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+        const byId = new Map(dayPlaces.map((pl) => [String(pl.id), pl]));
+        const reordered = [];
+        const seen = new Set();
+        for (const pid of orderedIds) {
+          if (byId.has(pid) && !seen.has(pid)) {
+            seen.add(pid);
+            reordered.push(byId.get(pid));
+          }
+        }
+        // R7 無損保留該日未列於 orderedPlaceIds 的其他成員景點，並完整保留原欄位 (members / alternatives / notes)
+        for (const pl of dayPlaces) {
+          if (!seen.has(String(pl.id))) {
+            reordered.push(pl);
+          }
+        }
+        payload = {
+          places: reordered.map((pl, idx) => ({ ...pl, orderIndex: idx })),
+        };
+      } else if (toolName === "add_expense") {
+        const amount = Number(args.amount);
+        if (!String(args.title || "").trim() || !Number.isFinite(amount) || amount <= 0) {
+          return { status: 200, body: rpcErr(id, -32602, "add_expense 需要 title 與大於 0 的 amount") };
+        }
+        const currency = /^[A-Z]{3}$/.test(String(args.currency || "").toUpperCase())
+          ? String(args.currency).toUpperCase()
+          : "TWD";
+        const allowedCats = ["food", "transport", "lodging", "ticket", "shopping", "other"];
+        const category = allowedCats.includes(String(args.category || "").toLowerCase())
+          ? String(args.category).toLowerCase()
+          : "other";
+        const paidBy = String(args.paidBy || "我").trim().slice(0, 24) || "我";
+        const parsedParticipants = normalizeMembers(args.participants);
+        const participants = parsedParticipants.length > 0 ? parsedParticipants : [paidBy];
+        const expRand = crypto.randomUUID().slice(0, 6);
+        payload = {
+          expenses: [
+            {
+              id: `exp_mcp_${Date.now()}_${expRand}`,
+              title: String(args.title).trim().slice(0, 120),
+              amount,
+              currency,
+              category,
+              paidBy,
+              participants,
+              date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10),
+              notes: String(args.notes || "").slice(0, 300),
+            },
+          ],
         };
       } else if (toolName === "patch_item") {
         const type = String(args.type || "").trim();

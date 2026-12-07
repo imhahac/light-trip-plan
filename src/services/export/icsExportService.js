@@ -5,6 +5,8 @@
  * 可一鍵匯入 Apple Calendar、Google Calendar、Outlook 或訂閱。
  */
 
+import { ALL_MEMBERS_VALUE, matchesMemberPerspective } from '../../utils/memberFilter';
+
 function formatIcsDateTime(dateStr, timeStr = null) {
     if (!dateStr) return null;
     const cleanDate = dateStr.replace(/[-:]/g, '');
@@ -35,21 +37,29 @@ function escapeIcsText(text = '') {
  * @param {Array<Object>} todos
  * @returns {string}
  */
-export function generateTripIcs(trip, dayPlans = [], reservations = [], todos = []) {
+export function generateTripIcs(trip, dayPlans = [], reservations = [], todos = [], options = {}) {
+    const memberFilter = options?.memberFilter || ALL_MEMBERS_VALUE;
+    const isMemberScoped = memberFilter && memberFilter !== ALL_MEMBERS_VALUE;
+    const calTitle = isMemberScoped
+        ? `${trip?.title || '旅遊行程'} (${memberFilter})`
+        : (trip?.title || '旅遊行程');
+    const scopedReservations = isMemberScoped
+        ? (reservations || []).filter((r) => matchesMemberPerspective(r, memberFilter))
+        : (reservations || []);
     const lines = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
         'PRODID:-//TREK//Travel Planner//EN',
         'CALSCALE:GREGORIAN',
         'METHOD:PUBLISH',
-        `X-WR-CALNAME:${escapeIcsText(trip?.title || '旅遊行程')}`,
+        `X-WR-CALNAME:${escapeIcsText(calTitle)}`,
         'X-WR-TIMEZONE:Asia/Taipei'
     ];
 
     const nowStamp = new Date().toISOString().replace(/[-:]/g, '').slice(0, 15) + 'Z';
 
     // 1. 匯出預訂憑證 (航班、火車、住宿、票券)
-    reservations.forEach((res, index) => {
+    scopedReservations.forEach((res, index) => {
         const uid = `res_${res.id || index}_${Date.now()}@trek.app`;
         const resType = (res.type || '').toLowerCase();
 
@@ -114,7 +124,10 @@ export function generateTripIcs(trip, dayPlans = [], reservations = [], todos = 
 
     // 2. 匯出每日規劃景點
     dayPlans.forEach((plan, pIdx) => {
-        const places = plan.places || [];
+        const rawPlaces = plan.places || [];
+        const places = isMemberScoped
+            ? rawPlaces.filter((p) => matchesMemberPerspective(p, memberFilter))
+            : rawPlaces;
         places.forEach((place, plIdx) => {
             const uid = `place_${plan.id || pIdx}_${place.id || plIdx}_${Date.now()}@trek.app`;
             const planDate = plan.date;

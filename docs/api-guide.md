@@ -1,6 +1,6 @@
 # 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.5.0 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker v0.5.0 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server + Email Workers + Durable Objects (`TripRoomDO`)** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key AI 辨識／文章抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與聊天助手、Streamable HTTP MCP Server（13 組工具含 `search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+本系統透過 **Cloudflare Worker v0.5.0+ + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (17 Tools) + Email Workers + Durable Objects (`TripRoomDO`) + 3 Cron Triggers** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key Gemma 4 多模態收據 OCR／文章抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手、Streamable HTTP MCP Server（**17 組工具**含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
 
 ---
@@ -133,12 +133,12 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
 | `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、24h HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
 | `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離） |
-| `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI 免費收據影像辨識（含全站與每戶每日額度保護） |
+| `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI（優先 `@cf/google/gemma-4-26b-a4b-it` 多模態 Data URI ＋ Magic Bytes MIME 判別 ＋ 舊視覺模型降級，回傳 `receipt.notes` 品項與免稅標記） |
 | `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON |
 | `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
 | `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
 | `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，13 核心 Tools 含 `search_trip_docs`，嚴格權限與頻道隔離 + 原生限流） |
+| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，**17 核心 Tools** 含 `add_place`、`reorder_day_places`、`add_expense`、`get_packing_and_todos`、`search_trip_docs`，嚴格權限與頻道隔離 + 原生限流） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
 
@@ -323,7 +323,7 @@ print(resp.status_code, resp.json())
 ```
 
 ### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-Worker v0.5.0 內建零依賴 MCP Server（13 組旅遊工具：`list_channels`、`get_trip_summary`、`query_items`、`add_activity`、`add_place`、`add_expense`、`add_todo`、`update_item`、`delete_item`、`list_collections`、`add_collection`、`export_trip`、`search_trip_docs`），完整套用原生 `429` 速率限制與 Master / Sub-Key 細粒度權限控管：
+Worker 內建零依賴 MCP Server（**17 組旅遊工具**：`list_channels`、`get_global_data`、`get_trip_summary`、`get_day_plan`、`list_bookings`、`get_budget_summary`、`get_packing_and_todos`、`add_activity`、`add_hotel`、`add_todo`、`add_place`、`reorder_day_places`、`add_expense`、`patch_item`、`delete_item`、`search_trip_docs` 等），其中 `reorder_day_places` 完整無損保留未列成員景點與 `members`/`alternatives` 欄位，並全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
 
 **Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
 ```json

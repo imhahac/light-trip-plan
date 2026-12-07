@@ -13,7 +13,30 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 18 支模組，**0 errors / 0 warnings**）、`npm test -- --run`（**45 Suites / 178 Tests 100% 通過**）與 `npm run build`。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**54 Suites / 217 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` **< 400 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
+
+---
+
+## 🚀 v0.6.0-next (Phase 1–3 升級與功能擴充) — Gemma 4 AI 記憶與多模態 OCR、首屏 379 KB 瘦身、4 大智慧功能、MCP 17 工具與登機前提醒
+
+- **更新日期**：2026-12-07
+- **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）與功能擴充（F1–F6）。
+- **核心亮點**：
+  1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
+     - AI 對話支援最近 6 輪（12 則）記憶、嚴格防 `system`/`tool` Prompt Injection、切換行程自動清空與飛行中請求防跨行程串台、4 階段即時進度提示，以及 Gemini BYOK `systemInstruction` 嚴格交替角色。
+     - `/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 `image_url` Data URI（Magic Bytes 自動辨識 JPEG/PNG/WebP），失敗獨立降級至 Llama 3.2 Vision，並新增 `receipt.notes` 自動回填前 3–5 項品項與免稅／含稅標記。
+  2. **U3 / U4 / U5 / U6 — 首屏主包瘦身至 379.7 KB、元件模組化、前後端共用純函式與 Playwright E2E**：
+     - 將 `SplitPlannerView`、`MapLibreView`、`TripTimeline`、`ReservationManager`、`TripBrochureModal`、`TabContent` 與舊表單全數改為 `lazyWithRetry`（支援發版 `ChunkLoadError` 15 秒冷卻安全重整），並將 `en.json`/`ja.json` 改為零閃爍按需預載；主入口 `index-*.js` 由 **878.4 KB 大幅壓至 379.7 KB（gzip 119.9 KB，−56.8%）**。
+     - `DayPlanTimeline.jsx` 拆出 7 大單一職責模組（`DayPlaceCard`、`useDayTimelineActions`、`DayTabsStrip`、`DayTimelineToolbar`、`DayTransitPanel`、`PlaceAlternativesPanel`、`RainyPlanBBanner`），行數由 2,447 行降至 **1,258 行（−48.6%）**；`CostManager` 與 `ExportImportModal` 同步抽離 `CostMemberFilterBar` 與 `ExportTabPanel`。
+     - 建立 `cloudflare-worker/lib/sharedPure.js`（前端透過 Vite `@shared` 別名共用），統一收斂 AI 回覆清理與成員視角純函式；新增 Playwright E2E 煙霧測試（桌面 ＋ 手機 390px ＋ 英文語系零中文檢查）與非阻斷 CI（`.github/workflows/e2e-smoke.yml`）。
+  3. **F1 / F2 / F3 / F6 — 四大旅客實用新功能**：
+     - **F1 成員分帳與個人手冊／ICS**：`CostManager` 連動 `activeTrip.members` 預填 `participants` 與成員快篩；`TripBrochureModal` 與 `.ics` 匯出皆支援「個人專屬版本」。
+     - **F2 雨天 Plan B 一鍵切換**：降雨機率 ≥ 60% 時自動浮出預覽勾選清單（預設最高票／第一筆備案），確認後單步寫入 `undoManager` 支援 `Ctrl+Z` 全部復原。
+     - **F3 輕量離線旅遊包（5–30 MB）**：`OfflinePackCard` 以正規化穩定 Key（`https://offline-pack.local/media/<mediaId>`）快取 R2 憑證（免疫 24h 簽名過期，支援 Team Auth Cookie/JWT），並封存大字體離線計程車地址卡。
+     - **F6 本地 0 成本行程健檢引擎**：`TripHealthCheckModal` 即時掃描漏訂住宿夜、>15 km 跨區折返、時間倒流／轉場偏緊、單日與複合公休日（`週一、二公休`/`月・火定休`）與逾期待辦（自動排除不同成員分組），提供一鍵跳轉修正與按需「詢問 AI 修正建議」。
+  4. **F4 / F5 — MCP 擴充至 17 工具 ＋ 每小時登機前 24h/3h 提醒 Cron**：
+     - `mcpHandler.js` 新增 `add_place`、`reorder_day_places`（R7 無損保留未列成員景點與欄位）、`add_expense`、`get_packing_and_todos`（共 17 組工具）。
+     - `wrangler.toml` 啟用第 3 條 Cron `"0 * * * *"`（Workers Free 滿額 3/3），`preFlightReminder.js` 依 40+ 出發機場 IATA 時區偏移（及明確 ISO 時區）比對 24h 報到與 3h 出發視窗，並透過既有 D1 `cron_runs` 嚴格去重（推播全失敗時保留下一小時自動重試）。
 
 ---
 

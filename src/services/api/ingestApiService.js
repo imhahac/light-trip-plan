@@ -545,16 +545,17 @@ export async function uploadMediaToR2({
  */
 export async function signMediaBatch({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     ids = [],
 }) {
     if (isEffectivelyOffline() || !Array.isArray(ids) || ids.length === 0) {
         return { urls: {} };
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
-    if (!base || !apiToken) return { urls: {} };
+    if (!base) return { urls: {} };
     const res = await fetch(`${base}/api/v1/media/sign-batch`, {
         method: 'POST',
+        credentials: 'include',
         headers: {
             'Content-Type': 'application/json',
             ...buildAuthHeaders(apiToken),

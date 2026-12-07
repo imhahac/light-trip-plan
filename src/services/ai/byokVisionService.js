@@ -106,13 +106,19 @@ export async function scanReceiptWithByokAI(imageFile, config) {
             imageBase64: base64,
         });
         const r = res?.receipt || {};
+        const parsedNotes = String(r.notes || '').trim();
+        const quotaNote = typeof res?.remainingToday === 'number'
+            ? `Workers AI 辨識（今日剩餘 ${res.remainingToday} 次）`
+            : '';
         return {
             title: r.title || '收據消費',
             amount: Number(r.amount) || 0,
             currency: r.currency || 'JPY',
             date: r.date || new Date().toISOString().slice(0, 10),
             category: r.category || 'other',
-            notes: typeof res?.remainingToday === 'number' ? `Workers AI 辨識（今日剩餘 ${res.remainingToday} 次）` : '',
+            notes: parsedNotes
+                ? (quotaNote ? `${parsedNotes} · ${quotaNote}` : parsedNotes)
+                : quotaNote,
         };
     }
 

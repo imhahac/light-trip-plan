@@ -5,43 +5,19 @@
  * - 支援跨元件合併可用成員清單、視角過濾、不同分組不誤報時間衝突、以及篩選狀態下無損合併排序結果
  */
 
-export const ALL_MEMBERS_VALUE = 'all';
+import {
+    ALL_MEMBERS_VALUE,
+    normalizeMembers,
+    getItemMembers,
+    matchesMemberPerspective,
+} from '@shared';
 
-/**
- * 將成員清單標準化（去除空白、去重、最多 20 人）
- * @param {string[]|string|null|undefined} raw
- * @returns {string[]}
- */
-export function normalizeMembers(raw) {
-    if (!raw) return [];
-    const list = Array.isArray(raw)
-        ? raw
-        : typeof raw === 'string'
-            ? raw.split(/[,，、\n]/)
-            : [];
-    const seen = new Set();
-    const out = [];
-    for (const item of list) {
-        const clean = String(item || '').trim().slice(0, 24);
-        if (!clean || clean === ALL_MEMBERS_VALUE || clean === '全體') continue;
-        if (seen.has(clean)) continue;
-        seen.add(clean);
-        out.push(clean);
-        if (out.length >= 20) break;
-    }
-    return out;
-}
-
-/**
- * 取得單筆項目（place / ticket / activity / reservation）的成員標籤清單
- * 空陣列代表「全體成員共用」
- * @param {Object|null|undefined} item
- * @returns {string[]}
- */
-export function getItemMembers(item) {
-    if (!item || typeof item !== 'object') return [];
-    return normalizeMembers(item.members ?? item.travellers);
-}
+export {
+    ALL_MEMBERS_VALUE,
+    normalizeMembers,
+    getItemMembers,
+    matchesMemberPerspective,
+};
 
 /**
  * 從旅程設定與所有項目中收集不重複的可用成員清單（保留 trip.members 順序優先）
@@ -70,20 +46,6 @@ export function collectAvailableMembers({
     (Array.isArray(activities) ? activities : []).forEach((a) => addAll(getItemMembers(a)));
     (Array.isArray(reservations) ? reservations : []).forEach((r) => addAll(getItemMembers(r)));
     return result;
-}
-
-/**
- * 判斷單筆項目是否應顯示於指定成員視角
- * - activeMember === 'all'（或空值）：全部顯示
- * - 項目未指定成員（空陣列 = 全體）：於所有視角皆顯示
- * - 項目已指定成員：僅在 activeMember 包含於成員標籤內時顯示
- */
-export function matchesMemberPerspective(item, activeMember = ALL_MEMBERS_VALUE) {
-    const target = String(activeMember || ALL_MEMBERS_VALUE).trim();
-    if (!target || target === ALL_MEMBERS_VALUE) return true;
-    const tags = getItemMembers(item);
-    if (tags.length === 0) return true;
-    return tags.includes(target);
 }
 
 /**

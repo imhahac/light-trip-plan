@@ -34,6 +34,7 @@ import {
   dispatchDailyNotifyForChannel,
   notifyTripRoomRevision,
 } from "../lib/notifyAndDurable.js";
+import { dispatchPreFlightReminders } from "../lib/preFlightReminder.js";
 
   // ── Phase CF-1：Cloudflare Cron Triggers 定時排程 ────────────────────────────
   // 1) "15 0 * * *"   (每日 08:15 TW)：專責 LINE + Resend 行程摘要推播（保持 10ms CPU 輕量化）
@@ -41,6 +42,12 @@ import {
 export async function handleScheduled(event, env, ctx) {
     const runTask = async () => {
       if (!hasApiStorage(env)) return;
+
+      // F5：每小時登機前 24h / 3h 提醒（0 * * * *）
+      if (event?.cron === "0 * * * *") {
+        await dispatchPreFlightReminders(env);
+        return;
+      }
 
       // 週期清理任務（每週日 03:00 UTC）
       if (event?.cron === "0 3 * * SUN") {

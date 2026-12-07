@@ -48,6 +48,7 @@ import { useTrek } from '../../contexts/TrekContext';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
 import TransitPassCalculator from './TransitPassCalculator';
+import CostMemberFilterBar from './CostMemberFilterBar';
 import { useFilterContext } from '../../contexts/FilterContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
@@ -60,6 +61,7 @@ import { calculateSettleUpReport } from '../../services/costs/settleUpService';
 import { exportExpensesToCSV } from '../../services/costs/csvExportService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 
 export const EXPENSE_CATEGORIES = [
     { key: 'food', label: '餐飲美食', emoji: '🍽️' },
@@ -92,7 +94,13 @@ const CustomTooltip = ({ active, payload }) => {
 export default function CostManager() {
     const { lang } = useI18n();
     const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip } = useTrek();
-    const { activeTab } = useUIContext();
+    const { activeTab, activeMemberFilter } = useUIContext();
+    const [expenseMemberFilter, setExpenseMemberFilter] = useState(ALL_MEMBERS_VALUE);
+
+    // 切換行程或全域成員視角時同步財務視角篩選
+    useEffect(() => {
+        setExpenseMemberFilter(activeMemberFilter || ALL_MEMBERS_VALUE);
+    }, [activeMemberFilter, activeTrip?.id]);
     const {
         safeTickets = [],
         safeHotels = [],
@@ -565,21 +573,37 @@ export default function CostManager() {
             .slice(0, 12);
     }, [filteredItinerary]);
 
-    // ── 旅伴管理與即時分攤試算 ──────────────────────────────────────────
+    // ── 旅伴管理與即時分攤試算（連動 activeTrip.members） ──────────────────
+    const tripMembers = useMemo(() => normalizeMembers(activeTrip?.members), [activeTrip?.members]);
+
     useEffect(() => {
-        if (customExpenses.length > 0) {
-            setAllMembers(prev => {
-                const set = new Set(prev);
-                customExpenses.forEach(exp => {
-                    if (exp.paidBy) set.add(exp.paidBy);
-                    if (Array.isArray(exp.participants)) {
-                        exp.participants.forEach(p => set.add(p));
-                    }
-                });
-                return Array.from(set);
+        setAllMembers(prev => {
+            const set = new Set(prev);
+            tripMembers.forEach((m) => set.add(m));
+            customExpenses.forEach(exp => {
+                if (exp.paidBy) set.add(exp.paidBy);
+                if (Array.isArray(exp.participants)) {
+                    exp.participants.forEach(p => set.add(p));
+                }
             });
+            return Array.from(set);
+        });
+    }, [customExpenses, tripMembers]);
+
+    // 依成員視角過濾顯示明細清單（保留原 sortedUnifiedExpenses 供總計與結算）
+    const displayedExpenses = useMemo(() => {
+        if (!expenseMemberFilter || expenseMemberFilter === ALL_MEMBERS_VALUE) {
+            return sortedUnifiedExpenses;
         }
-    }, [customExpenses]);
+        return sortedUnifiedExpenses.filter((exp) => {
+            if (exp.paidBy === expenseMemberFilter) return true;
+            if (Array.isArray(exp.payers) && exp.payers.some((p) => p?.userId === expenseMemberFilter)) return true;
+            if (Array.isArray(exp.participants) && exp.participants.length > 0) {
+                return exp.participants.includes(expenseMemberFilter);
+            }
+            return true;
+        });
+    }, [sortedUnifiedExpenses, expenseMemberFilter]);
 
     const handleAddMember = (e) => {
         e?.preventDefault?.();
@@ -759,8 +783,15 @@ export default function CostManager() {
         setUseMultiPayer(false);
         setMultiPayerAmounts({});
         setSplitMode('equal');
-        setSelectedMembers(['我', '旅伴A', '旅伴B']);
-        setMemberWeights({ '我': 1, '旅伴A': 1, '旅伴B': 1 });
+        const presetParticipants =
+            expenseMemberFilter && expenseMemberFilter !== ALL_MEMBERS_VALUE
+                ? [expenseMemberFilter]
+                : (tripMembers.length > 0 ? tripMembers : ['我', '旅伴A', '旅伴B']);
+        const safeParticipants = presetParticipants.length > 0 ? presetParticipants : ['我'];
+        setSelectedMembers(safeParticipants);
+        const initWeights = {};
+        safeParticipants.forEach((m) => { initWeights[m] = 1; });
+        setMemberWeights(initWeights);
         setMemberExactAmounts({});
         setIsAddModalOpen(true);
     };
@@ -1308,7 +1339,7 @@ export default function CostManager() {
                                 <Wallet className="w-5 h-5 text-indigo-600" />
                                 <span>消費與拆帳明細清單</span>
                                 <span className="text-xs px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 font-mono">
-                                    {sortedUnifiedExpenses.length} 筆
+                                    {displayedExpenses.length} 筆
                                 </span>
                             </h3>
                             <p className="text-xs text-slate-400 mt-0.5">
@@ -1343,16 +1374,23 @@ export default function CostManager() {
                         </div>
                     </div>
 
+                    {/* 成員視角快篩列（U4 抽離為獨立子元件） */}
+                    <CostMemberFilterBar
+                        members={allMembers}
+                        activeMember={expenseMemberFilter}
+                        onSelect={setExpenseMemberFilter}
+                    />
+
                     {/* 消費明細卡片列表 */}
                     <div className="space-y-2.5">
-                        {sortedUnifiedExpenses.length === 0 ? (
+                        {displayedExpenses.length === 0 ? (
                             <div className="bg-white rounded-2xl p-12 text-center text-slate-400 border border-gray-200 border-dashed">
                                 <DollarSign className="w-12 h-12 mx-auto mb-2 text-slate-300" />
-                                <p className="text-sm font-semibold">此旅程尚無任何支出紀錄</p>
+                                <p className="text-sm font-semibold">此旅程尚無符合條件的支出紀錄</p>
                                 <p className="text-xs text-slate-400 mt-1">可點擊右上角「記一筆支出」，或至『票券憑證』新增機票、飯店與活動</p>
                             </div>
                         ) : (
-                            sortedUnifiedExpenses.map(exp => {
+                            displayedExpenses.map(exp => {
                                 const cat = EXPENSE_CATEGORIES.find(c => c.key === exp.category) || EXPENSE_CATEGORIES[0];
                                 return (
                                     <div

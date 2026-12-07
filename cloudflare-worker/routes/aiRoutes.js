@@ -11,6 +11,7 @@ import {
   recordAuthFailure,
   getTaipeiDateStr,
   base64ToUint8Array,
+  sanitizeAiChatHistory,
   extractWorkersAiText,
   extractJsonObjectFromText,
   cleanAiChatReply,
@@ -21,6 +22,7 @@ import {
 import { d1ReadChannel, replayChannelInbox } from "../lib/d1Storage.js";
 import { authenticateApiRequest } from "../lib/auth.js";
 import {
+  detectImageMimeFromBytes,
   runWorkersAiWithFallback,
   consumeAiDailyQuota,
   searchChannelR2Docs,
@@ -69,22 +71,59 @@ export async function handleAiRoutes({ request, env, url, json }) {
         }, 429);
       }
 
+      const receiptPrompt =
+        "Extract receipt fields and return ONLY valid JSON (no markdown) with keys: " +
+        "title (string, merchant or store name), " +
+        "amount (number, final total paid), " +
+        "currency (3-letter ISO like JPY/TWD/USD/KRW/EUR), " +
+        "date (YYYY-MM-DD or empty string), " +
+        "category (one of food/transport/shopping/lodging/ticket/other), " +
+        "notes (optional concise string <= 150 chars summarizing top 3-5 purchased items and tax-free/tax-included tag if visible, e.g. '抹茶拿鐵×2、伴手禮盒（免稅）').";
+
+      const cleanBase64 = String(body.imageBase64).replace(/^data:[^;]+;base64,/i, "").replace(/\s+/g, "");
+      const mimeType = detectImageMimeFromBytes(imageBytes);
+      const dataUri = `data:${mimeType};base64,${cleanBase64}`;
+
       let aiResp;
       let aiModelUsed = null;
       const aiStart = Date.now();
       try {
         ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
-          kind: "vision",
+          kind: "multimodal",
           skipCache: true,
           payload: {
-            prompt: "Extract receipt fields and return ONLY valid JSON with keys: title (string, merchant or item), amount (number), currency (3-letter ISO like JPY/TWD/USD), date (YYYY-MM-DD or empty string), category (one of food/transport/shopping/lodging/ticket/other).",
-            image: Array.from(imageBytes),
-            max_tokens: 384,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: receiptPrompt },
+                  { type: "image_url", image_url: { url: dataUri } },
+                ],
+              },
+            ],
+            max_tokens: 512,
+            temperature: 0.1,
           },
         }));
-      } catch (err) {
-        auditLog("ai_parse_receipt_error", { keyId: auth.keyId, error: err?.message || String(err) });
-        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      } catch (mmErr) {
+        auditLog("ai_parse_receipt_multimodal_fallback", {
+          keyId: auth.keyId,
+          error: mmErr?.message || String(mmErr),
+        });
+        try {
+          ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+            kind: "vision",
+            skipCache: true,
+            payload: {
+              prompt: receiptPrompt,
+              image: Array.from(imageBytes),
+              max_tokens: 384,
+            },
+          }));
+        } catch (err) {
+          auditLog("ai_parse_receipt_error", { keyId: auth.keyId, error: err?.message || String(err) });
+          return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+        }
       }
 
       const rawText = extractWorkersAiText(aiResp);
@@ -99,6 +138,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         category: ["food", "transport", "shopping", "lodging", "ticket", "other"].includes(String(parsed.category || "").toLowerCase())
           ? String(parsed.category).toLowerCase()
           : "other",
+        notes: String(parsed.notes || "").trim().slice(0, 160),
       };
 
       auditLog("ai_parse_receipt", { keyId: auth.keyId, model: aiModelUsed, currency: receipt.currency, amount: receipt.amount, remaining: quota.remaining });
@@ -106,6 +146,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       return json({
         success: true,
         provider: "workers-ai",
+        model: aiModelUsed,
         receipt,
         remainingToday: quota.remaining,
       });
@@ -492,6 +533,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       }
       const tripContext = String(body.tripContext || "").slice(0, 10000);
       const includeDocs = body.includeDocs === true;
+      const safeHistory = sanitizeAiChatHistory(body.history);
 
       const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
@@ -569,6 +611,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
                   "\"add_collection\" (payload: {name: string, listName?: string, address?: string, notes?: string}). " +
                   "Each proposal MUST have {id, action, summary, payload}.",
               },
+              ...safeHistory,
               {
                 role: "user",
                 content: `Trip Context:\n${tripContext || "(none)"}${serverFactsBlock}${serverTransitBlock}${docContextBlock}\n\nUser Request:\n${userMessage}`,

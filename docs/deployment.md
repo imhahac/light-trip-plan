@@ -4,9 +4,9 @@
 
 **Light Trip Plan (v0.5.0 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.0)** 架構：
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
-* **邊緣全棧閘道 (Cloudflare Worker v0.5.0 · `trip-api.<domain>`)**：採 18 檔案 ESM 模組化架構（`worker.js` 入口 ＋ `lib/` 12 個核心模組含 `d1SubKeysRepo.js` / `kvLegacyReplay.js` / `types.js` ＋ `routes/` 5 個領域路由模組），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0005` `trips + trip_items` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC，徹底淘汰 `channels` 雙寫與 1 MB 單列上限）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（免 Key 辨識、文章抽景點與聊天 + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**（`op_applied` 即時廣播、MCP 秒同步、Presence、軟鎖與唯讀直播）、**Native Rate Limiters**（雙級限流）、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine (`light_trip_metrics`) + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 13 Tools)**、**Google RS256 (Fail-Closed) / Resend Magic Link (白名單防釣魚導向)**、**Email Workers** 防偽轉寄入庫與 **Turnstile** 防護。
+* **邊緣全棧閘道 (Cloudflare Worker · `trip-api.<domain>`)**：採 20+ 檔案 ESM 模組化架構（含前後端共用 `lib/sharedPure.js` 與 `lib/preFlightReminder.js`），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0005` `trips + trip_items` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（Gemma 4 對話 6 輪記憶與多模態收據 OCR + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**、**Native Rate Limiters**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 17 Tools)**、**Google RS256 / Resend Magic Link**、**Email Workers** 與 **Turnstile** 防護。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
-* **每日行程推播 (Worker Cron 08:15 TW)**：由 Worker 定時排程（優先透過 `DailyDigestWorkflow` 分批處理）並去重後，並行推播 **LINE Messaging API** 與 **Resend HTML 卡片信**（`trip-mail.<domain>`）；每週日 11:00 TW 自動清理過期 D1 紀錄與 `auth_sessions`；亦保留 GitHub Actions Google Drive 備援排程。
+* **三組自動化排程 (Workers Free 滿額 3/3 Cron)**：每日 `08:15 TW` 行程摘要推播（`DailyDigestWorkflow` → LINE + Resend）、每週日 `11:00 TW` 清理過期 D1 與 R2 孤兒檔、**每小時 (`0 * * * *`) 登機前 24h/3h 提醒**（依出發機場 IATA 時區換算 UTC 並透過 D1 `cron_runs` 嚴格去重）。
 
 ---
 
@@ -29,7 +29,7 @@ flowchart TD
     Worker --> AE["Analytics Engine (light_trip_metrics) + Traces (10%)"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
-    Worker -->|"雙 Cron: 每日 08:15 推播 (Workflows) + 週日 11:00 D1 & R2 孤兒檔清理"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    Worker -->|"三 Cron (3/3): 每日 08:15 推播 + 週日 11:00 清理 + 每小時登機前 24h/3h 提醒"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     Worker -->|"匿名 /share 與 Magic Link 驗證"| Turnstile["Cloudflare Turnstile"]
     Worker -->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
 ```

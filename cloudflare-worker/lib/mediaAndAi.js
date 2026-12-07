@@ -51,6 +51,23 @@ function validateMediaMagicBytes(contentType, bytes) {
   return false;
 }
 
+/**
+ * 依二進位 Magic Bytes 辨識常見圖片 MIME（供 Gemma 4 多模態 Data URI 使用）
+ */
+function detectImageMimeFromBytes(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.byteLength < 4) return "image/jpeg";
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return "image/jpeg";
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return "image/png";
+  if (
+    bytes.byteLength >= 12 &&
+    bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+    bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50
+  ) {
+    return "image/webp";
+  }
+  return "image/jpeg";
+}
+
 async function importHmacKey(secret) {
   const enc = new TextEncoder();
   return crypto.subtle.importKey(
@@ -109,6 +126,10 @@ const DEFAULT_AI_TEXT_MODELS = [
   "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
 ];
 
+const DEFAULT_AI_MULTIMODAL_MODELS = [
+  "@cf/google/gemma-4-26b-a4b-it",
+];
+
 const DEFAULT_AI_VISION_MODELS = [
   "@cf/meta/llama-3.2-11b-vision-instruct",
   "@cf/moondream/moondream3.1-9B-A2B",
@@ -130,8 +151,18 @@ function resolveAiGatewayId(env) {
  */
 
 async function runWorkersAiWithFallback(env, { kind = "text", payload, skipCache = false, cacheTtl = 300 }) {
-  const custom = kind === "vision" ? env.AI_VISION_MODEL : env.AI_TEXT_MODEL;
-  const baseList = kind === "vision" ? DEFAULT_AI_VISION_MODELS : DEFAULT_AI_TEXT_MODELS;
+  const custom =
+    kind === "vision"
+      ? env.AI_VISION_MODEL
+      : kind === "multimodal"
+        ? env.AI_MULTIMODAL_MODEL
+        : env.AI_TEXT_MODEL;
+  const baseList =
+    kind === "vision"
+      ? DEFAULT_AI_VISION_MODELS
+      : kind === "multimodal"
+        ? DEFAULT_AI_MULTIMODAL_MODELS
+        : DEFAULT_AI_TEXT_MODELS;
   const candidates = Array.from(new Set([custom, ...baseList].filter((m) => typeof m === "string" && m.trim())));
   const gatewayId = resolveAiGatewayId(env);
   const aiOptions = gatewayId
@@ -288,12 +319,14 @@ export {
   ALLOWED_MEDIA_MIME,
   DEFAULT_MEDIA_QUOTA_BYTES,
   validateMediaMagicBytes,
+  detectImageMimeFromBytes,
   importHmacKey,
   hmacSha256HexWithKey,
   hmacSha256Hex,
   signMediaUrl,
   verifyMediaSignature,
   DEFAULT_AI_TEXT_MODELS,
+  DEFAULT_AI_MULTIMODAL_MODELS,
   DEFAULT_AI_VISION_MODELS,
   DEFAULT_AI_GATEWAY_ID,
   resolveAiGatewayId,

@@ -25,6 +25,11 @@ import { toast } from 'sonner';
 import { placeItemRepo, dayPlanRepo, journalRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
 import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
+import {
+    ALL_MEMBERS_VALUE,
+    collectAvailableMembers,
+    matchesMemberPerspective,
+} from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
 
 export default function TripBrochureModal({ 
@@ -37,7 +42,7 @@ export default function TripBrochureModal({
     packingItems = [], 
     expenses = [] 
 }) {
-    const { lang } = useI18n();
+    const { lang, t } = useI18n();
     const [internalDays, setInternalDays] = useState(null);
     // Phase 2: PDF 手冊客製化開關（封面 / 景點照片 / 每日自動分頁 / 費用總表）
     const [includeCover, setIncludeCover] = useState(true);
@@ -45,6 +50,7 @@ export default function TripBrochureModal({
     const [pageBreakPerDay, setPageBreakPerDay] = useState(false);
     const [includeCosts, setIncludeCosts] = useState(true);
     const [includeJournal, setIncludeJournal] = useState(true);
+    const [memberFilter, setMemberFilter] = useState(ALL_MEMBERS_VALUE);
     const [journalEntries, setJournalEntries] = useState([]);
 
     // 檢查外部是否已傳入自帶 places 的 dayPlans
@@ -104,28 +110,59 @@ export default function TripBrochureModal({
         return () => { active = false; };
     }, [isOpen, trip?.id]);
 
-    // 取得最終有效的每日行程規劃清單
-    const effectiveDayPlans = useMemo(() => {
+    // 取得最終有效的每日行程規劃清單（含個人視角過濾）
+    const rawDayPlans = useMemo(() => {
         if (internalDays) return internalDays;
         if (hasExternalPlaces) return dayPlans;
         return assembleTripDays({ trip, dayPlans, places: [] });
     }, [internalDays, hasExternalPlaces, dayPlans, trip]);
 
+    const availableMembers = useMemo(() => {
+        const allPlaces = rawDayPlans.flatMap((dp) => dp.places || []);
+        return collectAvailableMembers({ trip, places: allPlaces, reservations });
+    }, [trip, rawDayPlans, reservations]);
+
+    const isMemberScoped = memberFilter && memberFilter !== ALL_MEMBERS_VALUE;
+
+    const effectiveDayPlans = useMemo(() => {
+        if (!isMemberScoped) return rawDayPlans;
+        return rawDayPlans.map((dp) => ({
+            ...dp,
+            places: (dp.places || []).filter((p) => matchesMemberPerspective(p, memberFilter)),
+        }));
+    }, [rawDayPlans, isMemberScoped, memberFilter]);
+
+    const scopedReservations = useMemo(() => {
+        if (!isMemberScoped) return reservations;
+        return (reservations || []).filter((r) => matchesMemberPerspective(r, memberFilter));
+    }, [reservations, isMemberScoped, memberFilter]);
+
+    const scopedExpenses = useMemo(() => {
+        if (!isMemberScoped) return expenses;
+        return (expenses || []).filter((e) => {
+            if (e?.paidBy === memberFilter) return true;
+            if (Array.isArray(e?.participants) && e.participants.length > 0) {
+                return e.participants.includes(memberFilter);
+            }
+            return matchesMemberPerspective(e, memberFilter);
+        });
+    }, [expenses, isMemberScoped, memberFilter]);
+
     // 標準化預訂項目 (包含統一機票、住宿與其他活動)
     const { flights, hotels, others: otherReservations } = useMemo(() => {
-        return normalizeReservations(reservations);
-    }, [reservations]);
+        return normalizeReservations(scopedReservations);
+    }, [scopedReservations]);
 
     if (!isOpen || !trip) return null;
 
-    const totalExpense = expenses.reduce((sum, e) => sum + (Number(e.amountTwd) || Number(e.amount) || 0), 0);
+    const totalExpense = scopedExpenses.reduce((sum, e) => sum + (Number(e.amountTwd) || Number(e.amount) || 0), 0);
 
     const handlePrint = () => {
         window.print();
     };
 
     const handleCopyMarkdown = () => {
-        let md = `# 📖 ${trip.title}\n\n`;
+        let md = `# 📖 ${trip.title}${isMemberScoped ? `（${memberFilter} 個人行程手冊）` : ''}\n\n`;
         md += `**日期**：${formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang) || '未定'}\n`;
         md += `**天數**：共 ${effectiveDayPlans.length} 天 | **幣別**：${trip.baseCurrency || 'TWD'} | **總費用**：約 $${totalExpense.toLocaleString()}\n\n`;
 
@@ -246,6 +283,21 @@ export default function TripBrochureModal({
                             <input type="checkbox" checked={includeJournal} onChange={(e) => setIncludeJournal(e.target.checked)} className="rounded text-indigo-500" />
                             <span>📔 包含旅途日誌</span>
                         </label>
+                        {availableMembers.length > 0 && (
+                            <label className="flex items-center gap-1.5 ml-auto">
+                                <span className="text-slate-400">👤 {t('brochure.memberVersion')}</span>
+                                <select
+                                    value={memberFilter}
+                                    onChange={(e) => setMemberFilter(e.target.value)}
+                                    className="px-2 py-0.5 rounded-lg bg-slate-800 border border-slate-700 text-white text-[11px] font-bold"
+                                >
+                                    <option value={ALL_MEMBERS_VALUE}>{t('brochure.allMembers')}</option>
+                                    {availableMembers.map((m) => (
+                                        <option key={m} value={m}>{t('brochure.memberOnly', { member: m })}</option>
+                                    ))}
+                                </select>
+                            </label>
+                        )}
                     </div>
                 </div>
 
@@ -459,8 +511,8 @@ export default function TripBrochureModal({
                         })}
                     </div>
 
-                    {/* ── 4.5 費用總表 (可選開關) ─────────────────────────── */}
-                    {includeCosts && expenses.length > 0 && (
+                    {/* ── 4.5 費用總表 (可選開關，依成員視角同步過濾) ───────── */}
+                    {includeCosts && scopedExpenses.length > 0 && (
                         <div className="space-y-3 print:page-break-inside-avoid">
                             <div className="flex items-center justify-between border-b border-gray-200 pb-2">
                                 <div className="flex items-center gap-2">
@@ -472,7 +524,7 @@ export default function TripBrochureModal({
                                 </span>
                             </div>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                                {expenses.slice(0, 20).map((exp, ei) => (
+                                {scopedExpenses.slice(0, 20).map((exp, ei) => (
                                     <div key={exp.id || ei} className="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-200/70">
                                         <span className="font-semibold text-slate-800 truncate pr-2">{exp.title || '支出項目'}</span>
                                         <span className="font-mono font-bold text-slate-700 shrink-0">

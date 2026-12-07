@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
+import { lazyWithRetry } from './utils/lazyWithRetry';
 import {
     MapPin, Globe, Columns, LayoutList, Maximize2,
 } from 'lucide-react';
@@ -29,24 +30,24 @@ import {
 import { verifyEmailMagicLink, resolveTeamApiBaseUrl } from './services/auth/teamAuthService';
 import { STORES, getDB, withRemoteSyncGuard } from './services/db';
 
-import TicketForm from './components/TicketForm';
-import HotelForm from './features/hotels/components/HotelForm';
-import ActivityForm from './components/ActivityForm';
+const TicketForm = lazyWithRetry(() => import('./components/TicketForm'));
+const HotelForm = lazyWithRetry(() => import('./features/hotels/components/HotelForm'));
+const ActivityForm = lazyWithRetry(() => import('./components/ActivityForm'));
 import MobileBottomNav from './components/trek/MobileBottomNav';
 import BuildFooter from './components/layout/BuildFooter';
-const AiAssistantDrawer = lazy(() => import('./components/trek/AiAssistantDrawer'));
-const JourneyView = lazy(() => import('./components/trek/JourneyView'));
-const VacayView = lazy(() => import('./components/trek/VacayView'));
-const AtlasView = lazy(() => import('./components/trek/AtlasView'));
-const CollectionsView = lazy(() => import('./components/trek/CollectionsView'));
-import SearchFilterBar from './components/SearchFilterBar';
-import TabContent from './components/TabContent';
-import CostDashboard from './components/CostDashboard';
+const AiAssistantDrawer = lazyWithRetry(() => import('./components/trek/AiAssistantDrawer'));
+const JourneyView = lazyWithRetry(() => import('./components/trek/JourneyView'));
+const VacayView = lazyWithRetry(() => import('./components/trek/VacayView'));
+const AtlasView = lazyWithRetry(() => import('./components/trek/AtlasView'));
+const CollectionsView = lazyWithRetry(() => import('./components/trek/CollectionsView'));
+const SearchFilterBar = lazyWithRetry(() => import('./components/SearchFilterBar'));
+const TabContent = lazyWithRetry(() => import('./components/TabContent'));
+const CostDashboard = lazyWithRetry(() => import('./components/CostDashboard'));
 import TrekHeader from './components/trek/TrekHeader';
 import TripSwitcher from './components/trek/TripSwitcher';
-import SplitPlannerView from './components/trek/SplitPlannerView';
-const CostManager = lazy(() => import('./components/trek/CostManager'));
-const PackingAndTodoManager = lazy(() => import('./components/trek/PackingAndTodoManager'));
+const SplitPlannerView = lazyWithRetry(() => import('./components/trek/SplitPlannerView'));
+const CostManager = lazyWithRetry(() => import('./components/trek/CostManager'));
+const PackingAndTodoManager = lazyWithRetry(() => import('./components/trek/PackingAndTodoManager'));
 import { useTrek, TrekProvider } from './contexts/TrekContext';
 import { useI18n } from './i18n';
 import { todoRepo } from './services/db';
@@ -559,10 +560,12 @@ function AppContent() {
 
                     <div className="p-4 md:p-6 bg-white min-h-[400px]">
                         {!isModernTab && (
-                            <div className="mb-6 space-y-4">
-                                <SearchFilterBar />
-                                {ActiveForm ? <ActiveForm /> : null}
-                            </div>
+                            <Suspense fallback={<div className="mb-6 h-16 rounded-xl bg-slate-100 animate-pulse" />}>
+                                <div className="mb-6 space-y-4">
+                                    <SearchFilterBar />
+                                    {ActiveForm ? <ActiveForm /> : null}
+                                </div>
+                            </Suspense>
                         )}
                         <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">{t('app.loadingView')}</div>}>
                             <ActiveContent />

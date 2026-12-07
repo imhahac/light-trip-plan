@@ -7,7 +7,7 @@
 
 import React, { useState, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
-import { Sparkles, X, Send, Loader2, Check, Ban, RotateCcw, ShieldAlert } from 'lucide-react';
+import { Sparkles, X, Send, Loader2, Check, Ban, RotateCcw, ShieldAlert, Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
     buildCompactTripContext,
@@ -84,27 +84,55 @@ export default function AiAssistantDrawer() {
     });
     const [input, setInput] = useState('');
     const [isSending, setIsSending] = useState(false);
+    const [progressStage, setProgressStage] = useState('');
     const [remainingToday, setRemainingToday] = useState(null);
     const [aiSearchBound, setAiSearchBound] = useState(false);
     const [includeDocs, setIncludeDocs] = useState(true);
     const welcomeText = t('ai.welcome');
-    const [messages, setMessages] = useState([
-        {
-            id: 'welcome',
-            role: 'assistant',
-            text: welcomeText,
-            proposals: [],
-        },
-    ]);
+    const createWelcomeMessage = () => ({
+        id: 'welcome',
+        role: 'assistant',
+        text: welcomeText,
+        proposals: [],
+    });
+    const [messages, setMessages] = useState([createWelcomeMessage()]);
     // proposalId -> { status: 'applied'|'discarded'|'undone', appliedAt?, undoFn? }
     const [proposalStates, setProposalStates] = useState({});
     const listRef = useRef(null);
+    const prevTripIdRef = useRef(activeTrip?.id || null);
+
+    // 切換行程時自動清空對話記憶，避免跨行程上下文污染
+    useEffect(() => {
+        const nextId = activeTrip?.id || null;
+        if (prevTripIdRef.current !== nextId) {
+            prevTripIdRef.current = nextId;
+            setMessages([{
+                id: 'welcome',
+                role: 'assistant',
+                text: welcomeText,
+                proposals: [],
+            }]);
+            setProposalStates({});
+        }
+    }, [activeTrip?.id, welcomeText]);
 
     useEffect(() => {
         if (isOpen && listRef.current) {
             listRef.current.scrollTop = listRef.current.scrollHeight;
         }
-    }, [messages, isOpen]);
+    }, [messages, isOpen, progressStage]);
+
+    // F6：監聽來自行程健檢等工具的按需 AI 提問事件（僅開啟抽屜並預填提示，不自動送出）
+    useEffect(() => {
+        const handler = (ev) => {
+            const prompt = String(ev?.detail?.prompt || '').trim();
+            if (!prompt) return;
+            setIsOpen(true);
+            setInput(prompt);
+        };
+        window.addEventListener('ltp-open-ai-with-prompt', handler);
+        return () => window.removeEventListener('ltp-open-ai-with-prompt', handler);
+    }, []);
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -132,6 +160,12 @@ export default function AiAssistantDrawer() {
         try { window.localStorage.setItem('ltp_ai_privacy_ok', '1'); } catch { /* ignore */ }
     };
 
+    const handleClearChat = () => {
+        setMessages([createWelcomeMessage()]);
+        setProposalStates({});
+        toast.info(t('ai.clearChatDone'));
+    };
+
     const handleSend = async (e) => {
         e?.preventDefault();
         const trimmed = input.trim();
@@ -141,10 +175,17 @@ export default function AiAssistantDrawer() {
             return;
         }
 
+        // 取先前有效多輪對話（排除歡迎語與錯誤訊息，最多 6 輪 = 12 則）
+        const priorHistory = messages
+            .filter((m) => m.id !== 'welcome' && !String(m.id || '').startsWith('err_') && (m.role === 'user' || m.role === 'assistant'))
+            .map((m) => ({ role: m.role, content: m.text }));
+
+        const requestTripId = activeTrip?.id || null;
         const userMsg = { id: `u_${Date.now()}`, role: 'user', text: trimmed };
         setMessages((prev) => [...prev, userMsg]);
         setInput('');
         setIsSending(true);
+        setProgressStage('reading');
 
         try {
             const [places, todos] = activeTrip
@@ -154,17 +195,27 @@ export default function AiAssistantDrawer() {
                 ])
                 : [[], []];
             const baseContext = buildCompactTripContext({ activeTrip, dayPlans, places, todos });
+            setProgressStage('transit');
             const transitHint = await buildTransitGroundingHint(trimmed, places, dayPlans, activeTrip).catch(() => '');
             const tripContext = transitHint ? `${baseContext}\n\n${transitHint}` : baseContext;
+            setProgressStage('thinking');
             const res = await askTripAssistant({
                 provider,
                 byokApiKey: byokKey,
                 message: trimmed,
                 tripContext,
+                history: priorHistory,
                 includeDocs: provider === 'workers-ai' && aiSearchBound && includeDocs,
             });
+            // 若在 AI 請求飛行期間使用者已切換旅程，安全捨棄舊旅程回覆避免跨行程串台
+            if (prevTripIdRef.current !== requestTripId) return;
             const biasCenter = resolveTripBiasCenter(activeTrip, places);
-            const verifiedProposals = await verifyAiProposalsWithOsm(res.proposals || [], biasCenter).catch(() => res.proposals || []);
+            let verifiedProposals = res.proposals || [];
+            if (verifiedProposals.length > 0) {
+                setProgressStage('verifying');
+                verifiedProposals = await verifyAiProposalsWithOsm(verifiedProposals, biasCenter).catch(() => verifiedProposals);
+            }
+            if (prevTripIdRef.current !== requestTripId) return;
             if (typeof res.remainingToday === 'number') setRemainingToday(res.remainingToday);
             setMessages((prev) => [
                 ...prev,
@@ -179,6 +230,7 @@ export default function AiAssistantDrawer() {
                 },
             ]);
         } catch (err) {
+            if (prevTripIdRef.current !== requestTripId) return;
             toast.error(err.message);
             setMessages((prev) => [
                 ...prev,
@@ -186,6 +238,7 @@ export default function AiAssistantDrawer() {
             ]);
         } finally {
             setIsSending(false);
+            setProgressStage('');
         }
     };
 
@@ -261,9 +314,22 @@ export default function AiAssistantDrawer() {
                                     </p>
                                 </div>
                             </div>
-                            <button type="button" onClick={() => setIsOpen(false)} className="p-1 rounded-lg hover:bg-white/10">
-                                <X className="w-4 h-4" />
-                            </button>
+                            <div className="flex items-center gap-1">
+                                {messages.length > 1 && (
+                                    <button
+                                        type="button"
+                                        onClick={handleClearChat}
+                                        disabled={isSending}
+                                        title={t('ai.clearChat')}
+                                        className="p-1.5 rounded-lg hover:bg-white/10 text-slate-300 hover:text-white disabled:opacity-40 transition"
+                                    >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                )}
+                                <button type="button" onClick={() => setIsOpen(false)} className="p-1 rounded-lg hover:bg-white/10">
+                                    <X className="w-4 h-4" />
+                                </button>
+                            </div>
                         </div>
 
                         {/* Engine Selector */}
@@ -443,6 +509,22 @@ export default function AiAssistantDrawer() {
                                     )}
                                 </div>
                             ))}
+                            {isSending && (
+                                <div className="flex items-start">
+                                    <div className="px-3 py-2 rounded-2xl rounded-bl-sm bg-indigo-50 border border-indigo-100 text-indigo-700 text-xs flex items-center gap-2 font-medium">
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                                        <span>
+                                            {progressStage === 'reading'
+                                                ? t('ai.stageReading')
+                                                : progressStage === 'transit'
+                                                    ? t('ai.stageTransit')
+                                                    : progressStage === 'verifying'
+                                                        ? t('ai.stageVerifying')
+                                                        : t('ai.stageThinking')}
+                                        </span>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
                         {/* Input */}

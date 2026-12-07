@@ -404,9 +404,20 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       },
     };
     const mockAI = {
-      async run(model) {
-        if (model.includes("vision")) {
-          return { response: '{"title":"一蘭拉麵","amount":1480,"currency":"JPY","date":"2026-12-24","category":"food"}' };
+      async run(model, payload) {
+        const isMultimodalReceipt =
+          Array.isArray(payload?.messages?.[0]?.content) &&
+          payload.messages[0].content.some((part) => part?.type === "image_url");
+        if (model.includes("vision") || isMultimodalReceipt) {
+          return {
+            choices: [
+              {
+                message: {
+                  content: '{"title":"一蘭拉麵","amount":1480,"currency":"JPY","date":"2026-12-24","category":"food","notes":"天然豚骨拉麵×1、替玉×1"}',
+                },
+              },
+            ],
+          };
         }
         return { response: '{"hotels":[{"name":"東橫INN 馬喰町","checkIn":"2026-12-23","checkOut":"2026-12-24","confirmationNo":"6461161"}]}' };
       },
@@ -493,8 +504,10 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       }, cf2Env)
     ).json();
     expect(recRes.success).toBe(true);
+    expect(recRes.model).toBe("@cf/google/gemma-4-26b-a4b-it");
     expect(recRes.receipt.title).toBe("一蘭拉麵");
     expect(recRes.receipt.amount).toBe(1480);
+    expect(recRes.receipt.notes).toContain("天然豚骨拉麵");
     expect(recRes.remainingToday).toBe(1);
 
     const bookRes = await (
@@ -513,6 +526,38 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       body: { text: "3rd call exceeds limit" },
     }, cf2Env);
     expect(quotaHit.status).toBe(429);
+
+    // 7. U2: PNG Magic Bytes -> data:image/png;base64,... & fallback to legacy vision model when Gemma 4 throws
+    const calls = [];
+    const fallbackAi = {
+      async run(model, payload) {
+        calls.push({ model, payload });
+        if (model.includes("gemma-4")) {
+          throw new Error("gemma-4 temporarily overloaded");
+        }
+        return {
+          response: '{"title":"藥妝免稅店","amount":5500,"currency":"JPY","date":"2026-12-25","category":"shopping","notes":"合利他命、眼藥水（免稅）"}',
+        };
+      },
+    };
+    const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const pngBase64WithPrefix = `data:image/jpeg;base64,${Buffer.from(pngBytes).toString("base64")}`;
+    const fbEnv = { ...env, AI: fallbackAi, AI_DAILY_LIMIT: "10" };
+    const fbRes = await (
+      await req("/api/v1/ai/parse-receipt?channel=tokyo-2026", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+        body: { imageBase64: pngBase64WithPrefix },
+      }, fbEnv)
+    ).json();
+    expect(fbRes.success).toBe(true);
+    expect(fbRes.model).toBe("@cf/meta/llama-3.2-11b-vision-instruct");
+    expect(fbRes.receipt.title).toBe("藥妝免稅店");
+    expect(fbRes.receipt.notes).toContain("免稅");
+    expect(calls[0].model).toBe("@cf/google/gemma-4-26b-a4b-it");
+    expect(calls[0].payload.messages[0].content[1].image_url.url.startsWith("data:image/png;base64,")).toBe(true);
+    expect(calls[1].model).toBe("@cf/meta/llama-3.2-11b-vision-instruct");
+    expect(Array.isArray(calls[1].payload.image)).toBe(true);
   });
 
   it("Phase CF-3: parses UTF-8 MIME emails, blocks spoofed senders/DKIM failures, and ingests verified booking email into D1 + Resend reply", async () => {

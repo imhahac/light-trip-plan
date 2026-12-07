@@ -49,17 +49,20 @@ function emitVersionJsonPlugin() {
 
 // https://vitejs.dev/config/
 export default defineConfig({
-    ...(process.env.VITEST === 'true'
-        ? {
-            resolve: {
-                alias: {
+    resolve: {
+        alias: {
+            '@shared': fileURLToPath(
+                new URL('./cloudflare-worker/lib/sharedPure.js', import.meta.url)
+            ),
+            ...(process.env.VITEST === 'true'
+                ? {
                     'cloudflare:workers': fileURLToPath(
                         new URL('./cloudflare-worker/test/mocks/cloudflareWorkers.mjs', import.meta.url)
                     ),
-                },
-            },
-        }
-        : {}),
+                }
+                : {}),
+        },
+    },
     define: {
         __APP_VERSION__: JSON.stringify(APP_VERSION),
         __BUILD_SHA__: JSON.stringify(BUILD_SHA),
@@ -159,10 +162,11 @@ export default defineConfig({
         environment: 'jsdom',
         globals: true,
         exclude: process.env.RUN_LIVE_TESTS === 'true'
-            ? ['**/node_modules/**', '**/dist/**']
+            ? ['**/node_modules/**', '**/dist/**', 'e2e/**']
             : [
                 '**/node_modules/**',
                 '**/dist/**',
+                'e2e/**',
                 'src/services/__tests__/realServicesVerification.test.js',
             ],
     }

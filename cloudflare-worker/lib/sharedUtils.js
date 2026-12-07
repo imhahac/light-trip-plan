@@ -3,6 +3,13 @@
  * Cloudflare Worker 共用基礎工具、安全檢查、速率限制與資料正規化函式
  */
 
+import {
+  stripAiThinkingTags,
+  extractJsonObjectFromText,
+  extractPartialReplyFromText,
+  cleanAiChatReply,
+} from "./sharedPure.js";
+
 function uuid() {
   return crypto.randomUUID();
 }
@@ -350,6 +357,24 @@ function base64ToUint8Array(b64) {
 }
 
 /**
+ * R2 安全過濾：淨化前端傳入的 AI 多輪對話歷史，
+ * 僅允許 user / assistant 角色（嚴禁注入 system role）、最多保留 12 則（6 輪）、每則上限 600 字。
+ */
+function sanitizeAiChatHistory(rawHistory) {
+  if (!Array.isArray(rawHistory) || rawHistory.length === 0) return [];
+  const cleaned = [];
+  for (const item of rawHistory) {
+    if (!item || typeof item !== "object") continue;
+    const role = item.role === "assistant" ? "assistant" : (item.role === "user" ? "user" : null);
+    if (!role) continue;
+    const content = String(item.content ?? item.text ?? "").trim().slice(0, 600);
+    if (!content) continue;
+    cleaned.push({ role, content });
+  }
+  return cleaned.slice(-12);
+}
+
+/**
  * 統一抽取 Cloudflare Workers AI 回應純文字：
  * 相容新版 vLLM / OpenAI 格式 ({ choices: [{ message: { content } }] })、
  * 舊版 Llama 格式 ({ response }) 與 Vision 格式 ({ description })。
@@ -373,126 +398,7 @@ function extractWorkersAiText(aiResp) {
   return JSON.stringify(aiResp);
 }
 
-function stripAiThinkingTags(rawText) {
-  if (typeof rawText !== "string") return "";
-  return rawText
-    .replace(/<think>[\s\S]*?<\/think>/gi, "")
-    .replace(/<think>[\s\S]*$/i, "")
-    .trim();
-}
-
-function extractJsonObjectFromText(rawText) {
-  if (rawText && typeof rawText === "object" && !Array.isArray(rawText)) {
-    return rawText;
-  }
-  const str = stripAiThinkingTags(String(rawText || ""));
-  const fenced = str.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : str;
-  const start = candidate.indexOf("{");
-  const end = candidate.lastIndexOf("}");
-  if (start === -1 || end === -1 || end <= start) return null;
-  const slice = candidate.slice(start, end + 1);
-  try {
-    return JSON.parse(slice);
-  } catch {
-    try {
-      // Llama 等開源模型常誤把單引號寫成 \'（非法 JSON 跳脫），修正後重試解析
-      return JSON.parse(slice.replace(/\\'/g, "'"));
-    } catch {
-      return null;
-    }
-  }
-}
-
-/**
- * 當 AI 輸出因達到 max_tokens 被截斷（無法通過 JSON.parse）時，
- * 以字元狀態機搶救 `"reply": "..."` 中的已生成文字並還原跳脫換行，避免將原始 JSON 外殼露給使用者。
- */
-function extractPartialReplyFromText(rawText) {
-  if (typeof rawText !== "string") return "";
-  const stripped = stripAiThinkingTags(rawText).replace(/^```(?:json)?\s*/i, "").trim();
-  const keyMatch = stripped.match(/"reply"\s*:\s*"/);
-  if (!keyMatch || keyMatch.index === undefined) return "";
-  const startIdx = keyMatch.index + keyMatch[0].length;
-  let out = "";
-  let escaped = false;
-  for (let i = startIdx; i < stripped.length; i++) {
-    const ch = stripped[i];
-    if (escaped) {
-      if (ch === "n") out += "\n";
-      else if (ch === "r") out += "\r";
-      else if (ch === "t") out += "\t";
-      else out += ch;
-      escaped = false;
-      continue;
-    }
-    if (ch === "\\") {
-      escaped = true;
-      continue;
-    }
-    if (ch === '"') {
-      break;
-    }
-    out += ch;
-  }
-  return out.trim();
-}
-
-/**
- * 清理 AI 對話回覆：
- * 1. 優先取 parsed.reply；若 JSON 被截斷則搶救 partial reply
- * 2. 過濾重複跳針行（如模型無限排列組合 1..37 條），並限制過度冗長的編號清單
- */
-function cleanAiChatReply(rawText, parsed = null) {
-  let reply = "";
-  if (parsed && typeof parsed === "object" && parsed.reply !== undefined && parsed.reply !== null) {
-    reply = typeof parsed.reply === "string" ? parsed.reply : JSON.stringify(parsed.reply);
-  } else if (typeof rawText === "string") {
-    const cleanRaw = stripAiThinkingTags(rawText);
-    reply = extractPartialReplyFromText(cleanRaw) || cleanRaw;
-  } else if (rawText !== undefined && rawText !== null) {
-    reply = JSON.stringify(rawText);
-  }
-
-  reply = stripAiThinkingTags(reply).replace(/\\n/g, "\n").trim();
-  if (!reply) return "";
-
-  const lines = reply.split(/\r?\n/);
-  const deduped = [];
-  const seenNormalized = new Set();
-  let numberedCount = 0;
-  let truncatedByLoop = false;
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    const isNumbered = /^\d+[.)、]\s*/.test(trimmed);
-    const norm = trimmed
-      .replace(/^\d+[.)、]\s*/, "")
-      .replace(/\s+/g, " ")
-      .toLowerCase();
-
-    if (norm && norm.length >= 8 && seenNormalized.has(norm)) {
-      truncatedByLoop = true;
-      break;
-    }
-    if (isNumbered) {
-      numberedCount += 1;
-      // 模型若陷入排列組合跳針，超過 8 條直接截斷避免洗版
-      if (numberedCount > 8) {
-        truncatedByLoop = true;
-        break;
-      }
-    }
-    if (norm) seenNormalized.add(norm);
-    deduped.push(line);
-  }
-
-  let result = deduped.join("\n").trim();
-  if (truncatedByLoop && result) {
-    result += "\n\n（已自動精簡重複／過多列舉方案）";
-  }
-  return result;
-}
+// U5：stripAiThinkingTags / extractJsonObjectFromText / extractPartialReplyFromText / cleanAiChatReply 改由 ./sharedPure.js 單一真相匯入
 
 
 function trackMetric(env, {
@@ -820,6 +726,7 @@ export {
   addDaysToYmd,
   getChineseWeekday,
   base64ToUint8Array,
+  sanitizeAiChatHistory,
   extractWorkersAiText,
   extractJsonObjectFromText,
   extractPartialReplyFromText,

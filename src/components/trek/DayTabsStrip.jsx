@@ -1,0 +1,72 @@
+/**
+ * DayTabsStrip.jsx
+ * U4 模組化拆分：自 DayPlanTimeline.jsx 抽離的每日標籤橫向滑動列（支援拖曳跨日）
+ */
+
+import React from 'react';
+import { getWeekdayMeta } from '../../utils/dateHelpers';
+import { filterItemsByMember } from '../../utils/memberFilter';
+
+export default function DayTabsStrip({
+    tripDays = [],
+    lang,
+    selectedDayIndex,
+    dayPlacesMap,
+    activeMemberFilter,
+    dayTabRefs,
+    dragOverDayIdx,
+    onSelectDay,
+    onDragOverDay,
+    onDragLeaveDay,
+    onDropOnDay,
+}) {
+    return (
+        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+            {tripDays.map((day, idx) => {
+                const meta = getWeekdayMeta(day.date, lang);
+                const isSelected = selectedDayIndex === idx;
+                const count = filterItemsByMember(dayPlacesMap[idx] || [], activeMemberFilter).length;
+                const weekdayColorClass = isSelected
+                    ? (meta?.isSunday ? 'text-rose-200' : meta?.isSaturday ? 'text-sky-200' : 'text-indigo-100')
+                    : (meta?.isSunday ? 'text-rose-500 dark:text-rose-400' : meta?.isSaturday ? 'text-sky-600 dark:text-sky-400' : 'text-slate-400 dark:text-slate-400');
+
+                return (
+                    <button
+                        key={day.date}
+                        ref={(el) => { if (dayTabRefs?.current) dayTabRefs.current[idx] = el; }}
+                        onClick={() => onSelectDay(idx)}
+                        onDragOver={(e) => { e.preventDefault(); onDragOverDay(idx); }}
+                        onDragLeave={() => onDragLeaveDay()}
+                        onDrop={(e) => { e.preventDefault(); onDropOnDay(idx); }}
+                        className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
+                            dragOverDayIdx === idx
+                                ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 scale-105'
+                                : isSelected
+                                    ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/20'
+                                    : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 border border-gray-200 dark:border-slate-700'
+                        }`}
+                    >
+                        <span>Day {day.dayIndex}</span>
+                        <span className={`text-[11px] font-semibold ${isSelected ? 'opacity-90' : 'text-slate-500 dark:text-slate-400'}`}>
+                            · {meta ? meta.shortDate : day.date.slice(5)}
+                        </span>
+                        {meta && (
+                            <span className={`text-[11px] font-bold ${weekdayColorClass}`}>
+                                {meta.label}
+                            </span>
+                        )}
+                        {count > 0 && (
+                            <span className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                                isSelected
+                                    ? 'bg-white/20 text-white'
+                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'
+                            }`}>
+                                {count}
+                            </span>
+                        )}
+                    </button>
+                );
+            })}
+        </div>
+    );
+}
