@@ -22,8 +22,48 @@ function haversineKm(lat1, lng1, lat2, lng2) {
     return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+function hasValidCoords(place) {
+    if (!place) return false;
+    const rawLat = place.lat;
+    const rawLng = place.lng;
+    if (rawLat === null || rawLat === undefined || rawLat === '' || typeof rawLat === 'boolean') return false;
+    if (rawLng === null || rawLng === undefined || rawLng === '' || typeof rawLng === 'boolean') return false;
+    const lat = Number(rawLat);
+    const lng = Number(rawLng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return false;
+    // 排除 Null Island (0, 0) 預設空座標
+    if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+    return true;
+}
+
+const TRANSIT_CATEGORIES = new Set([
+    'transport',
+    'transit',
+    'flight',
+    'train',
+    'bus',
+    'subway',
+    'ferry',
+    'transfer',
+    '交通',
+]);
+
+const TRANSIT_NAME_RE =
+    /(?:特急|新幹線|東海道線|中央線|山手線|京葉線|總武線|快速列車|機場快線|利木津|高速巴士|夜行巴士|接駁車|廣域券|Wide\s*Pass|JR\s*Pass|Shinkansen|Limited\s*Express|\[去程\]|\[回程\]|去程|回程|→|->)/i;
+
+function isTransitPlace(place) {
+    if (!place) return false;
+    const cat = String(place.category || '').trim().toLowerCase();
+    const typ = String(place.type || '').trim().toLowerCase();
+    if (TRANSIT_CATEGORIES.has(cat) || TRANSIT_CATEGORIES.has(typ)) return true;
+    const name = String(place.name || '').trim();
+    if (name && TRANSIT_NAME_RE.test(name)) return true;
+    return false;
+}
+
 function parseTimeMin(timeStr) {
-    const m = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+    const m = String(timeStr || '').trim().match(/^(\d{1,2}):(\d{2})(?:\s*[-~～]\s*\d{1,2}:\d{2})?$/);
     if (!m) return null;
     const h = Number(m[1]);
     const min = Number(m[2]);
@@ -200,17 +240,13 @@ export function runTripHealthCheck({
             // 不同成員分組（交集為空）不誤報距離折返或時間衝突
             if (isDisjointMemberPair(cur, next)) continue;
 
-            // 2. 同日跨區折返 > 15 km
-            const hasCoords =
-                Number.isFinite(Number(cur.lat)) &&
-                Number.isFinite(Number(cur.lng)) &&
-                Number.isFinite(Number(next.lat)) &&
-                Number.isFinite(Number(next.lng));
+            // 2. 同日跨區折返 > 15 km（排除無效/空座標 (0,0) 與交通移動項目）
+            const hasCoords = hasValidCoords(cur) && hasValidCoords(next);
             const distKm = hasCoords
                 ? haversineKm(Number(cur.lat), Number(cur.lng), Number(next.lat), Number(next.lng))
                 : null;
 
-            if (distKm !== null && distKm > 15) {
+            if (distKm !== null && distKm > 15 && !isTransitPlace(cur) && !isTransitPlace(next)) {
                 issues.push({
                     id: `zigzag_${dayIndex}_${i}`,
                     severity: 'yellow',
@@ -222,11 +258,12 @@ export function runTripHealthCheck({
                 });
             }
 
-            // 3. 時間倒流與轉場偏緊
+            // 3. 時間倒流與轉場偏緊（支援 22:00+ → 00:00~03:00 跨午夜行程不誤報）
             const curMin = parseTimeMin(cur.time);
             const nextMin = parseTimeMin(next.time);
             if (curMin !== null && nextMin !== null) {
-                const gapMin = nextMin - curMin;
+                const isMidnightWrap = curMin >= 22 * 60 && nextMin <= 3 * 60;
+                const gapMin = isMidnightWrap ? nextMin + 24 * 60 - curMin : nextMin - curMin;
                 if (gapMin < 0) {
                     issues.push({
                         id: `time_inv_${dayIndex}_${i}`,
@@ -280,6 +317,13 @@ export function runTripHealthCheck({
                 fixTarget: { tab: 'packing' },
             });
         }
+    });
+
+    // 嚴重度優先排序：紅燈置頂，黃燈接續（維持同級內既有天數順序）
+    issues.sort((a, b) => {
+        const ra = a.severity === 'red' ? 0 : 1;
+        const rb = b.severity === 'red' ? 0 : 1;
+        return ra - rb;
     });
 
     const redCount = issues.filter((i) => i.severity === 'red').length;

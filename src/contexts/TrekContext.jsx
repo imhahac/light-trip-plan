@@ -6,7 +6,7 @@
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { toast } from 'sonner';
-import { tripRepo, reservationRepo, dayPlanRepo } from '../services/db';
+import { tripRepo, reservationRepo, dayPlanRepo, placeItemRepo, packingRepo, expenseRepo } from '../services/db';
 import { runLegacyMigration } from '../services/migration/legacyMigration';
 import { sortTripsByTime, isTripArchivedOrEnded } from '../services/trips/tripStatusService';
 import { fetchShareSnapshot } from '../services/shareService';
@@ -220,6 +220,37 @@ export function TrekProvider({ children }) {
                         ...plan,
                         id: `day_${newTripId}_${plan.dayIndex}`,
                         tripId: newTripId
+                    });
+                }
+            }
+
+            // 儲存每日排程景點
+            if (Array.isArray(sharedTripData.places)) {
+                for (const place of sharedTripData.places) {
+                    await placeItemRepo.save({
+                        ...place,
+                        id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        tripId: newTripId,
+                    });
+                }
+            }
+
+            // 儲存行李清單與費用（若分享範圍有勾選）
+            if (Array.isArray(sharedTripData.packingItems)) {
+                for (const item of sharedTripData.packingItems) {
+                    await packingRepo.save({
+                        ...item,
+                        id: `pack_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        tripId: newTripId,
+                    });
+                }
+            }
+            if (Array.isArray(sharedTripData.expenses)) {
+                for (const exp of sharedTripData.expenses) {
+                    await expenseRepo.save({
+                        ...exp,
+                        id: `exp_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                        tripId: newTripId,
                     });
                 }
             }

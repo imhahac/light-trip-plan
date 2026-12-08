@@ -57,7 +57,7 @@ export default function DayPlanTimeline({
     availableMembers = [],
 }) {
     const { t, lang } = useI18n();
-    const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips } = useTrek();
+    const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips, isSharedView, sharedTripData } = useTrek();
     const { activeMemberFilter = ALL_MEMBERS_VALUE } = useUIContext();
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
@@ -429,11 +429,13 @@ export default function DayPlanTimeline({
         toast.success(`已將「${place.name}」移至 ${dayLabel}（可按 Ctrl+Z 復原）`);
     };
 
-    // 2. 載入景點資料
+    // 2. 載入景點資料（唯讀靜態快照優先讀取 sharedTripData.places）
     useEffect(() => {
         if (!activeTrip) return;
         async function loadPlaces() {
-            const allPlaces = await placeItemRepo.getByTrip(activeTrip.id);
+            const allPlaces = isSharedView && Array.isArray(sharedTripData?.places)
+                ? sharedTripData.places
+                : await placeItemRepo.getByTrip(activeTrip.id);
             const mapping = {};
             tripDays.forEach((_, i) => { mapping[i] = []; });
 
@@ -451,7 +453,7 @@ export default function DayPlanTimeline({
             setDayPlacesMap(mapping);
         }
         loadPlaces();
-    }, [activeTrip?.id, dataVersion]);
+    }, [activeTrip?.id, dataVersion, isSharedView, sharedTripData]);
 
     const fullActiveDayPlaces = useMemo(
         () => dayPlacesMap[selectedDayIndex] || [],

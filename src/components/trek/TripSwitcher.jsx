@@ -115,8 +115,9 @@ export default function TripSwitcher() {
         if (isSharedView || isEffectivelyOffline()) return;
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
-        const hasAuth = Boolean(effectiveToken || getStoredTeamUser());
+        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const hasAuth = Boolean(effectiveToken || hasTeamSession);
         if (!endpointUrl || !hasAuth) {
             setCloudTrips([]);
             return;
@@ -172,7 +173,8 @@ export default function TripSwitcher() {
 
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
         if (!endpointUrl) return;
 
         setImportingChannel(ch);

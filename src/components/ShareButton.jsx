@@ -18,7 +18,7 @@ import {
     createTripInviteLink,
     buildInviteLinkUrl,
 } from '../services/auth/teamAuthService';
-import { packingRepo, expenseRepo } from '../services/db';
+import { packingRepo, expenseRepo, placeItemRepo } from '../services/db';
 import { useFilterContext } from '../contexts/FilterContext';
 import { useTicketDataContext } from '../contexts/DataContext';
 import { useTrek } from '../contexts/TrekContext';
@@ -30,6 +30,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     const { t } = useI18n();
     const [isSharing, setIsSharing] = useState(false);
     const [isCreatingLive, setIsCreatingLive] = useState(false);
+    const [isDisablingLive, setIsDisablingLive] = useState(false);
     const [isCreatingInvite, setIsCreatingInvite] = useState(false);
     const [shareMode, setShareMode] = useState('collab'); // 'collab' | 'live' | 'snapshot'
     const [inviteRole, setInviteRole] = useState('editor');
@@ -99,22 +100,49 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             const baseUrl = `${window.location.origin}${window.location.pathname}`;
             const liveUrl = `${baseUrl}?live=${encodeURIComponent(res.liveShareToken)}&ch=${encodeURIComponent(channel)}`;
             const copiedOk = await tryCopyLinkSilently(liveUrl);
+            setLastGeneratedLink({ url: liveUrl, label: t('shareModal.liveHeading') });
             if (copiedOk) {
                 toast.success(
                     shareScopes.includeCosts
                         ? t('shareModal.liveToastCopiedWithCosts')
                         : t('shareModal.liveToastCopiedNoCosts')
                 );
-                setLastGeneratedLink(null);
-                setShowOptions(false);
             } else {
-                setLastGeneratedLink({ url: liveUrl, label: t('shareModal.liveHeading') });
                 toast.info(t('shareModal.liveToastCreated'));
             }
         } catch (err) {
             toast.error(err.message || t('shareModal.liveToastFailed'));
         } finally {
             setIsCreatingLive(false);
+        }
+    };
+
+    const handleDisableLiveShare = async () => {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const hasTeamSession = Boolean(getStoredTeamUser());
+        const teamJwt = getStoredTeamJwt().trim();
+        const apiToken = hasTeamSession ? teamJwt : (cfg?.apiToken || teamJwt || '').trim();
+        if (!endpointUrl || (!apiToken && !hasTeamSession)) {
+            toast.error(t('shareModal.liveNeedAuth'));
+            return;
+        }
+        const channel = (activeTrip?.syncChannel || cfg?.channel || 'default').trim() || 'default';
+        setIsDisablingLive(true);
+        try {
+            await createLiveShareLink({
+                endpointUrl,
+                apiToken,
+                channel,
+                enabled: false,
+                includeCosts: false,
+            });
+            setLastGeneratedLink(null);
+            toast.success(t('shareModal.liveDisabledToast'));
+        } catch (err) {
+            toast.error(err.message || t('shareModal.liveDisableFailed'));
+        } finally {
+            setIsDisablingLive(false);
         }
     };
 
@@ -144,6 +172,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             });
             const inviteUrl = buildInviteLinkUrl(invite.code, channel);
             const copiedOk = await tryCopyLinkSilently(inviteUrl);
+            setLastGeneratedLink({ url: inviteUrl, label: `${t('shareModal.collabTabLabel')} (${invite.code})` });
             if (copiedOk) {
                 setCopied(true);
                 setTimeout(() => setCopied(false), 3000);
@@ -154,10 +183,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                         code: invite.code,
                     }),
                 });
-                setLastGeneratedLink(null);
-                setShowOptions(false);
             } else {
-                setLastGeneratedLink({ url: inviteUrl, label: `${t('shareModal.collabTabLabel')} (${invite.code})` });
                 toast.info(t('shareModal.collabToastCreated'));
             }
         } catch (err) {
@@ -189,7 +215,8 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                     };
                 }
 
-                const [packingItems, expenses] = await Promise.all([
+                const [places, packingItems, expenses] = await Promise.all([
+                    shareScopes.includeMap && tripToShare?.id ? placeItemRepo.getByTrip(tripToShare.id).catch(() => []) : Promise.resolve([]),
                     shareScopes.includePacking && tripToShare?.id ? packingRepo.getByTrip(tripToShare.id).catch(() => []) : Promise.resolve([]),
                     shareScopes.includeCosts && tripToShare?.id ? expenseRepo.getByTrip(tripToShare.id).catch(() => []) : Promise.resolve([]),
                 ]);
@@ -202,6 +229,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                         hotels: safeHotels,
                         activities: safeActivities,
                         dayPlans: dayPlans || [],
+                        places,
                         reservations: reservations || [],
                         packingItems,
                         expenses,
@@ -213,15 +241,14 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 const id = await createShareSnapshot(snapshot);
                 const shareUrl = `${window.location.origin}${window.location.pathname}?view=${id}`;
                 const copiedOk = await tryCopyLinkSilently(shareUrl);
+                setLastGeneratedLink({ url: shareUrl, label: t('shareModal.snapshotHeading') });
                 if (copiedOk) {
-                    setShowOptions(false);
                     setCopied(true);
                     toast.success(t('shareModal.snapshotToastCopied'), {
                         description: t('shareModal.snapshotToastCopiedDesc'),
                     });
                     setTimeout(() => setCopied(false), 3000);
                 } else {
-                    setLastGeneratedLink({ url: shareUrl, label: t('shareModal.snapshotHeading') });
                     toast.info(t('shareModal.snapshotToastCopied'));
                 }
                 return;
@@ -307,7 +334,10 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 ? createPortal(
                     <div
                         className="fixed inset-0 z-[90] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
-                        onClick={() => setShowOptions(false)}
+                        onClick={() => {
+                            setShowOptions(false);
+                            setLastGeneratedLink(null);
+                        }}
                     >
                         <div
                             className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-700 dark:text-slate-200"
@@ -326,7 +356,10 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 </div>
                                 <button
                                     type="button"
-                                    onClick={() => setShowOptions(false)}
+                                    onClick={() => {
+                                        setShowOptions(false);
+                                        setLastGeneratedLink(null);
+                                    }}
                                     aria-label={t('shareModal.closeAria')}
                                     className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
                                 >
@@ -474,11 +507,21 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                         <button
                                             type="button"
                                             onClick={handleCreateLiveShare}
-                                            disabled={isCreatingLive}
+                                            disabled={isCreatingLive || isDisablingLive}
                                             className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
                                         >
                                             {isCreatingLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
                                             <span>{isCreatingLive ? t('shareModal.btnCreating') : t('shareModal.liveCta')}</span>
+                                        </button>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleDisableLiveShare}
+                                            disabled={isCreatingLive || isDisablingLive}
+                                            className="w-full py-2 px-3 bg-white dark:bg-slate-800 hover:bg-rose-50 dark:hover:bg-rose-950/30 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800/60 rounded-xl font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                                        >
+                                            {isDisablingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <X className="w-3.5 h-3.5" />}
+                                            <span>{isDisablingLive ? t('shareModal.liveDisabling') : t('shareModal.liveDisableBtn')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -549,10 +592,10 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                     </div>
                                 )}
 
-                                {/* Safari / iOS 非同步剪貼簿受限時的備援複製框 */}
+                                {/* 產生成功後永遠顯示連結預覽框與一鍵複製按鈕 */}
                                 {lastGeneratedLink?.url && (
-                                    <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-2">
-                                        <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                                    <div className="rounded-xl border border-emerald-200 dark:border-emerald-800/70 bg-emerald-50/70 dark:bg-emerald-950/30 p-3 space-y-2">
+                                        <div className="text-[11px] font-bold text-emerald-900 dark:text-emerald-200">
                                             {t('shareModal.fallbackCopyLabel', { label: lastGeneratedLink.label })}
                                         </div>
                                         <div className="flex items-center gap-1.5">
@@ -561,12 +604,12 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                 readOnly
                                                 value={lastGeneratedLink.url}
                                                 onFocus={(e) => e.target.select()}
-                                                className="flex-1 min-w-0 rounded-lg border border-amber-200 dark:border-amber-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-200"
+                                                className="flex-1 min-w-0 rounded-lg border border-emerald-200 dark:border-emerald-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-200"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => copyToClipboard(lastGeneratedLink.url, lastGeneratedLink.label)}
-                                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1 shrink-0"
+                                                className="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1 shrink-0"
                                             >
                                                 <Copy className="w-3.5 h-3.5" />
                                                 <span>{t('shareModal.copyBtn')}</span>

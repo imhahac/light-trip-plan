@@ -596,18 +596,31 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       try { body = await request.json(); } catch { body = {}; }
       await ensureTripItemsInitialized(env, channel);
       const enabled = body.enabled !== false;
+      const rotate = body.rotate === true;
       const includeCosts = body.includeCosts === true ? 1 : 0;
-      const nextToken = enabled ? `live_${uuid().replace(/-/g, "")}` : null;
+      let existingToken = null;
+      if (enabled && !rotate) {
+        const curRow = await env.TRIPS_DB.prepare(
+          "SELECT live_share_token FROM trips WHERE id = ?"
+        ).bind(channel).first();
+        existingToken = curRow?.live_share_token || null;
+      }
+      const nextToken = enabled ? (existingToken || `live_${uuid().replace(/-/g, "")}`) : null;
       await env.TRIPS_DB.prepare(
         "UPDATE trips SET live_share_token = ?, live_share_include_costs = ?, updated_at = ? WHERE id = ?"
       ).bind(nextToken, includeCosts, new Date().toISOString(), channel).run();
-      auditLog("live_share_updated", { channel, enabled, includeCosts: Boolean(includeCosts), keyId: auth.keyId });
+      auditLog("live_share_updated", { channel, enabled, rotate, includeCosts: Boolean(includeCosts), keyId: auth.keyId });
       return json({ success: true, channel, enabled, includeCosts: Boolean(includeCosts), liveShareToken: nextToken });
     }
 
     // ── Phase 3 路由：公開 Live 唯讀增量拉取 (GET /api/v1/trips/:channel/live-ops?token=...) ──
     const liveOpsMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/live-ops$/);
     if (liveOpsMatch && request.method === "GET") {
+      const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `live-ops:${getClientIp(request)}`);
+      if (!rl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "GET", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "即時觀看請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const channel = sanitizeChannel(decodeURIComponent(liveOpsMatch[1]));
       const liveToken = String(url.searchParams.get("token") || "").trim();

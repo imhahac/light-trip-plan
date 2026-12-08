@@ -48,6 +48,7 @@ import {
 import {
   authenticateApiRequest,
   extractAuthToken,
+  extractCookie,
 } from "../lib/auth.js";
 import { notifyTripRoomRevision, notifyTripRoomOps } from "../lib/notifyAndDurable.js";
 
@@ -633,8 +634,8 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           return json({ error: "未授權存取：缺少有效的分享金鑰" }, 401);
         }
         hasValidToken = true;
-      } else if (extractAuthToken(request)) {
-        // 若請求帶有有效 API Token (Master 或子金鑰)，視為已驗證請求，可免除 Turnstile
+      } else if (extractAuthToken(request) || extractCookie(request, "ltp_session")) {
+        // 若請求帶有有效 API Token (Master/子金鑰) 或團隊登入 HttpOnly Cookie，視為已驗證請求，可免除 Turnstile
         const maybeAuth = await authenticateApiRequest(request, env);
         if (maybeAuth.ok) hasValidToken = true;
       }

@@ -2293,5 +2293,43 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       { waitUntil: () => {} }
     );
     expect(rlDeniedRes.status).toBe(429);
+
+    // 11. Live Share 預設沿用既有 liveShareToken（不作廢舊連結）、rotate=true 換新、enabled=false 停用、live-ops 具限流保護
+    const live1 = await (await req("/api/v1/trips/tokyo-collab/live-share", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, includeCosts: false }),
+    })).json();
+    expect(live1.liveShareToken).toMatch(/^live_/);
+
+    const live2 = await (await req("/api/v1/trips/tokyo-collab/live-share", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, includeCosts: true }),
+    })).json();
+    expect(live2.liveShareToken).toBe(live1.liveShareToken);
+    expect(live2.includeCosts).toBe(true);
+
+    const liveRotated = await (await req("/api/v1/trips/tokyo-collab/live-share", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: true, rotate: true }),
+    })).json();
+    expect(liveRotated.liveShareToken).not.toBe(live1.liveShareToken);
+
+    const liveOpsRl = await worker.fetch(
+      new Request(`https://worker.test/api/v1/trips/tokyo-collab/live-ops?token=${liveRotated.liveShareToken}`),
+      { ...env, API_RATE_LIMITER: { limit: async () => ({ success: false }) } },
+      { waitUntil: () => {} }
+    );
+    expect(liveOpsRl.status).toBe(429);
+
+    const liveDisabled = await (await req("/api/v1/trips/tokyo-collab/live-share", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ enabled: false }),
+    })).json();
+    expect(liveDisabled.enabled).toBe(false);
+    expect(liveDisabled.liveShareToken).toBeNull();
   });
 });

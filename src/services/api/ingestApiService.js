@@ -87,9 +87,12 @@ export function setLastSyncedRevision(channel = 'default', revision = 0) {
     }
 }
 
-function buildAuthHeaders(apiToken) {
+function buildAuthHeaders(apiToken, { allowCookieAuth = false } = {}) {
     const cleanToken = String(apiToken || '').trim();
     if (!cleanToken) {
+        if (allowCookieAuth) {
+            return { 'Content-Type': 'application/json' };
+        }
         throw new Error('請先設定 API Secret Token');
     }
     return {
@@ -103,21 +106,22 @@ function buildAuthHeaders(apiToken) {
  * 從雲端 API 通道拉取最新寫入的資料
  * @param {Object} params
  * @param {string} [params.endpointUrl]
- * @param {string} params.apiToken
+ * @param {string} [params.apiToken]
  * @param {string} [params.channel='default']
  * @param {number} [params.sinceRevision=-1] 若傳入 >=0，僅在雲端版本大於 sinceRevision 時回傳 data
  */
 export async function pullFromIngestApi({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     channel = 'default',
     sinceRevision = -1,
+    allowCookieAuth = true,
 }) {
     if (isEffectivelyOffline()) {
         return { success: true, channel, hasUpdate: false, offlineSkipped: true };
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
-    const headers = buildAuthHeaders(apiToken);
+    const headers = buildAuthHeaders(apiToken, { allowCookieAuth });
     const params = new URLSearchParams({
         channel: String(channel || 'default').trim() || 'default',
     });
@@ -149,13 +153,14 @@ export async function pullFromIngestApi({
  */
 export async function pushToIngestApi({
     endpointUrl = DEFAULT_WORKER_BASE,
-    apiToken,
+    apiToken = '',
     channel = 'default',
     payload,
     mode = 'merge',
     baseRevision,
     idempotencyKey,
     forceOverwrite = false,
+    allowCookieAuth = true,
 }) {
     const resolvedBase = baseRevision !== undefined ? Number(baseRevision) : getLastSyncedRevision(channel);
     if (isEffectivelyOffline()) {
@@ -169,7 +174,7 @@ export async function pushToIngestApi({
         return { success: true, channel, mode, queuedOffline: true, outboxId: entry.id, idempotencyKey: entry.idempotencyKey };
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
-    const headers = buildAuthHeaders(apiToken);
+    const headers = buildAuthHeaders(apiToken, { allowCookieAuth });
     // F-01 修復：線上推送同樣啟用 If-Match 樂觀鎖與 X-Idempotency-Key 冪等防重，杜絕併發靜默覆寫
     if (!forceOverwrite && Number.isFinite(resolvedBase) && resolvedBase > 0) {
         headers['If-Match'] = String(resolvedBase);
@@ -183,6 +188,7 @@ export async function pushToIngestApi({
 
     const res = await fetch(`${base}/api/v1/ingest?${params.toString()}`, {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(payload),
     });

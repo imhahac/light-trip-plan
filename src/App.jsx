@@ -20,6 +20,7 @@ import {
     getLastSyncedRevision,
     setLastSyncedRevision,
     pullFromIngestApi,
+    listRemoteChannels,
     fetchLiveTripOps,
     connectLiveViewerRealtime,
 } from './services/api/ingestApiService';
@@ -31,6 +32,7 @@ import {
     verifyEmailMagicLink,
     resolveTeamApiBaseUrl,
     getStoredTeamJwt,
+    getStoredTeamUser,
     acceptTripInvite,
 } from './services/auth/teamAuthService';
 import { STORES, getDB, withRemoteSyncGuard } from './services/db';
@@ -149,6 +151,8 @@ function AppContent() {
     const hasAutoPulledRef = useRef(false);
     const hasVerifiedMagicRef = useRef(false);
     const hasHandledInviteRef = useRef(false);
+    const joiningChannelsRef = useRef(new Set());
+    const [teamAuthTick, setTeamAuthTick] = useState(0);
     const [liveViewerState, setLiveViewerState] = useState(null); // { channel, revision, onlineCount, includeCosts, status }
 
     // v4.0 Phase 3：唯讀即時觀看模式 (?live=<liveToken>&ch=<channel>)
@@ -161,6 +165,7 @@ function AppContent() {
         const endpointUrl = resolveTeamApiBaseUrl();
         if (!endpointUrl) return undefined;
 
+        const liveTripId = `live_${liveChannel}`;
         const TYPE_TO_STORE = {
             places: STORES.PLACE_ITEMS,
             dayPlans: STORES.DAY_PLANS,
@@ -184,16 +189,44 @@ function AppContent() {
                 });
                 if (!res?.success) return;
                 lastRev = Number(res.revision || lastRev);
-                if (Array.isArray(res.items) && res.items.length > 0) {
+                const hasItems = Array.isArray(res.items) && res.items.length > 0;
+                const hasDeletes = Array.isArray(res.deletedItems) && res.deletedItems.length > 0;
+                if (hasItems || hasDeletes) {
                     await withRemoteSyncGuard(async () => {
                         const db = await getDB();
-                        for (const item of res.items) {
+                        // 確保專屬 Live 檢視旅程存在於 STORES.TRIPS，避免陌生親友看到空白旅程
+                        const tripItem = (res.items || []).find((it) => it.type === 'trips' && it.data);
+                        const existingTrip = await db.get(STORES.TRIPS, liveTripId);
+                        const today = new Date().toISOString().slice(0, 10);
+                        const mergedTrip = {
+                            ...(existingTrip || {}),
+                            ...(tripItem?.data || {}),
+                            id: liveTripId,
+                            title: tripItem?.data?.title || existingTrip?.title || liveChannel,
+                            startDate: tripItem?.data?.startDate || existingTrip?.startDate || today,
+                            endDate: tripItem?.data?.endDate || existingTrip?.endDate || tripItem?.data?.startDate || today,
+                            isLiveView: true,
+                            updatedAt: Date.now(),
+                        };
+                        await db.put(STORES.TRIPS, mergedTrip);
+
+                        for (const item of res.items || []) {
+                            if (item.type === 'trips') continue;
                             const storeName = TYPE_TO_STORE[item.type];
                             if (!storeName || !item.data) continue;
-                            await db.put(storeName, { ...item.data, id: item.id });
+                            await db.put(storeName, {
+                                ...item.data,
+                                id: item.id,
+                                tripId: liveTripId,
+                            });
+                        }
+                        for (const del of res.deletedItems || []) {
+                            const storeName = TYPE_TO_STORE[del.type];
+                            if (!storeName || !del.id) continue;
+                            await db.delete(storeName, del.id).catch(() => {});
                         }
                     });
-                    await refreshTrips?.(activeTrip?.id || null);
+                    await refreshTrips?.(liveTripId);
                 }
                 setLiveViewerState((prev) => ({
                     channel: liveChannel,
@@ -223,7 +256,7 @@ function AppContent() {
             },
         });
         return () => disconnect();
-    }, [activeTrip?.id, refreshTrips]);
+    }, [refreshTrips]);
 
     // v4.0 Email Magic Link 自動核銷（點擊信箱 ?magicToken=mlk_... 連結開啟時自動登入）
     useEffect(() => {
@@ -295,10 +328,17 @@ function AppContent() {
         const onJoinedTrip = async (e) => {
             const channel = String(e?.detail?.channel || '').trim();
             if (!channel) return;
+            const normCh = channel.toLowerCase();
+            // 防止邀請登入同時觸發 team-auth-changed 與 joined-trip-channel 造成併發重複建檔
+            if (joiningChannelsRef.current.has(normCh)) return;
+            joiningChannelsRef.current.add(normCh);
             const cfg = getStoredApiSyncConfig();
             const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
             const apiToken = (getStoredTeamJwt() || cfg.apiToken || '').trim();
-            if (!endpointUrl) return;
+            if (!endpointUrl) {
+                joiningChannelsRef.current.delete(normCh);
+                return;
+            }
 
             try {
                 const res = await pullFromIngestApi({
@@ -313,7 +353,7 @@ function AppContent() {
                 }
                 const db = await getDB();
                 const allTrips = await db.getAll(STORES.TRIPS);
-                const existingTrip = allTrips.find((t) => String(t.syncChannel || '').trim() === channel) || null;
+                const existingTrip = allTrips.find((t) => String(t.syncChannel || '').trim().toLowerCase() === normCh) || null;
 
                 const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip: existingTrip });
                 const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
@@ -343,6 +383,8 @@ function AppContent() {
             } catch (err) {
                 logger.warn('[JoinedTripSync] Failed to pull joined channel:', err?.message || err);
                 toast.warning(`已加入行程「${channel}」，但拉取行程失敗：${err?.message || '請稍後手動同步'}`);
+            } finally {
+                joiningChannelsRef.current.delete(normCh);
             }
         };
         window.addEventListener('treklite:joined-trip-channel', onJoinedTrip);
@@ -356,6 +398,60 @@ function AppContent() {
         activityContext.setActivities,
         overrideContext.setOverrides,
     ]);
+
+    // 團隊帳號登入或開頁驗證成功時，自動探索並拉取該帳號在 D1 trip_members 被授權但本機尚未匯入的雲端行程
+    useEffect(() => {
+        if (isSharedView || typeof window === 'undefined') return undefined;
+        let syncing = false;
+        const syncAuthorizedTeamTrips = async () => {
+            if (syncing) return;
+            const teamUser = getStoredTeamUser();
+            const teamJwt = getStoredTeamJwt().trim();
+            if (!teamUser && !teamJwt) return;
+            const endpointUrl = resolveTeamApiBaseUrl();
+            if (!endpointUrl) return;
+            syncing = true;
+            try {
+                const listRes = await listRemoteChannels({
+                    endpointUrl,
+                    apiToken: teamJwt,
+                    withMeta: true,
+                });
+                const remoteItems = Array.isArray(listRes?.items) ? listRes.items : [];
+                if (remoteItems.length === 0) return;
+
+                const db = await getDB();
+                const localTrips = await db.getAll(STORES.TRIPS);
+                const localChannelSet = new Set(
+                    localTrips.map((tr) => String(tr.syncChannel || '').trim().toLowerCase()).filter(Boolean)
+                );
+                const missingChannels = remoteItems
+                    .map((it) => String(it?.channel || '').trim())
+                    .filter((ch) => ch && !localChannelSet.has(ch.toLowerCase()))
+                    .slice(0, 3);
+
+                for (const ch of missingChannels) {
+                    window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: { channel: ch } }));
+                }
+            } catch {
+                // 離線或未授權時靜默忽略
+            } finally {
+                syncing = false;
+            }
+        };
+
+        const onTeamAuthChanged = (e) => {
+            if (e?.detail?.user) {
+                setTeamAuthTick((v) => v + 1);
+                syncAuthorizedTeamTrips();
+            }
+        };
+        window.addEventListener('treklite:team-auth-changed', onTeamAuthChanged);
+        if (!isLoading && (getStoredTeamUser() || getStoredTeamJwt())) {
+            syncAuthorizedTeamTrips();
+        }
+        return () => window.removeEventListener('treklite:team-auth-changed', onTeamAuthChanged);
+    }, [isLoading, isSharedView]);
 
     // 監聽全站 TREK Hub 導航事件（從頂部下拉、手機底部列或地圖探索直接切至全頁視圖）
     useEffect(() => {
@@ -402,12 +498,15 @@ function AppContent() {
         })();
     }, [isLoading, isSharedView]);
 
-    // 開頁／重新整理自動檢查雲端 API 通道是否有外部新寫入資料
+    // 開頁／重新整理自動檢查雲端 API 通道是否有外部新寫入資料（同時支援 API Token 與團隊帳號 Cookie/JWT）
     // R-01 防護：若目前 activeTrip 為「純本地未綁定草稿」，直接略過自動拉取，絕不把舊頻道覆蓋進草稿
     useEffect(() => {
         if (isLoading || isSharedView || hasAutoPulledRef.current) return;
         const cfg = getStoredApiSyncConfig();
-        if (!cfg.apiToken || cfg.autoPullOnLoad === false) return;
+        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg.apiToken || '').trim();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || cfg.autoPullOnLoad === false) return;
         const targetChannel = activeTrip
             ? String(activeTrip.syncChannel || '').trim()
             : String(cfg.channel || '').trim();
@@ -419,8 +518,8 @@ function AppContent() {
         (async () => {
             try {
                 const res = await pullFromIngestApi({
-                    endpointUrl: cfg.endpointUrl,
-                    apiToken: cfg.apiToken,
+                    endpointUrl,
+                    apiToken: effectiveToken,
                     channel: targetChannel,
                     sinceRevision: sinceRev,
                 });
@@ -457,6 +556,7 @@ function AppContent() {
         isLoading,
         isSharedView,
         activeTrip,
+        teamAuthTick,
         refreshTrips,
         ticketContext.setTickets,
         ticketContext.setTripLabels,

@@ -120,9 +120,11 @@ export default function TrekHeader() {
     const [isKvSyncing, setIsKvSyncing] = useState(false);
     const [kvSyncMeta, setKvSyncMeta] = useState(() => {
         const cfg = getStoredApiSyncConfig();
+        const endpoint = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
+        const hasAuth = Boolean(cfg.apiToken || getStoredTeamUser() || getStoredTeamJwt());
         return {
-            configured: Boolean(cfg.endpointUrl && cfg.apiToken),
-            endpointUrl: cfg.endpointUrl || '',
+            configured: Boolean(endpoint && hasAuth),
+            endpointUrl: endpoint,
             channel: cfg.channel || 'default',
             importMode: cfg.importMode || 'merge',
             revision: getLastSyncedRevision(cfg.channel || 'default'),
@@ -143,13 +145,15 @@ export default function TrekHeader() {
 
     const refreshKvMeta = (overrideChannel = null) => {
         const cfg = getStoredApiSyncConfig();
+        const endpoint = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
+        const hasAuth = Boolean(cfg.apiToken || teamUser || getStoredTeamUser() || getStoredTeamJwt());
         const effectiveCh = overrideChannel !== null
             ? overrideChannel
             : (isValidSyncChannel(activeTrip?.syncChannel) ? activeTrip.syncChannel.trim() : '');
         setKvSyncMeta((prev) => ({
             ...prev,
-            configured: Boolean(cfg.endpointUrl && cfg.apiToken),
-            endpointUrl: cfg.endpointUrl || '',
+            configured: Boolean(endpoint && hasAuth),
+            endpointUrl: endpoint,
             channel: effectiveCh,
             importMode: cfg.importMode || 'merge',
             revision: effectiveCh ? getLastSyncedRevision(effectiveCh) : 0,
@@ -158,7 +162,7 @@ export default function TrekHeader() {
 
     useEffect(() => {
         if (!isExportModalOpen) refreshKvMeta(boundChannel);
-    }, [isExportModalOpen, boundChannel, activeTrip?.id]);
+    }, [isExportModalOpen, boundChannel, activeTrip?.id, teamUser]);
 
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
@@ -415,9 +419,10 @@ export default function TrekHeader() {
     const handleQuickKvPull = async () => {
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
         const targetChannel = boundChannel;
-        if (!endpointUrl || !effectiveToken || !targetChannel) {
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -465,9 +470,10 @@ export default function TrekHeader() {
     const handleQuickKvPush = async () => {
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
         const targetChannel = boundChannel;
-        if (!endpointUrl || !effectiveToken || !targetChannel) {
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;

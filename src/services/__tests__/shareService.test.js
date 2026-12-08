@@ -94,5 +94,29 @@ describe('shareService', () => {
             expect(serialized).not.toContain('totalCostTWD');
             expect(serialized).not.toContain('priceTWD');
         });
+
+        it('應打包 places 並依 includeMap / includeCosts 正確保留或剝離價格欄位', () => {
+            const raw = {
+                trip: { id: 't1', title: 'Tokyo', startDate: '2026-12-23', endDate: '2026-12-24' },
+                places: [
+                    { id: 'pl_1', dayIndex: 0, name: '淺草寺', amount: 1500, baseAmount: 350, estimatedCost: 500 },
+                ],
+                dayPlans: [{ id: 'd1', dayIndex: 0, date: '2026-12-23' }],
+            };
+
+            const withMapNoCost = buildFilteredShareSnapshot(raw, { includeMap: true, includeCosts: false });
+            expect(withMapNoCost.places).toHaveLength(1);
+            expect(withMapNoCost.places[0].name).toBe('淺草寺');
+            expect(withMapNoCost.places[0].amount).toBeUndefined();
+            expect(withMapNoCost.places[0].baseAmount).toBeUndefined();
+            expect(withMapNoCost.places[0].estimatedCost).toBeUndefined();
+
+            const normalized = normalizeShareSnapshot(withMapNoCost, 'snap_places');
+            expect(normalized.places).toHaveLength(1);
+            expect(normalized.places[0].id).toBe('pl_1');
+
+            const withoutMap = buildFilteredShareSnapshot(raw, { includeMap: false, includeCosts: true });
+            expect(withoutMap.places).toHaveLength(0);
+        });
     });
 });

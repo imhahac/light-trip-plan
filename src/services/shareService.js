@@ -6,8 +6,13 @@
  */
 
 import { getStoredApiSyncConfig } from './api/ingestApiService';
+import { getStoredTeamJwt, resolveTeamApiBaseUrl } from './auth/teamAuthService';
 
 const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api-proxy.imhahac.workers.dev').replace(/\/+$/, '');
+
+function resolveShareBaseUrl() {
+    return (resolveTeamApiBaseUrl() || PROXY_BASE || '').replace(/\/+$/, '');
+}
 
 /**
  * 細粒度公開分享資料裁剪（送出至公開 KV 前即剝離未勾選區塊，確保未授權資料不會外流）
@@ -22,6 +27,9 @@ function stripPriceFields(obj) {
     delete clone.priceTotal;
     delete clone.totalCostTWD;
     delete clone.cost;
+    delete clone.amount;
+    delete clone.baseAmount;
+    delete clone.estimatedCost;
     delete clone.budget;
     if (Array.isArray(clone.segments)) {
         clone.segments = clone.segments.map((seg) => stripPriceFields(seg));
@@ -51,6 +59,9 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
     const cleanActivities = includeMap
         ? (raw.activities || []).map((act) => (includeCosts ? act : stripPriceFields(act)))
         : [];
+    const cleanPlaces = includeMap
+        ? (raw.places || []).map((p) => (includeCosts ? p : stripPriceFields(p)))
+        : [];
     const cleanReservations = includeBookings
         ? (raw.reservations || []).map((r) => (includeCosts ? r : stripPriceFields(r)))
         : [];
@@ -60,6 +71,7 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
         shareScopes: { includeMap, includeBookings, includePacking, includeCosts },
         tripLabels: raw.tripLabels || {},
         dayPlans: includeMap ? (raw.dayPlans || []) : [],
+        places: cleanPlaces,
         itinerary: cleanItinerary,
         hotels: cleanHotels,
         activities: cleanActivities,
@@ -72,22 +84,24 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
 
 /**
  * 將行程快照發送到 Worker，儲存至 KV，回傳 UUID。
- * - 若使用者已設定 API Token，自動夾帶 Authorization Header（通過 Worker 驗證即可免 Turnstile）
+ * - 若使用者已登入團隊帳號或已設定 API Token，自動夾帶 Cookie / Authorization Header（通過 Worker 驗證即可免 Turnstile）
  * - 若有提供 turnstileToken，則透過 CF-Turnstile-Response 標頭送出驗證
- * @param {Object} snapshot - { trip, itinerary, tripLabels, hotels, activities, dayPlans, reservations }
+ * @param {Object} snapshot - { trip, itinerary, tripLabels, hotels, activities, dayPlans, places, reservations }
  * @param {{ turnstileToken?: string }} [options]
  * @returns {Promise<string>} 分享 UUID
  */
 export async function createShareSnapshot(snapshot, options = {}) {
-    if (!PROXY_BASE) {
+    const base = resolveShareBaseUrl();
+    if (!base) {
         throw new Error('尚未設定 VITE_FLIGHT_PROXY_URL，無法建立分享連結。');
     }
 
     const headers = { 'Content-Type': 'application/json' };
     try {
         const cfg = getStoredApiSyncConfig();
-        if (cfg?.apiToken) {
-            headers.Authorization = `Bearer ${cfg.apiToken}`;
+        const bearer = (getStoredTeamJwt() || cfg?.apiToken || '').trim();
+        if (bearer) {
+            headers.Authorization = `Bearer ${bearer}`;
         }
     } catch {
         // ignore storage access errors
@@ -96,8 +110,9 @@ export async function createShareSnapshot(snapshot, options = {}) {
         headers['CF-Turnstile-Response'] = options.turnstileToken;
     }
 
-    const res = await fetch(`${PROXY_BASE}/share`, {
+    const res = await fetch(`${base}/share`, {
         method: 'POST',
+        credentials: 'include',
         headers,
         body: JSON.stringify(snapshot),
     });
@@ -117,11 +132,12 @@ export async function createShareSnapshot(snapshot, options = {}) {
  * @returns {Promise<Object>} 行程快照
  */
 export async function fetchShareSnapshot(id) {
-    if (!PROXY_BASE) {
+    const base = resolveShareBaseUrl();
+    if (!base) {
         throw new Error('尚未設定 VITE_FLIGHT_PROXY_URL，無法讀取分享行程。');
     }
 
-    const res = await fetch(`${PROXY_BASE}/share/${id}`);
+    const res = await fetch(`${base}/share/${id}`);
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `讀取失敗 (${res.status})`);
@@ -277,6 +293,7 @@ export function normalizeShareSnapshot(snapshot, id = 'shared') {
         trip,
         reservations,
         dayPlans,
+        places: Array.isArray(snapshot.places) ? snapshot.places : [],
         itinerary: snapshot.itinerary || [],
         hotels: snapshot.hotels || [],
         activities: snapshot.activities || [],
@@ -302,7 +319,8 @@ export async function createMagicSyncSnapshot(data) {
  * @returns {Promise<Object>} 同步資料
  */
 export async function fetchMagicSyncSnapshot(id) {
-    const res = await fetch(`${PROXY_BASE}/share/${id}`);
+    const base = resolveShareBaseUrl();
+    const res = await fetch(`${base}/share/${id}`);
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `讀取失敗 (${res.status})`);

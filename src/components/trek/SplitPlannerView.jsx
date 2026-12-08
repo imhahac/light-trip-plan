@@ -66,7 +66,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const { t, lang } = useI18n();
     const { 
         activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
-        isSharedView, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
+        isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
     const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter } = useUIContext();
 
@@ -177,11 +177,13 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     // 當切換到全景時間軸或全行程總覽模式時，抓取該旅程所有景點呈現於右側地圖
     const loadAllTripPlaces = useCallback(async () => {
         if (!activeTrip) return;
-        const allPlaces = await placeItemRepo.getByTrip(activeTrip.id);
+        const allPlaces = isSharedView && Array.isArray(sharedTripData?.places)
+            ? sharedTripData.places
+            : await placeItemRepo.getByTrip(activeTrip.id);
         setAllTripPlaces(allPlaces || []);
         setSelectedPlaces(allPlaces || []);
         setRouteGeometry(null);
-    }, [activeTrip]);
+    }, [activeTrip, isSharedView, sharedTripData]);
 
     const handleToggleFullTrip = useCallback(async () => {
         setIsFullTripMode((prev) => {
