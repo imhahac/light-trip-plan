@@ -117,6 +117,7 @@ jobs:
           ENABLE_ANALYTICS: ${{ vars.ENABLE_ANALYTICS_ENGINE }}
           ENABLE_WORKFLOWS: ${{ vars.ENABLE_WORKFLOWS }}
           AI_SEARCH_INSTANCE: ${{ vars.AI_SEARCH_INSTANCE_NAME }}
+          GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
         run: |
           # 將 wrangler.toml 中的 __KV_ID__ 替換為 GitHub Variables 中的值
           sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
@@ -154,6 +155,12 @@ jobs:
           # 若已於 Dashboard 建立 AI Search 實例並設定 AI_SEARCH_INSTANCE_NAME，自動附加 R2 語意檢索綁定
           if [ -n "$AI_SEARCH_INSTANCE" ]; then
             printf '\n[[ai_search]]\nbinding = "TRIP_SEARCH"\ninstance_name = "%s"\n' "$AI_SEARCH_INSTANCE" >> cloudflare-worker/wrangler.toml
+          fi
+
+          # 若 GitHub Vars/Secrets 已設定 Google OAuth Client ID，淨化空白與引號後注入 Worker [vars]
+          CLEAN_GOOGLE_CLIENT_ID="$(printf '%s' "$GOOGLE_CLIENT_ID" | tr -d '\r\n"' | xargs)"
+          if [ -n "$CLEAN_GOOGLE_CLIENT_ID" ]; then
+            printf '\n[vars]\nGOOGLE_CLIENT_ID = "%s"\n' "$CLEAN_GOOGLE_CLIENT_ID" >> cloudflare-worker/wrangler.toml
           fi
 
       - name: Validate Cloudflare Worker (Dry Run)

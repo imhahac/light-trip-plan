@@ -6,11 +6,18 @@
  */
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Share2, Check, Loader2, SlidersHorizontal, X, Radio } from 'lucide-react';
+import { Share2, Check, Loader2, X, Radio, UserPlus, Camera, Lock, Eye, Pencil, Copy } from 'lucide-react';
 import { toast } from 'sonner';
 import { createShareSnapshot, buildFilteredShareSnapshot } from '../services/shareService';
+import { copyToClipboard } from '../utils/clipboard';
 import { getStoredApiSyncConfig, createLiveShareLink } from '../services/api/ingestApiService';
-import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../services/auth/teamAuthService';
+import {
+    getStoredTeamJwt,
+    getStoredTeamUser,
+    resolveTeamApiBaseUrl,
+    createTripInviteLink,
+    buildInviteLinkUrl,
+} from '../services/auth/teamAuthService';
 import { packingRepo, expenseRepo } from '../services/db';
 import { useFilterContext } from '../contexts/FilterContext';
 import { useTicketDataContext } from '../contexts/DataContext';
@@ -21,8 +28,12 @@ const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api
 export default function ShareButton({ variant = 'default', className = '' }) {
     const [isSharing, setIsSharing] = useState(false);
     const [isCreatingLive, setIsCreatingLive] = useState(false);
+    const [isCreatingInvite, setIsCreatingInvite] = useState(false);
+    const [shareMode, setShareMode] = useState('collab'); // 'collab' | 'live' | 'snapshot'
+    const [inviteRole, setInviteRole] = useState('editor');
     const [copied, setCopied] = useState(false);
     const [showOptions, setShowOptions] = useState(false);
+    const [lastGeneratedLink, setLastGeneratedLink] = useState(null); // { url, label }
     const [shareScopes, setShareScopes] = useState({
         includeMap: true,
         includeBookings: true,
@@ -33,16 +44,46 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     const { tripLabels } = useTicketDataContext();
     const { activeTrip, dayPlans, reservations } = useTrek();
 
+    const tryCopyLinkSilently = async (url) => {
+        if (navigator?.clipboard?.writeText) {
+            try {
+                await navigator.clipboard.writeText(url);
+                return true;
+            } catch {
+                // fallback below (Safari/iOS after async fetch)
+            }
+        }
+        if (typeof document !== 'undefined' && document.body) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = url;
+                ta.setAttribute('readonly', '');
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                const ok = Boolean(document.execCommand('copy'));
+                document.body.removeChild(ta);
+                return ok;
+            } catch {
+                return false;
+            }
+        }
+        return false;
+    };
+
     const handleCreateLiveShare = async () => {
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const apiToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
         const hasTeamSession = Boolean(getStoredTeamUser());
+        const teamJwt = getStoredTeamJwt().trim();
+        // 已登入團隊帳號時優先使用團隊 JWT/Cookie，避免本機舊唯讀子金鑰 (ltp_sk_) 覆蓋導致 403
+        const apiToken = hasTeamSession ? teamJwt : (cfg?.apiToken || teamJwt || '').trim();
         if (!endpointUrl || (!apiToken && !hasTeamSession)) {
             toast.error('請先登入「👥 團隊登入」或設定 API 同步金鑰後再建立即時觀看連結');
             return;
         }
-        const channel = (cfg?.channel || 'default').trim() || 'default';
+        const channel = (activeTrip?.syncChannel || cfg?.channel || 'default').trim() || 'default';
         setIsCreatingLive(true);
         try {
             const res = await createLiveShareLink({
@@ -55,17 +96,68 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             if (!res?.liveShareToken) throw new Error('未取得即時觀看金鑰');
             const baseUrl = `${window.location.origin}${window.location.pathname}`;
             const liveUrl = `${baseUrl}?live=${encodeURIComponent(res.liveShareToken)}&ch=${encodeURIComponent(channel)}`;
-            await navigator.clipboard.writeText(liveUrl);
-            toast.success(
-                shareScopes.includeCosts
-                    ? '📡 已複製「即時觀看連結」（他人可即時同步觀看）'
-                    : '📡 已複製「即時觀看連結」（後端已自動隱藏費用與預算）'
-            );
-            setShowOptions(false);
+            const copiedOk = await tryCopyLinkSilently(liveUrl);
+            if (copiedOk) {
+                toast.success(
+                    shareScopes.includeCosts
+                        ? '📡 已複製「即時觀看連結」（他人可即時同步觀看）'
+                        : '📡 已複製「即時觀看連結」（後端已自動隱藏費用與預算）'
+                );
+                setLastGeneratedLink(null);
+                setShowOptions(false);
+            } else {
+                setLastGeneratedLink({ url: liveUrl, label: '即時觀看連結 (Live)' });
+                toast.info('📡 即時觀看連結已建立！請點擊下方按鈕手動複製。');
+            }
         } catch (err) {
             toast.error(err.message || '建立即時觀看連結失敗');
         } finally {
             setIsCreatingLive(false);
+        }
+    };
+
+    const handleCreateCollabInvite = async () => {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const hasTeamSession = Boolean(getStoredTeamUser());
+        const teamJwt = getStoredTeamJwt().trim();
+        const fallbackToken = (cfg?.apiToken || '').trim();
+        if (!endpointUrl || (!hasTeamSession && !teamJwt && !fallbackToken)) {
+            setShowOptions(false);
+            toast.info('請先登入「👥 團隊登入」或設定 API 同步金鑰，即可一鍵產生協作邀請連結');
+            window.dispatchEvent(new CustomEvent('treklite:open-team-auth'));
+            return;
+        }
+        const channel = (activeTrip?.syncChannel || cfg?.channel || 'default').trim() || 'default';
+        setIsCreatingInvite(true);
+        try {
+            const invite = await createTripInviteLink({
+                channel,
+                role: inviteRole,
+                maxUses: 10,
+                expiresInDays: 7,
+                endpointUrl,
+                // 已登入團隊帳號時不帶 cfg.apiToken，避免覆蓋團隊 JWT/Cookie
+                adminToken: hasTeamSession ? '' : fallbackToken,
+            });
+            const inviteUrl = buildInviteLinkUrl(invite.code, channel);
+            const copiedOk = await tryCopyLinkSilently(inviteUrl);
+            if (copiedOk) {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 3000);
+                toast.success('🤝 協作邀請連結已複製到剪貼簿！', {
+                    description: `旅伴點開連結登入即可自動加入「${channel}」（${inviteRole === 'viewer' ? '檢視者' : '共同編輯者'}），含邀請碼 ${invite.code}，7 天內有效。`,
+                });
+                setLastGeneratedLink(null);
+                setShowOptions(false);
+            } else {
+                setLastGeneratedLink({ url: inviteUrl, label: `協作邀請連結 (${invite.code})` });
+                toast.info('🤝 協作邀請連結已建立！請點擊下方按鈕手動複製。');
+            }
+        } catch (err) {
+            toast.error(err.message || '建立協作邀請連結失敗');
+        } finally {
+            setIsCreatingInvite(false);
         }
     };
 
@@ -177,123 +269,301 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
             : 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100';
 
+    const busy = isSharing || isCreatingLive || isCreatingInvite;
+    const activeChannel = (activeTrip?.syncChannel || getStoredApiSyncConfig()?.channel || 'default').trim() || 'default';
+
     return (
-        <div className="relative inline-flex items-center gap-1">
+        <div className="relative inline-flex items-center">
             <button
-                onClick={handleShare}
-                disabled={isSharing}
-                title="分享此行程連結給好友"
+                type="button"
+                onClick={() => setShowOptions(true)}
+                disabled={busy}
+                title="分享行程（旅伴協作邀請 / 即時觀看 / 30 天靜態快照）"
                 className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg border transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                     isHeader ? headerClasses : defaultClasses
                 } ${className}`}
             >
-                {isSharing ? (
+                {busy ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : copied ? (
                     <Check className="w-3.5 h-3.5 text-emerald-400" />
                 ) : (
                     <Share2 className="w-3.5 h-3.5" />
                 )}
-                <span>{copied ? '已複製！' : isSharing ? '建立中...' : '分享行程'}</span>
-            </button>
-            <button
-                type="button"
-                onClick={() => setShowOptions((v) => !v)}
-                title="設定公開分享包含區塊（地圖/預訂/行李/費用）"
-                className={`p-1 rounded-lg border text-xs transition ${isHeader ? headerClasses : defaultClasses}`}
-            >
-                <SlidersHorizontal className="w-3.5 h-3.5" />
+                <span>{copied ? '已複製！' : busy ? '建立中...' : '分享行程'}</span>
             </button>
 
             {showOptions && (typeof document !== 'undefined' && document.body
                 ? createPortal(
                     <div
-                        className="fixed inset-0 z-[90] bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+                        className="fixed inset-0 z-[90] bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4"
                         onClick={() => setShowOptions(false)}
                     >
                         <div
-                            className="w-full max-w-xs bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 text-xs text-slate-700 space-y-3"
+                            className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl overflow-hidden text-xs text-slate-700 dark:text-slate-200"
                             onClick={(e) => e.stopPropagation()}
                         >
-                            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
-                                <span className="font-extrabold text-sm text-slate-900">公開分享範圍設定</span>
+                            {/* 標題列 */}
+                            <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900">
+                                <div className="min-w-0">
+                                    <h3 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
+                                        <Share2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                                        <span>分享行程與邀請協作</span>
+                                    </h3>
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                        {activeTrip?.title || '目前行程'} · 頻道 <span className="font-mono font-bold">{activeChannel}</span>
+                                    </p>
+                                </div>
                                 <button
                                     type="button"
                                     onClick={() => setShowOptions(false)}
-                                    className="text-slate-400 hover:text-slate-700 p-0.5"
+                                    aria-label="關閉分享視窗"
+                                    className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
                                 >
                                     <X className="w-4 h-4" />
                                 </button>
                             </div>
-                            <p className="text-[11px] text-slate-500 leading-relaxed">
-                                未勾選的區塊將不會傳送至公開分享連結，確保隱私安全。
-                            </p>
-                            <div className="space-y-2">
-                                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={shareScopes.includeMap}
-                                        onChange={(e) => setShareScopes((p) => ({ ...p, includeMap: e.target.checked }))}
-                                        className="rounded text-indigo-600"
-                                    />
-                                    <span className="font-semibold text-slate-800">🗺️ 每日行程與地圖</span>
-                                </label>
-                                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={shareScopes.includeBookings}
-                                        onChange={(e) => setShareScopes((p) => ({ ...p, includeBookings: e.target.checked }))}
-                                        className="rounded text-indigo-600"
-                                    />
-                                    <span className="font-semibold text-slate-800">✈️ 預訂憑證 (機票/飯店)</span>
-                                </label>
-                                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={shareScopes.includePacking}
-                                        onChange={(e) => setShareScopes((p) => ({ ...p, includePacking: e.target.checked }))}
-                                        className="rounded text-indigo-600"
-                                    />
-                                    <span className="font-semibold text-slate-800">🎒 行李清單</span>
-                                </label>
-                                <label className="flex items-center gap-2.5 p-2 rounded-xl bg-slate-50 hover:bg-slate-100 cursor-pointer">
-                                    <input
-                                        type="checkbox"
-                                        checked={shareScopes.includeCosts}
-                                        onChange={(e) => setShareScopes((p) => ({ ...p, includeCosts: e.target.checked }))}
-                                        className="rounded text-indigo-600"
-                                    />
-                                    <span className="font-semibold text-slate-800">💰 費用與預算總覽</span>
-                                </label>
-                            </div>
-                            <div className="space-y-2 pt-2 border-t border-slate-100">
-                                <div className="flex items-center gap-2">
-                                    <button
-                                        type="button"
-                                        onClick={() => setShowOptions(false)}
-                                        className="px-3 py-2 rounded-xl text-slate-500 hover:bg-slate-100 font-bold"
-                                    >
-                                        取消
-                                    </button>
-                                    <button
-                                        type="button"
-                                        onClick={handleShare}
-                                        disabled={isSharing}
-                                        className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-bold disabled:opacity-50"
-                                    >
-                                        {isSharing ? '建立中...' : '建立 30 天靜態快照'}
-                                    </button>
+
+                            {/* 三種分享模式選擇器 */}
+                            <div className="p-4 space-y-3.5">
+                                <div className="grid grid-cols-3 gap-1.5 p-1 rounded-xl bg-slate-100 dark:bg-slate-800/80">
+                                    {[
+                                        {
+                                            id: 'collab',
+                                            label: '旅伴協作',
+                                            sub: '含邀請碼',
+                                            icon: UserPlus,
+                                            activeClass: 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-300 shadow-xs ring-1 ring-violet-200 dark:ring-violet-800',
+                                        },
+                                        {
+                                            id: 'live',
+                                            label: '即時觀看',
+                                            sub: '免登入 Live',
+                                            icon: Radio,
+                                            activeClass: 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs ring-1 ring-emerald-200 dark:ring-emerald-800',
+                                        },
+                                        {
+                                            id: 'snapshot',
+                                            label: '靜態快照',
+                                            sub: '30 天唯讀',
+                                            icon: Camera,
+                                            activeClass: 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-indigo-200 dark:ring-indigo-800',
+                                        },
+                                    ].map((mode) => {
+                                        const Icon = mode.icon;
+                                        const isActive = shareMode === mode.id;
+                                        return (
+                                            <button
+                                                key={mode.id}
+                                                type="button"
+                                                onClick={() => {
+                                                    setShareMode(mode.id);
+                                                    setLastGeneratedLink(null);
+                                                }}
+                                                className={`flex flex-col items-center gap-0.5 py-2 px-1.5 rounded-lg transition ${
+                                                    isActive
+                                                        ? mode.activeClass
+                                                        : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                                                }`}
+                                            >
+                                                <Icon className="w-4 h-4" />
+                                                <span className="font-extrabold text-[11px]">{mode.label}</span>
+                                                <span className="text-[10px] opacity-75">{mode.sub}</span>
+                                            </button>
+                                        );
+                                    })}
                                 </div>
-                                <button
-                                    type="button"
-                                    onClick={handleCreateLiveShare}
-                                    disabled={isCreatingLive}
-                                    className="w-full py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50"
-                                    title="即時同步觀看連結：親友免登入即可即時看到您的行程更新，未勾選費用時由後端自動剝離價格"
-                                >
-                                    {isCreatingLive ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Radio className="w-3.5 h-3.5 text-emerald-600" />}
-                                    <span>{isCreatingLive ? '建立中...' : '建立即時同步觀看連結 (Live)'}</span>
-                                </button>
+
+                                {/* 模式 1：旅伴協作邀請 (含邀請碼) */}
+                                {shareMode === 'collab' && (
+                                    <div className="rounded-xl border border-violet-200/80 dark:border-violet-800/60 bg-violet-50/40 dark:bg-violet-950/20 p-3.5 space-y-3">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-black text-violet-900 dark:text-violet-200">🤝 旅伴協作邀請連結</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/60 text-violet-700 dark:text-violet-300 font-bold">
+                                                    自動註冊＋入團
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                                自動產生專屬邀請碼並帶入連結，旅伴點開使用 Google 或 Email 登入即可直接加入本行程同步編輯。
+                                            </p>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-2">
+                                            <button
+                                                type="button"
+                                                onClick={() => setInviteRole('editor')}
+                                                className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border font-bold transition ${
+                                                    inviteRole === 'editor'
+                                                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-violet-300'
+                                                }`}
+                                            >
+                                                <Pencil className="w-3.5 h-3.5" />
+                                                <span>可共同編輯</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => setInviteRole('viewer')}
+                                                className={`flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-xl border font-bold transition ${
+                                                    inviteRole === 'viewer'
+                                                        ? 'bg-violet-600 text-white border-violet-600 shadow-xs'
+                                                        : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-violet-300'
+                                                }`}
+                                            >
+                                                <Eye className="w-3.5 h-3.5" />
+                                                <span>僅供檢視</span>
+                                            </button>
+                                        </div>
+
+                                        <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
+                                            <Lock className="w-3 h-3 text-violet-500 shrink-0" />
+                                            <span>連結預設 7 天有效、最多 10 人使用，隨時可於「團隊登入 ➔ 邀請碼管理」撤銷。</span>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleCreateCollabInvite}
+                                            disabled={isCreatingInvite}
+                                            className="w-full py-2.5 px-3 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
+                                        >
+                                            {isCreatingInvite ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
+                                            <span>{isCreatingInvite ? '產生邀請連結中...' : '一鍵產生並複製協作邀請連結'}</span>
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* 模式 2：即時同步觀看連結 (Live) */}
+                                {shareMode === 'live' && (
+                                    <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-black text-emerald-900 dark:text-emerald-200">📡 即時觀看連結 (Live)</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold">
+                                                    免登入 · 即時更新
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                                親友無須註冊登入，點開連結即可即時看到您的行程最新改動，適合傳給家人報平安或讓朋友追蹤進度。
+                                            </p>
+                                        </div>
+
+                                        <label className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-emerald-200/70 dark:border-slate-700 cursor-pointer">
+                                            <div>
+                                                <div className="font-bold text-slate-800 dark:text-slate-100">💰 顯示費用與預算明細</div>
+                                                <div className="text-[10px] text-slate-500 dark:text-slate-400">未勾選時將由後端自動剝離所有價格資訊</div>
+                                            </div>
+                                            <input
+                                                type="checkbox"
+                                                checked={shareScopes.includeCosts}
+                                                onChange={(e) => setShareScopes((p) => ({ ...p, includeCosts: e.target.checked }))}
+                                                className="rounded text-emerald-600 w-4 h-4"
+                                            />
+                                        </label>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleCreateLiveShare}
+                                            disabled={isCreatingLive}
+                                            className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
+                                        >
+                                            {isCreatingLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
+                                            <span>{isCreatingLive ? '建立中...' : '建立並複製即時觀看連結 (Live)'}</span>
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* 模式 3：30 天靜態快照 */}
+                                {shareMode === 'snapshot' && (
+                                    <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 space-y-3">
+                                        <div className="space-y-1">
+                                            <div className="flex items-center justify-between">
+                                                <span className="font-black text-indigo-900 dark:text-indigo-200">📸 30 天靜態快照</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold">
+                                                    免登入 · 內容定格
+                                                </span>
+                                            </div>
+                                            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                                打包當下勾選的區塊產生唯讀快照（30 天有效），後續行程修改不會影響已寄出的內容。
+                                            </p>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-1.5">
+                                            <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={shareScopes.includeMap}
+                                                    onChange={(e) => setShareScopes((p) => ({ ...p, includeMap: e.target.checked }))}
+                                                    className="rounded text-indigo-600"
+                                                />
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">🗺️ 行程與地圖</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={shareScopes.includeBookings}
+                                                    onChange={(e) => setShareScopes((p) => ({ ...p, includeBookings: e.target.checked }))}
+                                                    className="rounded text-indigo-600"
+                                                />
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">✈️ 預訂憑證</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={shareScopes.includePacking}
+                                                    onChange={(e) => setShareScopes((p) => ({ ...p, includePacking: e.target.checked }))}
+                                                    className="rounded text-indigo-600"
+                                                />
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">🎒 行李清單</span>
+                                            </label>
+                                            <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
+                                                <input
+                                                    type="checkbox"
+                                                    checked={shareScopes.includeCosts}
+                                                    onChange={(e) => setShareScopes((p) => ({ ...p, includeCosts: e.target.checked }))}
+                                                    className="rounded text-indigo-600"
+                                                />
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">💰 費用預算</span>
+                                            </label>
+                                        </div>
+
+                                        <button
+                                            type="button"
+                                            onClick={handleShare}
+                                            disabled={isSharing}
+                                            className="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
+                                        >
+                                            {isSharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
+                                            <span>{isSharing ? '建立快照中...' : '建立並複製 30 天靜態快照'}</span>
+                                        </button>
+                                    </div>
+                                )}
+
+                                {/* Safari / iOS 非同步剪貼簿受限時的備援複製框 */}
+                                {lastGeneratedLink?.url && (
+                                    <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-2">
+                                        <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
+                                            ✅ {lastGeneratedLink.label}已產生，請點擊複製：
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <input
+                                                type="text"
+                                                readOnly
+                                                value={lastGeneratedLink.url}
+                                                onFocus={(e) => e.target.select()}
+                                                className="flex-1 min-w-0 rounded-lg border border-amber-200 dark:border-amber-700 bg-white dark:bg-slate-800 px-2 py-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-200"
+                                            />
+                                            <button
+                                                type="button"
+                                                onClick={() => copyToClipboard(lastGeneratedLink.url, lastGeneratedLink.label)}
+                                                className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1 shrink-0"
+                                            >
+                                                <Copy className="w-3.5 h-3.5" />
+                                                <span>複製</span>
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>,

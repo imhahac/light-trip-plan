@@ -192,6 +192,83 @@ async function verifyGoogleIdToken(env, idToken) {
   }
 }
 
+const ROLE_RANK = { viewer: 1, editor: 2, owner: 3 };
+
+/**
+ * 若邀請碼有綁定行程頻道 (trip_channel)，自動將 userId 加入 trip_members（絕不降級 owner 或 editor）
+ */
+async function applyInviteTripMembership(
+  env,
+  userId,
+  inviteCode,
+  nowIso = new Date().toISOString(),
+  { alreadyConsumed = false, requireTripBinding = false } = {}
+) {
+  const code = String(inviteCode || "").trim();
+  if (!code) {
+    return requireTripBinding
+      ? { ok: false, status: 400, error: "請提供有效的邀請碼" }
+      : { ok: true, joinedTrip: null };
+  }
+  let inv = null;
+  try {
+    inv = await env.TRIPS_DB.prepare(
+      "SELECT code, trip_channel, trip_role, revoked, used_count, max_uses, expires_at FROM invite_codes WHERE code = ?"
+    ).bind(code).first();
+  } catch {
+    // 舊資料庫尚未套用 0006 遷移時優雅降級
+    return requireTripBinding
+      ? { ok: false, status: 503, error: "資料庫尚未完成邀請連結遷移 (0006)" }
+      : { ok: true, joinedTrip: null };
+  }
+  if (!inv) {
+    return requireTripBinding
+      ? { ok: false, status: 403, error: "邀請碼無效或不存在 (403)" }
+      : { ok: true, joinedTrip: null };
+  }
+  const channel = String(inv.trip_channel || "").trim();
+  if (!channel) {
+    return requireTripBinding
+      ? { ok: false, status: 400, error: "此邀請碼未綁定特定行程頻道" }
+      : { ok: true, joinedTrip: null };
+  }
+  const targetRole = ["editor", "viewer"].includes(inv.trip_role) ? inv.trip_role : "editor";
+
+  const existingMember = await env.TRIPS_DB.prepare(
+    "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ?"
+  ).bind(channel, userId).first();
+  const existingRank = existingMember ? (ROLE_RANK[existingMember.role] || 0) : 0;
+  const targetRank = ROLE_RANK[targetRole] || 2;
+  if (existingRank >= targetRank) {
+    return {
+      ok: true,
+      joinedTrip: { channel, role: existingMember.role, alreadyMember: true },
+    };
+  }
+
+  if (!alreadyConsumed) {
+    const consumeRes = await env.TRIPS_DB.prepare(
+      `UPDATE invite_codes
+       SET used_count = used_count + 1
+       WHERE code = ? AND revoked = 0 AND used_count < max_uses
+         AND (expires_at IS NULL OR expires_at > ?)`
+    ).bind(code, nowIso).run();
+    if (Number(consumeRes?.meta?.changes || 0) < 1) {
+      return { ok: false, status: 403, error: "邀請碼無效、已過期、已撤銷或名額已滿 (403)" };
+    }
+  }
+
+  await env.TRIPS_DB.prepare(
+    `INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)
+     ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`
+  ).bind(channel, userId, targetRole, nowIso).run();
+
+  return {
+    ok: true,
+    joinedTrip: { channel, role: targetRole, alreadyMember: false },
+  };
+}
+
 async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authProvider = "google", inviteCode = "" }) {
   const normEmail = String(email || "").trim().toLowerCase();
   if (!normEmail || !normEmail.includes("@")) {
@@ -206,9 +283,19 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
     await env.TRIPS_DB.prepare(
       "UPDATE users SET last_login_at = ?, display_name = COALESCE(NULLIF(?, ''), display_name), avatar_url = COALESCE(NULLIF(?, ''), avatar_url) WHERE id = ?"
     ).bind(nowIso, displayName || "", avatarUrl || "", existing.id).run();
+    // 已註冊成員若透過綁定行程的邀請連結登入，自動加入該行程成員（不影響登入本身）
+    let joinedTrip = null;
+    if (String(inviteCode || "").trim()) {
+      const joinRes = await applyInviteTripMembership(env, existing.id, inviteCode, nowIso, {
+        alreadyConsumed: false,
+        requireTripBinding: false,
+      });
+      if (joinRes.ok && joinRes.joinedTrip) joinedTrip = joinRes.joinedTrip;
+    }
     return {
       ok: true,
       isNew: false,
+      joinedTrip,
       user: {
         id: existing.id,
         email: existing.email,
@@ -250,9 +337,14 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
       "SELECT id, email, display_name, avatar_url, role FROM users WHERE email = ?"
     ).bind(normEmail).first();
     if (racedUser) {
+      const racedJoin = await applyInviteTripMembership(env, racedUser.id, code, nowIso, {
+        alreadyConsumed: false,
+        requireTripBinding: false,
+      });
       return {
         ok: true,
         isNew: false,
+        joinedTrip: racedJoin.ok ? racedJoin.joinedTrip : null,
         user: {
           id: racedUser.id,
           email: racedUser.email,
@@ -265,9 +357,16 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
     throw err;
   }
 
+  // 若邀請碼有綁定行程頻道，新用戶註冊完成立即自動取得對應行程權限
+  const joinRes = await applyInviteTripMembership(env, userId, code, nowIso, {
+    alreadyConsumed: true,
+    requireTripBinding: false,
+  });
+
   return {
     ok: true,
     isNew: true,
+    joinedTrip: joinRes.ok ? joinRes.joinedTrip : null,
     user: { id: userId, email: normEmail, displayName: safeName, avatarUrl: avatarUrl || "", role: "user" },
   };
 }
@@ -411,6 +510,7 @@ export {
   verifyUserJwt,
   buildSessionCookieHeader,
   verifyGoogleIdToken,
+  applyInviteTripMembership,
   upsertAuthUser,
   getMasterTokens,
   authenticateApiRequest,

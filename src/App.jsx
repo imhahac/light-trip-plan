@@ -27,7 +27,12 @@ import {
     parseUnifiedJsonInput,
     executeUnifiedJsonImport,
 } from './services/import/jsonTripImportService';
-import { verifyEmailMagicLink, resolveTeamApiBaseUrl } from './services/auth/teamAuthService';
+import {
+    verifyEmailMagicLink,
+    resolveTeamApiBaseUrl,
+    getStoredTeamJwt,
+    acceptTripInvite,
+} from './services/auth/teamAuthService';
 import { STORES, getDB, withRemoteSyncGuard } from './services/db';
 
 const TicketForm = lazyWithRetry(() => import('./components/TicketForm'));
@@ -143,6 +148,7 @@ function AppContent() {
 
     const hasAutoPulledRef = useRef(false);
     const hasVerifiedMagicRef = useRef(false);
+    const hasHandledInviteRef = useRef(false);
     const [liveViewerState, setLiveViewerState] = useState(null); // { channel, revision, onlineCount, includeCosts, status }
 
     // v4.0 Phase 3：唯讀即時觀看模式 (?live=<liveToken>&ch=<channel>)
@@ -235,12 +241,121 @@ function AppContent() {
 
         verifyEmailMagicLink({ token: magicToken })
             .then((res) => {
-                toast.success(`🔐 團隊帳號登入成功：${res.user?.displayName || res.user?.email || '歡迎回來'}`);
+                if (res.joinedTrip?.channel) {
+                    window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: res.joinedTrip }));
+                    toast.success(`🎉 登入成功並已自動加入行程「${res.joinedTrip.channel}」（${res.joinedTrip.role}）`);
+                } else {
+                    toast.success(`🔐 團隊帳號登入成功：${res.user?.displayName || res.user?.email || '歡迎回來'}`);
+                }
             })
             .catch((err) => {
                 toast.error(`登入連結驗證失敗：${err.message}`);
             });
     }, []);
+
+    // v4.2 一鍵協作邀請連結 (?invite=CODE&ch=CHANNEL)：已登入直接自動入團，未登入自動彈出登入視窗預填邀請碼
+    useEffect(() => {
+        if (hasHandledInviteRef.current || typeof window === 'undefined') return;
+        const params = new URLSearchParams(window.location.search);
+        const inviteCode = (params.get('invite') || '').trim();
+        if (!inviteCode) return;
+        const channel = (params.get('ch') || '').trim();
+        hasHandledInviteRef.current = true;
+
+        params.delete('invite');
+        params.delete('ch');
+        const nextSearch = params.toString();
+        const nextUrl = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', nextUrl);
+
+        const openModalWithInvite = () => {
+            setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('treklite:open-team-auth', { detail: { inviteCode, channel } }));
+            }, 120);
+        };
+
+        // 直接嘗試以 Cookie / Session JWT 兌換（支援同網域新分頁 HttpOnly Cookie 自動入團）；僅 401 未登入才開啟登入視窗
+        acceptTripInvite({ inviteCode })
+            .then((res) => {
+                toast.success(`🎉 已自動加入協作行程「${res.channel}」（${res.role}）`);
+                window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: res }));
+            })
+            .catch((err) => {
+                if (err?.status === 401 || !resolveTeamApiBaseUrl()) {
+                    openModalWithInvite();
+                } else {
+                    toast.error(err?.message || '邀請碼兌換失敗');
+                }
+            });
+    }, []);
+
+    // 監聽「已加入協作行程頻道」事件，自動從雲端拉取並切換至該行程（避免重複建立同頻道行程）
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onJoinedTrip = async (e) => {
+            const channel = String(e?.detail?.channel || '').trim();
+            if (!channel) return;
+            const cfg = getStoredApiSyncConfig();
+            const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
+            const apiToken = (getStoredTeamJwt() || cfg.apiToken || '').trim();
+            if (!endpointUrl) return;
+
+            try {
+                const res = await pullFromIngestApi({
+                    endpointUrl,
+                    apiToken,
+                    channel,
+                    sinceRevision: -1,
+                });
+                if (!res?.data) {
+                    toast.info(`已加入行程頻道「${channel}」，該頻道目前尚無雲端同步資料`);
+                    return;
+                }
+                const db = await getDB();
+                const allTrips = await db.getAll(STORES.TRIPS);
+                const existingTrip = allTrips.find((t) => String(t.syncChannel || '').trim() === channel) || null;
+
+                const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip: existingTrip });
+                const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
+                    parsed,
+                    activeTrip: existingTrip,
+                    mode: 'merge',
+                    tripTarget: existingTrip ? 'current' : 'new',
+                    dataSetters: {
+                        setTickets: ticketContext.setTickets,
+                        setTripLabels: ticketContext.setTripLabels,
+                        setTripBudgets: ticketContext.setTripBudgets,
+                        setHotels: hotelContext.setHotels,
+                        setActivities: activityContext.setActivities,
+                        setOverrides: overrideContext.setOverrides,
+                    },
+                }));
+                const targetId = importRes?.targetTripId || existingTrip?.id || null;
+                if (targetId) {
+                    const tripRow = await db.get(STORES.TRIPS, targetId);
+                    if (tripRow && tripRow.syncChannel !== channel) {
+                        await db.put(STORES.TRIPS, { ...tripRow, syncChannel: channel });
+                    }
+                }
+                setLastSyncedRevision(channel, res.revision || 0);
+                await refreshTrips(targetId);
+                toast.success(`🔄 已同步並切換至協作行程「${channel}」`);
+            } catch (err) {
+                logger.warn('[JoinedTripSync] Failed to pull joined channel:', err?.message || err);
+                toast.warning(`已加入行程「${channel}」，但拉取行程失敗：${err?.message || '請稍後手動同步'}`);
+            }
+        };
+        window.addEventListener('treklite:joined-trip-channel', onJoinedTrip);
+        return () => window.removeEventListener('treklite:joined-trip-channel', onJoinedTrip);
+    }, [
+        refreshTrips,
+        ticketContext.setTickets,
+        ticketContext.setTripLabels,
+        ticketContext.setTripBudgets,
+        hotelContext.setHotels,
+        activityContext.setActivities,
+        overrideContext.setOverrides,
+    ]);
 
     // 監聽全站 TREK Hub 導航事件（從頂部下拉、手機底部列或地圖探索直接切至全頁視圖）
     useEffect(() => {

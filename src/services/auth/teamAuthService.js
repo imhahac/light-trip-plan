@@ -304,3 +304,65 @@ export async function removeTripMember({ channel, email, endpointUrl = '', admin
     if (!res.ok) throw new Error(data.error || `移除成員失敗 (HTTP ${res.status})`);
     return data;
 }
+
+/**
+ * 組合一鍵邀請連結 (?invite=CODE&ch=CHANNEL)
+ */
+export function buildInviteLinkUrl(code, channel = '') {
+    if (typeof window === 'undefined') return '';
+    const params = new URLSearchParams();
+    params.set('invite', String(code || '').trim());
+    const ch = String(channel || '').trim();
+    if (ch) params.set('ch', ch);
+    return `${window.location.origin}${window.location.pathname}?${params.toString()}`;
+}
+
+/**
+ * 行程擁有者 / 管理員一鍵產生「綁定此行程」的邀請連結碼 (`POST /api/v1/trips/:channel/invite-link`)
+ */
+export async function createTripInviteLink({
+    channel,
+    role = 'editor',
+    maxUses = 10,
+    expiresInDays = 7,
+    endpointUrl = '',
+    adminToken = '',
+}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const safeChannel = encodeURIComponent(String(channel || 'default').trim());
+    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/invite-link`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ adminToken, includeJson: true }),
+        body: JSON.stringify({
+            role: role === 'viewer' ? 'viewer' : 'editor',
+            maxUses: Number(maxUses) || 10,
+            expiresInDays: Number(expiresInDays) || 7,
+        }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `建立協作邀請連結失敗 (HTTP ${res.status})`);
+    return data.invite;
+}
+
+/**
+ * 已登入成員透過邀請碼自動加入綁定行程 (`POST /api/v1/invites/accept`)
+ */
+export async function acceptTripInvite({ inviteCode, endpointUrl = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const res = await fetch(`${base}/api/v1/invites/accept`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: buildAuthHeaders({ includeJson: true }),
+        body: JSON.stringify({ inviteCode: String(inviteCode || '').trim() }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) {
+        const err = new Error(data.error || `加入行程失敗 (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
+    }
+    return data;
+}

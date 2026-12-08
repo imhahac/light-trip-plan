@@ -27,6 +27,8 @@ vi.mock('../../../contexts/TrekContext', () => ({
     }),
 }));
 
+const mockAcceptTripInvite = vi.fn();
+
 vi.mock('../../../services/api/ingestApiService', () => ({
     getStoredApiSyncConfig: () => mockGetStoredApiSyncConfig(),
 }));
@@ -44,6 +46,8 @@ vi.mock('../../../services/auth/teamAuthService', () => ({
     listTripMembers: vi.fn().mockResolvedValue([]),
     upsertTripMember: vi.fn(),
     removeTripMember: vi.fn(),
+    buildInviteLinkUrl: (code, ch) => `https://trip.imcloud.dev/?invite=${code}&ch=${ch || ''}`,
+    acceptTripInvite: (...args) => mockAcceptTripInvite(...args),
 }));
 
 describe('TeamAuthModal 401 Invite Management Regression Tests', () => {
@@ -174,5 +178,30 @@ describe('TeamAuthModal 401 Invite Management Regression Tests', () => {
         fireEvent.click(screen.getByText('teamAuth.tabInvites'));
         const tokenInput = screen.getByPlaceholderText('teamAuth.adminTokenPlaceholder');
         expect(tokenInput.value).toBe('');
+    });
+
+    it('shows 1-click pending invite redemption button when already logged in with initialInviteCode', async () => {
+        mockAcceptTripInvite.mockResolvedValue({ success: true, channel: 'tokyo-2026', role: 'editor' });
+        const onClose = vi.fn();
+        render(
+            <TeamAuthModal
+                isOpen={true}
+                onClose={onClose}
+                teamUser={{ id: 'usr_1', email: 'friend@test.dev', displayName: 'Friend', role: 'user' }}
+                onTeamUserChange={vi.fn()}
+                initialInviteCode="LTP-JOIN99"
+                initialInviteChannel="tokyo-2026"
+            />
+        );
+
+        const redeemBtn = screen.getByText(/立即兌換邀請碼並加入「tokyo-2026」/);
+        fireEvent.click(redeemBtn);
+        await waitFor(() => {
+            expect(mockAcceptTripInvite).toHaveBeenCalledWith({
+                inviteCode: 'LTP-JOIN99',
+                endpointUrl: 'https://trip-api.imcloud.dev',
+            });
+        });
+        expect(onClose).toHaveBeenCalledTimes(1);
     });
 });

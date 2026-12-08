@@ -26,6 +26,7 @@ import {
     Ticket,
     Eye,
     EyeOff,
+    Link2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CONFIG } from '../../constants/config';
@@ -43,12 +44,21 @@ import {
     listTripMembers,
     upsertTripMember,
     removeTripMember,
+    buildInviteLinkUrl,
+    acceptTripInvite,
 } from '../../services/auth/teamAuthService';
 import { copyToClipboard } from '../../utils/clipboard';
 import { useI18n } from '../../i18n';
 import { useTrek } from '../../contexts/TrekContext';
 
-export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserChange }) {
+export default function TeamAuthModal({
+    isOpen,
+    onClose,
+    teamUser,
+    onTeamUserChange,
+    initialInviteCode = '',
+    initialInviteChannel = '',
+}) {
     const { t } = useI18n();
     const { activeTrip } = useTrek();
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
@@ -91,15 +101,19 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         if (!adminToken && candidate) setAdminToken(candidate);
         const preferredChannel = String(activeTrip?.syncChannel || cfg.channel || '').trim();
         if (preferredChannel) setMemberChannel(preferredChannel);
+        if (initialInviteCode) {
+            setInviteCode(initialInviteCode);
+            setActiveTab('login');
+        }
         setMagicLinkSentMsg('');
         setDebugMagicToken('');
         setInviteAuthHint('');
-    }, [isOpen, activeTrip?.syncChannel]);
+    }, [isOpen, activeTrip?.syncChannel, initialInviteCode]);
 
     const loadInvites = useCallback(async () => {
         if (!apiUrl) return;
         const cleanToken = adminToken.trim();
-        if (!cleanToken && teamUser?.role !== 'admin') {
+        if (!cleanToken && !teamUser) {
             toast.info('請先輸入 Cloudflare Worker 的 Master API_SECRET_TOKEN');
             return;
         }
@@ -120,7 +134,7 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         } finally {
             setIsLoadingInvites(false);
         }
-    }, [apiUrl, adminToken, teamUser?.role]);
+    }, [apiUrl, adminToken, teamUser]);
 
     const loadMembers = useCallback(async () => {
         if (!apiUrl || !memberChannel.trim()) return;
@@ -135,10 +149,10 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
         }
     }, [apiUrl, memberChannel, adminToken]);
 
-    // 僅在切換分頁時自動載入一次（已驗證 Master Token 或 Admin 登入時自動刷新最新人數），絕不因打字修改 adminToken 而逐字發送請求噴 401
+    // 僅在切換分頁時自動載入一次（已登入用戶可看自己建立的邀請碼；已驗證 Master Token 或 Admin 可看全部），絕不因打字修改 adminToken 而逐字發送請求噴 401
     useEffect(() => {
         if (!isOpen) return;
-        if (activeTab === 'invites' && (teamUser?.role === 'admin' || (adminTokenVerified && adminToken.trim()))) {
+        if (activeTab === 'invites' && (teamUser || (adminTokenVerified && adminToken.trim()))) {
             loadInvites();
         } else if (activeTab === 'members' && (teamUser || (adminTokenVerified && adminToken.trim()))) {
             loadMembers();
@@ -161,7 +175,13 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                 endpointUrl: apiUrl,
             });
             onTeamUserChange?.(res.user);
-            toast.success(res.isNew ? `歡迎加入團隊，${res.user?.displayName || res.user?.email}！` : `已登入團隊帳號：${res.user?.email}`);
+            if (res.joinedTrip?.channel) {
+                window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: res.joinedTrip }));
+                toast.success(`🎉 已登入並自動加入行程「${res.joinedTrip.channel}」（${res.joinedTrip.role}）`);
+                onClose?.();
+            } else {
+                toast.success(res.isNew ? `歡迎加入團隊，${res.user?.displayName || res.user?.email}！` : `已登入團隊帳號：${res.user?.email}`);
+            }
         } catch (err) {
             toast.error(err.message);
         } finally {
@@ -202,9 +222,31 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
             });
             onTeamUserChange?.(res.user);
             setDebugMagicToken('');
-            toast.success(`✅ 登入成功：${res.user?.email}`);
+            if (res.joinedTrip?.channel) {
+                window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: res.joinedTrip }));
+                toast.success(`🎉 已登入並自動加入行程「${res.joinedTrip.channel}」（${res.joinedTrip.role}）`);
+                onClose?.();
+            } else {
+                toast.success(`✅ 登入成功：${res.user?.email}`);
+            }
         } catch (err) {
             toast.error(err.message);
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
+    const handleAcceptPendingInvite = async () => {
+        const code = String(initialInviteCode || inviteCode || '').trim();
+        if (!code) return;
+        setIsSubmitting(true);
+        try {
+            const res = await acceptTripInvite({ inviteCode: code, endpointUrl: apiUrl });
+            window.dispatchEvent(new CustomEvent('treklite:joined-trip-channel', { detail: res }));
+            toast.success(`🎉 已加入協作行程「${res.channel}」（${res.role}）`);
+            onClose?.();
+        } catch (err) {
+            toast.error(err.message || '兌換邀請碼失敗');
         } finally {
             setIsSubmitting(false);
         }
@@ -404,6 +446,23 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     </button>
                                 </div>
 
+                                {initialInviteCode && (
+                                    <div className="rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50/80 dark:bg-violet-950/40 p-3.5 space-y-2.5">
+                                        <div className="text-[11px] text-violet-900 dark:text-violet-200 leading-relaxed">
+                                            <span className="font-black">🎉 偵測到待兌換的協作邀請碼（{initialInviteCode}）</span>
+                                            {initialInviteChannel ? `，點擊下方按鈕即可加入行程「${initialInviteChannel}」。` : '，點擊下方按鈕即可加入協作行程。'}
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={handleAcceptPendingInvite}
+                                            disabled={isSubmitting}
+                                            className="w-full py-2 px-3 rounded-xl bg-violet-600 hover:bg-violet-700 text-white font-bold transition disabled:opacity-50"
+                                        >
+                                            {isSubmitting ? '加入中...' : `立即兌換邀請碼並加入${initialInviteChannel ? `「${initialInviteChannel}」` : '行程'}`}
+                                        </button>
+                                    </div>
+                                )}
+
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                                     {t('teamAuth.signedInHint')}
                                 </p>
@@ -421,6 +480,17 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                             </div>
                         ) : (
                             <div className="space-y-4">
+                                {initialInviteCode && (
+                                    <div className="rounded-xl border border-violet-200 dark:border-violet-800 bg-violet-50 dark:bg-violet-950/40 p-3 text-violet-900 dark:text-violet-200 flex items-start gap-2">
+                                        <Ticket className="w-4 h-4 text-violet-600 shrink-0 mt-0.5" />
+                                        <div className="text-[11px] leading-relaxed">
+                                            <span className="font-black">🎉 已為您自動帶入邀請碼！</span>
+                                            {initialInviteChannel
+                                                ? ` 使用下方 Google 或 Email 登入後，系統將自動為您加入行程「${initialInviteChannel}」並同步最新內容。`
+                                                : ' 請選擇下方 Google 或 Email 完成註冊與登入。'}
+                                        </div>
+                                    </div>
+                                )}
                                 {/* 邀請碼輸入（首次加入團隊必填） */}
                                 <div className="rounded-xl border border-indigo-100 dark:border-indigo-900/60 bg-indigo-50/50 dark:bg-indigo-950/20 p-3.5 space-y-1.5">
                                     <label className="block font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
@@ -613,11 +683,16 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                     return (
                                         <div key={inv.code} className={`flex items-center justify-between gap-2 p-2.5 rounded-xl border ${isRevoked ? 'bg-slate-50 dark:bg-slate-800/40 border-slate-200 opacity-60' : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700'}`}>
                                             <div className="min-w-0">
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-2 flex-wrap">
                                                     <span className="font-mono font-black text-indigo-700 dark:text-indigo-300">{inv.code}</span>
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-700 font-bold">
                                                         {t('teamAuth.usesCount', { used: inv.used_count, max: inv.max_uses })}
                                                     </span>
+                                                    {inv.trip_channel && (
+                                                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-violet-100 dark:bg-violet-900/50 text-violet-700 dark:text-violet-300 font-bold">
+                                                            📍 {inv.trip_channel} · {inv.trip_role || 'editor'}
+                                                        </span>
+                                                    )}
                                                     {isRevoked && (
                                                         <span className="text-[10px] px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 font-bold">{t('teamAuth.revoked')}</span>
                                                     )}
@@ -627,6 +702,16 @@ export default function TeamAuthModal({ isOpen, onClose, teamUser, onTeamUserCha
                                                 )}
                                             </div>
                                             <div className="flex items-center gap-1 shrink-0">
+                                                {!isRevoked && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => copyToClipboard(buildInviteLinkUrl(inv.code, inv.trip_channel || ''), '邀請連結')}
+                                                        className="p-1.5 rounded-lg hover:bg-violet-50 dark:hover:bg-violet-900/40 text-violet-600 dark:text-violet-300"
+                                                        title="複製一鍵邀請連結"
+                                                    >
+                                                        <Link2 className="w-3.5 h-3.5" />
+                                                    </button>
+                                                )}
                                                 <button
                                                     type="button"
                                                     onClick={() => copyToClipboard(inv.code, t('teamAuth.inviteCodeLabel'))}

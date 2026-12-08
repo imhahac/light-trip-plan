@@ -127,6 +127,7 @@ export async function pullFromIngestApi({
 
     const res = await fetch(`${base}/api/v1/ingest?${params.toString()}`, {
         method: 'GET',
+        credentials: 'include',
         headers,
     });
 

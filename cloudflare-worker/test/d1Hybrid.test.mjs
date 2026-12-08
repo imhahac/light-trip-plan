@@ -17,6 +17,7 @@ const migrationSql = [
   fs.readFileSync(path.resolve(__dirname, "../migrations/0003_phase1_quotas.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0004_item_rows_v4.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0005_multi_tenant_auth.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0006_invite_trip_binding.sql"), "utf8"),
 ].join("\n");
 
 function createRealSqliteD1() {
@@ -2163,5 +2164,134 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     );
     await Promise.all(pendingCron);
     expect(deletedR2Keys).toEqual(["media/ssot-live/med_orphan_old.jpg"]);
+  });
+
+  it("一鍵協作邀請連結 (0006)：行程擁有者可建邀請碼、新用戶註冊自動入團、已登入用戶 accept 入團且絕不降級 owner", async () => {
+    const req = (pathname, opts = {}) =>
+      worker.fetch(new Request(`https://worker.test${pathname}`, opts), env, { waitUntil: () => {} });
+
+    // 1. Admin 建立初始邀請碼，註冊 owner 與 existingFriend 兩位用戶
+    const baseInv = await (await req("/api/v1/invites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ code: "BASE-INIT", maxUses: 5 }),
+    })).json();
+    expect(baseInv.success).toBe(true);
+
+    const registerByMagic = async (email, inviteCode) => {
+      const ml = await (await req("/api/v1/auth/magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, inviteCode }),
+      })).json();
+      expect(ml.debugToken).toBeTruthy();
+      return (await req("/api/v1/auth/magic-link/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: ml.debugToken }),
+      })).json();
+    };
+
+    const ownerAuth = await registerByMagic("owner@trip.test", "BASE-INIT");
+    expect(ownerAuth.success).toBe(true);
+    const existingAuth = await registerByMagic("friend@trip.test", "BASE-INIT");
+    expect(existingAuth.success).toBe(true);
+
+    // 2. 先建立 tokyo-collab 行程並將 owner 設為該行程 owner
+    const seedTripRes = await req("/api/v1/ingest?channel=tokyo-collab", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trip: { title: "Tokyo Collab", startDate: "2026-12-23", endDate: "2026-12-28" } }),
+    });
+    expect(seedTripRes.status).toBe(200);
+
+    // 3. 非成員嘗試建立邀請連結 -> 403
+    const deniedRes = await req("/api/v1/trips/tokyo-collab/invite-link", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "editor" }),
+    });
+    expect(deniedRes.status).toBe(403);
+
+    // 4. Owner 一鍵建立綁定 tokyo-collab 的 editor 邀請連結碼 -> 201
+    const linkRes = await req("/api/v1/trips/tokyo-collab/invite-link", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "editor", maxUses: 5, expiresInDays: 7 }),
+    });
+    expect(linkRes.status).toBe(201);
+    const linkJson = await linkRes.json();
+    expect(linkJson.invite.channel).toBe("tokyo-collab");
+    expect(linkJson.invite.role).toBe("editor");
+    const collabCode = linkJson.invite.code;
+
+    // 5. 全新用戶透過該邀請碼註冊 -> 自動入團並回傳 joinedTrip
+    const newbieAuth = await registerByMagic("newbie@trip.test", collabCode);
+    expect(newbieAuth.success).toBe(true);
+    expect(newbieAuth.isNew).toBe(true);
+    expect(newbieAuth.joinedTrip).toMatchObject({ channel: "tokyo-collab", role: "editor" });
+
+    // 6. 已註冊舊用戶呼叫 POST /api/v1/invites/accept -> 自動取得 editor 權限
+    const acceptRes = await req("/api/v1/invites/accept", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ inviteCode: collabCode }),
+    });
+    expect(acceptRes.status).toBe(200);
+    const acceptJson = await acceptRes.json();
+    expect(acceptJson).toMatchObject({ success: true, channel: "tokyo-collab", role: "editor", alreadyMember: false });
+
+    // 7. Owner 自己兌換 viewer 邀請碼 -> 絕不降級 owner
+    const viewerLinkJson = await (await req("/api/v1/trips/tokyo-collab/invite-link", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "viewer" }),
+    })).json();
+    const ownerAccept = await (await req("/api/v1/invites/accept", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ inviteCode: viewerLinkJson.invite.code }),
+    })).json();
+    expect(ownerAccept).toMatchObject({ success: true, channel: "tokyo-collab", role: "owner", alreadyMember: true });
+
+    // 8. 未同步至雲端的頻道嘗試建邀請連結 -> 404 明確提示
+    const unsyncedRes = await req("/api/v1/trips/never-synced-ch/invite-link", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ role: "editor" }),
+    });
+    expect(unsyncedRes.status).toBe(404);
+
+    // 9. Owner 可檢視自己建立的邀請碼（不含 Admin 建立的 BASE-INIT）並可撤銷；其他成員嘗試撤銷 -> 403
+    const ownerInvList = await (await req("/api/v1/invites", {
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    })).json();
+    expect(ownerInvList.success).toBe(true);
+    expect(ownerInvList.invites.some((i) => i.code === collabCode)).toBe(true);
+    expect(ownerInvList.invites.some((i) => i.code === "BASE-INIT")).toBe(false);
+
+    const friendRevokeDenied = await req(`/api/v1/invites/${encodeURIComponent(collabCode)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
+    });
+    expect(friendRevokeDenied.status).toBe(403);
+
+    const ownerRevokeOk = await req(`/api/v1/invites/${encodeURIComponent(collabCode)}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    });
+    expect(ownerRevokeOk.status).toBe(200);
+
+    // 10. /api/v1/invites/accept 受 AUTH_RATE_LIMITER 保護 -> 429
+    const rlDeniedRes = await worker.fetch(
+      new Request("https://worker.test/api/v1/invites/accept", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${existingAuth.accessToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ inviteCode: collabCode }),
+      }),
+      { ...env, AUTH_RATE_LIMITER: { limit: async () => ({ success: false }) } },
+      { waitUntil: () => {} }
+    );
+    expect(rlDeniedRes.status).toBe(429);
   });
 });

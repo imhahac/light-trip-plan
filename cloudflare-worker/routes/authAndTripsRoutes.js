@@ -36,6 +36,7 @@ import {
   signUserJwt,
   buildSessionCookieHeader,
   verifyGoogleIdToken,
+  applyInviteTripMembership,
   upsertAuthUser,
   authenticateApiRequest,
 } from "../lib/auth.js";
@@ -126,7 +127,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       auditLog("auth_google_login", { userId: userRes.user.id, isNew: userRes.isNew });
       trackMetric(env, { event: "auth_google_login", route: url.pathname, method: "POST", status: 200, subjectId: userRes.user.id });
       return json(
-        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew },
+        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null },
         200,
         { "Set-Cookie": buildSessionCookieHeader(jwt) }
       );
@@ -236,7 +237,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       });
       auditLog("auth_magic_link_verified", { userId: userRes.user.id, isNew: userRes.isNew });
       return json(
-        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew },
+        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null },
         200,
         { "Set-Cookie": buildSessionCookieHeader(jwt) }
       );
@@ -260,19 +261,38 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       return json({ success: true }, 200, { "Set-Cookie": buildSessionCookieHeader("", true) });
     }
 
-    // ── 邀請碼管理（僅限 Admin） ──
+    // ── 邀請碼管理（Admin 可管理全部；已登入用戶 GET 可檢視自己建立的協作邀請碼） ──
     if (url.pathname === "/api/v1/invites" && (request.method === "GET" || request.method === "POST")) {
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
-      if (auth.role !== "admin") return json({ error: "僅管理員可管理邀請碼 (403)" }, 403);
 
       if (request.method === "GET") {
-        const res = await env.TRIPS_DB.prepare(
-          "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at FROM invite_codes ORDER BY created_at DESC LIMIT 100"
-        ).all();
+        if (auth.role !== "admin" && !auth.userId) {
+          return json({ error: "僅管理員或已登入用戶可檢視邀請碼 (403)" }, 403);
+        }
+        let res;
+        const isAdmin = auth.role === "admin";
+        try {
+          res = isAdmin
+            ? await env.TRIPS_DB.prepare(
+                "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at, trip_channel, trip_role FROM invite_codes ORDER BY created_at DESC LIMIT 100"
+              ).all()
+            : await env.TRIPS_DB.prepare(
+                "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at, trip_channel, trip_role FROM invite_codes WHERE created_by = ? ORDER BY created_at DESC LIMIT 100"
+              ).bind(auth.userId).all();
+        } catch {
+          res = isAdmin
+            ? await env.TRIPS_DB.prepare(
+                "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at FROM invite_codes ORDER BY created_at DESC LIMIT 100"
+              ).all()
+            : await env.TRIPS_DB.prepare(
+                "SELECT code, created_by, max_uses, used_count, expires_at, revoked, created_at FROM invite_codes WHERE created_by = ? ORDER BY created_at DESC LIMIT 100"
+              ).bind(auth.userId).all();
+        }
         return json({ success: true, invites: res?.results || [] });
       }
+      if (auth.role !== "admin") return json({ error: "僅管理員可建立通用邀請碼 (403)" }, 403);
       let body = {};
       try { body = await request.json(); } catch { body = {}; }
       const code = String(body.code || `LTP-${uuid().replace(/-/g, "").slice(0, 8).toUpperCase()}`).trim().slice(0, 40);
@@ -280,12 +300,97 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       const expiresAt = body.expiresInDays
         ? new Date(Date.now() + Number(body.expiresInDays) * 86400000).toISOString()
         : null;
+      const tripChannel = body.tripChannel ? sanitizeChannel(String(body.tripChannel)) : "";
+      const tripRole = ["editor", "viewer"].includes(body.tripRole) ? body.tripRole : "editor";
       const nowIso = new Date().toISOString();
+      try {
+        await env.TRIPS_DB.prepare(
+          `INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at, trip_channel, trip_role)
+           VALUES (?, ?, ?, 0, ?, 0, ?, ?, ?)`
+        ).bind(code, auth.keyId || "master", maxUses, expiresAt, nowIso, tripChannel, tripRole).run();
+      } catch {
+        await env.TRIPS_DB.prepare(
+          `INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at)
+           VALUES (?, ?, ?, 0, ?, 0, ?)`
+        ).bind(code, auth.keyId || "master", maxUses, expiresAt, nowIso).run();
+      }
+      return json({ success: true, invite: { code, maxUses, usedCount: 0, expiresAt, tripChannel, tripRole } }, 201);
+    }
+
+    // ── 已登入成員兌換綁定行程的邀請碼（一鍵協作入團） ──
+    if (url.pathname === "/api/v1/invites/accept" && request.method === "POST") {
+      const rl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `invite-accept:${getClientIp(request)}`);
+      if (!rl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "邀請碼兌換請求過於頻繁，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!auth.userId) {
+        return json({ error: "管理員金鑰已擁有所有行程權限，無須兌換邀請碼" }, 400);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const inviteCode = String(body.inviteCode || body.code || "").trim();
+      const joinRes = await applyInviteTripMembership(env, auth.userId, inviteCode, new Date().toISOString(), {
+        alreadyConsumed: false,
+        requireTripBinding: true,
+      });
+      if (!joinRes.ok) return json({ error: joinRes.error }, joinRes.status || 403);
+      auditLog("invite_accepted", { userId: auth.userId, channel: joinRes.joinedTrip.channel, role: joinRes.joinedTrip.role });
+      return json({
+        success: true,
+        channel: joinRes.joinedTrip.channel,
+        role: joinRes.joinedTrip.role,
+        alreadyMember: Boolean(joinRes.joinedTrip.alreadyMember),
+      });
+    }
+
+    // ── 行程擁有者 / 管理員一鍵產生「綁定此行程」的邀請連結碼 (/api/v1/trips/:channel/invite-link) ──
+    const tripInviteMatch = url.pathname.match(/^\/api\/v1\/trips\/([^/]+)\/invite-link$/);
+    if (tripInviteMatch && request.method === "POST") {
+      const rl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `invite-create:${getClientIp(request)}`);
+      if (!rl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: url.pathname, method: "POST", status: 429, subjectId: getClientIp(request) });
+        return json({ error: "產生邀請連結過於頻繁，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      const channel = sanitizeChannel(decodeURIComponent(tripInviteMatch[1]));
+      if (auth.role === "user") {
+        const tripExists = await env.TRIPS_DB.prepare("SELECT id FROM trips WHERE id = ?").bind(channel).first();
+        if (!tripExists) {
+          return json(
+            { error: `雲端尚無行程頻道「${channel}」，請先將行程同步至雲端後再產生協作邀請連結 (404)` },
+            404
+          );
+        }
+      }
+      const access = await checkTripMemberAccess(env, auth, channel, "admin");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      let body = {};
+      try { body = await request.json(); } catch { body = {}; }
+      const role = ["editor", "viewer"].includes(body.role) ? body.role : "editor";
+      const maxUses = Math.max(1, Math.min(100, Number(body.maxUses) || 10));
+      const expiresInDays = Math.max(1, Math.min(90, Number(body.expiresInDays) || 7));
+      const expiresAt = new Date(Date.now() + expiresInDays * 86400000).toISOString();
+      const code = `LTP-${uuid().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+      const nowIso = new Date().toISOString();
+      const createdBy = auth.userId || auth.keyId || "master";
+
       await env.TRIPS_DB.prepare(
-        `INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at)
-         VALUES (?, ?, ?, 0, ?, 0, ?)`
-      ).bind(code, auth.keyId || "master", maxUses, expiresAt, nowIso).run();
-      return json({ success: true, invite: { code, maxUses, usedCount: 0, expiresAt } }, 201);
+        `INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at, trip_channel, trip_role)
+         VALUES (?, ?, ?, 0, ?, 0, ?, ?, ?)`
+      ).bind(code, createdBy, maxUses, expiresAt, nowIso, channel, role).run();
+
+      auditLog("trip_invite_link_created", { createdBy, channel, role, code });
+      return json(
+        { success: true, invite: { code, channel, role, maxUses, usedCount: 0, expiresAt } },
+        201
+      );
     }
 
     const inviteDelMatch = url.pathname.match(/^\/api\/v1\/invites\/([^/]+)$/);
@@ -293,8 +398,29 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
-      if (auth.role !== "admin") return json({ error: "僅管理員可撤銷邀請碼 (403)" }, 403);
       const code = decodeURIComponent(inviteDelMatch[1]);
+      if (auth.role !== "admin") {
+        if (!auth.userId) return json({ error: "僅管理員或邀請碼建立者可撤銷邀請碼 (403)" }, 403);
+        let row = null;
+        try {
+          row = await env.TRIPS_DB.prepare(
+            "SELECT created_by, trip_channel FROM invite_codes WHERE code = ?"
+          ).bind(code).first();
+        } catch {
+          row = await env.TRIPS_DB.prepare(
+            "SELECT created_by FROM invite_codes WHERE code = ?"
+          ).bind(code).first();
+        }
+        if (!row) return json({ error: "找不到該邀請碼 (404)" }, 404);
+        let canRevoke = row.created_by === auth.userId;
+        if (!canRevoke && row.trip_channel) {
+          const chAccess = await checkTripMemberAccess(env, auth, row.trip_channel, "admin");
+          canRevoke = Boolean(chAccess.allowed);
+        }
+        if (!canRevoke) {
+          return json({ error: "權限不足：僅管理員或該邀請碼建立者／行程擁有者可撤銷 (403)" }, 403);
+        }
+      }
       await env.TRIPS_DB.prepare("UPDATE invite_codes SET revoked = 1 WHERE code = ?").bind(code).run();
       return json({ success: true, revokedCode: code });
     }

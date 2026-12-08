@@ -114,6 +114,7 @@ export default function TrekHeader() {
     const [isAppearanceOpen, setIsAppearanceOpen] = useState(false);
     const [isHelpOpen, setIsHelpOpen] = useState(false);
     const [isTeamAuthOpen, setIsTeamAuthOpen] = useState(false);
+    const [pendingInvite, setPendingInvite] = useState({ inviteCode: '', channel: '' });
     const [teamUser, setTeamUser] = useState(() => getStoredTeamUser());
     const [isKvMenuOpen, setIsKvMenuOpen] = useState(false);
     const [isKvSyncing, setIsKvSyncing] = useState(false);
@@ -158,6 +159,22 @@ export default function TrekHeader() {
     useEffect(() => {
         if (!isExportModalOpen) refreshKvMeta(boundChannel);
     }, [isExportModalOpen, boundChannel, activeTrip?.id]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onOpenTeamAuth = (e) => {
+            const detail = e?.detail || {};
+            if (detail.inviteCode) {
+                setPendingInvite({
+                    inviteCode: String(detail.inviteCode || '').trim(),
+                    channel: String(detail.channel || '').trim(),
+                });
+            }
+            setIsTeamAuthOpen(true);
+        };
+        window.addEventListener('treklite:open-team-auth', onOpenTeamAuth);
+        return () => window.removeEventListener('treklite:open-team-auth', onOpenTeamAuth);
+    }, []);
 
     const kvMenuRef = useRef(null);
     const userMenuRef = useRef(null);
@@ -1167,9 +1184,14 @@ export default function TrekHeader() {
                 <Suspense fallback={null}>
                     <TeamAuthModal
                         isOpen={isTeamAuthOpen}
-                        onClose={() => setIsTeamAuthOpen(false)}
+                        onClose={() => {
+                            setIsTeamAuthOpen(false);
+                            setPendingInvite({ inviteCode: '', channel: '' });
+                        }}
                         teamUser={teamUser}
                         onTeamUserChange={setTeamUser}
+                        initialInviteCode={pendingInvite.inviteCode}
+                        initialInviteChannel={pendingInvite.channel}
                     />
                 </Suspense>
             )}
