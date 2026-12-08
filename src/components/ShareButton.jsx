@@ -22,10 +22,12 @@ import { packingRepo, expenseRepo } from '../services/db';
 import { useFilterContext } from '../contexts/FilterContext';
 import { useTicketDataContext } from '../contexts/DataContext';
 import { useTrek } from '../contexts/TrekContext';
+import { useI18n } from '../i18n';
 
 const PROXY_BASE = (import.meta.env.VITE_FLIGHT_PROXY_URL || 'https://flight-api-proxy.imhahac.workers.dev').replace(/\/+$/, '');
 
 export default function ShareButton({ variant = 'default', className = '' }) {
+    const { t } = useI18n();
     const [isSharing, setIsSharing] = useState(false);
     const [isCreatingLive, setIsCreatingLive] = useState(false);
     const [isCreatingInvite, setIsCreatingInvite] = useState(false);
@@ -80,7 +82,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
         // 已登入團隊帳號時優先使用團隊 JWT/Cookie，避免本機舊唯讀子金鑰 (ltp_sk_) 覆蓋導致 403
         const apiToken = hasTeamSession ? teamJwt : (cfg?.apiToken || teamJwt || '').trim();
         if (!endpointUrl || (!apiToken && !hasTeamSession)) {
-            toast.error('請先登入「👥 團隊登入」或設定 API 同步金鑰後再建立即時觀看連結');
+            toast.error(t('shareModal.liveNeedAuth'));
             return;
         }
         const channel = (activeTrip?.syncChannel || cfg?.channel || 'default').trim() || 'default';
@@ -93,24 +95,24 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 enabled: true,
                 includeCosts: shareScopes.includeCosts,
             });
-            if (!res?.liveShareToken) throw new Error('未取得即時觀看金鑰');
+            if (!res?.liveShareToken) throw new Error(t('shareModal.liveToastFailed'));
             const baseUrl = `${window.location.origin}${window.location.pathname}`;
             const liveUrl = `${baseUrl}?live=${encodeURIComponent(res.liveShareToken)}&ch=${encodeURIComponent(channel)}`;
             const copiedOk = await tryCopyLinkSilently(liveUrl);
             if (copiedOk) {
                 toast.success(
                     shareScopes.includeCosts
-                        ? '📡 已複製「即時觀看連結」（他人可即時同步觀看）'
-                        : '📡 已複製「即時觀看連結」（後端已自動隱藏費用與預算）'
+                        ? t('shareModal.liveToastCopiedWithCosts')
+                        : t('shareModal.liveToastCopiedNoCosts')
                 );
                 setLastGeneratedLink(null);
                 setShowOptions(false);
             } else {
-                setLastGeneratedLink({ url: liveUrl, label: '即時觀看連結 (Live)' });
-                toast.info('📡 即時觀看連結已建立！請點擊下方按鈕手動複製。');
+                setLastGeneratedLink({ url: liveUrl, label: t('shareModal.liveHeading') });
+                toast.info(t('shareModal.liveToastCreated'));
             }
         } catch (err) {
-            toast.error(err.message || '建立即時觀看連結失敗');
+            toast.error(err.message || t('shareModal.liveToastFailed'));
         } finally {
             setIsCreatingLive(false);
         }
@@ -124,7 +126,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
         const fallbackToken = (cfg?.apiToken || '').trim();
         if (!endpointUrl || (!hasTeamSession && !teamJwt && !fallbackToken)) {
             setShowOptions(false);
-            toast.info('請先登入「👥 團隊登入」或設定 API 同步金鑰，即可一鍵產生協作邀請連結');
+            toast.info(t('shareModal.collabNeedAuth'));
             window.dispatchEvent(new CustomEvent('treklite:open-team-auth'));
             return;
         }
@@ -145,17 +147,21 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             if (copiedOk) {
                 setCopied(true);
                 setTimeout(() => setCopied(false), 3000);
-                toast.success('🤝 協作邀請連結已複製到剪貼簿！', {
-                    description: `旅伴點開連結登入即可自動加入「${channel}」（${inviteRole === 'viewer' ? '檢視者' : '共同編輯者'}），含邀請碼 ${invite.code}，7 天內有效。`,
+                toast.success(t('shareModal.collabToastCopied'), {
+                    description: t('shareModal.collabToastCopiedDesc', {
+                        channel,
+                        role: inviteRole === 'viewer' ? t('shareModal.roleViewerLabel') : t('shareModal.roleEditorLabel'),
+                        code: invite.code,
+                    }),
                 });
                 setLastGeneratedLink(null);
                 setShowOptions(false);
             } else {
-                setLastGeneratedLink({ url: inviteUrl, label: `協作邀請連結 (${invite.code})` });
-                toast.info('🤝 協作邀請連結已建立！請點擊下方按鈕手動複製。');
+                setLastGeneratedLink({ url: inviteUrl, label: `${t('shareModal.collabTabLabel')} (${invite.code})` });
+                toast.info(t('shareModal.collabToastCreated'));
             }
         } catch (err) {
-            toast.error(err.message || '建立協作邀請連結失敗');
+            toast.error(err.message || t('shareModal.collabToastFailed'));
         } finally {
             setIsCreatingInvite(false);
         }
@@ -205,15 +211,19 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 );
 
                 const id = await createShareSnapshot(snapshot);
-                setShowOptions(false);
                 const shareUrl = `${window.location.origin}${window.location.pathname}?view=${id}`;
-
-                await navigator.clipboard.writeText(shareUrl);
-                setCopied(true);
-                toast.success('分享連結已複製到剪貼簿！', {
-                    description: '連結有效期為 30 天，可傳送給好友唯讀檢視。',
-                });
-                setTimeout(() => setCopied(false), 3000);
+                const copiedOk = await tryCopyLinkSilently(shareUrl);
+                if (copiedOk) {
+                    setShowOptions(false);
+                    setCopied(true);
+                    toast.success(t('shareModal.snapshotToastCopied'), {
+                        description: t('shareModal.snapshotToastCopiedDesc'),
+                    });
+                    setTimeout(() => setCopied(false), 3000);
+                } else {
+                    setLastGeneratedLink({ url: shareUrl, label: t('shareModal.snapshotHeading') });
+                    toast.info(t('shareModal.snapshotToastCopied'));
+                }
                 return;
             }
 
@@ -248,7 +258,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
             });
             setTimeout(() => setCopied(false), 3000);
         } catch (err) {
-            toast.error('分享失敗', { description: err.message });
+            toast.error(t('shareModal.shareFailed'), { description: err.message });
         } finally {
             setIsSharing(false);
         }
@@ -278,7 +288,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 type="button"
                 onClick={() => setShowOptions(true)}
                 disabled={busy}
-                title="分享行程（旅伴協作邀請 / 即時觀看 / 30 天靜態快照）"
+                title={t('shareModal.btnTitle')}
                 className={`flex items-center gap-1.5 px-2.5 py-1 text-xs font-bold rounded-lg border transition-all active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed ${
                     isHeader ? headerClasses : defaultClasses
                 } ${className}`}
@@ -290,7 +300,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 ) : (
                     <Share2 className="w-3.5 h-3.5" />
                 )}
-                <span>{copied ? '已複製！' : busy ? '建立中...' : '分享行程'}</span>
+                <span>{copied ? t('shareModal.btnCopied') : busy ? t('shareModal.btnCreating') : t('shareModal.btnLabel')}</span>
             </button>
 
             {showOptions && (typeof document !== 'undefined' && document.body
@@ -308,16 +318,16 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 <div className="min-w-0">
                                     <h3 className="font-black text-sm text-slate-900 dark:text-white flex items-center gap-1.5">
                                         <Share2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                                        <span>分享行程與邀請協作</span>
+                                        <span>{t('shareModal.title')}</span>
                                     </h3>
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                        {activeTrip?.title || '目前行程'} · 頻道 <span className="font-mono font-bold">{activeChannel}</span>
+                                        {activeTrip?.title || t('shareModal.defaultTripTitle')} · {t('shareModal.channelLabel')} <span className="font-mono font-bold">{activeChannel}</span>
                                     </p>
                                 </div>
                                 <button
                                     type="button"
                                     onClick={() => setShowOptions(false)}
-                                    aria-label="關閉分享視窗"
+                                    aria-label={t('shareModal.closeAria')}
                                     className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-1 rounded-lg hover:bg-slate-200/60 dark:hover:bg-slate-800 transition"
                                 >
                                     <X className="w-4 h-4" />
@@ -330,22 +340,22 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                     {[
                                         {
                                             id: 'collab',
-                                            label: '旅伴協作',
-                                            sub: '含邀請碼',
+                                            label: t('shareModal.collabTabLabel'),
+                                            sub: t('shareModal.collabTabSub'),
                                             icon: UserPlus,
                                             activeClass: 'bg-white dark:bg-slate-900 text-violet-700 dark:text-violet-300 shadow-xs ring-1 ring-violet-200 dark:ring-violet-800',
                                         },
                                         {
                                             id: 'live',
-                                            label: '即時觀看',
-                                            sub: '免登入 Live',
+                                            label: t('shareModal.liveTabLabel'),
+                                            sub: t('shareModal.liveTabSub'),
                                             icon: Radio,
                                             activeClass: 'bg-white dark:bg-slate-900 text-emerald-700 dark:text-emerald-300 shadow-xs ring-1 ring-emerald-200 dark:ring-emerald-800',
                                         },
                                         {
                                             id: 'snapshot',
-                                            label: '靜態快照',
-                                            sub: '30 天唯讀',
+                                            label: t('shareModal.snapshotTabLabel'),
+                                            sub: t('shareModal.snapshotTabSub'),
                                             icon: Camera,
                                             activeClass: 'bg-white dark:bg-slate-900 text-indigo-700 dark:text-indigo-300 shadow-xs ring-1 ring-indigo-200 dark:ring-indigo-800',
                                         },
@@ -378,14 +388,14 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 {shareMode === 'collab' && (
                                     <div className="rounded-xl border border-violet-200/80 dark:border-violet-800/60 bg-violet-50/40 dark:bg-violet-950/20 p-3.5 space-y-3">
                                         <div className="space-y-1">
-                                            <div className="flex items-center justify-between">
-                                                <span className="font-black text-violet-900 dark:text-violet-200">🤝 旅伴協作邀請連結</span>
-                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/60 text-violet-700 dark:text-violet-300 font-bold">
-                                                    自動註冊＋入團
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-black text-violet-900 dark:text-violet-200">{t('shareModal.collabHeading')}</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-900/60 text-violet-700 dark:text-violet-300 font-bold shrink-0">
+                                                    {t('shareModal.collabBadge')}
                                                 </span>
                                             </div>
                                             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                                                自動產生專屬邀請碼並帶入連結，旅伴點開使用 Google 或 Email 登入即可直接加入本行程同步編輯。
+                                                {t('shareModal.collabDesc')}
                                             </p>
                                         </div>
 
@@ -400,7 +410,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                 }`}
                                             >
                                                 <Pencil className="w-3.5 h-3.5" />
-                                                <span>可共同編輯</span>
+                                                <span>{t('shareModal.collabRoleEditor')}</span>
                                             </button>
                                             <button
                                                 type="button"
@@ -412,13 +422,13 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                 }`}
                                             >
                                                 <Eye className="w-3.5 h-3.5" />
-                                                <span>僅供檢視</span>
+                                                <span>{t('shareModal.collabRoleViewer')}</span>
                                             </button>
                                         </div>
 
                                         <div className="text-[10px] text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
                                             <Lock className="w-3 h-3 text-violet-500 shrink-0" />
-                                            <span>連結預設 7 天有效、最多 10 人使用，隨時可於「團隊登入 ➔ 邀請碼管理」撤銷。</span>
+                                            <span>{t('shareModal.collabFooter')}</span>
                                         </div>
 
                                         <button
@@ -428,7 +438,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                             className="w-full py-2.5 px-3 bg-violet-600 hover:bg-violet-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
                                         >
                                             {isCreatingInvite ? <Loader2 className="w-4 h-4 animate-spin" /> : <UserPlus className="w-4 h-4" />}
-                                            <span>{isCreatingInvite ? '產生邀請連結中...' : '一鍵產生並複製協作邀請連結'}</span>
+                                            <span>{isCreatingInvite ? t('shareModal.collabCreating') : t('shareModal.collabCta')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -437,21 +447,21 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 {shareMode === 'live' && (
                                     <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-800/60 bg-emerald-50/40 dark:bg-emerald-950/20 p-3.5 space-y-3">
                                         <div className="space-y-1">
-                                            <div className="flex items-center justify-between">
-                                                <span className="font-black text-emerald-900 dark:text-emerald-200">📡 即時觀看連結 (Live)</span>
-                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold">
-                                                    免登入 · 即時更新
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-black text-emerald-900 dark:text-emerald-200">{t('shareModal.liveHeading')}</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-700 dark:text-emerald-300 font-bold shrink-0">
+                                                    {t('shareModal.liveBadge')}
                                                 </span>
                                             </div>
                                             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                                                親友無須註冊登入，點開連結即可即時看到您的行程最新改動，適合傳給家人報平安或讓朋友追蹤進度。
+                                                {t('shareModal.liveDesc')}
                                             </p>
                                         </div>
 
                                         <label className="flex items-center justify-between gap-2.5 p-2.5 rounded-xl bg-white dark:bg-slate-800/80 border border-emerald-200/70 dark:border-slate-700 cursor-pointer">
                                             <div>
-                                                <div className="font-bold text-slate-800 dark:text-slate-100">💰 顯示費用與預算明細</div>
-                                                <div className="text-[10px] text-slate-500 dark:text-slate-400">未勾選時將由後端自動剝離所有價格資訊</div>
+                                                <div className="font-bold text-slate-800 dark:text-slate-100">{t('shareModal.liveShowCosts')}</div>
+                                                <div className="text-[10px] text-slate-500 dark:text-slate-400">{t('shareModal.liveShowCostsHint')}</div>
                                             </div>
                                             <input
                                                 type="checkbox"
@@ -468,7 +478,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                             className="w-full py-2.5 px-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
                                         >
                                             {isCreatingLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Radio className="w-4 h-4" />}
-                                            <span>{isCreatingLive ? '建立中...' : '建立並複製即時觀看連結 (Live)'}</span>
+                                            <span>{isCreatingLive ? t('shareModal.btnCreating') : t('shareModal.liveCta')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -477,14 +487,14 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 {shareMode === 'snapshot' && (
                                     <div className="rounded-xl border border-indigo-200/80 dark:border-indigo-800/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-3.5 space-y-3">
                                         <div className="space-y-1">
-                                            <div className="flex items-center justify-between">
-                                                <span className="font-black text-indigo-900 dark:text-indigo-200">📸 30 天靜態快照</span>
-                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold">
-                                                    免登入 · 內容定格
+                                            <div className="flex items-center justify-between gap-2">
+                                                <span className="font-black text-indigo-900 dark:text-indigo-200">{t('shareModal.snapshotHeading')}</span>
+                                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 font-bold shrink-0">
+                                                    {t('shareModal.snapshotBadge')}
                                                 </span>
                                             </div>
                                             <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                                                打包當下勾選的區塊產生唯讀快照（30 天有效），後續行程修改不會影響已寄出的內容。
+                                                {t('shareModal.snapshotDesc')}
                                             </p>
                                         </div>
 
@@ -496,7 +506,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                     onChange={(e) => setShareScopes((p) => ({ ...p, includeMap: e.target.checked }))}
                                                     className="rounded text-indigo-600"
                                                 />
-                                                <span className="font-semibold text-slate-800 dark:text-slate-100">🗺️ 行程與地圖</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">{t('shareModal.scopeMap')}</span>
                                             </label>
                                             <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
                                                 <input
@@ -505,7 +515,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                     onChange={(e) => setShareScopes((p) => ({ ...p, includeBookings: e.target.checked }))}
                                                     className="rounded text-indigo-600"
                                                 />
-                                                <span className="font-semibold text-slate-800 dark:text-slate-100">✈️ 預訂憑證</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">{t('shareModal.scopeBookings')}</span>
                                             </label>
                                             <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
                                                 <input
@@ -514,7 +524,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                     onChange={(e) => setShareScopes((p) => ({ ...p, includePacking: e.target.checked }))}
                                                     className="rounded text-indigo-600"
                                                 />
-                                                <span className="font-semibold text-slate-800 dark:text-slate-100">🎒 行李清單</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">{t('shareModal.scopePacking')}</span>
                                             </label>
                                             <label className="flex items-center gap-2 p-2 rounded-xl bg-white dark:bg-slate-800/80 border border-slate-200/70 dark:border-slate-700 cursor-pointer">
                                                 <input
@@ -523,7 +533,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                     onChange={(e) => setShareScopes((p) => ({ ...p, includeCosts: e.target.checked }))}
                                                     className="rounded text-indigo-600"
                                                 />
-                                                <span className="font-semibold text-slate-800 dark:text-slate-100">💰 費用預算</span>
+                                                <span className="font-semibold text-slate-800 dark:text-slate-100">{t('shareModal.scopeCosts')}</span>
                                             </label>
                                         </div>
 
@@ -534,7 +544,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                             className="w-full py-2.5 px-3 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-black flex items-center justify-center gap-1.5 transition shadow-xs disabled:opacity-50"
                                         >
                                             {isSharing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Camera className="w-4 h-4" />}
-                                            <span>{isSharing ? '建立快照中...' : '建立並複製 30 天靜態快照'}</span>
+                                            <span>{isSharing ? t('shareModal.snapshotCreating') : t('shareModal.snapshotCta')}</span>
                                         </button>
                                     </div>
                                 )}
@@ -543,7 +553,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                 {lastGeneratedLink?.url && (
                                     <div className="rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50/70 dark:bg-amber-950/30 p-3 space-y-2">
                                         <div className="text-[11px] font-bold text-amber-900 dark:text-amber-200">
-                                            ✅ {lastGeneratedLink.label}已產生，請點擊複製：
+                                            {t('shareModal.fallbackCopyLabel', { label: lastGeneratedLink.label })}
                                         </div>
                                         <div className="flex items-center gap-1.5">
                                             <input
@@ -559,7 +569,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                                                 className="px-2.5 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold flex items-center gap-1 shrink-0"
                                             >
                                                 <Copy className="w-3.5 h-3.5" />
-                                                <span>複製</span>
+                                                <span>{t('shareModal.copyBtn')}</span>
                                             </button>
                                         </div>
                                     </div>
