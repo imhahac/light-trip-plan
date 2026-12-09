@@ -248,7 +248,7 @@ export default function TrekHeader() {
             const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                 parsed,
                 activeTrip,
-                mode: cfg.importMode || 'replace',
+                mode: cfg.importMode || 'merge',
                 tripTarget: activeTrip ? 'current' : 'new',
                 dataSetters: {
                     setTickets: ticketContext.setTickets,
@@ -451,7 +451,7 @@ export default function TrekHeader() {
             const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                 parsed,
                 activeTrip,
-                mode: cfg.importMode || 'replace',
+                mode: cfg.importMode || 'merge',
                 tripTarget: activeTrip ? 'current' : 'new',
                 dataSetters: {
                     setTickets: ticketContext.setTickets,

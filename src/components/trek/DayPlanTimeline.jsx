@@ -21,7 +21,7 @@ import {
     mergeFilteredDayPlaces,
     normalizeMembers,
 } from '../../utils/memberFilter';
-import { placeItemRepo, packingRepo, collectionRepo } from '../../services/db';
+import { placeItemRepo, packingRepo, collectionRepo, withRemoteSyncGuard } from '../../services/db';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
 import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
@@ -433,9 +433,71 @@ export default function DayPlanTimeline({
     useEffect(() => {
         if (!activeTrip) return;
         async function loadPlaces() {
-            const allPlaces = isSharedView && Array.isArray(sharedTripData?.places)
+            const rawPlaces = isSharedView && Array.isArray(sharedTripData?.places)
                 ? sharedTripData.places
                 : await placeItemRepo.getByTrip(activeTrip.id);
+            let allPlaces = rawPlaces;
+
+            // 自癒超出目前旅程天數範圍之異常 dayIndex（例如先前跨裝置日期暫時漂移產生的 dayIndex=68..79）
+            if (!isSharedView && tripDays.length > 0 && Array.isArray(rawPlaces) && rawPlaces.length > 0) {
+                const orphaned = rawPlaces.filter((p) => {
+                    const d = Number(p?.dayIndex ?? 0);
+                    return !Number.isInteger(d) || d < 0 || d >= tripDays.length;
+                });
+                if (orphaned.length > 0) {
+                    const dateToDayIdx = new Map(tripDays.map((d, idx) => [d.date, idx]));
+                    const actDateById = new Map();
+                    const actDateByName = new Map();
+                    (activeReservations || []).forEach((r) => {
+                        if (!r || r.type === 'flight' || r.type === 'hotel' || r.type === 'accommodation') return;
+                        const evDate = String(r.activityDetails?.date || r.startDate || '').slice(0, 10);
+                        if (!evDate || !dateToDayIdx.has(evDate)) return;
+                        if (r.legacyId) actDateById.set(String(r.legacyId), evDate);
+                        if (r.id) actDateById.set(String(r.id), evDate);
+                        const nm = String(r.title || '').trim().toLowerCase();
+                        if (nm && !actDateByName.has(nm)) actDateByName.set(nm, evDate);
+                    });
+
+                    // 若無日期可對應，偵測是否為整體等距平移（例如 68..79 平移回 0..11）
+                    const orphanedIdxs = orphaned.map((p) => Number(p?.dayIndex)).filter((n) => Number.isInteger(n) && n >= tripDays.length);
+                    const minOrphan = orphanedIdxs.length > 0 ? Math.min(...orphanedIdxs) : null;
+                    const maxOrphan = orphanedIdxs.length > 0 ? Math.max(...orphanedIdxs) : null;
+                    const canUniformShift = minOrphan !== null && maxOrphan !== null && (maxOrphan - minOrphan) < tripDays.length;
+
+                    const healedList = [];
+                    allPlaces = rawPlaces.map((p) => {
+                        const d = Number(p?.dayIndex ?? 0);
+                        if (Number.isInteger(d) && d >= 0 && d < tripDays.length) return p;
+                        const rawDate = String(p.sourceDate || p.date || '').slice(0, 10);
+                        const strippedId = typeof p.id === 'string' && p.id.startsWith('place_') ? p.id.slice('place_'.length) : '';
+                        const matchedDate = (rawDate && dateToDayIdx.has(rawDate) ? rawDate : '')
+                            || (p.activityId ? actDateById.get(String(p.activityId)) : '')
+                            || (strippedId ? actDateById.get(strippedId) : '')
+                            || actDateByName.get(String(p.name || '').trim().toLowerCase())
+                            || '';
+                        let targetIdx = matchedDate && dateToDayIdx.has(matchedDate) ? dateToDayIdx.get(matchedDate) : null;
+                        if (targetIdx === null && canUniformShift && Number.isInteger(d) && d >= minOrphan) {
+                            targetIdx = d - minOrphan;
+                        }
+                        if (targetIdx !== null && targetIdx >= 0 && targetIdx < tripDays.length) {
+                            const fixed = {
+                                ...p,
+                                dayIndex: targetIdx,
+                                ...(matchedDate ? { sourceDate: matchedDate } : (tripDays[targetIdx]?.date ? { sourceDate: tripDays[targetIdx].date } : {})),
+                            };
+                            healedList.push(fixed);
+                            return fixed;
+                        }
+                        return p;
+                    });
+
+                    if (healedList.length > 0) {
+                        await withRemoteSyncGuard(() => placeItemRepo.saveBatch(healedList)).catch(() => {});
+                        toast.info(`已自動修復 ${healedList.length} 筆日期偏移之行程景點，請按右上角雲端推送以同步至雲端`);
+                    }
+                }
+            }
+
             const mapping = {};
             tripDays.forEach((_, i) => { mapping[i] = []; });
 
@@ -536,6 +598,7 @@ export default function DayPlanTimeline({
                 activityId: res.legacyId || res.id,
                 tripId: activeTrip.id,
                 dayIndex: dayIdx,
+                sourceDate: activeDayInfo?.date || '',
                 name: (res.title || '未命名活動').trim(),
                 lat,
                 lng,
@@ -601,6 +664,7 @@ export default function DayPlanTimeline({
                 activityId: res.legacyId || res.id,
                 tripId: activeTrip.id,
                 dayIndex: dayIdx,
+                sourceDate: eventDate,
                 name: (res.title || '未命名活動').trim(),
                 lat,
                 lng,

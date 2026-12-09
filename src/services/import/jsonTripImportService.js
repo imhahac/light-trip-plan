@@ -54,6 +54,13 @@ function calcDayDiff(baseDateStr, targetDateStr) {
 }
 
 function resolveDayIndex(item, tripStartDate, fallbackIdx = 0) {
+    // 若明確帶有日曆日期 (date / sourceDate) 且可相對 tripStartDate 算出有效非負天數，優先以日曆日期為準，
+    // 防止跨裝置暫時日期偏移時殘留的過期 dayIndex（如 68..79）覆蓋真實日期
+    const explicitDate = toDateOnly(item?.date || item?.sourceDate || '');
+    if (explicitDate && tripStartDate) {
+        const diff = calcDayDiff(tripStartDate, explicitDate);
+        if (diff !== null && diff >= 0) return diff;
+    }
     if (Number.isInteger(item?.dayIndex) && item.dayIndex >= 0) {
         return item.dayIndex;
     }
@@ -65,10 +72,6 @@ function resolveDayIndex(item, tripStartDate, fallbackIdx = 0) {
     if (oneBased !== undefined && oneBased !== null && oneBased !== '') {
         const parsed = Number(oneBased);
         if (Number.isInteger(parsed) && parsed >= 1) return parsed - 1;
-    }
-    if (item?.date && tripStartDate) {
-        const diff = calcDayDiff(tripStartDate, item.date);
-        if (diff !== null && diff >= 0) return diff;
     }
     return fallbackIdx;
 }
@@ -511,10 +514,14 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             notes: rawDay.notes ?? existing.notes,
         });
 
+        const rawDayDate = toDateOnly(rawDay.date || '');
         if (Array.isArray(rawDay.places)) {
             rawDay.places.forEach((rawPlace, pIdx) => {
                 const orderIdx = nextOrderForDay(dayIndex);
-                const normalized = normalizePlace(rawPlace, dayIndex, orderIdx, places.length + pIdx);
+                const enrichedRaw = rawDayDate && rawPlace && typeof rawPlace === 'object' && !rawPlace.sourceDate && !rawPlace.date
+                    ? { ...rawPlace, sourceDate: rawDayDate }
+                    : rawPlace;
+                const normalized = normalizePlace(enrichedRaw, dayIndex, orderIdx, places.length + pIdx);
                 if (normalized) places.push(normalized);
             });
         }
@@ -534,13 +541,24 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
     // 1) 若既有 days/places 已存在對應的 place_<act.id> 或 activityId 卡片（例如 MCP 僅更新 activities），原地套用最新 title/time/notes/location
     // 2) 若該日尚無任何顯式 places，則自動將活動轉為每日排程景點
     if (Array.isArray(activities) && activities.length > 0 && baseStartDate) {
+        const tripEndStr = tripMeta?.endDate || options.activeTrip?.endDate || '';
+        const tripSpanDays = baseStartDate && tripEndStr
+            ? Math.max(1, (calcDayDiff(baseStartDate, tripEndStr) ?? 0) + 1)
+            : 0;
         const daysWithExplicitPlaces = new Set(places.map((p) => p.dayIndex));
         const linkedPlaceIdxByActId = new Map();
+        const orphanedPlaceIdxByName = new Map();
         places.forEach((p, idx) => {
             if (p.activityId) {
                 linkedPlaceIdxByActId.set(String(p.activityId), idx);
             } else if (typeof p.id === 'string' && p.id.startsWith('place_')) {
                 linkedPlaceIdxByActId.set(p.id.slice('place_'.length), idx);
+            }
+            if (tripSpanDays > 0 && (p.dayIndex < 0 || p.dayIndex >= tripSpanDays)) {
+                const normName = String(p.name || '').trim().toLowerCase();
+                if (normName && !orphanedPlaceIdxByName.has(normName)) {
+                    orphanedPlaceIdxByName.set(normName, idx);
+                }
             }
         });
 
@@ -549,7 +567,9 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             (a.time || '').localeCompare(b.time || '')
         );
         sortedActs.forEach((act, idx) => {
-            const linkedIdx = linkedPlaceIdxByActId.get(String(act.id));
+            const normActTitle = String(act.title || '').trim().toLowerCase();
+            const linkedIdx = linkedPlaceIdxByActId.get(String(act.id))
+                ?? (normActTitle ? orphanedPlaceIdxByName.get(normActTitle) : undefined);
             if (linkedIdx !== undefined) {
                 const existingPlace = places[linkedIdx];
                 const nextDayIdx = act.startDate

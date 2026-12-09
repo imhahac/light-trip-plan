@@ -506,4 +506,35 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(finalPacking).toHaveLength(1);
         expect(finalPacking[0].id).toBe('pack_cloud_1');
     });
+
+    it('recalculates stale shifted dayIndex (e.g. 68..72) back to true dayIndex using date/sourceDate or matching activity title', async () => {
+        const shiftedPayload = JSON.stringify({
+            trip: {
+                title: '2026 Tokyo 聖誕跨年',
+                startDate: '2026-12-23',
+                endDate: '2027-01-03',
+            },
+            days: [
+                {
+                    dayIndex: 68,
+                    date: '2026-12-23',
+                    places: [{ id: 'p_shifted_1', name: '羽田機場抵達', time: '22:00' }],
+                },
+            ],
+            places: [
+                { id: 'p_shifted_2', dayIndex: 72, name: '皇居晨跑 5K', time: '07:00' },
+            ],
+            activities: [
+                { id: 'act_1227_1', title: '皇居晨跑 5K', startDate: '2026-12-27', time: '07:00' },
+            ],
+        });
+
+        const parsed = parseUnifiedJsonInput(shiftedPayload);
+        const p1 = parsed.normalized.places.find((p) => p.id === 'p_shifted_1');
+        const p2 = parsed.normalized.places.find((p) => p.id === 'p_shifted_2');
+        expect(p1?.dayIndex).toBe(0);
+        expect(p1?.sourceDate).toBe('2026-12-23');
+        expect(p2?.dayIndex).toBe(4);
+        expect(p2?.sourceDate).toBe('2026-12-27');
+    });
 });
