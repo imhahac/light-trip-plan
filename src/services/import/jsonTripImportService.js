@@ -594,9 +594,11 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             }
             if (!act.startDate) return;
             const dayIndex = resolveDayIndex({ date: act.startDate }, baseStartDate, 0);
+            const isWithinTripSpan = tripSpanDays <= 0 || (dayIndex >= 0 && dayIndex < tripSpanDays);
             const isMcpCreated = String(act.id || '').startsWith('act_mcp_');
-            if (daysWithExplicitPlaces.has(dayIndex) && !isMcpCreated) return;
-            if (isMcpCreated && normActTitle && places.some((p) => p.dayIndex === dayIndex && String(p.name || '').trim().toLowerCase() === normActTitle)) {
+            const shouldBackfillCloudAct = useTopLevelPlacesAsSsot && isWithinTripSpan;
+            if (daysWithExplicitPlaces.has(dayIndex) && !isMcpCreated && !shouldBackfillCloudAct) return;
+            if ((isMcpCreated || shouldBackfillCloudAct) && normActTitle && places.some((p) => p.dayIndex === dayIndex && String(p.name || '').trim().toLowerCase() === normActTitle)) {
                 return;
             }
             const orderIdx = nextOrderForDay(dayIndex);

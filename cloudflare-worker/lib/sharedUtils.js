@@ -629,33 +629,58 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     if (Array.isArray(merged.places) && merged.places.length > 0) {
       merged.places = merged.places.map(syncPlaceWithAct);
     }
-    // 對於 MCP 新增之活動 (act_mcp_*) 若尚無對應 place 卡片（且同日無同名景點），自動補建至 merged.places
+    // 對於外部（MCP patch_item / add_activity / API ingest）新增之活動，不論 ID 格式（act_mcp_* 或自訂 act-1228-*），
+    // 只要帶有 startDate 且尚無對應 place 卡片（且同日無同名景點），一律自動補建至 merged.places 並依 HH:mm 時間順序插入
+    const parseMin = (t) => {
+      const m = String(t || "").trim().match(/^(\d{1,2}):(\d{2})/);
+      if (!m) return null;
+      const hh = Number(m[1]);
+      const mm = Number(m[2]);
+      return (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) ? hh * 60 + mm : null;
+    };
     for (const [actId, act] of updatedActById.entries()) {
       if (matchedActIds.has(actId)) continue;
-      if (!actId.startsWith("act_mcp_") || !act?.startDate) continue;
+      if (!act?.startDate) continue;
       const dayIndex = calcActDayIndex(act.startDate, 0);
       const normTitle = String(act.title || "").trim().toLowerCase();
-      const sameDayPlaces = (merged.places || []).filter((pl) => Number(pl?.dayIndex) === dayIndex);
+      const allPlaces = Array.isArray(merged.places) ? merged.places : [];
+      const sameDayPlaces = allPlaces
+        .filter((pl) => Number(pl?.dayIndex) === dayIndex)
+        .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
       if (normTitle && sameDayPlaces.some((pl) => String(pl?.name || "").trim().toLowerCase() === normTitle)) {
         continue;
       }
-      const dayCount = sameDayPlaces.length;
-      merged.places = [
-        ...(Array.isArray(merged.places) ? merged.places : []),
-        {
-          id: `place_${actId}`,
-          activityId: actId,
-          dayIndex,
-          orderIndex: dayCount,
-          sourceDate: String(act.startDate).slice(0, 10),
-          name: act.title || "未命名活動",
-          time: act.time || "",
-          address: act.location || "",
-          notes: act.notes || "",
-          category: act.category || "attraction",
-          ...(Array.isArray(act.members) && act.members.length > 0 ? { members: act.members } : {}),
-        },
-      ];
+      const newPlace = {
+        id: `place_${actId}`,
+        activityId: actId,
+        dayIndex,
+        orderIndex: sameDayPlaces.length,
+        sourceDate: String(act.startDate).slice(0, 10),
+        name: act.title || "未命名活動",
+        time: act.time || "",
+        address: act.location || "",
+        notes: act.notes || "",
+        category: act.category || "attraction",
+        ...(Array.isArray(act.members) && act.members.length > 0 ? { members: act.members } : {}),
+      };
+      const newMin = parseMin(newPlace.time);
+      let insertAt = sameDayPlaces.length;
+      if (newMin !== null) {
+        for (let i = 0; i < sameDayPlaces.length; i++) {
+          const curMin = parseMin(sameDayPlaces[i]?.time);
+          if (curMin !== null && newMin < curMin) {
+            insertAt = i;
+            break;
+          }
+        }
+      }
+      const reorderedDay = [
+        ...sameDayPlaces.slice(0, insertAt),
+        newPlace,
+        ...sameDayPlaces.slice(insertAt),
+      ].map((pl, idx) => ({ ...pl, orderIndex: idx }));
+      const otherDayPlaces = allPlaces.filter((pl) => Number(pl?.dayIndex) !== dayIndex);
+      merged.places = [...otherDayPlaces, ...reorderedDay];
     }
   }
 

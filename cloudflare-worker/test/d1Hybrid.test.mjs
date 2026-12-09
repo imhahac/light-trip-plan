@@ -2498,5 +2498,86 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${MASTER}` },
     })).json();
     expect(afterDelAct.data?.places || []).toHaveLength(0);
+
+    // 18. MCP patch_item(activities) 新增自訂 ID 活動（非 act_mcp_*，如 act-1228-04）亦須自動建立對應 place 並即時廣播
+    const mcpPatchNewAct = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 103,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "mcp-sync-check",
+            type: "activities",
+            item: { id: "act-1228-04", title: "湯澤溫泉雪上樂園", startDate: "2026-12-28", time: "13:00" },
+          },
+        },
+      }),
+    });
+    expect(mcpPatchNewAct.status).toBe(200);
+    const afterPatchAct = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect((afterPatchAct.data?.places || []).some((p) => p.id === "place_act-1228-04" && p.dayIndex === 5 && p.sourceDate === "2026-12-28")).toBe(true);
+
+    // 19. MCP 統一新規則：initialize 含 instructions、add_place 支援 date 且依 HH:mm 時間順序插入、patch_item(trips) 正確更新旅程元資料
+    const initRpc = await (await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 104, method: "initialize" }),
+    })).json();
+    expect(String(initRpc?.result?.instructions || "")).toContain("places");
+
+    await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 105,
+        method: "tools/call",
+        params: {
+          name: "add_place",
+          arguments: { channel: "mcp-sync-check", date: "2026-12-28", name: "越後湯澤溫泉街午餐", time: "11:30" },
+        },
+      }),
+    });
+    const afterChrono = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const day5Ordered = (afterChrono.data?.places || [])
+      .filter((p) => p.dayIndex === 5)
+      .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+    const idxLunch = day5Ordered.findIndex((p) => p.name === "越後湯澤溫泉街午餐");
+    const idxSnow = day5Ordered.findIndex((p) => p.name === "湯澤溫泉雪上樂園");
+    const idxDinner = day5Ordered.findIndex((p) => p.name === "越後湯澤晚餐");
+    expect(idxLunch).toBeGreaterThanOrEqual(0);
+    expect(idxLunch).toBeLessThan(idxSnow);
+    expect(idxSnow).toBeLessThan(idxDinner);
+
+    await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 106,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "osaka-2027-mcp",
+            type: "trips",
+            item: { id: "default", title: "2027 大阪賞櫻", startDate: "2027-04-01", endDate: "2027-04-06", budget: 50000 },
+          },
+        },
+      }),
+    });
+    const osakaTrip = await (await req("/api/v1/ingest?channel=osaka-2027-mcp", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(osakaTrip.data?.trip?.title).toBe("2027 大阪賞櫻");
+    expect(osakaTrip.data?.trip?.startDate).toBe("2027-04-01");
   });
 });

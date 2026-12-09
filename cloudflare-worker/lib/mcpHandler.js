@@ -2,7 +2,7 @@
  * mcpHandler.js
  * T2-3：零依賴 Cloudflare Worker 輕量 MCP Server (Streamable HTTP · JSON-RPC 2.0)
  * - 嚴格沿用既有 Master / Sub-Key Bearer 認證與 checkKeyAuthorization(auth, perm, channel) 頻道隔離
- * - 提供 11 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
+ * - 提供 17 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
  */
 
 import { normalizeMembers, matchesMemberPerspective } from "./sharedPure.js";
@@ -158,12 +158,12 @@ export const MCP_TOOLS = [
   },
   {
     name: "patch_item",
-    description: "Partially update an existing item by type and id (requires write permission). Supports updating members: string[] tags on places, tickets, hotels, activities, reservations, and trips.",
+    description: "Partially update an existing item by type and id (requires write permission). For daily stops use type='places' (auto-syncs date/sourceDate/dayIndex); for trip metadata use type='trips' (id='default', sets title/startDate/endDate/budget/members); updating type='activities' automatically syncs its linked timeline place.",
     inputSchema: {
       type: "object",
       properties: {
         channel: { type: "string" },
-        type: { type: "string", description: "e.g. places, tickets, activities, hotels, reservations, todos, expenses, trips" },
+        type: { type: "string", description: "e.g. places, trips, activities, tickets, hotels, reservations, todos, expenses" },
         item: { type: "object", description: "Must include id and fields to update (e.g. members: ['Alice', 'Bob'])" },
       },
       required: ["channel", "type", "item"],
@@ -196,14 +196,15 @@ export const MCP_TOOLS = [
   },
   {
     name: "add_place",
-    description: "Add a place/stop to a specific day in a trip channel (requires write permission). Supports optional member tags.",
+    description: "Preferred tool to add a stop to a specific day's timeline (SSOT for daily itinerary; requires write permission). Accepts date (YYYY-MM-DD, recommended) or 0-based dayIndex; automatically inserts in chronological HH:mm order and stamps sourceDate.",
     inputSchema: {
       type: "object",
       properties: {
         channel: { type: "string" },
-        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0)" },
+        date: { type: "string", description: "Recommended: calendar date in YYYY-MM-DD (auto-computes dayIndex & sourceDate)" },
+        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0); optional when date is provided" },
         name: { type: "string", description: "Place name" },
-        time: { type: "string", description: "Optional HH:mm" },
+        time: { type: "string", description: "Optional HH:mm (used for automatic chronological insertion)" },
         address: { type: "string" },
         notes: { type: "string" },
         lat: { type: "number" },
@@ -211,7 +212,7 @@ export const MCP_TOOLS = [
         durationMin: { type: "number" },
         members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
       },
-      required: ["channel", "dayIndex", "name"],
+      required: ["channel", "name"],
     },
   },
   {
@@ -286,6 +287,62 @@ function toolText(payload, isError = false) {
 /**
  * 處理單筆 MCP JSON-RPC 2.0 請求
  */
+const MCP_SERVER_INSTRUCTIONS = [
+  "Light Trip Plan MCP Rules:",
+  "1. Read first: call list_channels -> get_trip_summary -> get_day_plan before editing so you have exact IDs and trip startDate.",
+  "2. Daily timeline SSOT is `places`: prefer `add_place` (pass `date: YYYY-MM-DD` and `time: HH:mm` for auto chronological sorting) or `patch_item(type: 'places')` / `reorder_day_places`.",
+  "3. `activities` automatically syncs to `places` on write/update/delete; never duplicate the same stop in both `add_activity` and `add_place`.",
+  "4. Never write embedded `places` inside `days`.",
+  "5. For a new trip channel, first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
+].join("\n");
+
+function parseHHmmMinutes(timeStr) {
+  const m = String(timeStr || "").trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+
+function calcDayIndexFromTripStart(tripStart, dateStr) {
+  const s = String(tripStart || "").slice(0, 10);
+  const d = String(dateStr || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
+  const d1 = new Date(`${s}T00:00:00Z`);
+  const d2 = new Date(`${d}T00:00:00Z`);
+  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
+  const diff = Math.round((d2 - d1) / 86400000);
+  return diff >= 0 ? diff : null;
+}
+
+function calcDateFromTripStart(tripStart, dayIndex) {
+  const s = String(tripStart || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isInteger(dayIndex) || dayIndex < 0) return "";
+  const dt = new Date(`${s}T00:00:00Z`);
+  if (Number.isNaN(dt.getTime())) return "";
+  dt.setUTCDate(dt.getUTCDate() + dayIndex);
+  return dt.toISOString().slice(0, 10);
+}
+
+function insertDayPlaceChronologically(existingDayPlaces, newPlace) {
+  const sorted = [...(existingDayPlaces || [])].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+  const newMin = parseHHmmMinutes(newPlace?.time);
+  if (newMin === null) {
+    return [...sorted, newPlace].map((pl, idx) => ({ ...pl, orderIndex: idx }));
+  }
+  let insertAt = sorted.length;
+  for (let i = 0; i < sorted.length; i++) {
+    const curMin = parseHHmmMinutes(sorted[i]?.time);
+    if (curMin !== null && newMin < curMin) {
+      insertAt = i;
+      break;
+    }
+  }
+  const next = [...sorted.slice(0, insertAt), newPlace, ...sorted.slice(insertAt)];
+  return next.map((pl, idx) => ({ ...pl, orderIndex: idx }));
+}
+
 export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
   if (!rpcReq || rpcReq.jsonrpc !== "2.0" || typeof rpcReq.method !== "string") {
     return { status: 400, body: rpcErr(rpcReq?.id, -32600, "Invalid JSON-RPC 2.0 request") };
@@ -300,6 +357,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         protocolVersion: MCP_PROTOCOL_VERSION,
         capabilities: { tools: {} },
         serverInfo: { name: "light-trip-plan-mcp", version: "0.5.1" },
+        instructions: MCP_SERVER_INSTRUCTIONS,
       }),
     };
   }
@@ -524,9 +582,10 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title 或 startDate") };
         }
         const members = normalizeMembers(args.members);
+        const randAct = crypto.randomUUID().slice(0, 6);
         payload = {
           activity: {
-            id: `act_mcp_${Date.now()}`,
+            id: `act_mcp_${Date.now()}_${randAct}`,
             title: String(args.title).slice(0, 120),
             startDate: String(args.startDate).slice(0, 10),
             time: String(args.time || "").slice(0, 10),
@@ -540,9 +599,10 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 name / checkIn / checkOut") };
         }
         const members = normalizeMembers(args.members);
+        const randHotel = crypto.randomUUID().slice(0, 6);
         payload = {
           hotel: {
-            id: `hotel_mcp_${Date.now()}`,
+            id: `hotel_mcp_${Date.now()}_${randHotel}`,
             name: String(args.name).slice(0, 120),
             checkIn: String(args.checkIn).slice(0, 10),
             checkOut: String(args.checkOut).slice(0, 10),
@@ -555,9 +615,10 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         if (!args.title) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title") };
         }
+        const randTodo = crypto.randomUUID().slice(0, 6);
         payload = {
           todo: {
-            id: `todo_mcp_${Date.now()}`,
+            id: `todo_mcp_${Date.now()}_${randTodo}`,
             title: String(args.title).slice(0, 160),
             dueDate: String(args.dueDate || "").slice(0, 10),
             priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
@@ -565,47 +626,59 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           },
         };
       } else if (toolName === "add_place") {
-        const dayIndex = Number(args.dayIndex);
-        if (!Number.isInteger(dayIndex) || dayIndex < 0 || !String(args.name || "").trim()) {
-          return { status: 200, body: rpcErr(id, -32602, "add_place 需要合法 dayIndex (>=0) 與 name") };
+        const cleanName = String(args.name || "").trim();
+        if (!cleanName) {
+          return { status: 200, body: rpcErr(id, -32602, "add_place 需要非空 name") };
         }
+        const state = await readChannel(channel);
+        const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
+        const cleanDate = String(args.date || args.sourceDate || "").slice(0, 10);
+        let dayIndex = Number.isInteger(Number(args.dayIndex)) && args.dayIndex !== undefined && args.dayIndex !== null && args.dayIndex !== ""
+          ? Number(args.dayIndex)
+          : null;
+        if (cleanDate) {
+          const fromDate = calcDayIndexFromTripStart(tripStart, cleanDate);
+          if (fromDate !== null) dayIndex = fromDate;
+        }
+        if (!Number.isInteger(dayIndex) || dayIndex < 0) {
+          return { status: 200, body: rpcErr(id, -32602, "add_place 需要合法 date (YYYY-MM-DD) 或 dayIndex (>=0)") };
+        }
+        const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
         const members = normalizeMembers(args.members);
-        const lat = Number.isFinite(Number(args.lat)) ? Number(args.lat) : null;
-        const lng = Number.isFinite(Number(args.lng)) ? Number(args.lng) : null;
-        const durationMin = Number.isFinite(Number(args.durationMin)) && Number(args.durationMin) > 0
+        const lat = args.lat !== null && args.lat !== undefined && args.lat !== "" && Number.isFinite(Number(args.lat))
+          ? Number(args.lat)
+          : null;
+        const lng = args.lng !== null && args.lng !== undefined && args.lng !== "" && Number.isFinite(Number(args.lng))
+          ? Number(args.lng)
+          : null;
+        const durationMin = args.durationMin !== null && args.durationMin !== undefined && args.durationMin !== "" && Number.isFinite(Number(args.durationMin)) && Number(args.durationMin) > 0
           ? Math.round(Number(args.durationMin))
           : null;
-        const state = await readChannel(channel);
-        const existingDayCount = (Array.isArray(state?.payload?.places) ? state.payload.places : [])
-          .filter((pl) => Number(pl?.dayIndex) === dayIndex).length;
-        const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
-        let sourceDate = "";
-        if (/^\d{4}-\d{2}-\d{2}$/.test(tripStart)) {
-          const baseDt = new Date(`${tripStart}T00:00:00Z`);
-          if (!Number.isNaN(baseDt.getTime())) {
-            baseDt.setUTCDate(baseDt.getUTCDate() + dayIndex);
-            sourceDate = baseDt.toISOString().slice(0, 10);
-          }
-        }
+        const existingDayPlaces = (Array.isArray(state?.payload?.places) ? state.payload.places : [])
+          .filter((pl) => Number(pl?.dayIndex) === dayIndex);
+        const normCleanName = cleanName.toLowerCase();
+        const dupExisting = existingDayPlaces.find((pl) => String(pl?.name || "").trim().toLowerCase() === normCleanName) || null;
         const randSuffix = crypto.randomUUID().slice(0, 6);
-        payload = {
-          places: [
-            {
-              id: `place_mcp_${Date.now()}_${randSuffix}`,
-              dayIndex,
-              orderIndex: existingDayCount,
-              ...(sourceDate ? { sourceDate } : {}),
-              name: String(args.name).trim().slice(0, 120),
-              time: String(args.time || "").slice(0, 10),
-              address: String(args.address || "").slice(0, 200),
-              notes: String(args.notes || "").slice(0, 500),
-              lat,
-              lng,
-              ...(durationMin ? { durationMin } : {}),
-              ...(members.length > 0 ? { members } : {}),
-            },
-          ],
+        const newPlace = {
+          ...(dupExisting || {}),
+          id: dupExisting?.id || `place_mcp_${Date.now()}_${randSuffix}`,
+          dayIndex,
+          orderIndex: dupExisting?.orderIndex ?? existingDayPlaces.length,
+          ...(sourceDate ? { sourceDate } : {}),
+          name: cleanName.slice(0, 120),
+          time: args.time !== undefined ? String(args.time || "").slice(0, 10) : (dupExisting?.time || ""),
+          address: args.address !== undefined ? String(args.address || "").slice(0, 200) : (dupExisting?.address || ""),
+          notes: args.notes !== undefined ? String(args.notes || "").slice(0, 500) : (dupExisting?.notes || ""),
+          lat: lat !== null ? lat : (dupExisting?.lat ?? null),
+          lng: lng !== null ? lng : (dupExisting?.lng ?? null),
+          ...(durationMin ? { durationMin } : {}),
+          ...(members.length > 0 ? { members } : {}),
         };
+        const remainingDayPlaces = dupExisting
+          ? existingDayPlaces.filter((pl) => pl.id !== dupExisting.id)
+          : existingDayPlaces;
+        const orderedDayPlaces = insertDayPlaceChronologically(remainingDayPlaces, newPlace);
+        payload = { places: orderedDayPlaces };
       } else if (toolName === "reorder_day_places") {
         const dayIndex = Number(args.dayIndex);
         const orderedIds = Array.isArray(args.orderedPlaceIds)
@@ -670,13 +743,41 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         };
       } else if (toolName === "patch_item") {
         const type = String(args.type || "").trim();
-        if (!allowedItemTypes.has(type) || !args.item || !args.item.id) {
+        const isTripMeta = type === "trips" || type === "trip";
+        if ((!allowedItemTypes.has(type) && !isTripMeta) || !args.item || (!isTripMeta && !args.item.id)) {
           return { status: 200, body: rpcErr(id, -32602, "patch_item 需要合法 type 與含 id 的 item 物件") };
         }
-        const normalizedItem = args.item.members !== undefined
+        let normalizedItem = args.item.members !== undefined
           ? { ...args.item, members: normalizeMembers(args.item.members) }
-          : args.item;
-        payload = { [type]: [normalizedItem] };
+          : { ...args.item };
+        if (isTripMeta) {
+          payload = { trip: normalizedItem };
+        } else if (type === "places") {
+          const state = await readChannel(channel);
+          const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
+          const itemDate = String(normalizedItem.sourceDate || normalizedItem.date || "").slice(0, 10);
+          if (itemDate && /^\d{4}-\d{2}-\d{2}$/.test(itemDate)) {
+            const resolvedIdx = calcDayIndexFromTripStart(tripStart, itemDate);
+            normalizedItem = {
+              ...normalizedItem,
+              sourceDate: itemDate,
+              ...(resolvedIdx !== null ? { dayIndex: resolvedIdx } : {}),
+            };
+          } else if (
+            normalizedItem.dayIndex !== undefined &&
+            normalizedItem.dayIndex !== null &&
+            normalizedItem.dayIndex !== "" &&
+            Number.isInteger(Number(normalizedItem.dayIndex))
+          ) {
+            const derivedDate = calcDateFromTripStart(tripStart, Number(normalizedItem.dayIndex));
+            if (derivedDate) {
+              normalizedItem = { ...normalizedItem, sourceDate: derivedDate };
+            }
+          }
+          payload = { places: [normalizedItem] };
+        } else {
+          payload = { [type]: [normalizedItem] };
+        }
       }
 
       const writeRes = await writeChannel(channel, payload);
