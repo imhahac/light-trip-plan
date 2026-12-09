@@ -230,10 +230,11 @@ export default function TrekHeader() {
     realtimePullRef.current = async (targetRev) => {
         const cfg = getStoredApiSyncConfig();
         const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
+        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
         const targetChannel = boundChannel;
         const targetTripId = activeTrip?.id || null;
-        if (!endpointUrl || !effectiveToken || !targetChannel || !targetTripId) return;
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel || !targetTripId) return;
         const localRev = getLastSyncedRevision(targetChannel);
         if (targetRev && targetRev <= localRev) return;
         try {
@@ -270,8 +271,13 @@ export default function TrekHeader() {
                 lastSyncTime: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
             }));
             toast.info(`已即時同步雲端最新行程 (v${rev})`);
-        } catch {
-            // 背景自動拉取失敗時不打斷使用者
+        } catch (err) {
+            if (err?.status === 403 && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
+                window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                    detail: { channel: targetChannel, reason: 'http_403' },
+                }));
+            }
+            // 其他背景自動拉取失敗不打斷使用者
         }
     };
 
@@ -354,6 +360,14 @@ export default function TrekHeader() {
                 },
                 onRevisionBumped: (msg) => {
                     realtimePullRef.current?.(Number(msg?.revision) || 0);
+                },
+                onMemberRevoked: (msg) => {
+                    const revokedCh = String(msg?.channel || activeChannel || '').trim();
+                    if (revokedCh && typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                            detail: { channel: revokedCh, reason: 'member_revoked' },
+                        }));
+                    }
                 },
             })
             : () => {};
@@ -461,6 +475,13 @@ export default function TrekHeader() {
             toast.success(`已從雲端 (${targetChannel}) 拉取同步完成 (v${rev})`);
             setIsKvMenuOpen(false);
         } catch (err) {
+            if (err?.status === 403 && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
+                window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                    detail: { channel: targetChannel, reason: 'http_403' },
+                }));
+                setIsKvMenuOpen(false);
+                return;
+            }
             toast.error(`雲端拉取失敗：${err.message}`);
         } finally {
             setIsKvSyncing(false);

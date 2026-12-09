@@ -31,6 +31,7 @@ const mockAcceptTripInvite = vi.fn();
 
 vi.mock('../../../services/api/ingestApiService', () => ({
     getStoredApiSyncConfig: () => mockGetStoredApiSyncConfig(),
+    getLastSyncedRevision: () => 0,
 }));
 
 vi.mock('../../../services/auth/teamAuthService', () => ({

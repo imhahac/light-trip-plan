@@ -586,6 +586,7 @@
   "teamAuth.inviteTokenNote": "需填入 Cloudflare Worker 的 Master API_SECRET_TOKEN（子金鑰 ltp_sk_ 無法建立邀請碼），填妥後按「載入」或 Enter。",
   "teamAuth.loadBtn": "載入",
   "teamAuth.logout": "登出團隊帳號",
+  "teamAuth.logoutClearSyncedLabel": "登出時同時清除本機的雲端同步副本（公用電腦建議勾選；純本地草稿不受影響）",
   "teamAuth.magicLinkHint": "系統將寄出 15 分鐘有效、限用一次的登入連結（同一信箱 15 分鐘內最多寄出 2 封）。",
   "teamAuth.maxUsesPlaceholder": "上限",
   "teamAuth.maxUsesTitle": "人數上限",

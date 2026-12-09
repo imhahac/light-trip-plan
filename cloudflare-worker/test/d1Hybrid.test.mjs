@@ -2331,5 +2331,59 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     })).json();
     expect(liveDisabled.enabled).toBe(false);
     expect(liveDisabled.liveShareToken).toBeNull();
+
+    // 12. 禁止移除行程擁有者 (400)，移除 editor 時觸發 TripRoomDO /revoke-member 並立即撤銷存取 (403)
+    const removeOwnerRes = await req("/api/v1/trips/tokyo-collab/members", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "owner@trip.test" }),
+    });
+    expect(removeOwnerRes.status).toBe(400);
+
+    // 驗證 TripRoomDO /revoke-member 僅踢出目標 userId，不影響同房其他連線
+    const kickedMsgs = [];
+    let kickedCloseCode = null;
+    const stayMsgs = [];
+    let stayClosed = false;
+    const mockSockets = [
+      {
+        deserializeAttachment: () => ({ keyId: existingAuth.user.id, label: "Friend", role: "editor" }),
+        send: (m) => kickedMsgs.push(JSON.parse(m)),
+        close: (code) => { kickedCloseCode = code; },
+      },
+      {
+        deserializeAttachment: () => ({ keyId: ownerAuth.user.id, label: "Owner", role: "owner" }),
+        send: (m) => stayMsgs.push(JSON.parse(m)),
+        close: () => { stayClosed = true; },
+      },
+    ];
+    const roomDo = new TripRoomDO({ getWebSockets: () => mockSockets }, {});
+    const doRevokeResp = await roomDo.fetch(new Request("https://trip-room.internal/revoke-member", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ channel: "tokyo-collab", revokedUserId: existingAuth.user.id }),
+    }));
+    expect(doRevokeResp.status).toBe(200);
+    expect((await doRevokeResp.json()).kicked).toBe(1);
+    expect(kickedMsgs[0]).toMatchObject({ type: "member_revoked", channel: "tokyo-collab", revokedUserId: existingAuth.user.id });
+    expect(kickedCloseCode).toBe(4003);
+    expect(stayClosed).toBe(false);
+    expect(stayMsgs[0]).toMatchObject({ type: "presence", count: 1 });
+
+    // 移除 editor 後，該用戶 /channels 不再包含 tokyo-collab 且 /ingest 回傳 403
+    const removeFriendRes = await req("/api/v1/trips/tokyo-collab/members", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "friend@trip.test" }),
+    });
+    expect(removeFriendRes.status).toBe(200);
+    const friendChannels = await (await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
+    })).json();
+    expect((friendChannels.items || []).some((i) => i.channel === "tokyo-collab")).toBe(false);
+    const friendIngestDenied = await req("/api/v1/ingest?channel=tokyo-collab", {
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
+    });
+    expect(friendIngestDenied.status).toBe(403);
   });
 });

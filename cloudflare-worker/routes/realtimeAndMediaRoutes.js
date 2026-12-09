@@ -46,7 +46,7 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
 
       const ticket = `wst_${uuid().replace(/-/g, "")}`;
       const expiresAt = Date.now() + WS_TICKET_TTL_MS;
-      const keyId = auth.keyId || "master";
+      const keyId = auth.userId || auth.keyId || "master";
       const label = auth.label || "member";
 
       if (env.TRIPS_DB) {

@@ -35,6 +35,8 @@ import {
     getStoredTeamUser,
     acceptTripInvite,
 } from './services/auth/teamAuthService';
+import { purgeRevokedLocalChannels } from './services/sync/revokedChannelPurge';
+import { isEffectivelyOffline } from './services/sync/offlineModeService';
 import { STORES, getDB, withRemoteSyncGuard } from './services/db';
 
 const TicketForm = lazyWithRetry(() => import('./components/TicketForm'));
@@ -399,7 +401,50 @@ function AppContent() {
         overrideContext.setOverrides,
     ]);
 
-    // 團隊帳號登入或開頁驗證成功時，自動探索並拉取該帳號在 D1 trip_members 被授權但本機尚未匯入的雲端行程
+    // 監聽「行程權限被撤銷 / 公用裝置登出清理」事件，自動清除本機同步快取（絕不刪除純本地草稿）
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onChannelRevoked = async (e) => {
+            const detail = e?.detail || {};
+            const channels = Array.isArray(detail.channels)
+                ? detail.channels
+                : (detail.channel ? [detail.channel] : []);
+            if (channels.length === 0) return;
+            const res = await purgeRevokedLocalChannels({
+                channels,
+                dataSetters: {
+                    setTickets: ticketContext.setTickets,
+                    setTripLabels: ticketContext.setTripLabels,
+                    setTripBudgets: ticketContext.setTripBudgets,
+                    setHotels: hotelContext.setHotels,
+                    setActivities: activityContext.setActivities,
+                    setOverrides: overrideContext.setOverrides,
+                },
+                refreshTrips,
+            });
+            if (res.purgedChannels.length > 0) {
+                const label = res.purgedChannels.join('、');
+                if (detail.reason === 'logout_cleanup') {
+                    toast.info(`已清除本機雲端同步副本（${label}），純本地草稿已保留`);
+                } else {
+                    toast.warning(`您已被移出行程「${label}」，本機同步快取已自動清除`);
+                }
+            }
+        };
+        window.addEventListener('treklite:channel-access-revoked', onChannelRevoked);
+        return () => window.removeEventListener('treklite:channel-access-revoked', onChannelRevoked);
+    }, [
+        refreshTrips,
+        ticketContext.setTickets,
+        ticketContext.setTripLabels,
+        ticketContext.setTripBudgets,
+        hotelContext.setHotels,
+        activityContext.setActivities,
+        overrideContext.setOverrides,
+    ]);
+
+    // 團隊帳號登入或開頁驗證成功時，自動探索並拉取該帳號在 D1 trip_members 被授權但本機尚未匯入的雲端行程，
+    // 同時對帳已同步過的頻道：若一般成員 (role === 'user') 已失去授權，自動淨化本機快取（未推送的新建行程 rev=0 與純本地草稿絕不誤刪）
     useEffect(() => {
         if (isSharedView || typeof window === 'undefined') return undefined;
         let syncing = false;
@@ -409,7 +454,7 @@ function AppContent() {
             const teamJwt = getStoredTeamJwt().trim();
             if (!teamUser && !teamJwt) return;
             const endpointUrl = resolveTeamApiBaseUrl();
-            if (!endpointUrl) return;
+            if (!endpointUrl || isEffectivelyOffline()) return;
             syncing = true;
             try {
                 const listRes = await listRemoteChannels({
@@ -417,11 +462,29 @@ function AppContent() {
                     apiToken: teamJwt,
                     withMeta: true,
                 });
+                if (listRes?.offline) return;
                 const remoteItems = Array.isArray(listRes?.items) ? listRes.items : [];
-                if (remoteItems.length === 0) return;
+                const allowedSet = new Set(
+                    remoteItems.map((it) => String(it?.channel || '').trim().toLowerCase()).filter(Boolean)
+                );
 
                 const db = await getDB();
                 const localTrips = await db.getAll(STORES.TRIPS);
+
+                // 第 2 層對帳：僅針對一般用戶且「曾成功同步過 (rev > 0)」的雲端頻道，若已不在授權清單內立即自動淨化
+                if (teamUser?.role === 'user') {
+                    const revokedChannels = localTrips
+                        .map((tr) => String(tr?.syncChannel || '').trim())
+                        .filter((ch) => ch && getLastSyncedRevision(ch) > 0 && !allowedSet.has(ch.toLowerCase()));
+                    if (revokedChannels.length > 0) {
+                        window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                            detail: { channels: revokedChannels, reason: 'reconcile_missing' },
+                        }));
+                    }
+                }
+
+                if (remoteItems.length === 0) return;
+
                 const localChannelSet = new Set(
                     localTrips.map((tr) => String(tr.syncChannel || '').trim().toLowerCase()).filter(Boolean)
                 );
@@ -552,6 +615,13 @@ function AppContent() {
                 toast.success(`🔄 已自動從 API 通道 (${targetChannel}) 同步最新寫入資料 (版本 #${res.revision})`);
             } catch (err) {
                 logger.warn('[AutoPull] Failed to sync from ingest API:', err?.message || err);
+                const currentUser = getStoredTeamUser();
+                if (err?.status === 403 && currentUser?.role === 'user' && !isEffectivelyOffline()) {
+                    window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                        detail: { channel: targetChannel, reason: 'http_403' },
+                    }));
+                    return;
+                }
                 if (err?.message && (err.message.includes('401') || err.message.includes('403') || err.message.includes('過期') || err.message.includes('撤銷'))) {
                     toast.warning('API 自動同步認證失敗', {
                         description: '您的同步金鑰可能已過期或被撤銷，請至「匯入匯出 ➔ API 寫入接口」檢查設定。',

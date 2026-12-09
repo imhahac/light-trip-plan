@@ -342,6 +342,32 @@ async function notifyTripRoomRevision(env, ctx, channel, revision, actor = null)
   }
 }
 
+async function notifyTripRoomMemberRevoked(env, ctx, channel, revokedUserId) {
+  if (!env?.TRIP_ROOMS || !channel || !revokedUserId) return;
+  const doTask = async () => {
+    try {
+      const id = env.TRIP_ROOMS.idFromName(channel);
+      const stub = env.TRIP_ROOMS.get(id);
+      await stub.fetch(new Request("https://trip-room.internal/revoke-member", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          channel,
+          revokedUserId: String(revokedUserId),
+          ts: new Date().toISOString(),
+        }),
+      }));
+    } catch (err) {
+      auditLog("realtime_revoke_broadcast_error", { channel, revokedUserId, error: err?.message || String(err) });
+    }
+  };
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(doTask());
+  } else {
+    await doTask();
+  }
+}
+
 /**
  * Phase CF-4：驗證 Cloudflare Turnstile 權杖
  */
@@ -430,6 +456,73 @@ export class TripRoomDO {
     if (url.pathname === "/presence" && request.method === "GET") {
       const { count, members } = this._collectMembers();
       return new Response(JSON.stringify({ ok: true, count, members }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.pathname === "/revoke-member" && request.method === "POST") {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        return new Response(JSON.stringify({ error: "Invalid JSON" }), { status: 400 });
+      }
+      const revokedUserId = String(body.revokedUserId || "").trim();
+      const ch = sanitizeChannel(body.channel || "default");
+      if (!revokedUserId) {
+        return new Response(JSON.stringify({ error: "Missing revokedUserId" }), { status: 400 });
+      }
+      const sockets = typeof this.ctx?.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
+      const payload = JSON.stringify({
+        type: "member_revoked",
+        channel: ch,
+        revokedUserId,
+        ts: body.ts || new Date().toISOString(),
+      });
+      let kicked = 0;
+      const kickedSockets = new Set();
+      for (const ws of sockets) {
+        const meta = this._getSocketMeta(ws);
+        if (meta && (meta.keyId === revokedUserId || meta.userId === revokedUserId)) {
+          try {
+            ws.send(payload);
+          } catch {
+            // ignore send failure
+          }
+          try {
+            ws.close(4003, "member_revoked");
+          } catch {
+            // ignore close failure
+          }
+          kickedSockets.add(ws);
+          kicked += 1;
+        }
+      }
+      if (kicked > 0) {
+        // 廣播最新在線名單給未被踢出的剩餘連線
+        const remaining = sockets.filter((s) => !kickedSockets.has(s));
+        const members = remaining.slice(0, 50).map((s) => {
+          const m = this._getSocketMeta(s) || {};
+          return {
+            label: String(m.label || "member").slice(0, 40),
+            role: m.role === "viewer" ? "viewer" : "editor",
+            activeDay: m.activeDay ?? null,
+            editingKey: m.editingKey || null,
+          };
+        });
+        const presenceJson = JSON.stringify({
+          type: "presence",
+          channel: ch,
+          count: remaining.length,
+          members,
+          ts: new Date().toISOString(),
+        });
+        for (const ws of remaining) {
+          try { ws.send(presenceJson); } catch { /* ignore */ }
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, kicked }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -608,4 +701,5 @@ export {
   WS_TICKET_TTL_MS,
   notifyTripRoomOps,
   notifyTripRoomRevision,
+  notifyTripRoomMemberRevoked,
 };

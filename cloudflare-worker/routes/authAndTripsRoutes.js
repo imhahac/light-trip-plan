@@ -44,6 +44,7 @@ import {
   sendResendEmail,
   dispatchDailyNotifyForChannel,
   notifyTripRoomOps,
+  notifyTripRoomMemberRevoked,
 } from "../lib/notifyAndDurable.js";
 
 export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json }) {
@@ -451,10 +452,23 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       if (!targetUser) return json({ error: "找不到該 Email 對應之已註冊用戶" }, 404);
 
       if (request.method === "DELETE") {
+        // 禁止移除行程原始擁有者（避免成為無主孤兒行程）
+        const tripRow = await env.TRIPS_DB.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(channel).first();
+        if (tripRow?.owner_id && tripRow.owner_id === targetUser.id) {
+          return json({ error: "無法移除行程擁有者 (400)" }, 400);
+        }
         await env.TRIPS_DB.prepare("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?").bind(channel, targetUser.id).run();
+        await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id);
+        auditLog("trip_member_removed", { channel, removedUserId: targetUser.id, actor: auth.userId || auth.keyId || "master" });
         return json({ success: true, removedUserId: targetUser.id });
       }
       const role = ["owner", "editor", "viewer"].includes(body.role) ? body.role : "editor";
+      if (role !== "owner") {
+        const tripRow = await env.TRIPS_DB.prepare("SELECT owner_id FROM trips WHERE id = ?").bind(channel).first();
+        if (tripRow?.owner_id && tripRow.owner_id === targetUser.id) {
+          return json({ error: "無法降級行程原始擁有者角色 (400)" }, 400);
+        }
+      }
       await env.TRIPS_DB.prepare(
         `INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`

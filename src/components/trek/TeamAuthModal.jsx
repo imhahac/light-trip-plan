@@ -30,7 +30,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { CONFIG } from '../../constants/config';
-import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
+import { getStoredApiSyncConfig, getLastSyncedRevision } from '../../services/api/ingestApiService';
 import {
     resolveTeamApiBaseUrl,
     fetchTeamAuthMe,
@@ -60,12 +60,13 @@ export default function TeamAuthModal({
     initialInviteChannel = '',
 }) {
     const { t } = useI18n();
-    const { activeTrip } = useTrek();
+    const { activeTrip, trips = [] } = useTrek();
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
     const [apiUrl, setApiUrl] = useState(() => resolveTeamApiBaseUrl());
     const [inviteCode, setInviteCode] = useState('');
     const [email, setEmail] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [clearSyncedOnLogout, setClearSyncedOnLogout] = useState(false);
     const [magicLinkSentMsg, setMagicLinkSentMsg] = useState('');
     const [debugMagicToken, setDebugMagicToken] = useState('');
 
@@ -108,6 +109,7 @@ export default function TeamAuthModal({
         setMagicLinkSentMsg('');
         setDebugMagicToken('');
         setInviteAuthHint('');
+        setClearSyncedOnLogout(false);
     }, [isOpen, activeTrip?.syncChannel, initialInviteCode]);
 
     const loadInvites = useCallback(async () => {
@@ -253,6 +255,12 @@ export default function TeamAuthModal({
     };
 
     const handleLogout = async () => {
+        const shouldPurge = clearSyncedOnLogout;
+        const syncedChannels = shouldPurge
+            ? (trips || [])
+                .map((tr) => String(tr?.syncChannel || '').trim())
+                .filter((ch) => ch && getLastSyncedRevision(ch) > 0)
+            : [];
         await logoutTeamSession({ endpointUrl: apiUrl });
         setInvites([]);
         setMembers([]);
@@ -260,8 +268,15 @@ export default function TeamAuthModal({
         setAdminTokenVerified(false);
         setShowAdminToken(false);
         setInviteAuthHint('');
+        setClearSyncedOnLogout(false);
         onTeamUserChange?.(null);
-        toast.info('已登出團隊帳號');
+        if (syncedChannels.length > 0 && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
+                detail: { channels: syncedChannels, reason: 'logout_cleanup' },
+            }));
+        } else {
+            toast.info('已登出團隊帳號');
+        }
     };
 
     const handleRefreshMe = async () => {
@@ -466,6 +481,18 @@ export default function TeamAuthModal({
                                 <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                                     {t('teamAuth.signedInHint')}
                                 </p>
+
+                                <label className="flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 cursor-pointer">
+                                    <input
+                                        type="checkbox"
+                                        checked={clearSyncedOnLogout}
+                                        onChange={(e) => setClearSyncedOnLogout(e.target.checked)}
+                                        className="rounded text-rose-600 mt-0.5"
+                                    />
+                                    <span className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                                        {t('teamAuth.logoutClearSyncedLabel')}
+                                    </span>
+                                </label>
 
                                 <div className="flex justify-end">
                                     <button
@@ -829,14 +856,16 @@ export default function TeamAuthModal({
                                                 }`}>
                                                 {m.role}
                                             </span>
-                                            <button
-                                                type="button"
-                                                onClick={() => handleRemoveMember(m.email)}
-                                                className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
-                                                title={t('teamAuth.removeMemberTitle')}
-                                            >
-                                                <Trash2 className="w-3.5 h-3.5" />
-                                            </button>
+                                            {m.role !== 'owner' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => handleRemoveMember(m.email)}
+                                                    className="p-1.5 rounded-lg hover:bg-rose-50 text-rose-600"
+                                                    title={t('teamAuth.removeMemberTitle')}
+                                                >
+                                                    <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                            )}
                                         </div>
                                     </div>
                                 ))}

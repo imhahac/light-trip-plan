@@ -586,6 +586,7 @@
   "teamAuth.inviteTokenNote": "Cloudflare Worker の Master API_SECRET_TOKEN を入力し（サブキー ltp_sk_ は不可）、「読み込み」または Enter を押してください。",
   "teamAuth.loadBtn": "読込",
   "teamAuth.logout": "ログアウト",
+  "teamAuth.logoutClearSyncedLabel": "ログアウト時に端末のクラウド同期コピーも削除する（共有PCで推奨・ローカル専用下書きは保持）",
   "teamAuth.magicLinkHint": "15 分間有効・1 回限りのログインリンクを送信します（15 分以内に最大 2 通まで）。",
   "teamAuth.maxUsesPlaceholder": "上限",
   "teamAuth.maxUsesTitle": "利用上限人数",

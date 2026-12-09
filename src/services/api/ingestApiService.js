@@ -137,7 +137,9 @@ export async function pullFromIngestApi({
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.error || `API 讀取失敗 (HTTP ${res.status})`);
+        const err = new Error(data.error || `API 讀取失敗 (HTTP ${res.status})`);
+        err.status = res.status;
+        throw err;
     }
     return data;
 }
@@ -742,6 +744,7 @@ export function connectTripRealtime({
     onPresence,
     onRevisionBumped,
     onOpApplied,
+    onMemberRevoked,
     onStatusChange,
 }) {
     let closed = false;
@@ -817,15 +820,24 @@ export function connectTripRealtime({
                         onOpApplied?.(msg);
                     } else if (msg?.type === 'revision_bumped') {
                         onRevisionBumped?.(msg);
+                    } else if (msg?.type === 'member_revoked') {
+                        closed = true;
+                        onMemberRevoked?.(msg);
+                        cleanupSocket();
                     }
                 } catch {
                     // ignore non-JSON frame
                 }
             };
-            ws.onclose = () => {
+            ws.onclose = (ev) => {
                 cleanupSocket();
                 onStatusChange?.('disconnected');
                 onPresence?.(0, []);
+                if (ev?.code === 4003) {
+                    closed = true;
+                    onMemberRevoked?.({ type: 'member_revoked', channel });
+                    return;
+                }
                 scheduleReconnect();
             };
             ws.onerror = () => {

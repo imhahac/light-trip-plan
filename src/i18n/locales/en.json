@@ -586,6 +586,7 @@
   "teamAuth.inviteTokenNote": "Enter the Cloudflare Worker Master API_SECRET_TOKEN (sub-keys ltp_sk_ cannot create invites), then click Load or press Enter.",
   "teamAuth.loadBtn": "Load",
   "teamAuth.logout": "Sign Out",
+  "teamAuth.logoutClearSyncedLabel": "Also clear local cloud-synced trip copies on sign-out (recommended on shared computers; local-only drafts are preserved)",
   "teamAuth.magicLinkHint": "A single-use link valid for 15 minutes will be emailed to you (max 2 emails per 15 min).",
   "teamAuth.maxUsesPlaceholder": "Max",
   "teamAuth.maxUsesTitle": "Max uses",
