@@ -363,35 +363,63 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
 
     const activeStartDate = options.activeTrip?.startDate || '';
 
-    // 永遠從 tickets / hotels / activities / days / dayPlans / reservations / expenses 推導日期與後備中繼資訊，
-    // 即使 data.trip 存在（例如 D1 僅回傳 { title } 缺 startDate/endDate），也能自動補齊真實起訖日避免退化成今天 (1天0夜)
+    // 分層推導旅程真實起訖日：
+    // Priority 1：行程專屬 days / dayPlans 的明確日期（最準確，不受多趟機票/飯店污染）
+    // Priority 2：行程專屬 activities / reservations 日期
+    // Priority 3：僅當上述皆無日期時，才回退至全域 tickets / hotels（相容舊版純機票 JSON）
     const inferredTripMeta = (() => {
-        const allDates = [];
-        (tickets || []).forEach((t) => {
-            if (t.outboundDate) allDates.push(t.outboundDate);
-            if (t.outboundArrivalDate) allDates.push(t.outboundArrivalDate);
-            if (t.inboundDate) allDates.push(t.inboundDate);
-            if (t.inboundArrivalDate) allDates.push(t.inboundArrivalDate);
-        });
-        (hotels || []).forEach((h) => {
-            if (h.checkIn) allDates.push(h.checkIn);
-            if (h.checkOut) allDates.push(h.checkOut);
-        });
-        (activities || []).forEach((a) => {
-            if (a.startDate) allDates.push(a.startDate);
-            if (a.endDate) allDates.push(a.endDate);
-        });
+        const dayPlanDates = [];
         [...(Array.isArray(data.days) ? data.days : []), ...(Array.isArray(data.dayPlans) ? data.dayPlans : [])].forEach((d) => {
             const ds = toDateOnly(d?.date || '');
-            if (ds) allDates.push(ds);
+            if (ds) dayPlanDates.push(ds);
+        });
+
+        const activityDates = [];
+        (activities || []).forEach((a) => {
+            if (a.startDate) activityDates.push(a.startDate);
+            if (a.endDate) activityDates.push(a.endDate);
         });
         (Array.isArray(data.reservations) ? data.reservations : []).forEach((r) => {
             const sd = toDateOnly(r?.startDate || r?.checkInDate || r?.accommodationDetails?.checkInDate || '');
             const ed = toDateOnly(r?.endDate || r?.checkOutDate || r?.accommodationDetails?.checkOutDate || '');
-            if (sd) allDates.push(sd);
-            if (ed) allDates.push(ed);
+            if (sd) activityDates.push(sd);
+            if (ed) activityDates.push(ed);
         });
-        const validDates = allDates.filter(Boolean).sort();
+
+        const globalBookingDates = [];
+        (tickets || []).forEach((t) => {
+            if (t.outboundDate) globalBookingDates.push(t.outboundDate);
+            if (t.outboundArrivalDate) globalBookingDates.push(t.outboundArrivalDate);
+            if (t.inboundDate) globalBookingDates.push(t.inboundDate);
+            if (t.inboundArrivalDate) globalBookingDates.push(t.inboundArrivalDate);
+        });
+        (hotels || []).forEach((h) => {
+            if (h.checkIn) globalBookingDates.push(h.checkIn);
+            if (h.checkOut) globalBookingDates.push(h.checkOut);
+        });
+
+        let pickedDates = [];
+        if (dayPlanDates.length > 0) {
+            pickedDates = dayPlanDates;
+        } else if (activityDates.length > 0) {
+            const sortedActs = activityDates.filter(Boolean).sort();
+            const actMin = sortedActs[0];
+            const actMax = sortedActs[sortedActs.length - 1];
+            pickedDates = [...sortedActs];
+            // 僅納入與本趟活動日期區間有重疊的機票起訖日（排除其他月份的歷史／未來趟次）
+            (tickets || []).forEach((t) => {
+                const tStart = t.outboundDate || t.outboundArrivalDate || '';
+                const tEnd = t.inboundArrivalDate || t.inboundDate || tStart;
+                if (!tStart || !tEnd) return;
+                const span = calcDayDiff(tStart, tEnd);
+                if (span !== null && span >= 0 && span <= 45 && tStart <= actMax && tEnd >= actMin) {
+                    pickedDates.push(tStart, tEnd);
+                }
+            });
+        } else {
+            pickedDates = globalBookingDates;
+        }
+        const validDates = pickedDates.filter(Boolean).sort();
 
         const labelValues = tripLabels
             ? Object.values(tripLabels).map((v) => String(v || '').trim()).filter(Boolean)
@@ -426,13 +454,22 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         };
     })();
 
-    const hasExplicitStart = Boolean(data.trip && typeof data.trip === 'object' && toDateOnly(data.trip.startDate || ''));
-    const hasExplicitEnd = Boolean(data.trip && typeof data.trip === 'object' && toDateOnly(data.trip.endDate || ''));
+    const rawTripStart = data.trip && typeof data.trip === 'object' ? toDateOnly(data.trip.startDate || '') : '';
+    const rawTripEnd = data.trip && typeof data.trip === 'object' ? toDateOnly(data.trip.endDate || '') : '';
+    const rawTripIsCollapsed = !rawTripStart || !rawTripEnd || rawTripStart === rawTripEnd;
+    const inferredIsMultiDay = Boolean(
+        inferredTripMeta?.startDate && inferredTripMeta?.endDate && inferredTripMeta.endDate > inferredTripMeta.startDate
+    );
+    // 若雲端 data.trip 的日期為空或退化成單日 (startDate === endDate，例如 2026-12-08 ~ 2026-12-08)，
+    // 但實際機票/飯店/活動跨越多天 (如 2026-12-23 ~ 2027-01-03)，強制以真實多日範圍自癒
+    const shouldHealCollapsedTrip = rawTripIsCollapsed && inferredIsMultiDay;
+    const hasExplicitStart = Boolean(rawTripStart && !shouldHealCollapsedTrip);
+    const hasExplicitEnd = Boolean(rawTripEnd && !shouldHealCollapsedTrip);
     const tripMeta = data.trip && typeof data.trip === 'object'
         ? {
             title: String(data.trip.title || '').trim() || inferredTripMeta?.title || '',
-            startDate: toDateOnly(data.trip.startDate || '') || inferredTripMeta?.startDate || '',
-            endDate: toDateOnly(data.trip.endDate || '') || inferredTripMeta?.endDate || '',
+            startDate: (shouldHealCollapsedTrip ? inferredTripMeta.startDate : (rawTripStart || inferredTripMeta?.startDate)) || '',
+            endDate: (shouldHealCollapsedTrip ? inferredTripMeta.endDate : (rawTripEnd || inferredTripMeta?.endDate)) || '',
             baseCurrency: data.trip.baseCurrency || inferredTripMeta?.baseCurrency || 'TWD',
             budget: Number(data.trip.budget) || inferredTripMeta?.budget || 0,
             destination: data.trip.destination || inferredTripMeta?.destination || '',
@@ -703,12 +740,14 @@ export async function executeUnifiedJsonImport({
         } else if (normalized.trip && activeTrip) {
             const shouldUpdateTitle = mode === 'replace' || !normalized.trip.isInferred || !activeTrip.title || activeTrip.title === '新旅程';
             const datesWereInferred = Boolean(normalized.trip.isInferred || normalized.trip.datesInferred);
-            const activeIsCollapsed = !activeTrip.startDate || !activeTrip.endDate || activeTrip.startDate === activeTrip.endDate;
-            const incomingIsMultiDay = Boolean(
-                normalized.trip.startDate && normalized.trip.endDate && normalized.trip.endDate > normalized.trip.startDate
+            const activeSpan = calcDayDiff(activeTrip.startDate, activeTrip.endDate);
+            const incomingSpan = calcDayDiff(normalized.trip.startDate, normalized.trip.endDate);
+            const activeIsAbnormal = !activeTrip.startDate || !activeTrip.endDate || activeTrip.startDate === activeTrip.endDate || (activeSpan !== null && activeSpan > 60);
+            const incomingIsNormalMultiDay = Boolean(
+                incomingSpan !== null && incomingSpan >= 1 && incomingSpan <= 60
             );
-            // 單筆 PATCH 推導出的單日日期不可覆蓋既有多年/多日行程；但若既有行程缺日期或退化成 1 天 0 夜，則以多日推導日期自動自癒
-            const shouldUpdateDates = mode === 'replace' || !datesWereInferred || (activeIsCollapsed && incomingIsMultiDay);
+            // 單筆 PATCH 推導出的單日日期不可覆蓋既有正常多日行程；但若既有行程退化成 1 天或異常跨逾 60 天（多趟機票污染），自動自癒
+            const shouldUpdateDates = mode === 'replace' || !datesWereInferred || (activeIsAbnormal && incomingIsNormalMultiDay);
             const nextTrip = {
                 ...activeTrip,
                 ...(shouldUpdateTitle && normalized.trip.title ? { title: normalized.trip.title } : {}),

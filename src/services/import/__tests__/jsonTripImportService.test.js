@@ -423,5 +423,39 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(healedPlaces).toHaveLength(2);
         expect(healedPlaces.find((p) => p.name.includes('羽田T3'))?.dayIndex).toBe(0);
         expect(healedPlaces.find((p) => p.name.includes('日本橋老舖'))?.dayIndex).toBe(1);
+
+        // 3. 即使雲端 data.trip 本身被寫壞成單日 (2026-12-08 ~ 2026-12-08)，只要機票/飯店/活動跨多日仍應自動自癒
+        const corruptedCloudPayload = JSON.stringify({
+            trip: { title: '2026 Tokyo 聖誕跨年', startDate: '2026-12-08', endDate: '2026-12-08' },
+            tickets: [
+                { id: 't1', airline: 'China Airlines', outboundDate: '2026-12-23', inboundDate: '2027-01-03', departRegion: 'TSA', returnRegion: 'HND' },
+            ],
+            activities: [
+                { id: 'act-1', title: '羽田T3→東日本橋直達電車', startDate: '2026-12-23', time: '22:30' },
+                { id: 'act-2', title: '日本橋老舖 & 銀座旗艦店', startDate: '2026-12-24', time: '10:00' },
+            ],
+        });
+        const parsedCorrupted = parseUnifiedJsonInput(corruptedCloudPayload, { activeTrip: staleTrip });
+        expect(parsedCorrupted.normalized.trip.startDate).toBe('2026-12-23');
+        expect(parsedCorrupted.normalized.trip.endDate).toBe('2027-01-03');
+        expect(parsedCorrupted.normalized.places[0].dayIndex).toBe(0);
+        expect(parsedCorrupted.normalized.places[1].dayIndex).toBe(1);
+
+        // 4. 當全域 tickets/hotels 含多趟其他月份旅程 (2026-10-16 ~ 2027-03-14)，應優先使用本趟 dayPlans/activities (12/23~01/03) 不被拉成 150 天
+        const multiTripGlobalPayload = JSON.stringify({
+            trip: { title: '2026 Tokyo 聖誕跨年' },
+            tickets: [
+                { id: 't_oct', airline: 'BR', outboundDate: '2026-10-16', inboundDate: '2026-10-22', departRegion: 'TPE', returnRegion: 'NRT' },
+                { id: 't_dec', airline: 'CI', outboundDate: '2026-12-23', inboundDate: '2027-01-03', departRegion: 'TSA', returnRegion: 'HND' },
+                { id: 't_mar', airline: 'JL', outboundDate: '2027-03-10', inboundDate: '2027-03-14', departRegion: 'TSA', returnRegion: 'HND' },
+            ],
+            activities: [
+                { id: 'act-1', title: '羽田T3→東日本橋', startDate: '2026-12-23', time: '22:30' },
+                { id: 'act-2', title: '成田返台', startDate: '2027-01-03', time: '14:00' },
+            ],
+        });
+        const parsedMulti = parseUnifiedJsonInput(multiTripGlobalPayload);
+        expect(parsedMulti.normalized.trip.startDate).toBe('2026-12-23');
+        expect(parsedMulti.normalized.trip.endDate).toBe('2027-01-03');
     });
 });

@@ -374,7 +374,7 @@ function AppContent() {
                 if (targetId) {
                     const tripRow = await db.get(STORES.TRIPS, targetId);
                     if (tripRow && tripRow.syncChannel !== channel) {
-                        await db.put(STORES.TRIPS, { ...tripRow, syncChannel: channel });
+                        await withRemoteSyncGuard(() => db.put(STORES.TRIPS, { ...tripRow, syncChannel: channel }));
                     }
                 }
                 setLastSyncedRevision(channel, res.revision || 0);
@@ -513,7 +513,14 @@ function AppContent() {
         if (!targetChannel) return;
 
         hasAutoPulledRef.current = true;
-        const sinceRev = getLastSyncedRevision(targetChannel);
+        // 若目前旅程日期異常（退化成 1 天 0 夜或異常超過 60 天），強制全量重拉以觸發日期與景點自癒
+        const activeSpanDays = (activeTrip?.startDate && activeTrip?.endDate)
+            ? Math.round((new Date(`${activeTrip.endDate}T00:00:00Z`) - new Date(`${activeTrip.startDate}T00:00:00Z`)) / 86400000)
+            : 0;
+        const isAbnormalSpan = Boolean(
+            activeTrip && (!activeTrip.startDate || !activeTrip.endDate || activeTrip.startDate === activeTrip.endDate || activeSpanDays > 60)
+        );
+        const sinceRev = isAbnormalSpan ? -1 : getLastSyncedRevision(targetChannel);
 
         (async () => {
             try {
