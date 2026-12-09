@@ -2401,5 +2401,33 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
     });
     expect(mediaListDenied.status).toBe(403);
+
+    // 14. /api/v1/channels?meta=true 回傳 authRole，且即使無 trip_members 紀錄仍納入 trips.owner_id 擁有之歷史行程
+    await env.TRIPS_DB.prepare(
+      `INSERT OR REPLACE INTO trips (id, owner_id, title, legacy_channel, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    ).bind("past-osaka-2025", ownerAuth.user.id, "2025 Osaka 歷史旅程", "past-osaka-2025", new Date().toISOString(), new Date().toISOString()).run();
+
+    const ownerChRes = await (await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    })).json();
+    expect(ownerChRes.authRole).toBe("user");
+    expect((ownerChRes.items || []).some((i) => i.channel === "past-osaka-2025")).toBe(true);
+
+    const adminChRes = await (await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(adminChRes.authRole).toBe("admin");
+    expect((adminChRes.items || []).some((i) => i.channel === "past-osaka-2025")).toBe(true);
+
+    // 15. authGuard 支援以 legacy_channel 查詢 trips（當 id 與 legacy_channel 不同時仍可正常授權）
+    await env.TRIPS_DB.prepare(
+      `INSERT OR REPLACE INTO trips (id, owner_id, title, legacy_channel, revision, created_at, updated_at)
+       VALUES (?, ?, ?, ?, 1, ?, ?)`
+    ).bind("trip_uuid_legacy_1", ownerAuth.user.id, "2024 Kyoto Legacy", "kyoto-2024", new Date().toISOString(), new Date().toISOString()).run();
+    const legacyCheckRes = await req("/api/v1/ingest?channel=kyoto-2024", {
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    });
+    expect(legacyCheckRes.status).toBe(200);
   });
 });

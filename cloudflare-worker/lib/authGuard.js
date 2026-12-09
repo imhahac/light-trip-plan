@@ -61,8 +61,8 @@ export async function checkTripMemberAccess(env, auth, channel, requiredPermissi
   }
 
   let trip = await env.TRIPS_DB.prepare(
-    "SELECT id, owner_id FROM trips WHERE id = ?"
-  ).bind(channel).first();
+    "SELECT id, owner_id FROM trips WHERE id = ? OR legacy_channel = ? LIMIT 1"
+  ).bind(channel, channel).first();
 
   if (!trip) {
     // F-02 修復：若舊 channels 表或尚未懶遷移的 KV 空間已存在同名歷史頻道，嚴禁一般用戶自動搶佔成為 owner
@@ -125,7 +125,7 @@ export async function checkTripMemberAccess(env, auth, channel, requiredPermissi
   }
   const member = await env.TRIPS_DB.prepare(
     "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ?"
-  ).bind(channel, auth.userId).first();
+  ).bind(trip.id, auth.userId).first();
   if (!member) {
     return { allowed: false, status: 403, error: `權限不足：您無權存取旅程「${channel}」(403)` };
   }

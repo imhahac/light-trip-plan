@@ -236,21 +236,32 @@ export async function listRemoteChannels({
     endpointUrl = DEFAULT_WORKER_BASE,
     apiToken = '',
     withMeta = true,
+    fallbackToCookieOn401 = false,
+    fallbackToken = '',
 } = {}) {
     if (isEffectivelyOffline()) {
         return { channels: [], items: [], offline: true };
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     if (!base) return { channels: [], items: [] };
-    const headers = apiToken ? buildAuthHeaders(apiToken) : {};
     const url = `${base}/api/v1/channels${withMeta ? '?meta=true' : ''}`;
 
-    const res = await fetch(url, {
-        method: 'GET',
-        credentials: 'include',
-        headers,
-    });
-    const data = await res.json().catch(() => ({}));
+    const doFetch = async (tokenStr) => {
+        const headers = tokenStr ? buildAuthHeaders(tokenStr) : {};
+        const r = await fetch(url, {
+            method: 'GET',
+            credentials: 'include',
+            headers,
+        });
+        const d = await r.json().catch(() => ({}));
+        return { res: r, data: d };
+    };
+
+    let { res, data } = await doFetch(apiToken);
+    if (res.status === 401 && apiToken && fallbackToCookieOn401) {
+        const retryToken = fallbackToken && fallbackToken !== apiToken ? fallbackToken : '';
+        ({ res, data } = await doFetch(retryToken));
+    }
     if (!res.ok) {
         const err = new Error(data.error || `讀取雲端旅程清單失敗 (HTTP ${res.status})`);
         err.status = res.status;
@@ -262,6 +273,7 @@ export async function listRemoteChannels({
         : channels.map((ch) => ({ channel: ch, title: '', startDate: '', endDate: '', revision: 0, updatedAt: null }));
     return {
         storageEngine: data.storageEngine || 'd1-hybrid',
+        authRole: data.authRole || null,
         channels,
         items,
     };

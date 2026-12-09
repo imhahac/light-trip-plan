@@ -18,6 +18,34 @@ export function resolveTeamApiBaseUrl(explicitUrl = '') {
     return raw.replace(/\/+$/, '');
 }
 
+/**
+ * 統一解析雲端同步認證上下文（全站 SSOT）：
+ * - 若本機已配置 API Token（Master / Sub-Key），優先作為 apiToken 以保留擁有者對歷史行程之存取權
+ * - 否則使用團隊帳號 JWT（跨網域）或 First-Party HttpOnly Cookie Session（同網域）
+ */
+export function resolveSyncAuthContext({ explicitEndpointUrl = '', overrideTeamUser = undefined } = {}) {
+    const cfg = getStoredApiSyncConfig();
+    const endpointUrl = resolveTeamApiBaseUrl(explicitEndpointUrl || cfg?.endpointUrl || '');
+    const storedApiToken = String(cfg?.apiToken || '').trim();
+    const teamJwt = getStoredTeamJwt().trim();
+    const teamUser = overrideTeamUser !== undefined ? overrideTeamUser : getStoredTeamUser();
+    const hasTeamSession = Boolean(teamUser || teamJwt);
+    const apiToken = storedApiToken || (hasTeamSession ? teamJwt : '');
+    const hasAuth = Boolean(apiToken || hasTeamSession);
+    const authCacheKey = `${endpointUrl}|${storedApiToken ? `tok:${storedApiToken.slice(0, 6)}:${storedApiToken.length}` : 'notok'}|${teamUser?.id || teamUser?.email || (teamJwt ? 'jwt' : 'anon')}`;
+    return {
+        cfg,
+        endpointUrl,
+        storedApiToken,
+        teamJwt,
+        teamUser,
+        hasTeamSession,
+        apiToken,
+        hasAuth,
+        authCacheKey,
+    };
+}
+
 export function getStoredTeamJwt() {
     try {
         if (typeof sessionStorage === 'undefined') return '';

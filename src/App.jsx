@@ -31,6 +31,7 @@ import {
 import {
     verifyEmailMagicLink,
     resolveTeamApiBaseUrl,
+    resolveSyncAuthContext,
     getStoredTeamJwt,
     getStoredTeamUser,
     acceptTripInvite,
@@ -334,9 +335,7 @@ function AppContent() {
             // 防止邀請登入同時觸發 team-auth-changed 與 joined-trip-channel 造成併發重複建檔
             if (joiningChannelsRef.current.has(normCh)) return;
             joiningChannelsRef.current.add(normCh);
-            const cfg = getStoredApiSyncConfig();
-            const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
-            const apiToken = (getStoredTeamJwt() || cfg.apiToken || '').trim();
+            const { endpointUrl, apiToken } = resolveSyncAuthContext();
             if (!endpointUrl) {
                 joiningChannelsRef.current.delete(normCh);
                 return;
@@ -450,17 +449,16 @@ function AppContent() {
         let syncing = false;
         const syncAuthorizedTeamTrips = async () => {
             if (syncing) return;
-            const teamUser = getStoredTeamUser();
-            const teamJwt = getStoredTeamJwt().trim();
-            if (!teamUser && !teamJwt) return;
-            const endpointUrl = resolveTeamApiBaseUrl();
-            if (!endpointUrl || isEffectivelyOffline()) return;
+            const { endpointUrl, apiToken: effectiveToken, storedApiToken, teamJwt, teamUser, hasTeamSession, hasAuth } = resolveSyncAuthContext();
+            if (!endpointUrl || !hasAuth || isEffectivelyOffline()) return;
             syncing = true;
             try {
                 const listRes = await listRemoteChannels({
                     endpointUrl,
-                    apiToken: teamJwt,
+                    apiToken: effectiveToken,
                     withMeta: true,
+                    fallbackToCookieOn401: Boolean(storedApiToken && hasTeamSession),
+                    fallbackToken: teamJwt,
                 });
                 if (listRes?.offline) return;
                 const remoteItems = Array.isArray(listRes?.items) ? listRes.items : [];
@@ -471,8 +469,8 @@ function AppContent() {
                 const db = await getDB();
                 const localTrips = await db.getAll(STORES.TRIPS);
 
-                // 第 2 層對帳：僅針對一般用戶且「曾成功同步過 (rev > 0)」的雲端頻道，若已不在授權清單內立即自動淨化
-                if (teamUser?.role === 'user') {
+                // 第 2 層對帳：以伺服器驗證回報的 authRole === 'user' 為唯一依據（Master Token 回 'admin'、Sub-Key 回 'subkey' 皆絕不誤刪）
+                if (listRes?.authRole === 'user' && teamUser?.role === 'user') {
                     const revokedChannels = localTrips
                         .map((tr) => String(tr?.syncChannel || '').trim())
                         .filter((ch) => ch && getLastSyncedRevision(ch) > 0 && !allowedSet.has(ch.toLowerCase()));
@@ -484,6 +482,11 @@ function AppContent() {
                 }
 
                 if (remoteItems.length === 0) return;
+
+                // 若為擁有者裝置（admin）且本機已有旅程，不自動強拉並切換歷史行程，交由「☁️ 雲端其他旅程」按需選取
+                if (listRes?.authRole === 'admin' && localTrips.length > 0) {
+                    return;
+                }
 
                 const localChannelSet = new Set(
                     localTrips.map((tr) => String(tr.syncChannel || '').trim().toLowerCase()).filter(Boolean)
@@ -565,11 +568,8 @@ function AppContent() {
     // R-01 防護：若目前 activeTrip 為「純本地未綁定草稿」，直接略過自動拉取，絕不把舊頻道覆蓋進草稿
     useEffect(() => {
         if (isLoading || isSharedView || hasAutoPulledRef.current) return;
-        const cfg = getStoredApiSyncConfig();
-        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg.apiToken || '').trim();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
-        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || cfg.autoPullOnLoad === false) return;
+        const { cfg, endpointUrl, storedApiToken, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext();
+        if (!endpointUrl || !hasAuth || cfg.autoPullOnLoad === false) return;
         const targetChannel = activeTrip
             ? String(activeTrip.syncChannel || '').trim()
             : String(cfg.channel || '').trim();
@@ -616,7 +616,7 @@ function AppContent() {
             } catch (err) {
                 logger.warn('[AutoPull] Failed to sync from ingest API:', err?.message || err);
                 const currentUser = getStoredTeamUser();
-                if (err?.status === 403 && currentUser?.role === 'user' && !isEffectivelyOffline()) {
+                if (err?.status === 403 && !storedApiToken && currentUser?.role === 'user' && !isEffectivelyOffline()) {
                     window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
                         detail: { channel: targetChannel, reason: 'http_403' },
                     }));

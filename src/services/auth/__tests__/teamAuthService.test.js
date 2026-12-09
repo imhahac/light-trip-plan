@@ -13,8 +13,11 @@ import {
     removeTripMember,
     getStoredTeamJwt,
     getStoredTeamUser,
+    setStoredTeamSession,
     clearStoredTeamSession,
+    resolveSyncAuthContext,
 } from '../teamAuthService';
+import { saveApiSyncConfig, listRemoteChannels } from '../../api/ingestApiService';
 
 describe('teamAuthService (v4.0 Multi-Tenant Auth & RBAC)', () => {
     const originalFetch = globalThis.fetch;
@@ -160,5 +163,47 @@ describe('teamAuthService (v4.0 Multi-Tenant Auth & RBAC)', () => {
         const me = await fetchTeamAuthMe({ endpointUrl: 'https://trip-api.imcloud.dev' });
         expect(me.authenticated).toBe(true);
         expect(me.user.role).toBe('admin');
+    });
+
+    it('resolveSyncAuthContext prefers storedApiToken, changes authCacheKey on identity switch, and listRemoteChannels falls back to Cookie on 401', async () => {
+        saveApiSyncConfig({ endpointUrl: 'https://trip-api.imcloud.dev', apiToken: 'master_secret_123' });
+        setStoredTeamSession({ accessToken: 'jwt.user.a', user: { id: 'usr_a', email: 'a@example.com', role: 'user' } });
+
+        const ctxA = resolveSyncAuthContext();
+        expect(ctxA.apiToken).toBe('master_secret_123');
+        expect(ctxA.hasAuth).toBe(true);
+
+        setStoredTeamSession({ accessToken: 'jwt.user.b', user: { id: 'usr_b', email: 'b@example.com', role: 'user' } });
+        const ctxB = resolveSyncAuthContext();
+        expect(ctxB.authCacheKey).not.toBe(ctxA.authCacheKey);
+
+        // Stale apiToken gets 401 -> automatic fallback retry with Cookie/fallbackToken
+        globalThis.fetch = vi.fn()
+            .mockResolvedValueOnce({
+                ok: false,
+                status: 401,
+                json: async () => ({ error: 'Invalid token' }),
+            })
+            .mockResolvedValueOnce({
+                ok: true,
+                status: 200,
+                json: async () => ({ success: true, authRole: 'user', channels: ['tokyo-2026'], items: [{ channel: 'tokyo-2026' }] }),
+            });
+
+        const res = await listRemoteChannels({
+            endpointUrl: 'https://trip-api.imcloud.dev',
+            apiToken: 'stale_subkey_token',
+            withMeta: true,
+            fallbackToCookieOn401: true,
+            fallbackToken: '',
+        });
+        expect(res.authRole).toBe('user');
+        expect(res.channels).toEqual(['tokyo-2026']);
+        expect(globalThis.fetch).toHaveBeenCalledTimes(2);
+        // Second call should NOT send stale Authorization header
+        const secondCallHeaders = globalThis.fetch.mock.calls[1][1].headers;
+        expect(secondCallHeaders.Authorization).toBeUndefined();
+
+        saveApiSyncConfig({ endpointUrl: '', apiToken: '' });
     });
 });

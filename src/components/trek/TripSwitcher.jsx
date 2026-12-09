@@ -22,13 +22,12 @@ import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripS
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { suggestSyncChannel, sanitizeChannelSlug, isValidSyncChannel } from '../../utils/channelSlug';
 import {
-    getStoredApiSyncConfig,
     listRemoteChannels,
     pullFromIngestApi,
     pushToIngestApi,
     setLastSyncedRevision,
 } from '../../services/api/ingestApiService';
-import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { parseUnifiedJsonInput, executeUnifiedJsonImport, buildFullJsonExport } from '../../services/import/jsonTripImportService';
 import { tripRepo, withRemoteSyncGuard } from '../../services/db';
@@ -63,7 +62,7 @@ export default function TripSwitcher() {
     const [cloudTrips, setCloudTrips] = useState([]);
     const [isLoadingCloudTrips, setIsLoadingCloudTrips] = useState(false);
     const [importingChannel, setImportingChannel] = useState('');
-    const cloudCacheRef = useRef({ ts: 0, items: [] });
+    const cloudCacheRef = useRef({ ts: 0, authKey: '', items: [] });
 
     // Create Trip Form
     const [newTitle, setNewTitle] = useState('');
@@ -113,25 +112,28 @@ export default function TripSwitcher() {
     // 展開下拉選單時按需查詢雲端旅程清單（60 秒快取，離線／未認證時靜默略過）
     const fetchCloudTrips = async ({ force = false } = {}) => {
         if (isSharedView || isEffectivelyOffline()) return;
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
-        const hasAuth = Boolean(effectiveToken || hasTeamSession);
+        const { endpointUrl, apiToken: effectiveToken, storedApiToken, teamJwt, hasTeamSession, hasAuth, authCacheKey } = resolveSyncAuthContext();
         if (!endpointUrl || !hasAuth) {
+            cloudCacheRef.current = { ts: 0, authKey: '', items: [] };
             setCloudTrips([]);
             return;
         }
         const now = Date.now();
-        if (!force && now - cloudCacheRef.current.ts < 60000 && cloudCacheRef.current.items.length > 0) {
+        if (!force && cloudCacheRef.current.authKey === authCacheKey && now - cloudCacheRef.current.ts < 60000 && cloudCacheRef.current.items.length > 0) {
             setCloudTrips(cloudCacheRef.current.items);
             return;
         }
         setIsLoadingCloudTrips(true);
         try {
-            const res = await listRemoteChannels({ endpointUrl, apiToken: effectiveToken, withMeta: true });
+            const res = await listRemoteChannels({
+                endpointUrl,
+                apiToken: effectiveToken,
+                withMeta: true,
+                fallbackToCookieOn401: Boolean(storedApiToken && hasTeamSession),
+                fallbackToken: teamJwt,
+            });
             const items = Array.isArray(res?.items) ? res.items : [];
-            cloudCacheRef.current = { ts: Date.now(), items };
+            cloudCacheRef.current = { ts: Date.now(), authKey: authCacheKey, items };
             setCloudTrips(items);
         } catch {
             // 靜默降級：不干擾本地旅程切換
@@ -171,10 +173,7 @@ export default function TripSwitcher() {
             return;
         }
 
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const { endpointUrl, apiToken: effectiveToken } = resolveSyncAuthContext();
         if (!endpointUrl) return;
 
         setImportingChannel(ch);
@@ -265,10 +264,8 @@ export default function TripSwitcher() {
 
             // 若開啟雲端同步且在線已認證，背景自動首次推送開通新頻道
             if(resolvedChannel && createdTrip && !isEffectivelyOffline()) {
-            const cfg = getStoredApiSyncConfig();
-            const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-            const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
-            if (endpointUrl && (effectiveToken || getStoredTeamUser())) {
+            const { endpointUrl, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext();
+            if (endpointUrl && hasAuth) {
                 const payload = buildFullJsonExport({ trip: createdTrip });
                 pushToIngestApi({
                     endpointUrl,

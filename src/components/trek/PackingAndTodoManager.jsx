@@ -34,12 +34,11 @@ import { packingRepo, todoRepo, fileRepo } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
 import { uploadLargeFileToDrive } from '../../services/files/gdriveUploadService';
 import {
-    getStoredApiSyncConfig,
     uploadMediaToR2,
     listMediaFromR2,
     deleteMediaFromR2,
 } from '../../services/api/ingestApiService';
-import { resolveTeamApiBaseUrl, getStoredTeamJwt, getStoredTeamUser } from '../../services/auth/teamAuthService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { formatDateWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
 import { useSyncContext } from '../../contexts/SyncContext';
@@ -82,16 +81,13 @@ export default function PackingAndTodoManager() {
     const [uploadProgress, setUploadProgress] = useState(null);
 
     const resolveCloudMediaAuth = useCallback(() => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
-        const apiToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const { endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext();
         const channel = String(activeTrip?.syncChannel || '').trim();
         return {
             endpointUrl,
             apiToken,
             channel,
-            canSync: Boolean(endpointUrl && channel && (apiToken || hasTeamSession)),
+            canSync: Boolean(endpointUrl && channel && hasAuth),
         };
     }, [activeTrip?.syncChannel]);
 

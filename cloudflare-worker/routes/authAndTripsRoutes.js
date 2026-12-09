@@ -687,7 +687,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
 
       const includeMeta = url.searchParams.get("meta") === "true" || url.searchParams.get("meta") === "1";
 
-      // 若為 Team User，先查詢 trip_members 授權清單
+      // 若為 Team User，查詢 trip_members 授權清單與 trips.owner_id 擁有清單
       let userAllowedSet = null;
       if (auth.role === "user") {
         userAllowedSet = new Set();
@@ -700,7 +700,17 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
               if (row?.trip_id) userAllowedSet.add(String(row.trip_id));
             }
           } catch {
-            // trip_members 表尚未建立時回傳空集合（Fail-Closed）
+            // trip_members 表尚未建立時略過
+          }
+          try {
+            const ownedRes = await env.TRIPS_DB.prepare(
+              "SELECT COALESCE(legacy_channel, id) AS ch FROM trips WHERE owner_id = ?"
+            ).bind(auth.userId).all();
+            for (const row of ownedRes?.results || []) {
+              if (row?.ch) userAllowedSet.add(String(row.ch));
+            }
+          } catch {
+            // trips.owner_id 尚未建立時略過
           }
         }
       }
@@ -720,12 +730,13 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
           return json({
             success: true,
             storageEngine: "d1-hybrid",
+            authRole: auth.role,
             channels: items.map((it) => it.channel),
             items,
           });
         }
         const list = (await d1ListChannels(env)).filter(isChannelAllowed);
-        return json({ success: true, storageEngine: "d1-hybrid", channels: list });
+        return json({ success: true, storageEngine: "d1-hybrid", authRole: auth.role, channels: list });
       }
 
       const kvChannels = new Set();
@@ -753,6 +764,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       return json({
         success: true,
         storageEngine: "kv",
+        authRole: auth.role,
         channels: sortedKv,
         ...(includeMeta ? { items: sortedKv.map((channel) => ({ channel, title: "", startDate: "", endDate: "", revision: 0, updatedAt: null })) } : {}),
       });

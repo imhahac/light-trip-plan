@@ -48,8 +48,8 @@ import {
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
 import { placeItemRepo, collabItemRepo, savedTourRepo } from '../../services/db';
-import { getStoredApiSyncConfig, pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
-import { resolveTeamApiBaseUrl, getStoredTeamJwt, getStoredTeamUser } from '../../services/auth/teamAuthService';
+import { pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
@@ -225,12 +225,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     const handleSyncCollab = useCallback(async () => {
         if (!activeTrip?.id) return;
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg.apiToken || '').trim();
+        const { cfg, endpointUrl, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext();
         const channel = (activeTrip?.syncChannel || cfg.channel || 'default').trim() || 'default';
-        if (!endpointUrl || (!effectiveToken && !hasTeamSession)) {
+        if (!endpointUrl || !hasAuth) {
             toast.info('請先登入「👥 團隊登入」或於「匯入匯出 & 手冊 → 雲端 API 同步」設定同步金鑰');
             return;
         }

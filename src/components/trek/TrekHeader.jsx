@@ -66,7 +66,7 @@ import QuickHelpModal from './QuickHelpModal';
 const TeamAuthModal = lazy(() => import('./TeamAuthModal'));
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
-import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveSyncAuthContext, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
@@ -228,13 +228,10 @@ export default function TrekHeader() {
 
     const realtimePullRef = useRef(null);
     realtimePullRef.current = async (targetRev) => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const { cfg, endpointUrl, storedApiToken, apiToken: effectiveToken, hasTeamSession, hasAuth } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
         const targetChannel = boundChannel;
         const targetTripId = activeTrip?.id || null;
-        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel || !targetTripId) return;
+        if (!endpointUrl || !hasAuth || !targetChannel || !targetTripId) return;
         const localRev = getLastSyncedRevision(targetChannel);
         if (targetRev && targetRev <= localRev) return;
         try {
@@ -272,7 +269,7 @@ export default function TrekHeader() {
             }));
             toast.info(`已即時同步雲端最新行程 (v${rev})`);
         } catch (err) {
-            if (err?.status === 403 && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
+            if (err?.status === 403 && !storedApiToken && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
                 window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
                     detail: { channel: targetChannel, reason: 'http_403' },
                 }));
@@ -431,12 +428,9 @@ export default function TrekHeader() {
     };
 
     const handleQuickKvPull = async () => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const { cfg, endpointUrl, storedApiToken, apiToken: effectiveToken, hasTeamSession, hasAuth } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
         const targetChannel = boundChannel;
-        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel) {
+        if (!endpointUrl || !hasAuth || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;
@@ -475,7 +469,7 @@ export default function TrekHeader() {
             toast.success(`已從雲端 (${targetChannel}) 拉取同步完成 (v${rev})`);
             setIsKvMenuOpen(false);
         } catch (err) {
-            if (err?.status === 403 && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
+            if (err?.status === 403 && !storedApiToken && hasTeamSession && teamUser?.role === 'user' && !isEffectivelyOffline()) {
                 window.dispatchEvent(new CustomEvent('treklite:channel-access-revoked', {
                     detail: { channel: targetChannel, reason: 'http_403' },
                 }));
@@ -489,12 +483,9 @@ export default function TrekHeader() {
     };
 
     const handleQuickKvPush = async () => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(teamUser || getStoredTeamUser() || getStoredTeamJwt());
-        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const { endpointUrl, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
         const targetChannel = boundChannel;
-        if (!endpointUrl || (!effectiveToken && !hasTeamSession) || !targetChannel) {
+        if (!endpointUrl || !hasAuth || !targetChannel) {
             setIsKvMenuOpen(false);
             setIsExportModalOpen(true);
             return;

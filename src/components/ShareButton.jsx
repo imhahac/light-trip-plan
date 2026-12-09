@@ -12,9 +12,7 @@ import { createShareSnapshot, buildFilteredShareSnapshot } from '../services/sha
 import { copyToClipboard } from '../utils/clipboard';
 import { getStoredApiSyncConfig, createLiveShareLink } from '../services/api/ingestApiService';
 import {
-    getStoredTeamJwt,
-    getStoredTeamUser,
-    resolveTeamApiBaseUrl,
+    resolveSyncAuthContext,
     createTripInviteLink,
     buildInviteLinkUrl,
 } from '../services/auth/teamAuthService';
@@ -76,13 +74,8 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     };
 
     const handleCreateLiveShare = async () => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser());
-        const teamJwt = getStoredTeamJwt().trim();
-        // 已登入團隊帳號時優先使用團隊 JWT/Cookie，避免本機舊唯讀子金鑰 (ltp_sk_) 覆蓋導致 403
-        const apiToken = hasTeamSession ? teamJwt : (cfg?.apiToken || teamJwt || '').trim();
-        if (!endpointUrl || (!apiToken && !hasTeamSession)) {
+        const { cfg, endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext();
+        if (!endpointUrl || !hasAuth) {
             toast.error(t('shareModal.liveNeedAuth'));
             return;
         }
@@ -118,12 +111,8 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     };
 
     const handleDisableLiveShare = async () => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser());
-        const teamJwt = getStoredTeamJwt().trim();
-        const apiToken = hasTeamSession ? teamJwt : (cfg?.apiToken || teamJwt || '').trim();
-        if (!endpointUrl || (!apiToken && !hasTeamSession)) {
+        const { cfg, endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext();
+        if (!endpointUrl || !hasAuth) {
             toast.error(t('shareModal.liveNeedAuth'));
             return;
         }
@@ -147,12 +136,8 @@ export default function ShareButton({ variant = 'default', className = '' }) {
     };
 
     const handleCreateCollabInvite = async () => {
-        const cfg = getStoredApiSyncConfig();
-        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-        const hasTeamSession = Boolean(getStoredTeamUser());
-        const teamJwt = getStoredTeamJwt().trim();
-        const fallbackToken = (cfg?.apiToken || '').trim();
-        if (!endpointUrl || (!hasTeamSession && !teamJwt && !fallbackToken)) {
+        const { cfg, endpointUrl, storedApiToken, hasAuth } = resolveSyncAuthContext();
+        if (!endpointUrl || !hasAuth) {
             setShowOptions(false);
             toast.info(t('shareModal.collabNeedAuth'));
             window.dispatchEvent(new CustomEvent('treklite:open-team-auth'));
@@ -167,8 +152,7 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 maxUses: 10,
                 expiresInDays: 7,
                 endpointUrl,
-                // 已登入團隊帳號時不帶 cfg.apiToken，避免覆蓋團隊 JWT/Cookie
-                adminToken: hasTeamSession ? '' : fallbackToken,
+                adminToken: storedApiToken,
             });
             const inviteUrl = buildInviteLinkUrl(invite.code, channel);
             const copiedOk = await tryCopyLinkSilently(inviteUrl);
