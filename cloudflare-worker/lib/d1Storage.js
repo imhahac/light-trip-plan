@@ -174,21 +174,25 @@ async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt, act
   ];
   const appliedOps = [{ op: "delete", type: itemType, id: String(targetId), tripRevision: nextRevision }];
 
-  // 若刪除活動，同步軟刪除關聯的 place_<actId>（若存在）
+  // 若刪除活動，同步軟刪除關聯的 place_<actId> 或 activityId = targetId 之景點（若存在）
   if (itemType === "activities") {
     const linkedPlaceId = `place_${targetId}`;
-    const existingPlace = await env.TRIPS_DB.prepare(
-      "SELECT item_id FROM trip_items WHERE trip_id = ? AND item_type = 'places' AND item_id = ? AND deleted = 0"
-    ).bind(channel, linkedPlaceId).first();
-    if (existingPlace) {
+    const existingPlacesRes = await env.TRIPS_DB.prepare(
+      `SELECT item_id FROM trip_items
+       WHERE trip_id = ? AND item_type = 'places' AND deleted = 0
+         AND (item_id = ? OR json_extract(data_json, '$.activityId') = ?)`
+    ).bind(channel, linkedPlaceId, String(targetId)).all();
+    for (const row of existingPlacesRes?.results || []) {
+      const pid = String(row?.item_id || "");
+      if (!pid) continue;
       stmts.push(
         env.TRIPS_DB.prepare(
           `UPDATE trip_items
            SET version = version + 1, trip_revision = ?, deleted = 1, updated_by = ?, updated_at = ?
            WHERE trip_id = ? AND item_type = 'places' AND item_id = ?`
-        ).bind(nextRevision, actor, nowIso, channel, linkedPlaceId)
+        ).bind(nextRevision, actor, nowIso, channel, pid)
       );
-      appliedOps.push({ op: "delete", type: "places", id: linkedPlaceId, tripRevision: nextRevision });
+      appliedOps.push({ op: "delete", type: "places", id: pid, tripRevision: nextRevision });
     }
   }
 
@@ -465,6 +469,18 @@ async function assembleChannelPayloadFromTripItems(env, channel) {
     payload.trip = { title: tripRow.title };
   }
 
+  const hasPlacesAuthority = payload.places.length > 0 || tombstones.some((t) => t.type === "places");
+  if (hasPlacesAuthority && Array.isArray(payload.days) && payload.days.length > 0) {
+    payload.days = payload.days.map((d) => {
+      if (d && typeof d === "object" && Array.isArray(d.places)) {
+        const copy = { ...d };
+        delete copy.places;
+        return copy;
+      }
+      return d;
+    });
+  }
+
   return {
     payload,
     revision: Number(tripRow.revision || 0),
@@ -547,6 +563,7 @@ async function writePayloadToTripItems(
     queueUpsert("meta", "default", payload.meta);
   }
 
+  const hasTopLevelPlaces = Array.isArray(payload.places) && payload.places.length > 0;
   for (const chKey of ARRAY_CHANNEL_KEYS) {
     const val = payload[chKey];
     if (!Array.isArray(val)) continue;
@@ -558,7 +575,15 @@ async function writePayloadToTripItems(
       const itemId = String(
         item.id || (chKey === "days" ? `day_${item.dayIndex ?? idx}` : `${itemType}_${idx}`)
       ).slice(0, 128);
-      queueUpsert(itemType, itemId, item);
+      // 當頂層 places 已存在時，days / dayPlans 僅保存日程元資料（不冗餘嵌入 places 快照，避免 MCP 異動 places 後被舊快照遮蔽或復活）
+      const cleanItem = ((itemType === "days" || itemType === "dayPlans") && hasTopLevelPlaces && Array.isArray(item.places))
+        ? (() => {
+            const copy = { ...item };
+            delete copy.places;
+            return copy;
+          })()
+        : item;
+      queueUpsert(itemType, itemId, cleanItem);
     }
   }
 

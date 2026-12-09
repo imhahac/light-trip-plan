@@ -567,7 +567,8 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
   }
 
   // 連動同步：若外部（如 MCP patch_item / add_activity）僅更新 activities 而未帶 days/places，
-  // 自動將最新 title/time/notes/location 同步至既有 days[*].places 與 places 中關聯之 place_<actId> 卡片
+  // 自動將最新 title/time/notes/location/startDate 同步至既有 place_<actId> 卡片，
+  // 若為 MCP 新增活動 (act_mcp_*) 且尚未有對應卡片則自動建立，避免被已有景點的日程略過
   if (
     mode !== "replace" &&
     Array.isArray(incoming.activities) &&
@@ -584,16 +585,33 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
         updatedActById.set(String(act.id), act);
       }
     }
+    const tripStartStr = String(merged?.trip?.startDate || "").slice(0, 10);
+    const calcActDayIndex = (dateStr, fallbackIdx = 0) => {
+      const cleanDate = String(dateStr || "").slice(0, 10);
+      if (tripStartStr && cleanDate) {
+        const d1 = new Date(`${tripStartStr}T00:00:00Z`);
+        const d2 = new Date(`${cleanDate}T00:00:00Z`);
+        if (!Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())) {
+          const diff = Math.round((d2 - d1) / 86400000);
+          if (diff >= 0) return diff;
+        }
+      }
+      return fallbackIdx;
+    };
+    const matchedActIds = new Set();
     const syncPlaceWithAct = (p) => {
       if (!p || typeof p !== "object") return p;
       const linkedActId = p.activityId
         ? String(p.activityId)
         : (typeof p.id === "string" && p.id.startsWith("place_") ? p.id.slice("place_".length) : "");
       if (!linkedActId || !updatedActById.has(linkedActId)) return p;
+      matchedActIds.add(linkedActId);
       const act = updatedActById.get(linkedActId);
+      const nextDayIndex = act.startDate ? calcActDayIndex(act.startDate, p.dayIndex ?? 0) : p.dayIndex;
       return {
         ...p,
         activityId: linkedActId,
+        ...(act.startDate ? { sourceDate: String(act.startDate).slice(0, 10), dayIndex: nextDayIndex } : {}),
         ...(act.title ? { name: act.title } : {}),
         ...(act.time !== undefined && act.time !== "" ? { time: act.time } : {}),
         ...(act.notes !== undefined && act.notes !== "" ? { notes: act.notes } : {}),
@@ -610,6 +628,34 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     }
     if (Array.isArray(merged.places) && merged.places.length > 0) {
       merged.places = merged.places.map(syncPlaceWithAct);
+    }
+    // 對於 MCP 新增之活動 (act_mcp_*) 若尚無對應 place 卡片（且同日無同名景點），自動補建至 merged.places
+    for (const [actId, act] of updatedActById.entries()) {
+      if (matchedActIds.has(actId)) continue;
+      if (!actId.startsWith("act_mcp_") || !act?.startDate) continue;
+      const dayIndex = calcActDayIndex(act.startDate, 0);
+      const normTitle = String(act.title || "").trim().toLowerCase();
+      const sameDayPlaces = (merged.places || []).filter((pl) => Number(pl?.dayIndex) === dayIndex);
+      if (normTitle && sameDayPlaces.some((pl) => String(pl?.name || "").trim().toLowerCase() === normTitle)) {
+        continue;
+      }
+      const dayCount = sameDayPlaces.length;
+      merged.places = [
+        ...(Array.isArray(merged.places) ? merged.places : []),
+        {
+          id: `place_${actId}`,
+          activityId: actId,
+          dayIndex,
+          orderIndex: dayCount,
+          sourceDate: String(act.startDate).slice(0, 10),
+          name: act.title || "未命名活動",
+          time: act.time || "",
+          address: act.location || "",
+          notes: act.notes || "",
+          category: act.category || "attraction",
+          ...(Array.isArray(act.members) && act.members.length > 0 ? { members: act.members } : {}),
+        },
+      ];
     }
   }
 

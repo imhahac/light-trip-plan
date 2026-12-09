@@ -537,4 +537,40 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(p2?.dayIndex).toBe(4);
         expect(p2?.sourceDate).toBe('2026-12-27');
     });
+
+    it('treats top-level places as SSOT over stale days[].places and converts new MCP activities even on days with existing places', () => {
+        const payload = JSON.stringify({
+            schemaVersion: 2,
+            trip: {
+                title: '2026 Tokyo',
+                startDate: '2026-12-23',
+                endDate: '2026-12-30',
+            },
+            days: [
+                {
+                    dayIndex: 5,
+                    date: '2026-12-28',
+                    places: [
+                        { id: 'p_deleted_by_mcp', name: '已被 MCP 刪除的舊景點', time: '09:00' },
+                        { id: 'p_gala', name: '舊標題 GALA', time: '10:00' },
+                    ],
+                },
+            ],
+            places: [
+                { id: 'p_gala', dayIndex: 5, name: 'GALA 湯澤滑雪場（MCP 已更新）', time: '10:00' },
+            ],
+            activities: [
+                { id: 'act_mcp_1796800001', title: '越後湯澤清酒館', startDate: '2026-12-28', time: '16:30' },
+            ],
+        });
+
+        const parsed = parseUnifiedJsonInput(payload);
+        const ids = parsed.normalized.places.map((p) => p.id);
+        expect(ids).not.toContain('p_deleted_by_mcp');
+        expect(parsed.normalized.places.find((p) => p.id === 'p_gala')?.name).toBe('GALA 湯澤滑雪場（MCP 已更新）');
+        const mcpPlace = parsed.normalized.places.find((p) => p.id === 'place_act_mcp_1796800001');
+        expect(mcpPlace).toBeDefined();
+        expect(mcpPlace?.dayIndex).toBe(5);
+        expect(mcpPlace?.name).toBe('越後湯澤清酒館');
+    });
 });

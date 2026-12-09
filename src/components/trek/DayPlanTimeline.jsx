@@ -515,7 +515,7 @@ export default function DayPlanTimeline({
             setDayPlacesMap(mapping);
         }
         loadPlaces();
-    }, [activeTrip?.id, dataVersion, isSharedView, sharedTripData]);
+    }, [activeTrip?.id, tripDays.length, dataVersion, isSharedView, sharedTripData]);
 
     const fullActiveDayPlaces = useMemo(
         () => dayPlacesMap[selectedDayIndex] || [],

@@ -273,20 +273,44 @@ export function createAutoPushController({
                     globalOps.push(item);
                     appliedAny = true;
 
-                    // 若為活動異動，同步連動本機 IndexedDB 的 place_<actId> 時間軸卡片
+                    // 若為活動異動，同步連動本機 IndexedDB 的 place_<actId> 或 activityId 關聯時間軸卡片
                     if (item.type === 'activities' && boundTripId) {
                         const linkedPlaceId = `place_${item.id}`;
                         try {
                             if (item.op === 'delete') {
                                 await db.delete(STORES.PLACE_ITEMS, linkedPlaceId);
+                                if (typeof db.getAllFromIndex === 'function') {
+                                    const tripPlaces = await db.getAllFromIndex(STORES.PLACE_ITEMS, 'tripId', boundTripId).catch(() => []);
+                                    for (const p of tripPlaces || []) {
+                                        if (p?.id && p.id !== linkedPlaceId && String(p.activityId || '') === String(item.id)) {
+                                            await db.delete(STORES.PLACE_ITEMS, p.id);
+                                        }
+                                    }
+                                }
                             } else if (item.data && typeof item.data === 'object') {
                                 const act = item.data;
-                                const existingPlace = await db.get(STORES.PLACE_ITEMS, linkedPlaceId).catch(() => null);
+                                let existingPlace = await db.get(STORES.PLACE_ITEMS, linkedPlaceId).catch(() => null);
+                                if (!existingPlace && typeof db.getAllFromIndex === 'function') {
+                                    const tripPlaces = await db.getAllFromIndex(STORES.PLACE_ITEMS, 'tripId', boundTripId).catch(() => []);
+                                    existingPlace = (tripPlaces || []).find((p) => String(p?.activityId || '') === String(item.id)) || null;
+                                }
+                                const calcNextDayIndex = (fallbackIdx = 0) => {
+                                    if (act.startDate && activeTripRecord?.startDate) {
+                                        const d1 = new Date(`${String(activeTripRecord.startDate).slice(0, 10)}T00:00:00Z`);
+                                        const d2 = new Date(`${String(act.startDate).slice(0, 10)}T00:00:00Z`);
+                                        const diff = Math.round((d2 - d1) / 86400000);
+                                        if (Number.isFinite(diff) && diff >= 0) return diff;
+                                    }
+                                    return fallbackIdx;
+                                };
                                 if (existingPlace) {
+                                    const nextDayIdx = calcNextDayIndex(existingPlace.dayIndex ?? 0);
                                     await db.put(STORES.PLACE_ITEMS, {
                                         ...existingPlace,
                                         tripId: boundTripId,
                                         activityId: item.id,
+                                        dayIndex: nextDayIdx,
+                                        ...(act.startDate ? { sourceDate: String(act.startDate).slice(0, 10) } : {}),
                                         name: act.title || act.name || existingPlace.name,
                                         time: act.time !== undefined && act.time !== '' ? act.time : existingPlace.time,
                                         notes: act.notes !== undefined && act.notes !== '' ? act.notes : existingPlace.notes,
@@ -294,15 +318,13 @@ export function createAutoPushController({
                                         category: act.category || existingPlace.category,
                                     });
                                 } else if (act.startDate && activeTripRecord?.startDate) {
-                                    const d1 = new Date(`${String(activeTripRecord.startDate).slice(0, 10)}T00:00:00Z`);
-                                    const d2 = new Date(`${String(act.startDate).slice(0, 10)}T00:00:00Z`);
-                                    const diff = Math.round((d2 - d1) / 86400000);
-                                    const dayIndex = Number.isFinite(diff) && diff >= 0 ? diff : 0;
+                                    const dayIndex = calcNextDayIndex(0);
                                     await db.put(STORES.PLACE_ITEMS, {
                                         id: linkedPlaceId,
                                         tripId: boundTripId,
                                         activityId: item.id,
                                         dayIndex,
+                                        sourceDate: String(act.startDate).slice(0, 10),
                                         name: act.title || act.name || '未命名活動',
                                         time: act.time || '',
                                         notes: act.notes || '',

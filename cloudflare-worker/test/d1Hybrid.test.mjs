@@ -2429,5 +2429,74 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
     });
     expect(legacyCheckRes.status).toBe(200);
+
+    // 16. MCP add_activity 自動補建 place_act_mcp_* 且 day_plans 不冗餘保存舊 places 快照
+    await req("/api/v1/ingest?channel=mcp-sync-check&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "MCP Sync Test", startDate: "2026-12-23", endDate: "2026-12-30" },
+        days: [{ dayIndex: 5, date: "2026-12-28", places: [{ id: "p_orig", name: "GALA" }] }],
+        places: [{ id: "p_orig", dayIndex: 5, name: "GALA" }],
+      }),
+    });
+    const mcpAddAct = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 101,
+        method: "tools/call",
+        params: {
+          name: "add_activity",
+          arguments: { channel: "mcp-sync-check", title: "越後湯澤晚餐", startDate: "2026-12-28", time: "18:00" },
+        },
+      }),
+    });
+    expect(mcpAddAct.status).toBe(200);
+    const pulled = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect((pulled.data?.days?.[0]?.places)).toBeUndefined();
+    expect((pulled.data?.places || []).some((p) => p.name === "越後湯澤晚餐" && p.dayIndex === 5)).toBe(true);
+
+    // 17. MCP add_place 自動帶入 sourceDate；刪除活動連動刪除自訂 id 之 activityId 景點；刪除最後景點不復活舊 days[].places
+    await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 102,
+        method: "tools/call",
+        params: {
+          name: "add_place",
+          arguments: { channel: "mcp-sync-check", dayIndex: 2, name: "橫濱紅磚倉庫", time: "15:00" },
+        },
+      }),
+    });
+    const afterAddPlace = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const addedPlace = (afterAddPlace.data?.places || []).find((p) => p.name === "橫濱紅磚倉庫");
+    expect(addedPlace?.sourceDate).toBe("2026-12-25");
+
+    // 驗證刪除活動可連動刪除自訂 ID 但帶 activityId 的景點
+    await req("/api/v1/ingest?channel=mcp-del-check&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "Del Test", startDate: "2026-12-23", endDate: "2026-12-25" },
+        activities: [{ id: "act_custom_1", title: "淺草寺", startDate: "2026-12-23" }],
+        places: [{ id: "place_random_xyz", activityId: "act_custom_1", dayIndex: 0, name: "淺草寺" }],
+      }),
+    });
+    await req("/api/v1/ingest?channel=mcp-del-check&type=activities&id=act_custom_1", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    const afterDelAct = await (await req("/api/v1/ingest?channel=mcp-del-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(afterDelAct.data?.places || []).toHaveLength(0);
   });
 });

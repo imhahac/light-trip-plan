@@ -578,6 +578,15 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const state = await readChannel(channel);
         const existingDayCount = (Array.isArray(state?.payload?.places) ? state.payload.places : [])
           .filter((pl) => Number(pl?.dayIndex) === dayIndex).length;
+        const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
+        let sourceDate = "";
+        if (/^\d{4}-\d{2}-\d{2}$/.test(tripStart)) {
+          const baseDt = new Date(`${tripStart}T00:00:00Z`);
+          if (!Number.isNaN(baseDt.getTime())) {
+            baseDt.setUTCDate(baseDt.getUTCDate() + dayIndex);
+            sourceDate = baseDt.toISOString().slice(0, 10);
+          }
+        }
         const randSuffix = crypto.randomUUID().slice(0, 6);
         payload = {
           places: [
@@ -585,6 +594,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               id: `place_mcp_${Date.now()}_${randSuffix}`,
               dayIndex,
               orderIndex: existingDayCount,
+              ...(sourceDate ? { sourceDate } : {}),
               name: String(args.name).trim().slice(0, 120),
               time: String(args.time || "").slice(0, 10),
               address: String(args.address || "").slice(0, 200),

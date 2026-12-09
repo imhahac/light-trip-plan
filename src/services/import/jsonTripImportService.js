@@ -502,6 +502,9 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         ...(Array.isArray(data.dayPlans) ? data.dayPlans : []),
     ];
 
+    const hasTopLevelPlaces = Array.isArray(data.places) && data.places.length > 0;
+    const useTopLevelPlacesAsSsot = hasTopLevelPlaces && Number(data.schemaVersion || 0) >= 2;
+
     rawDaySources.forEach((rawDay, idx) => {
         if (!rawDay || typeof rawDay !== 'object') return;
         const dayIndex = resolveDayIndex(rawDay, baseStartDate, idx);
@@ -514,8 +517,9 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             notes: rawDay.notes ?? existing.notes,
         });
 
+        // 若為 schemaVersion >= 2（雲端 D1 同步／完整匯出）且頂層已有獨立 places 陣列，以頂層 places 為唯一真相，避免舊 days[].places 快照遮蔽或復活已刪景點
         const rawDayDate = toDateOnly(rawDay.date || '');
-        if (Array.isArray(rawDay.places)) {
+        if (!useTopLevelPlacesAsSsot && Array.isArray(rawDay.places)) {
             rawDay.places.forEach((rawPlace, pIdx) => {
                 const orderIdx = nextOrderForDay(dayIndex);
                 const enrichedRaw = rawDayDate && rawPlace && typeof rawPlace === 'object' && !rawPlace.sourceDate && !rawPlace.date
@@ -590,7 +594,11 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             }
             if (!act.startDate) return;
             const dayIndex = resolveDayIndex({ date: act.startDate }, baseStartDate, 0);
-            if (daysWithExplicitPlaces.has(dayIndex)) return;
+            const isMcpCreated = String(act.id || '').startsWith('act_mcp_');
+            if (daysWithExplicitPlaces.has(dayIndex) && !isMcpCreated) return;
+            if (isMcpCreated && normActTitle && places.some((p) => p.dayIndex === dayIndex && String(p.name || '').trim().toLowerCase() === normActTitle)) {
+                return;
+            }
             const orderIdx = nextOrderForDay(dayIndex);
             const normalized = normalizePlace(
                 {
