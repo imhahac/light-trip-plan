@@ -363,10 +363,9 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
 
     const activeStartDate = options.activeTrip?.startDate || '';
 
-    // 若 JSON 未明確提供頂層 trip 物件，自動從 tripLabels / tripBudgets / tickets / hotels / activities 推導旅程 메타資訊
+    // 永遠從 tickets / hotels / activities / days / dayPlans / reservations / expenses 推導日期與後備中繼資訊，
+    // 即使 data.trip 存在（例如 D1 僅回傳 { title } 缺 startDate/endDate），也能自動補齊真實起訖日避免退化成今天 (1天0夜)
     const inferredTripMeta = (() => {
-        if (data.trip && typeof data.trip === 'object') return null;
-
         const allDates = [];
         (tickets || []).forEach((t) => {
             if (t.outboundDate) allDates.push(t.outboundDate);
@@ -381,6 +380,16 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         (activities || []).forEach((a) => {
             if (a.startDate) allDates.push(a.startDate);
             if (a.endDate) allDates.push(a.endDate);
+        });
+        [...(Array.isArray(data.days) ? data.days : []), ...(Array.isArray(data.dayPlans) ? data.dayPlans : [])].forEach((d) => {
+            const ds = toDateOnly(d?.date || '');
+            if (ds) allDates.push(ds);
+        });
+        (Array.isArray(data.reservations) ? data.reservations : []).forEach((r) => {
+            const sd = toDateOnly(r?.startDate || r?.checkInDate || r?.accommodationDetails?.checkInDate || '');
+            const ed = toDateOnly(r?.endDate || r?.checkOutDate || r?.accommodationDetails?.checkOutDate || '');
+            if (sd) allDates.push(sd);
+            if (ed) allDates.push(ed);
         });
         const validDates = allDates.filter(Boolean).sort();
 
@@ -417,15 +426,18 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         };
     })();
 
+    const hasExplicitStart = Boolean(data.trip && typeof data.trip === 'object' && toDateOnly(data.trip.startDate || ''));
+    const hasExplicitEnd = Boolean(data.trip && typeof data.trip === 'object' && toDateOnly(data.trip.endDate || ''));
     const tripMeta = data.trip && typeof data.trip === 'object'
         ? {
-            title: String(data.trip.title || '').trim(),
-            startDate: toDateOnly(data.trip.startDate || ''),
-            endDate: toDateOnly(data.trip.endDate || ''),
-            baseCurrency: data.trip.baseCurrency || 'TWD',
-            budget: Number(data.trip.budget) || 0,
-            destination: data.trip.destination || '',
+            title: String(data.trip.title || '').trim() || inferredTripMeta?.title || '',
+            startDate: toDateOnly(data.trip.startDate || '') || inferredTripMeta?.startDate || '',
+            endDate: toDateOnly(data.trip.endDate || '') || inferredTripMeta?.endDate || '',
+            baseCurrency: data.trip.baseCurrency || inferredTripMeta?.baseCurrency || 'TWD',
+            budget: Number(data.trip.budget) || inferredTripMeta?.budget || 0,
+            destination: data.trip.destination || inferredTripMeta?.destination || '',
             status: data.trip.status || 'planning',
+            ...(!hasExplicitStart && !hasExplicitEnd ? { datesInferred: true } : {}),
             ...(Array.isArray(data.trip.members) ? { members: data.trip.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
             ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
         }
@@ -665,6 +677,7 @@ export async function executeUnifiedJsonImport({
     let targetTripId = activeTrip?.id || null;
 
     // 1. 處理旅程本體 (IndexedDB: trips)
+    let resolvedTripStartDate = activeTrip?.startDate || normalized.trip?.startDate || '';
     if (summary.hasTripScopedData) {
         const shouldCreateNewTrip = tripTarget === 'new' || !targetTripId;
         if (shouldCreateNewTrip) {
@@ -686,20 +699,30 @@ export async function executeUnifiedJsonImport({
             };
             await repos.tripRepo.save(newTrip);
             targetTripId = newId;
+            resolvedTripStartDate = newTrip.startDate;
         } else if (normalized.trip && activeTrip) {
             const shouldUpdateTitle = mode === 'replace' || !normalized.trip.isInferred || !activeTrip.title || activeTrip.title === '新旅程';
-            await repos.tripRepo.save({
+            const datesWereInferred = Boolean(normalized.trip.isInferred || normalized.trip.datesInferred);
+            const activeIsCollapsed = !activeTrip.startDate || !activeTrip.endDate || activeTrip.startDate === activeTrip.endDate;
+            const incomingIsMultiDay = Boolean(
+                normalized.trip.startDate && normalized.trip.endDate && normalized.trip.endDate > normalized.trip.startDate
+            );
+            // 單筆 PATCH 推導出的單日日期不可覆蓋既有多年/多日行程；但若既有行程缺日期或退化成 1 天 0 夜，則以多日推導日期自動自癒
+            const shouldUpdateDates = mode === 'replace' || !datesWereInferred || (activeIsCollapsed && incomingIsMultiDay);
+            const nextTrip = {
                 ...activeTrip,
                 ...(shouldUpdateTitle && normalized.trip.title ? { title: normalized.trip.title } : {}),
-                ...(normalized.trip.startDate ? { startDate: normalized.trip.startDate } : {}),
-                ...(normalized.trip.endDate ? { endDate: normalized.trip.endDate } : {}),
+                ...(shouldUpdateDates && normalized.trip.startDate ? { startDate: normalized.trip.startDate } : {}),
+                ...(shouldUpdateDates && normalized.trip.endDate ? { endDate: normalized.trip.endDate } : {}),
                 ...(normalized.trip.baseCurrency ? { baseCurrency: normalized.trip.baseCurrency } : {}),
                 ...(normalized.trip.budget ? { budget: normalized.trip.budget } : {}),
                 ...(normalized.trip.destination ? { destination: normalized.trip.destination } : {}),
                 ...(Array.isArray(normalized.trip.members) ? { members: normalized.trip.members } : {}),
                 ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 updatedAt: Date.now(),
-            });
+            };
+            await repos.tripRepo.save(nextTrip);
+            resolvedTripStartDate = nextTrip.startDate || resolvedTripStartDate;
         }
 
         // 預先抓取舊 placeItems（供 replace 保留座標/Plan B/維基富化，以及 merge 智慧比對 activityId / 同日同名）
@@ -801,7 +824,7 @@ export async function executeUnifiedJsonImport({
 
         // 3. 寫入 PlaceItems（合併模式依 id / activityId / 同日同名原地更新，保留座標、Plan B 與維基富化；覆寫模式亦延續匹配點之富化欄位）
         if (normalized.places.length > 0) {
-            const effectiveTripStart = activeTrip?.startDate || normalized.trip?.startDate || '';
+            const effectiveTripStart = resolvedTripStartDate || normalized.trip?.startDate || activeTrip?.startDate || '';
             const resolveIncomingDay = (rawP) => (
                 rawP.sourceDate && effectiveTripStart
                     ? resolveDayIndex({ date: rawP.sourceDate }, effectiveTripStart, rawP.dayIndex ?? 0)

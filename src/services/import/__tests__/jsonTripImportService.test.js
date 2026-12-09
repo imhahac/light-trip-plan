@@ -373,4 +373,55 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(parsed.normalized.places[0].notes).toBe('新版備註：21:00–22:00 收攤');
         expect(parsed.normalized.places[0].lat).toBe(35.6812);
     });
+
+    it('infers real startDate/endDate when D1 returns partial trip { title } without dates, and heals stale 1-day activeTrip', async () => {
+        const d1PartialPayload = JSON.stringify({
+            trip: { title: '2026 Tokyo 聖誕跨年' },
+            tickets: [
+                { id: 't1', airline: 'China Airlines', outboundDate: '2026-12-23', inboundDate: '2027-01-03', departRegion: 'TSA', returnRegion: 'HND' },
+            ],
+            hotels: [
+                { id: 'h1', name: '東橫INN 馬喰町', checkIn: '2026-12-23', checkOut: '2026-12-24' },
+            ],
+            activities: [
+                { id: 'act-1', title: '羽田T3→東日本橋直達電車', startDate: '2026-12-23', time: '22:30' },
+                { id: 'act-2', title: '日本橋老舖 & 銀座旗艦店', startDate: '2026-12-24', time: '10:00' },
+            ],
+        });
+
+        // 1. 新帳號首次匯入：自動推導 2026-12-23 ~ 2027-01-03，絕不退化成今日 1天0夜
+        const parsedNew = parseUnifiedJsonInput(d1PartialPayload);
+        expect(parsedNew.normalized.trip.title).toBe('2026 Tokyo 聖誕跨年');
+        expect(parsedNew.normalized.trip.startDate).toBe('2026-12-23');
+        expect(parsedNew.normalized.trip.endDate).toBe('2027-01-03');
+        expect(parsedNew.normalized.places).toHaveLength(2);
+        expect(parsedNew.normalized.places[0].dayIndex).toBe(0);
+        expect(parsedNew.normalized.places[1].dayIndex).toBe(1);
+
+        // 2. 已存在壞掉的 1天0夜 (2026-12-08 ~ 2026-12-08) activeTrip，再次拉取應自動自癒日期與正確 dayIndex
+        const staleTrip = await tripRepo.save({
+            id: 'trip_stale_1day',
+            title: '2026 Tokyo 聖誕跨年',
+            startDate: '2026-12-08',
+            endDate: '2026-12-08',
+            syncChannel: 'tokyo-2026',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+        });
+        const parsedHeal = parseUnifiedJsonInput(d1PartialPayload, { activeTrip: staleTrip });
+        await executeUnifiedJsonImport({
+            parsed: parsedHeal,
+            activeTrip: staleTrip,
+            mode: 'merge',
+            tripTarget: 'current',
+        });
+
+        const healedTrip = await tripRepo.get(staleTrip.id);
+        expect(healedTrip.startDate).toBe('2026-12-23');
+        expect(healedTrip.endDate).toBe('2027-01-03');
+        const healedPlaces = await placeItemRepo.getByTrip(staleTrip.id);
+        expect(healedPlaces).toHaveLength(2);
+        expect(healedPlaces.find((p) => p.name.includes('羽田T3'))?.dayIndex).toBe(0);
+        expect(healedPlaces.find((p) => p.name.includes('日本橋老舖'))?.dayIndex).toBe(1);
+    });
 });

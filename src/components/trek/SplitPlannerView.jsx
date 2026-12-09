@@ -49,6 +49,7 @@ import {
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
 import { placeItemRepo, collabItemRepo, savedTourRepo } from '../../services/db';
 import { getStoredApiSyncConfig, pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
+import { resolveTeamApiBaseUrl, getStoredTeamJwt, getStoredTeamUser } from '../../services/auth/teamAuthService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
@@ -225,16 +226,20 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const handleSyncCollab = useCallback(async () => {
         if (!activeTrip?.id) return;
         const cfg = getStoredApiSyncConfig();
-        if (!cfg.endpointUrl || !cfg.apiToken) {
-            toast.info('請先於「匯入匯出 & 手冊 → 雲端 API 同步」設定 Worker 通道與子金鑰');
+        const endpointUrl = resolveTeamApiBaseUrl(cfg.endpointUrl || '');
+        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
+        const effectiveToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg.apiToken || '').trim();
+        const channel = (activeTrip?.syncChannel || cfg.channel || 'default').trim() || 'default';
+        if (!endpointUrl || (!effectiveToken && !hasTeamSession)) {
+            toast.info('請先登入「👥 團隊登入」或於「匯入匯出 & 手冊 → 雲端 API 同步」設定同步金鑰');
             return;
         }
         try {
             const localItems = await collabItemRepo.getByTrip(activeTrip.id);
             const pushRes = await pushToIngestApi({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
-                channel: cfg.channel || 'default',
+                endpointUrl,
+                apiToken: effectiveToken,
+                channel,
                 mode: 'merge',
                 payload: { collabItems: localItems },
             });
@@ -243,9 +248,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                 return;
             }
             const pullRes = await pullFromIngestApi({
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
-                channel: cfg.channel || 'default',
+                endpointUrl,
+                apiToken: effectiveToken,
+                channel,
                 sinceRevision: 0,
             });
             const remoteItems = pullRes?.data?.collabItems || [];
@@ -254,11 +259,11 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                     await collabItemRepo.save({ ...item, tripId: activeTrip.id });
                 }
             }
-            toast.success(`旅伴共筆已與雲端通道「${cfg.channel || 'default'}」完成同步`);
+            toast.success(`旅伴共筆已與雲端通道「${channel}」完成同步`);
         } catch (err) {
             toast.error(`共筆同步失敗：${err.message}`);
         }
-    }, [activeTrip?.id]);
+    }, [activeTrip?.id, activeTrip?.syncChannel]);
 
     const handleUploadGpxTrack = async (e) => {
         const file = e.target.files?.[0];
