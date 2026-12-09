@@ -169,6 +169,49 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       });
     }
 
+    // ── Phase CF-2 路由：列出頻道內 R2 媒體與附件清單 (GET /api/v1/media?channel=...) ──
+    if (url.pathname === "/api/v1/media" && request.method === "GET") {
+      if (!env.TRIPS_DB) {
+        return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const channel = sanitizeChannel(url.searchParams.get("channel"));
+      const access = await checkTripMemberAccess(env, auth, channel, "read");
+      if (!access.allowed) return json({ error: access.error }, access.status);
+
+      let rows = [];
+      try {
+        const res = await env.TRIPS_DB.prepare(
+          "SELECT id, channel, r2_key, content_type, size_bytes, created_at FROM media_files WHERE channel = ? ORDER BY created_at DESC LIMIT 100"
+        ).bind(channel).all();
+        rows = res?.results || [];
+      } catch {
+        rows = [];
+      }
+
+      const items = [];
+      for (const row of rows) {
+        const signed = await signMediaUrl(url.origin, row.id, env);
+        const basename = String(row.r2_key || row.id).split("/").pop() || row.id;
+        items.push({
+          id: row.id,
+          channel: row.channel,
+          r2Key: row.r2_key,
+          fileName: basename,
+          contentType: row.content_type || "application/octet-stream",
+          sizeBytes: Number(row.size_bytes || 0),
+          createdAt: row.created_at || null,
+          signedUrl: signed?.signedUrl || null,
+          expiresAt: signed?.expiresAt || null,
+        });
+      }
+      return json({ success: true, channel, items });
+    }
+
     // ── Phase CF-2 路由：R2 媒體與憑證儲存 (/api/v1/media) ────────────────────
     if (url.pathname === "/api/v1/media" && request.method === "POST") {
       if (!env.TRIP_MEDIA) {

@@ -458,4 +458,52 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(parsedMulti.normalized.trip.startDate).toBe('2026-12-23');
         expect(parsedMulti.normalized.trip.endDate).toBe('2027-01-03');
     });
+
+    it('preserves todo/packing IDs on new trip import and self-heals renamed duplicate todos on merge', async () => {
+        const cloudPayload = JSON.stringify({
+            trip: { title: '2026 Tokyo 聖誕跨年', startDate: '2026-12-23', endDate: '2027-01-03' },
+            todos: [
+                { id: 'todo_cloud_1', title: '確認 JR 廣域券劃位', dueDate: '2026-12-06', priority: 'high' },
+                { id: 'todo_cloud_2', title: '確認無印良品福缶中獎', dueDate: '2026-12-08', priority: 'low' },
+            ],
+            packingItems: [
+                { id: 'pack_cloud_1', itemName: '護照與影本', category: 'essential' },
+            ],
+        });
+
+        // 1. 首次匯入 (new) 保留雲端原 id
+        const parsed1 = parseUnifiedJsonInput(cloudPayload);
+        const { targetTripId } = await executeUnifiedJsonImport({
+            parsed: parsed1,
+            activeTrip: null,
+            mode: 'merge',
+            tripTarget: 'new',
+        });
+        const trip = await tripRepo.get(targetTripId);
+        // 模擬舊版匯入產生的隨機改名重複待辦
+        await todoRepo.save({
+            id: 'todo_legacy_dup_999',
+            tripId: targetTripId,
+            title: '確認 JR 廣域券劃位',
+            dueDate: '2026-12-06',
+            priority: 'high',
+            completed: false,
+        });
+        expect((await todoRepo.getByTrip(targetTripId))).toHaveLength(3);
+
+        // 2. 再次 merge 拉取：應自動清除舊重複列，僅留 2 筆不重複待辦與 1 筆行李
+        const parsed2 = parseUnifiedJsonInput(cloudPayload, { activeTrip: trip });
+        await executeUnifiedJsonImport({
+            parsed: parsed2,
+            activeTrip: trip,
+            mode: 'merge',
+            tripTarget: 'current',
+        });
+        const finalTodos = await todoRepo.getByTrip(targetTripId);
+        expect(finalTodos).toHaveLength(2);
+        expect(finalTodos.map((t) => t.id).sort()).toEqual(['todo_cloud_1', 'todo_cloud_2']);
+        const finalPacking = await packingRepo.getByTrip(targetTripId);
+        expect(finalPacking).toHaveLength(1);
+        expect(finalPacking[0].id).toBe('pack_cloud_1');
+    });
 });

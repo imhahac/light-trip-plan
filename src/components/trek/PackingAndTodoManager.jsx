@@ -33,6 +33,13 @@ import { useTrek } from '../../contexts/TrekContext';
 import { packingRepo, todoRepo, fileRepo } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
 import { uploadLargeFileToDrive } from '../../services/files/gdriveUploadService';
+import {
+    getStoredApiSyncConfig,
+    uploadMediaToR2,
+    listMediaFromR2,
+    deleteMediaFromR2,
+} from '../../services/api/ingestApiService';
+import { resolveTeamApiBaseUrl, getStoredTeamJwt, getStoredTeamUser } from '../../services/auth/teamAuthService';
 import { formatDateWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
 import { useSyncContext } from '../../contexts/SyncContext';
@@ -74,7 +81,21 @@ export default function PackingAndTodoManager() {
     const [showTrash, setShowTrash] = useLocalStorage(STORAGE_KEYS.PACKING_SHOW_TRASH, false);
     const [uploadProgress, setUploadProgress] = useState(null);
 
-    // 1. 載入資料 (依 Scope 區分當前旅程或全域)
+    const resolveCloudMediaAuth = useCallback(() => {
+        const cfg = getStoredApiSyncConfig();
+        const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
+        const hasTeamSession = Boolean(getStoredTeamUser() || getStoredTeamJwt());
+        const apiToken = hasTeamSession ? getStoredTeamJwt().trim() : (cfg?.apiToken || '').trim();
+        const channel = String(activeTrip?.syncChannel || '').trim();
+        return {
+            endpointUrl,
+            apiToken,
+            channel,
+            canSync: Boolean(endpointUrl && channel && (apiToken || hasTeamSession)),
+        };
+    }, [activeTrip?.syncChannel]);
+
+    // 1. 載入資料 (依 Scope 區分當前旅程或全域；已綁定雲端頻道時同步合併 Cloudflare R2 附件)
     const loadAllData = useCallback(async () => {
         if (scope === 'trip') {
             if (!activeTrip?.id) {
@@ -91,7 +112,46 @@ export default function PackingAndTodoManager() {
             setTodos(tItems);
 
             const fItems = await fileRepo.getByTrip(activeTrip.id);
-            setFiles(fItems);
+            let mergedFiles = fItems;
+            const cloudAuth = resolveCloudMediaAuth();
+            if (cloudAuth.canSync) {
+                try {
+                    const r2Res = await listMediaFromR2({
+                        endpointUrl: cloudAuth.endpointUrl,
+                        apiToken: cloudAuth.apiToken,
+                        channel: cloudAuth.channel,
+                    });
+                    const r2Map = new Map((r2Res.items || []).map((it) => [it.id, it]));
+                    const seenR2Ids = new Set();
+                    mergedFiles = fItems.map((lf) => {
+                        if (lf.r2MediaId && r2Map.has(lf.r2MediaId)) {
+                            seenR2Ids.add(lf.r2MediaId);
+                            return { ...lf, r2SignedUrl: r2Map.get(lf.r2MediaId).signedUrl || lf.r2SignedUrl };
+                        }
+                        return lf;
+                    });
+                    for (const rm of r2Res.items || []) {
+                        if (seenR2Ids.has(rm.id)) continue;
+                        mergedFiles.push({
+                            id: `r2_${rm.id}`,
+                            tripId: activeTrip.id,
+                            parentId: activeTrip.id,
+                            parentType: 'trip',
+                            fileName: rm.fileName || rm.id,
+                            fileSize: Number(rm.sizeBytes || 0),
+                            mimeType: rm.contentType || 'application/octet-stream',
+                            r2MediaId: rm.id,
+                            r2SignedUrl: rm.signedUrl || null,
+                            isRemoteOnly: true,
+                            isTrash: false,
+                            uploadedAt: rm.createdAt ? new Date(rm.createdAt).getTime() : Date.now(),
+                        });
+                    }
+                } catch {
+                    // 離線或未綁定 R2 時靜默降級回本地檔案列表
+                }
+            }
+            setFiles(mergedFiles);
         } else {
             const pItems = await packingRepo.getAll();
             setPackingItems(pItems);
@@ -103,7 +163,7 @@ export default function PackingAndTodoManager() {
             const fItems = await fileRepo.getAll();
             setFiles(fItems);
         }
-    }, [scope, activeTrip]);
+    }, [scope, activeTrip, resolveCloudMediaAuth]);
 
     useEffect(() => {
         loadAllData();
@@ -237,7 +297,32 @@ export default function PackingAndTodoManager() {
 
         try {
             let gdriveId = null;
-            if (accessToken) {
+            let r2MediaId = null;
+            let r2SignedUrl = null;
+
+            const cloudAuth = resolveCloudMediaAuth();
+            const R2_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf', 'application/gpx+xml']);
+            const isR2Supported = (R2_MIMES.has(file.type) || /\.gpx$/i.test(file.name)) && file.size <= 10 * 1024 * 1024;
+            if (cloudAuth.canSync && isR2Supported) {
+                try {
+                    setUploadProgress(35);
+                    const r2Res = await uploadMediaToR2({
+                        endpointUrl: cloudAuth.endpointUrl,
+                        apiToken: cloudAuth.apiToken,
+                        channel: cloudAuth.channel,
+                        file,
+                    });
+                    if (r2Res?.id) {
+                        r2MediaId = r2Res.id;
+                        r2SignedUrl = r2Res.signedUrl || null;
+                    }
+                    setUploadProgress(85);
+                } catch (r2Err) {
+                    toast.warning(`R2 雲端同步未完成（改存本機）：${r2Err.message}`);
+                }
+            }
+
+            if (!r2MediaId && accessToken) {
                 const uploadRes = await uploadLargeFileToDrive(file, accessToken, (pct) => {
                     setUploadProgress(pct);
                 });
@@ -256,13 +341,15 @@ export default function PackingAndTodoManager() {
                 fileSize: file.size,
                 mimeType: file.type,
                 gdriveFileId: gdriveId,
+                r2MediaId,
+                r2SignedUrl,
                 isTrash: false,
                 uploadedAt: Date.now()
             };
 
             await fileRepo.save(newFile);
             setFiles(prev => [...prev, newFile]);
-            toast.success(`檔案已上傳成功：${file.name}`);
+            toast.success(r2MediaId ? `☁️ 檔案已同步至 R2 雲端：${file.name}` : `檔案已上傳成功：${file.name}`);
         } catch (err) {
             toast.error(`上傳失敗: ${err.message}`);
         } finally {
@@ -272,6 +359,26 @@ export default function PackingAndTodoManager() {
     };
 
     const handleMoveToTrash = async (id) => {
+        const target = files.find((f) => f.id === id);
+        if (target?.isRemoteOnly && target?.r2MediaId) {
+            if (!confirm(`確定要從雲端 R2 永久刪除「${target.fileName}」嗎？`)) return;
+            const cloudAuth = resolveCloudMediaAuth();
+            if (cloudAuth.canSync) {
+                try {
+                    await deleteMediaFromR2({
+                        endpointUrl: cloudAuth.endpointUrl,
+                        apiToken: cloudAuth.apiToken,
+                        mediaId: target.r2MediaId,
+                    });
+                } catch (err) {
+                    toast.error(`刪除雲端檔案失敗：${err.message}`);
+                    return;
+                }
+            }
+            setFiles((prev) => prev.filter((f) => f.id !== id));
+            toast.info('已從雲端 R2 刪除檔案');
+            return;
+        }
         await fileRepo.moveToTrash(id);
         setFiles(prev => prev.map(f => f.id === id ? { ...f, isTrash: true, trashedAt: Date.now() } : f));
         toast.info('檔案已移至垃圾桶');
@@ -285,7 +392,20 @@ export default function PackingAndTodoManager() {
 
     const handlePermanentDelete = async (id) => {
         if (confirm('確定要永久刪除此檔案嗎？此動作無法復原。')) {
-            await fileRepo.permanentDelete(id);
+            const target = files.find((f) => f.id === id);
+            if (target?.r2MediaId) {
+                const cloudAuth = resolveCloudMediaAuth();
+                if (cloudAuth.canSync) {
+                    await deleteMediaFromR2({
+                        endpointUrl: cloudAuth.endpointUrl,
+                        apiToken: cloudAuth.apiToken,
+                        mediaId: target.r2MediaId,
+                    }).catch(() => {});
+                }
+            }
+            if (!target?.isRemoteOnly) {
+                await fileRepo.permanentDelete(id);
+            }
             setFiles(prev => prev.filter(f => f.id !== id));
             toast.info('檔案已永久刪除');
         }
@@ -811,12 +931,23 @@ export default function PackingAndTodoManager() {
                                             <div className="truncate flex-1">
                                                 <div className="font-bold text-xs text-slate-800 truncate">{file.fileName}</div>
                                                 <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
-                                                    {sizeMB} MB · {file.gdriveFileId ? '☁️ 已同步 Google Drive' : '本地暫存'}
+                                                    {sizeMB} MB · {file.r2MediaId ? '☁️ R2 雲端同步' : (file.gdriveFileId ? '☁️ 已同步 Google Drive' : '本地暫存')}
                                                 </div>
                                             </div>
                                         </div>
 
                                         <div className="flex items-center gap-1.5 shrink-0">
+                                            {file.r2SignedUrl && (
+                                                <a
+                                                    href={file.r2SignedUrl}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    title="開啟／下載 R2 雲端檔案"
+                                                    className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
+                                                >
+                                                    <ExternalLink className="w-4 h-4" />
+                                                </a>
+                                            )}
                                             {file.gdriveFileId && (
                                                 <a
                                                     href={`https://drive.google.com/file/d/${file.gdriveFileId}/view`}

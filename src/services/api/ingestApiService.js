@@ -524,7 +524,7 @@ curl -X GET "${base}/api/v1/ingest?channel=${ch}" \\
  */
 export async function uploadMediaToR2({
     endpointUrl,
-    apiToken,
+    apiToken = '',
     channel = 'default',
     file,
 }) {
@@ -537,14 +537,72 @@ export async function uploadMediaToR2({
     const form = new FormData();
     form.append('file', file);
 
+    // FormData 不可手動設定 Content-Type，交由瀏覽器自動帶入 multipart boundary
+    const authHeaders = buildAuthHeaders(apiToken, { allowCookieAuth: true });
+    delete authHeaders['Content-Type'];
+
     const res = await fetch(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
         method: 'POST',
-        headers: buildAuthHeaders(apiToken),
+        credentials: 'include',
+        headers: authHeaders,
         body: form,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         throw new Error(data?.error || `R2 上傳失敗 (${res.status})`);
+    }
+    return data;
+}
+
+/**
+ * 列出行程頻道內的 Cloudflare R2 附件檔案（含 24h 簽名下載網址）
+ */
+export async function listMediaFromR2({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken = '',
+    channel = 'default',
+} = {}) {
+    if (isEffectivelyOffline()) {
+        return { success: true, items: [], offline: true };
+    }
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) return { success: true, items: [] };
+    const cleanChannel = String(channel || 'default').trim() || 'default';
+    const headers = buildAuthHeaders(apiToken, { allowCookieAuth: true });
+    const res = await fetch(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
+        method: 'GET',
+        credentials: 'include',
+        headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        const err = new Error(data?.error || `讀取 R2 附件清單失敗 (${res.status})`);
+        err.status = res.status;
+        throw err;
+    }
+    return { success: true, items: Array.isArray(data.items) ? data.items : [] };
+}
+
+/**
+ * 刪除 Cloudflare R2 媒體附件 (`DELETE /api/v1/media/:id`)
+ */
+export async function deleteMediaFromR2({
+    endpointUrl = DEFAULT_WORKER_BASE,
+    apiToken = '',
+    mediaId,
+}) {
+    if (isEffectivelyOffline() || !mediaId) return { success: false };
+    const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
+    if (!base) return { success: false };
+    const headers = buildAuthHeaders(apiToken, { allowCookieAuth: true });
+    const res = await fetch(`${base}/api/v1/media/${encodeURIComponent(String(mediaId).trim())}`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        throw new Error(data?.error || `刪除 R2 附件失敗 (${res.status})`);
     }
     return data;
 }

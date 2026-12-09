@@ -928,7 +928,7 @@ export async function executeUnifiedJsonImport({
                         : { ...p, tripId: targetTripId, orderIndex: p.orderIndex };
                     return {
                         ...merged,
-                        id: tripTarget === 'new' ? makeId('place', idx) : merged.id,
+                        id: merged.id || makeId('place', idx),
                         orderIndex: p.orderIndex,
                     };
                 });
@@ -936,45 +936,70 @@ export async function executeUnifiedJsonImport({
             }
         }
 
-        // 4. 寫入 Reservations
-        if (normalized.reservations.length > 0) {
-            const resToSave = normalized.reservations.map((r, idx) => ({
-                ...r,
-                id: tripTarget === 'new' ? makeId('res', idx) : r.id,
+        // 共用去重寫入器：首次匯入保留雲端原始 id 避免下次合併重複 2 份；合併時依內容鍵自癒既有重複列
+        const saveWithContentDedup = async ({ repo, incoming, prefix, getKey }) => {
+            if (!Array.isArray(incoming) || incoming.length === 0) return;
+            const prepared = incoming.map((item, idx) => ({
+                ...item,
+                id: item.id || makeId(prefix, idx),
                 tripId: targetTripId,
             }));
-            await repos.reservationRepo.saveBatch(resToSave);
-        }
+            if (tripTarget !== 'new' && typeof repo.getByTrip === 'function' && typeof repo.delete === 'function') {
+                const existingList = await repo.getByTrip(targetTripId).catch(() => []);
+                const incomingIds = new Set(prepared.map((it) => it.id));
+                const incomingKeys = new Set(prepared.map((it) => getKey(it)).filter(Boolean));
+                const seenExistingKeys = new Set();
+                const idsToDelete = [];
+                for (const ex of existingList || []) {
+                    if (!ex?.id) continue;
+                    const k = getKey(ex);
+                    if (k && incomingKeys.has(k) && !incomingIds.has(ex.id)) {
+                        // 舊版匯入改名產生的同內容不同 id 重複列 → 移除並由雲端原 id 取代
+                        idsToDelete.push(ex.id);
+                    } else if (k && seenExistingKeys.has(k) && !incomingIds.has(ex.id)) {
+                        idsToDelete.push(ex.id);
+                    } else if (k) {
+                        seenExistingKeys.add(k);
+                    }
+                }
+                if (idsToDelete.length > 0) {
+                    await Promise.all(idsToDelete.map((id) => repo.delete(id).catch(() => {})));
+                }
+            }
+            await repo.saveBatch(prepared);
+        };
+
+        // 4. 寫入 Reservations
+        await saveWithContentDedup({
+            repo: repos.reservationRepo,
+            incoming: normalized.reservations,
+            prefix: 'res',
+            getKey: (r) => `${String(r.title || '').trim().toLowerCase()}|${String(r.startDate || '').slice(0, 10)}|${String(r.type || '').toLowerCase()}`,
+        });
 
         // 5. 寫入 Expenses
-        if (normalized.expenses.length > 0) {
-            const expToSave = normalized.expenses.map((e, idx) => ({
-                ...e,
-                id: tripTarget === 'new' ? makeId('exp', idx) : e.id,
-                tripId: targetTripId,
-            }));
-            await repos.expenseRepo.saveBatch(expToSave);
-        }
+        await saveWithContentDedup({
+            repo: repos.expenseRepo,
+            incoming: normalized.expenses,
+            prefix: 'exp',
+            getKey: (e) => `${String(e.title || '').trim().toLowerCase()}|${String(e.date || '').slice(0, 10)}|${Number(e.amount) || 0}`,
+        });
 
         // 6. 寫入 PackingItems
-        if (normalized.packingItems.length > 0) {
-            const packToSave = normalized.packingItems.map((p, idx) => ({
-                ...p,
-                id: tripTarget === 'new' ? makeId('pack', idx) : p.id,
-                tripId: targetTripId,
-            }));
-            await repos.packingRepo.saveBatch(packToSave);
-        }
+        await saveWithContentDedup({
+            repo: repos.packingRepo,
+            incoming: normalized.packingItems,
+            prefix: 'pack',
+            getKey: (p) => `${String(p.itemName || '').trim().toLowerCase()}|${String(p.category || '').toLowerCase()}`,
+        });
 
         // 7. 寫入 Todos
-        if (normalized.todos.length > 0) {
-            const todoToSave = normalized.todos.map((t, idx) => ({
-                ...t,
-                id: tripTarget === 'new' ? makeId('todo', idx) : t.id,
-                tripId: targetTripId,
-            }));
-            await repos.todoRepo.saveBatch(todoToSave);
-        }
+        await saveWithContentDedup({
+            repo: repos.todoRepo,
+            incoming: normalized.todos,
+            prefix: 'todo',
+            getKey: (t) => `${String(t.title || '').trim().toLowerCase()}|${String(t.dueDate || '').slice(0, 10)}`,
+        });
     }
 
     // 8. 寫入全域票券／住宿／活動（DataContext / LocalStorage）

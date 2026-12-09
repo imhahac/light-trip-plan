@@ -2385,5 +2385,21 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
     });
     expect(friendIngestDenied.status).toBe(403);
+
+    // 13. GET /api/v1/media?channel=...：授權成員可列出 R2 附件清單（含 signedUrl），被移除成員 403
+    await env.TRIPS_DB.prepare(
+      "INSERT OR REPLACE INTO media_files (id, channel, r2_key, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?)"
+    ).bind("med_list_1", "tokyo-collab", "media/tokyo-collab/med_list_1.pdf", "application/pdf", 2048, new Date().toISOString()).run();
+
+    const mediaListOk = await (await req("/api/v1/media?channel=tokyo-collab", {
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    })).json();
+    expect(mediaListOk.success).toBe(true);
+    expect(mediaListOk.items.some((m) => m.id === "med_list_1" && m.signedUrl)).toBe(true);
+
+    const mediaListDenied = await req("/api/v1/media?channel=tokyo-collab", {
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}` },
+    });
+    expect(mediaListDenied.status).toBe(403);
   });
 });
