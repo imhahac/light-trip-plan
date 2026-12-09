@@ -479,6 +479,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             status: data.trip.status || 'planning',
             ...(!hasExplicitStart && !hasExplicitEnd ? { datesInferred: true } : {}),
             ...(Array.isArray(data.trip.members) ? { members: data.trip.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
+            ...(Array.isArray(data.trip.memberProfiles) ? { memberProfiles: data.trip.memberProfiles } : {}),
             ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
         }
         : inferredTripMeta;
@@ -760,6 +761,7 @@ export async function executeUnifiedJsonImport({
                 destination: normalized.trip?.destination || '',
                 status: normalized.trip?.status || 'planning',
                 ...(Array.isArray(normalized.trip?.members) ? { members: normalized.trip.members } : {}),
+                ...(Array.isArray(normalized.trip?.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip?.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
@@ -787,6 +789,7 @@ export async function executeUnifiedJsonImport({
                 ...(normalized.trip.budget ? { budget: normalized.trip.budget } : {}),
                 ...(normalized.trip.destination ? { destination: normalized.trip.destination } : {}),
                 ...(Array.isArray(normalized.trip.members) ? { members: normalized.trip.members } : {}),
+                ...(Array.isArray(normalized.trip.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 updatedAt: Date.now(),
             };
@@ -1158,6 +1161,7 @@ export function buildFullJsonExport({
                     destination: trip.destination || '',
                     status: trip.status || 'planning',
                     ...(Array.isArray(trip.members) && trip.members.length > 0 ? { members: trip.members } : {}),
+                    ...(Array.isArray(trip.memberProfiles) && trip.memberProfiles.length > 0 ? { memberProfiles: trip.memberProfiles } : {}),
                     ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
                 },
                 days: assembledDays,

@@ -680,11 +680,19 @@ export default function PackingAndTodoManager() {
                         </select>
                         <input
                             type="text"
+                            list="trip-member-assignee-options"
                             placeholder="指派 (例: 我/全體)"
                             value={newPackingAssignee}
                             onChange={(e) => setNewPackingAssignee(e.target.value)}
-                            className="w-24 border border-gray-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none"
+                            className="w-28 border border-gray-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none"
                         />
+                        <datalist id="trip-member-assignee-options">
+                            <option value="全體" />
+                            <option value="我" />
+                            {(Array.isArray(activeTrip?.members) ? activeTrip.members : []).map((m) => (
+                                <option key={m} value={m} />
+                            ))}
+                        </datalist>
                         <input
                             type="number"
                             placeholder="重量 (克)"
@@ -787,6 +795,14 @@ export default function PackingAndTodoManager() {
                             <option value="high">高優先級</option>
                             <option value="urgent">🔥 緊急</option>
                         </select>
+                        <input
+                            type="text"
+                            list="trip-member-assignee-options"
+                            placeholder="負責人 (例: 全體)"
+                            value={newTodoAssignee}
+                            onChange={(e) => setNewTodoAssignee(e.target.value)}
+                            className="w-28 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none"
+                        />
                         <input
                             type="date"
                             value={newTodoDueDate}

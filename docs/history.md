@@ -12,7 +12,8 @@
 - **Phase 4（多租戶協作實戰加固 · 2026-12-08 ～ 2026-12-09）**：
   - **一鍵行程邀請連結與三模式分享**：D1 新增 `0006_invite_trip_binding.sql`、`POST /api/v1/trips/:channel/invite-link` 與 `POST /api/v1/invites/accept`；`ShareButton` 升級三模式明確區分（團隊協作邀請／即時唯讀觀看含停用鈕／30 天靜態快照含 `places`）並補齊三語系與 Safari 複製；CI 自動注入 `GOOGLE_CLIENT_ID`。
   - **三層成員撤銷即時淨化與 SSOT 認證解析**：`TripRoomDO` 新增 `POST /revoke-member`（推播 `member_revoked` 並關閉 `4003`）、`DELETE /members` 保護 `owner_id`；新增 `revokedChannelPurge.js`（9-Store 級聯淨化，保護純本地草稿與擁有者行程）；抽出 `resolveSyncAuthContext()` 統一全站 Token/Cookie 優先序、`/api/v1/channels` 納入 `trips.owner_id` 並回傳 `authRole`、支援 `401` 自動回退 Cookie、`authGuard` 對齊 `legacy_channel`。
-  - **整備中心 R2 附件跨裝置同步與同步去重／日期自癒**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動同步 JPEG/PNG/WebP/PDF/GPX 至 R2；`jsonTripImportService` 首次匯入保留原 ID、合併依內容鍵自癒重複項目、3 層優先序日期推導、`resolveDayIndex` 日期優先重算，以及 `DayPlanTimeline` 超界 `dayIndex` 自動歸位自癒；全倉測試擴充至 **55 Suites / 229 Tests** 全綠。
+  - **整備中心 R2 附件跨裝置同步與同步去重／日期自癒**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動同步 JPEG/PNG/WebP/PDF/GPX 至 R2；`jsonTripImportService` 首次匯入保留原 ID、合併依內容鍵自癒重複項目、3 層優先序日期推導、`resolveDayIndex` 日期優先重算，以及 `DayPlanTimeline` 超界 `dayIndex` 自動歸位自癒。
+  - **統一旅程成員中心 (`TripMembersModal` / `tripMemberService.js`) 與 MCP 規則全面統一**：旅程橫幅新增獨立「👥 成員」中心整合同行旅伴雙軌模型（`members` + `memberProfiles`）、雲端 RBAC 與一鍵邀請，實作防撞名全旅程級聯改名（含 `settlementLogs` 與 `expenses.shares`）、軟移除、全站工作台雙向回寫與公開分享／直播強制剝離 `memberProfiles` 防 Email 外洩；MCP 補齊 `initialize.instructions`、`add_place(date)` 時間序插入與去重、`patch_item(trips)` 修復、消除 D1 `days[].places` 舊快照遮蔽與外部活動秒級連動 `places`；全倉測試擴充至 **56 Suites / 233 Tests** 全綠。
 
 ---
 

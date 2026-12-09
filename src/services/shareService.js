@@ -46,8 +46,12 @@ export function buildFilteredShareSnapshot(raw, options = {}) {
     } = options;
 
     const cleanTrip = raw.trip ? { ...raw.trip } : null;
-    if (cleanTrip && !includeCosts) {
-        delete cleanTrip.budget;
+    if (cleanTrip) {
+        // 公開唯讀快照強制剝離 memberProfiles（防成員私人 Email / userId 外洩），僅保留純顯示名稱 members
+        delete cleanTrip.memberProfiles;
+        if (!includeCosts) {
+            delete cleanTrip.budget;
+        }
     }
 
     const cleanHotels = includeBookings

@@ -651,11 +651,19 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       const readRes = await d1ReadTripOps(env, channel, { sinceRevision });
       if (!readRes.ok) return json({ error: readRes.error }, 500);
       const includeCosts = Number(tripRow.live_share_include_costs) === 1;
+      const stripProfile = (it) => {
+        if (it?.type === "trips" && it?.data && typeof it.data === "object" && "memberProfiles" in it.data) {
+          const copy = { ...it.data };
+          delete copy.memberProfiles;
+          return { ...it, data: copy };
+        }
+        return it;
+      };
       const safeItems = includeCosts
-        ? readRes.items
+        ? readRes.items.map(stripProfile)
         : readRes.items
             .filter((it) => it.type !== "expenses" && it.type !== "settlementLogs")
-            .map((it) => ({ ...it, data: stripSensitivePricesFromObject(it.data) }));
+            .map((it) => stripProfile({ ...it, data: stripSensitivePricesFromObject(it.data) }));
       return json({
         success: true,
         channel,

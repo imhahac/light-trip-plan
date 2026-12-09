@@ -407,8 +407,8 @@ export class TripRoomDO {
         // Phase 3 + F-02：對未授權金額之 Live 唯讀觀看者，於 DO 端強制過濾費用與價格欄位
         if (payload?.type === "op_applied") {
           const meta = this._getSocketMeta(ws);
-          if (meta?.role === "viewer" && !meta?.includeCosts) {
-            const filteredOps = sanitizeOpsForViewer(payload.ops, false);
+          if (meta?.role === "viewer") {
+            const filteredOps = sanitizeOpsForViewer(payload.ops, Boolean(meta?.includeCosts));
             if (filteredOps.length === 0) continue;
             ws.send(JSON.stringify({ ...payload, ops: filteredOps }));
             delivered += 1;

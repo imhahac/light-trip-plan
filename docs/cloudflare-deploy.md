@@ -15,7 +15,7 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (55 Suites / 229 Tests) + build"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (56 Suites / 233 Tests) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
@@ -99,7 +99,7 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（55 Suites / 229 Tests）→ `npm run build`。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（56 Suites / 233 Tests）→ `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。

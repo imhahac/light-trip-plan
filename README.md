@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-55%20Suites%20%C2%B7%20229%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-56%20Suites%20%C2%B7%20233%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.1%20(Beta)-blue)](./docs/release-notes.md)
@@ -39,7 +39,7 @@
 * **口袋景點庫 (Collections) & 周邊景點探索 (Explore Nearby)**：地圖支援 7 大類周邊 POI 探索（景點、咖啡、餐飲、觀景、超市、飯店、購物），一鍵「📌 存入口袋景點庫」跨旅程收藏、搜尋篩選並排入任意日程（支援 Worker `_global` 頻道跨裝置同步）。
 * **AI 旅遊規劃助手 (6 輪記憶 ＋ 事實防幻覺 ＋ Apply/Discard 變更卡片)**：預設升級 **Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`)** 與 **BYOK (Gemini / OpenAI)**；支援最近 6 輪對話記憶（嚴格防 Prompt Injection、切換行程自動清空與防串台）、4 階段即時進度、D1/Transitous/OSM 實地防幻覺查核，所有修改皆由使用者逐筆確認「✅ 套用」（附 15 分鐘一鍵撤銷 Undo）。
 * **本地 0 成本行程健檢引擎 (`TripHealthCheckModal`) & 雨天 Plan B 批次切換**：一鍵本地即時掃描漏訂住宿夜、跨區 >15 km 折返、時間倒流／轉場偏緊、單日與複合公休日（如「週一、二公休」「月・火定休」）與逾期待辦（自動排除不同成員分組），提供一鍵修正跳轉與按需「詢問 AI 修正建議」；降雨機率 ≥ 60% 時自動提示雨天 Plan B 預覽勾選與一鍵批次切換（支援 `Ctrl+Z` 復原）。
-* **多人分組視角與輕量離線旅遊包 (`OfflinePackCard`)**：支援全站成員標籤篩選、個人版 PDF 手冊與 `.ics` 匯出，以及 5–30 MB 離線旅遊包（以穩定 Cache Key 封存 R2 憑證免疫 24h 簽名過期，並內建大字體離線計程車地址卡）。
+* **統一旅程成員中心 (`TripMembersModal`)、多人分組視角與輕量離線旅遊包 (`OfflinePackCard`)**：於旅程橫幅獨立「👥 成員」入口統一管理同行旅伴（含無帳號家人標籤）與雲端 RBAC（`owner`/`editor`/`viewer` ＋ 一鍵邀請連結），支援改名全旅程級聯更新（景點／預訂／帳務／結算日誌／整備負責人）、軟移除保留歷史帳務、財務／景點新增自動回寫，以及公開分享／直播強制剝離 `memberProfiles` 防 Email 外洩；另提供全站成員視角篩選、個人版 PDF 手冊與 `.ics` 匯出，以及 5–30 MB 離線旅遊包。
 * **Transitous 多段大眾運輸轉乘 & 7 大導航跳轉**：自動查詢每段連續點對點之大眾運輸轉乘路線，並支援 Google Maps、Apple Maps、Naver Maps、KakaoMap、高德、OsmAnd、Maps.me 一鍵外部導航。
 * **GPX 專業戶外工具與 Saved Tours 收藏庫**：純前端解析 GPX 1.1 / KML / KMZ 與 Google / Naver Maps 短網址；支援 **GPX 坡度著色**、海拔剖面圖、多軌跡比對、**沿途 500m 走廊 POI 搜尋**，以及持久化 GPX 軌跡收藏庫 (`savedTours`)。
 * **TREK 空間介面與單一頂部全域導覽列**：頂部採清爽亮色 5 膠囊全域導覽（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`），進入 `My Trips` 後將旅程切換器 (`TripSwitcher`) 與 4 大工作台合併於單一情境列，大幅釋放地圖與排程視野；頁腳內建 **`BuildFooter` ＋ `version.json`** 即時比對遠端靜態編譯版本並支援一鍵清除 PWA 快取更新。
@@ -133,7 +133,7 @@ npm run build
 # 靜態代碼檢查 (含前端 ESLint ＋ Worker 18 支 ESM 模組 lint:worker，強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (55 個測試套件 · 229 項測試，含 D1 node:sqlite 整合測試)
+# 單元與整合測試 (56 個測試套件 · 233 項測試，含 D1 node:sqlite 整合測試)
 npm test -- --run
 
 # 正式依賴弱點掃描 (0 vulnerabilities)

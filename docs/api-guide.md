@@ -119,7 +119,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision`，首次自動 `db.batch()` 懶遷移） |
 | `PATCH` | `/api/v1/trips/:channel/ops` | `write` + RBAC (`owner`/`editor`) | 項目列級 CAS 併發寫入（突破 900KB 上限、支援 20 人並發零 409 互蓋並廣播 `TripRoomDO`） |
 | `POST` | `/api/v1/trips/:channel/live-share` | `write` + RBAC | 產生或撤銷唯讀即時觀看 `liveToken`（不需帳號即可即時觀看行程更新） |
-| `GET` | `/api/v1/trips/:channel/live-ops` | `liveToken` | 唯讀即時觀看增量讀取（後端強制剝離 `expenses`、`price`、`budget` 等費用隱私欄位） |
+| `GET` | `/api/v1/trips/:channel/live-ops` | `liveToken` | 唯讀即時觀看增量讀取（後端強制剝離 `expenses`、`price`、`budget` 與 `trip.memberProfiles` Email 隱私欄位） |
 | `GET` | `/api/v1/realtime/viewer-ticket` | `liveToken` | 唯讀觀看者換取 60 秒一次性 WebSocket 票券（加入 `TripRoomDO` 唯讀監聽） |
 | `POST` | `/api/v1/auth/google` | 公開 (+ 邀請碼) | 驗證 Google ID Token（Web Crypto RS256 JWKS）並簽發 `ltp_session` First-Party Cookie |
 | `POST` | `/api/v1/auth/magic-link` | 公開 (+ Turnstile) | 透過 Resend 寄出 15 分鐘單次登入連結（每信箱 15 分鐘最多 2 封限流） |
@@ -140,7 +140,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
 | `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
 | `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，**17 核心 Tools** 含 `add_place`、`reorder_day_places`、`add_expense`、`get_packing_and_todos`、`search_trip_docs`，嚴格權限與頻道隔離 + 原生限流） |
+| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，**17 核心 Tools** ＋ `initialize.instructions` 統一規範：`add_place` 支援 `date` 與時間序自動插入、`patch_item(trips/places/activities)` 統一連動與秒級廣播、`reorder_day_places` 無損保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
 

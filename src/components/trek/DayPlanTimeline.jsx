@@ -22,6 +22,7 @@ import {
     normalizeMembers,
 } from '../../utils/memberFilter';
 import { placeItemRepo, packingRepo, collectionRepo, withRemoteSyncGuard } from '../../services/db';
+import { addMemberToTrip } from '../../services/trips/tripMemberService';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
 import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
@@ -57,7 +58,7 @@ export default function DayPlanTimeline({
     availableMembers = [],
 }) {
     const { t, lang } = useI18n();
-    const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips, isSharedView, sharedTripData } = useTrek();
+    const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips, updateTrip, isSharedView, sharedTripData } = useTrek();
     const { activeMemberFilter = ALL_MEMBERS_VALUE } = useUIContext();
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
@@ -299,6 +300,16 @@ export default function DayPlanTimeline({
             : null;
 
         const targetPlaces = dayPlacesMap[targetDayIndex] || [];
+        const normalizedPlaceMembers = normalizeMembers(editPlaceMembers);
+        // 若在編輯景點時新增了尚未收錄於旅程名單的成員，靜默回寫至 activeTrip.members
+        if (activeTrip?.id && typeof updateTrip === 'function' && normalizedPlaceMembers.length > 0) {
+            const existingSet = new Set(normalizeMembers(activeTrip.members).map((m) => m.toLowerCase()));
+            const newcomers = normalizedPlaceMembers.filter((m) => !existingSet.has(m.toLowerCase()));
+            if (newcomers.length > 0) {
+                const next = addMemberToTrip(activeTrip, newcomers);
+                updateTrip({ ...activeTrip, ...next }, { silent: true });
+            }
+        }
         const updated = {
             ...editingPlace,
             name: editPlaceName.trim(),
@@ -308,7 +319,7 @@ export default function DayPlanTimeline({
             address: editPlaceAddress.trim(),
             rating: Number(editPlaceRating) || 0,
             customPhotoUrl: safePhoto || null,
-            members: normalizeMembers(editPlaceMembers),
+            members: normalizedPlaceMembers,
             dayIndex: targetDayIndex,
             orderIndex: isDayChanged ? targetPlaces.length : (editingPlace.orderIndex || 0)
         };

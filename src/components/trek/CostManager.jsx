@@ -62,6 +62,7 @@ import { exportExpensesToCSV } from '../../services/costs/csvExportService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
+import { addMemberToTrip } from '../../services/trips/tripMemberService';
 
 export const EXPENSE_CATEGORIES = [
     { key: 'food', label: '餐飲美食', emoji: '🍽️' },
@@ -615,6 +616,14 @@ export default function CostManager() {
         if (!selectedMembers.includes(trimmed)) {
             setSelectedMembers(prev => [...prev, trimmed]);
             setMemberWeights(prev => ({ ...prev, [trimmed]: 1 }));
+        }
+        // 同步回寫至統一旅程成員清單 (activeTrip.members + memberProfiles)
+        if (activeTrip?.id && typeof updateTrip === 'function') {
+            const existingNames = normalizeMembers(activeTrip.members);
+            if (!existingNames.some((m) => m.toLowerCase() === trimmed.toLowerCase())) {
+                const next = addMemberToTrip(activeTrip, trimmed);
+                updateTrip({ ...activeTrip, ...next }, { silent: true });
+            }
         }
         setNewMemberName('');
     };

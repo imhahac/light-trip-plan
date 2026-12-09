@@ -741,12 +741,24 @@ function stripSensitivePricesFromObject(obj) {
   return out;
 }
 
+function stripViewerPrivateMemberProfiles(obj) {
+  if (!obj || typeof obj !== "object" || !("memberProfiles" in obj)) return obj;
+  const copy = { ...obj };
+  delete copy.memberProfiles;
+  return copy;
+}
+
 function sanitizeOpsForViewer(ops, includeCosts) {
   if (!Array.isArray(ops)) return [];
-  if (includeCosts) return ops;
-  return ops
-    .filter((o) => o?.type !== "expenses" && o?.type !== "settlementLogs")
-    .map((o) => (o?.data ? { ...o, data: stripSensitivePricesFromObject(o.data) } : o));
+  const filtered = includeCosts
+    ? ops
+    : ops.filter((o) => o?.type !== "expenses" && o?.type !== "settlementLogs");
+  return filtered.map((o) => {
+    if (!o?.data) return o;
+    let nextData = o.type === "trips" ? stripViewerPrivateMemberProfiles(o.data) : o.data;
+    if (!includeCosts) nextData = stripSensitivePricesFromObject(nextData);
+    return { ...o, data: nextData };
+  });
 }
 
 

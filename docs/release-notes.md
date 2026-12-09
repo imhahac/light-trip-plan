@@ -13,7 +13,7 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**55 Suites / 229 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**402 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**56 Suites / 233 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**406 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
 
 ---
 
@@ -42,6 +42,8 @@
      - **三層成員撤銷即時淨化 (`revokedChannelPurge.js`) 與 SSOT 認證解析 (`resolveSyncAuthContext`)**：移除成員時由 `TripRoomDO` 即時廣播 `member_revoked` 並關閉連線 (`4003`)，搭配伺服器 `authRole === 'user'` 對帳與 403 淨化本機 IndexedDB（9-Store 級聯刪除 + `SYNC_OUTBOX` + `lastSyncedRevision` 歸零，絕不誤刪純本地草稿或擁有者裝置行程）；`/api/v1/channels` 同步納入 `trips.owner_id` 並支援 `401` 自動回退 Cookie；`authGuard` 補齊 `legacy_channel` 查詢。
      - **整備中心附件 R2 跨裝置同步**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動合併／上傳（JPEG/PNG/WebP/PDF/GPX ≤ 10 MB）／刪除 R2 附件並修復 `FormData` 標頭與 Cookie 認證。
      - **同步去重、日期自癒與超界 `dayIndex` 自動歸位**：首次匯入保留雲端原 ID、合併依內容鍵自癒既有重複待辦／行李／預訂／花費；`resolveDayIndex` 改以日曆日期優先重算、`DayPlanTimeline` 自動自癒超界 `dayIndex` 景點並補寫 `sourceDate`；行程健檢修復空座標 `(0,0)` Null Island、交通項目與跨午夜誤報。
+     - **統一旅程成員中心 (`TripMembersModal` / `tripMemberService.js`)**：於旅程橫幅獨立「👥 成員」入口整合同行旅伴（含無帳號家人）與雲端 RBAC（`owner`/`editor`/`viewer` ＋ 一鍵邀請連結）；採用向下相容雙軌模型（`members` ＋ `memberProfiles`），支援改名全旅程級聯更新（含 `expenses.shares`、`settlementLogs`、`reservations.travellers`）、軟移除保留歷史帳務、財務／景點新增自動回寫、整備中心負責人連動，以及公開分享／直播強制剝離 `memberProfiles` 防 Email 外洩。
+     - **MCP 寫入規則全面統一 (`mcpHandler.js` / `d1Storage.js` / `sharedUtils.js`)**：`initialize` 下發標準 `instructions`；`add_place` 支援 `date (YYYY-MM-DD)`、同日同名去重與 `HH:mm` 時間順序自動插入；修復 `patch_item(type: "trips")` 寫入旅程元資料與 `lat/lng: null` 防 `(0,0)`；消除 D1 `days[].places` 舊快照遮蔽並讓所有外部活動異動自動連動 `places` 與 WebSocket 秒級廣播。
 
 ---
 
