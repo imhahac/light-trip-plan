@@ -4,11 +4,15 @@
 
 ---
 
-## v0.6.0-next — 全棧升級與功能擴充（Phase 1–3：U1–U6 ＋ F1–F6）· 2026-12-07
+## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、R2 附件同步與自癒加固 · 2026-12-07 ～ 2026-12-09
 
-- **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 379.7 KB（−56.8%）**。
-- **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測與不同成員分組豁免）與按需 AI 修正建議。
-- **Phase 3（U4 / U5 / U6 / F4 / F5）**：`DayPlanTimeline.jsx` 抽離 7 大元件／Hook（`DayPlaceCard`、`useDayTimelineActions`、`DayTabsStrip`、`DayTimelineToolbar`、`DayTransitPanel`、`PlaceAlternativesPanel`、`RainyPlanBBanner`）降至 **1,258 行（−48.6%）**，並抽離 `CostMemberFilterBar` 與 `ExportTabPanel`；建立前後端共用純函式 `cloudflare-worker/lib/sharedPure.js`（`@shared`）；MCP Server 擴充至 **17 工具**（`add_place`、`reorder_day_places` 無損保留、`add_expense`、`get_packing_and_todos`）；啟用第 3 條 Cron `"0 * * * *"` 執行登機前 24h / 3h IATA 時區自動提醒（D1 `cron_runs` 嚴格去重）；新增 Playwright E2E 煙霧測試與非阻斷 CI；全倉測試擴充至 **54 Suites / 217 Tests** 全綠。
+- **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。
+- **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測、不同成員分組豁免、嚴格經緯度防 `(0,0)` Null Island 誤報、交通轉乘豁免與跨午夜修正）與按需 AI 修正建議。
+- **Phase 3（U4 / U5 / U6 / F4 / F5）**：`DayPlanTimeline.jsx` 抽離 7 大元件／Hook（`DayPlaceCard`、`useDayTimelineActions`、`DayTabsStrip`、`DayTimelineToolbar`、`DayTransitPanel`、`PlaceAlternativesPanel`、`RainyPlanBBanner`），並抽離 `CostMemberFilterBar` 與 `ExportTabPanel`；建立前後端共用純函式 `cloudflare-worker/lib/sharedPure.js`（`@shared`）；MCP Server 擴充至 **17 工具**；改採 **雙 Cron 多工排程**（`15 0 * * *` 每日推播 + `0 * * * *` 每小時登機前 24h/3h IATA 時區提醒並於每週日 03:00 UTC 共用清理，省下 Free 帳號 Cron 配額）；新增 Playwright E2E 煙霧測試與非阻斷 CI。
+- **Phase 4（多租戶協作實戰加固 · 2026-12-08 ～ 2026-12-09）**：
+  - **一鍵行程邀請連結與三模式分享**：D1 新增 `0006_invite_trip_binding.sql`、`POST /api/v1/trips/:channel/invite-link` 與 `POST /api/v1/invites/accept`；`ShareButton` 升級三模式明確區分（團隊協作邀請／即時唯讀觀看含停用鈕／30 天靜態快照含 `places`）並補齊三語系與 Safari 複製；CI 自動注入 `GOOGLE_CLIENT_ID`。
+  - **三層成員撤銷即時淨化與 SSOT 認證解析**：`TripRoomDO` 新增 `POST /revoke-member`（推播 `member_revoked` 並關閉 `4003`）、`DELETE /members` 保護 `owner_id`；新增 `revokedChannelPurge.js`（9-Store 級聯淨化，保護純本地草稿與擁有者行程）；抽出 `resolveSyncAuthContext()` 統一全站 Token/Cookie 優先序、`/api/v1/channels` 納入 `trips.owner_id` 並回傳 `authRole`、支援 `401` 自動回退 Cookie、`authGuard` 對齊 `legacy_channel`。
+  - **整備中心 R2 附件跨裝置同步與同步去重／日期自癒**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動同步 JPEG/PNG/WebP/PDF/GPX 至 R2；`jsonTripImportService` 首次匯入保留原 ID、合併依內容鍵自癒重複項目、3 層優先序日期推導、`resolveDayIndex` 日期優先重算，以及 `DayPlanTimeline` 超界 `dayIndex` 自動歸位自癒；全倉測試擴充至 **55 Suites / 229 Tests** 全綠。
 
 ---
 

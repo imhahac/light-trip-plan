@@ -1,5 +1,5 @@
 /**
- * Cloudflare Worker Entrypoint (Light Trip Plan v0.5.0 Beta)
+ * Cloudflare Worker Entrypoint (Light Trip Plan v0.5.1 Beta)
  * 模組化分層架構：
  * - ./lib/*    共用工具、認證與 RBAC、D1 儲存層、R2/AI、推播與 Durable Object / Workflow
  * - ./routes/* 依領域切分之 HTTP 路由模組與 Cron / Email 處理器
@@ -100,7 +100,7 @@ export default {
       return json({
         ok: true,
         service: "light-trip-plan-worker",
-        version: "0.5.0",
+        version: "0.5.1",
         workerDeployment: verMeta,
         storageEngine: env.TRIPS_DB ? "d1-hybrid" : "kv",
         d1Bound: Boolean(env.TRIPS_DB),

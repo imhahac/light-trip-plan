@@ -2,22 +2,22 @@
 
 > 🚀 版本升級檢查清單與回滾 Runbook 請見 **[Release Notes (docs/release-notes.md)](./release-notes.md)**；最終使用者操作手冊請見 **[使用者手冊 (docs/user-guide.md)](./user-guide.md)**。
 
-**Light Trip Plan (v0.5.0 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.0)** 架構：
+**Light Trip Plan (v0.5.1 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.1)** 架構：
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
-* **邊緣全棧閘道 (Cloudflare Worker · `trip-api.<domain>`)**：採 20+ 檔案 ESM 模組化架構（含前後端共用 `lib/sharedPure.js` 與 `lib/preFlightReminder.js`），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0005` `trips + trip_items` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（Gemma 4 對話 6 輪記憶與多模態收據 OCR + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**、**Native Rate Limiters**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 17 Tools)**、**Google RS256 / Resend Magic Link**、**Email Workers** 與 **Turnstile** 防護。
+* **邊緣全棧閘道 (Cloudflare Worker · `trip-api.<domain>`)**：採 20+ 檔案 ESM 模組化架構（含前後端共用 `lib/sharedPure.js` 與 `lib/preFlightReminder.js`），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0006` `trips + trip_items` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC / 行程綁定邀請碼）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + `GET /api/v1/media?channel=` 整備中心附件同步 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（Gemma 4 對話 6 輪記憶與多模態收據 OCR + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**（含成員撤銷即時踢出 `4003`）、**Native Rate Limiters**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 17 Tools)**、**Google RS256 / Resend Magic Link**、**Email Workers** 與 **Turnstile** 防護。
 * **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
 * **雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額，不超 Cloudflare Free 帳號 5 Cron 上限)**：每日 `08:15 TW`（`15 0 * * *`）行程摘要推播（`DailyDigestWorkflow` → LINE + Resend）；每小時（`0 * * * *`）執行 **登機前 24h/3h 提醒**（IATA IANA 時區含 DST ＋ D1 `cron_runs` 去重），並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1 與 R2 孤兒檔清理。
 
 ---
 
-## 🏗️ 系統拓撲與資料流向 (v0.5.0 Beta · Full-Stack)
+## 🏗️ 系統拓撲與資料流向 (v0.5.1 Beta · Full-Stack)
 
 ```mermaid
 flowchart TD
     Browser["使用者瀏覽器 / PWA (IndexedDB v5 + Auto-Push 800ms + 全地圖搜尋 + i18n JSON)"]
     Browser -->|"靜態託管 雙軌"| Pages["Cloudflare Pages (trip.domain) / GitHub Pages (/light-trip-plan/)"]
     Browser -->|"OAuth 2.0 直連"| GDrive["Google Cloud Drive API (加密備份 / 500MB 續傳)"]
-    Browser -->|"First-Party Cookie JWT / 列級 /ops / R2 批次續簽 / Ticket WS"| Worker["Cloudflare Worker v0.5.0 (trip-api.domain)"]
+    Browser -->|"First-Party Cookie JWT / 列級 /ops / R2 批次續簽 / Ticket WS"| Worker["Cloudflare Worker v0.5.1 (trip-api.domain)"]
     Viewer["唯讀即時觀看者 (?live=token)"] -->|"viewer-ticket WS + /live-ops (剝離費用)"| Worker
     MCP["MCP Clients (Claude / Cursor / Windsurf)"] -->|"POST /mcp JSON-RPC 2.0"| Worker
 
@@ -29,7 +29,7 @@ flowchart TD
     Worker --> AE["Analytics Engine (light_trip_metrics) + Traces (10%)"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
-    Worker -->|"三 Cron (3/3): 每日 08:15 推播 + 週日 11:00 清理 + 每小時登機前 24h/3h 提醒"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
+    Worker -->|"雙 Cron 多工 (2 額度): 每日 08:15 推播 + 每小時登機前 24h/3h 提醒（週日 11:00 共用清理）"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
     Worker -->|"匿名 /share 與 Magic Link 驗證"| Turnstile["Cloudflare Turnstile"]
     Worker -->|"Edge Cache (24h/5m) + SSRF 防禦"| ExtAPI["AviationStack / AirLabs / Unshorten"]
 ```
@@ -105,7 +105,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`45 Suites / 178 Tests` 全綠）後自動注入 KV ID、執行 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`55 Suites / 229 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0006`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。
@@ -184,7 +184,7 @@ flowchart TD
 4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker 與 `version.json`）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
 6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0005`）。
-7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v0.5.0（保留既有 Vars/Secrets）。
+7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v0.5.1（保留既有 Vars/Secrets）。
 
 ---
 

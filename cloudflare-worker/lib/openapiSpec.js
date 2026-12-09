@@ -66,7 +66,7 @@ function buildOpenApiSpec(origin) {
     openapi: "3.1.0",
     info: {
       title: "Light Trip Plan Worker API",
-      version: "0.5.0",
+      version: "0.5.1",
       description: "Cloudflare Full-Stack Multi-Tenant & Realtime Travel API (D1 Item-Row CAS + KV + R2 50MB/ch HMAC + AI Gateway/Workers AI + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + Durable Objects TripRoomDO + Google RS256/Magic Link Auth & RBAC + Streamable HTTP MCP 13 Tools + Dual Cron + Edge Cache).",
     },
     servers: [{ url: origin }],

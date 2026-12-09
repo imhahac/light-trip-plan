@@ -124,7 +124,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
   it("reports v0.4.2 d1-hybrid on /api/v1/health and falls back to kv when unbound", async () => {
     const health = await (await req("/api/v1/health")).json();
     expect(health.ok).toBe(true);
-    expect(health.version).toBe("0.5.0");
+    expect(health.version).toBe("0.5.1");
     expect(health.storageEngine).toBe("d1-hybrid");
     expect(health.d1Bound).toBe(true);
     expect(health.kvBound).toBe(true);
@@ -1518,7 +1518,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     // 1. Version Metadata & Binding flags on /api/v1/health
     const hRes = await req("/api/v1/health", {}, v41Env);
     const hBody = await hRes.json();
-    expect(hBody.version).toBe("0.5.0");
+    expect(hBody.version).toBe("0.5.1");
     expect(hBody.workerDeployment.id).toBe("ver-410-abcdef12");
     expect(hBody.rateLimiterBound).toBe(true);
     expect(hBody.workflowBound).toBe(true);

@@ -8,19 +8,19 @@
 
 ## 📌 版本發布與支援政策 (Release Policy)
 
-- **目前階段**：**Pre-1.0 公開測試版 (`v0.5.0` Beta)**；正式 `v1.0.0 GA` 須經專案負責人最終核准後發布。
+- **目前階段**：**Pre-1.0 公開測試版 (`v0.5.1` Beta)**；正式 `v1.0.0 GA` 須經專案負責人最終核准後發布。
 - **版本編號規範**：遵循 [Semantic Versioning 2.0.0](https://semver.org/)（`0.MINOR.PATCH`）。
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**54 Suites / 217 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` **< 400 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**55 Suites / 229 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**402 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
 
 ---
 
-## 🚀 v0.6.0-next (Phase 1–3 升級與功能擴充) — Gemma 4 AI 記憶與多模態 OCR、首屏 379 KB 瘦身、4 大智慧功能、MCP 17 工具與登機前提醒
+## 🚀 v0.5.1 (Beta) — Gemma 4 AI 記憶與多模態 OCR、首屏瘦身、4 大智慧功能、MCP 17 工具與多租戶協作加固
 
-- **更新日期**：2026-12-07
-- **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）與功能擴充（F1–F6）。
+- **更新日期**：2026-12-07 ～ 2026-12-09
+- **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
      - AI 對話支援最近 6 輪（12 則）記憶、嚴格防 `system`/`tool` Prompt Injection、切換行程自動清空與飛行中請求防跨行程串台、4 階段即時進度提示，以及 Gemini BYOK `systemInstruction` 嚴格交替角色。
@@ -36,7 +36,12 @@
      - **F6 本地 0 成本行程健檢引擎**：`TripHealthCheckModal` 即時掃描漏訂住宿夜、>15 km 跨區折返、時間倒流／轉場偏緊、單日與複合公休日（`週一、二公休`/`月・火定休`）與逾期待辦（自動排除不同成員分組），提供一鍵跳轉修正與按需「詢問 AI 修正建議」。
   4. **F4 / F5 — MCP 擴充至 17 工具 ＋ 每小時登機前 24h/3h 提醒 Cron**：
      - `mcpHandler.js` 新增 `add_place`、`reorder_day_places`（R7 無損保留未列成員景點與欄位）、`add_expense`、`get_packing_and_todos`（共 17 組工具）。
-     - `wrangler.toml` 啟用第 3 條 Cron `"0 * * * *"`（Workers Free 滿額 3/3），`preFlightReminder.js` 依 40+ 出發機場 IATA 時區偏移（及明確 ISO 時區）比對 24h 報到與 3h 出發視窗，並透過既有 D1 `cron_runs` 嚴格去重（推播全失敗時保留下一小時自動重試）。
+     - `wrangler.toml` 採 **雙 Cron 多工排程**（僅佔 2 個帳號 Cron 配額，符合 Workers Free 帳號 5 Cron 上限）：`15 0 * * *` 每日摘要推播 + `0 * * * *` 每小時登機前 24h/3h 提醒（40+ 機場 IATA 時區偏移 ＋ D1 `cron_runs` 去重），並於每週日 `03:00 UTC` 自動共用觸發 D1/R2 孤兒檔清理。
+  5. **多租戶協作邀請、三層撤銷淨化、R2 附件同步與排程防漂移自癒（2026-12-08 ～ 2026-12-09）**：
+     - **一鍵協作邀請連結與三模式分享選單**：D1 新增 `0006_invite_trip_binding.sql`、`POST /api/v1/trips/:channel/invite-link` 與 `POST /api/v1/invites/accept`；`ShareButton` 明確區分「團隊協作邀請」「即時唯讀觀看（含停用鈕）」「30 天靜態快照（含 `places` 與費用剝離）」並補齊繁中／英／日三語系與 Safari 複製框；CI 自動注入 `GOOGLE_CLIENT_ID`。
+     - **三層成員撤銷即時淨化 (`revokedChannelPurge.js`) 與 SSOT 認證解析 (`resolveSyncAuthContext`)**：移除成員時由 `TripRoomDO` 即時廣播 `member_revoked` 並關閉連線 (`4003`)，搭配伺服器 `authRole === 'user'` 對帳與 403 淨化本機 IndexedDB（9-Store 級聯刪除 + `SYNC_OUTBOX` + `lastSyncedRevision` 歸零，絕不誤刪純本地草稿或擁有者裝置行程）；`/api/v1/channels` 同步納入 `trips.owner_id` 並支援 `401` 自動回退 Cookie；`authGuard` 補齊 `legacy_channel` 查詢。
+     - **整備中心附件 R2 跨裝置同步**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動合併／上傳（JPEG/PNG/WebP/PDF/GPX ≤ 10 MB）／刪除 R2 附件並修復 `FormData` 標頭與 Cookie 認證。
+     - **同步去重、日期自癒與超界 `dayIndex` 自動歸位**：首次匯入保留雲端原 ID、合併依內容鍵自癒既有重複待辦／行李／預訂／花費；`resolveDayIndex` 改以日曆日期優先重算、`DayPlanTimeline` 自動自癒超界 `dayIndex` 景點並補寫 `sourceDate`；行程健檢修復空座標 `(0,0)` Null Island、交通項目與跨午夜誤報。
 
 ---
 
@@ -124,14 +129,14 @@
 | :--- | :--- | :--- |
 | **前端瀏覽器** | Chrome / Edge 110+、Safari 16.4+ (iOS / macOS)、Firefox 115+ | Safari iOS 啟用 First-Party Cookie 需將 `VITE_FLIGHT_PROXY_URL` 設為同主網域子域（如 `https://trip-api.<domain>`） |
 | **Node.js (CI/開發)** | Node.js `22+` | `d1Hybrid.test.mjs` 依賴內建 `node:sqlite` |
-| **Cloudflare D1** | Migrations `0001` ～ `0005` | CI 自動執行 `wrangler d1 migrations apply --remote` |
+| **Cloudflare D1** | Migrations `0001` ～ `0006` | CI 自動執行 `wrangler d1 migrations apply --remote` |
 | **Cloudflare Bindings** | `SHARED_TRIPS` (必備)；`TRIPS_DB`、`TRIP_MEDIA`、`AI`、`TRIP_ROOMS`、`ANALYTICS` (選配條件式) | 未設定選配項目時自動優雅降級，不阻斷服務 |
 
 ---
 
-### 3. 升級檢查清單 (Upgrade Checklist · v0.4.x → v0.5.0)
+### 3. 升級檢查清單 (Upgrade Checklist · v0.4.x → v0.5.1)
 
-1. **D1 資料庫遷移**：確認執行 `0003_phase1_quotas.sql`、`0004_item_rows_v4.sql`、`0005_multi_tenant_auth.sql`（透過 GitHub Actions 部署會自動執行）。
+1. **D1 資料庫遷移**：確認執行 `0003_phase1_quotas.sql` ～ `0006_invite_trip_binding.sql`（透過 GitHub Actions 部署會自動執行）。
 2. **Analytics Engine（選配）**：若需遙測指標，請於 Cloudflare Dashboard → **Analytics Engine** 建立 Dataset `light_trip_metrics`（Binding `ANALYTICS`），並於 GitHub Repository Variables 設定 `ENABLE_ANALYTICS_ENGINE=true`。
 3. **First-Party Cookie 網域對齊（推薦）**：將 GitHub Variable `VITE_FLIGHT_PROXY_URL` 更新為與前端同主網域之 Custom Domain（例如 `https://trip-api.<domain>`）。
 4. **多租戶選配 Secrets（於 Cloudflare Worker Settings）**：
@@ -139,10 +144,10 @@
    - `JWT_SECRET`（選填）：獨立 HS256 簽章金鑰（未設時回退 `MEDIA_SIGNING_SECRET` / `API_SECRET_TOKEN`）。
    - `TURNSTILE_SECRET_KEY`（選填）：強化 Magic Link 與匿名 `/share` 防機器人保護。
 5. **部署後冒煙驗證**：
-   - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "0.5.0"` 與預期 Bindings 皆為 `true`。
+   - `GET /api/v1/health` → 確認 `"ok": true`、`"version": "0.5.1"` 與預期 Bindings 皆為 `true`。
    - `GET /api/v1/auth/me` → 確認回傳 HTTP `200` (`{"authenticated":false,"user":null}`)。
-   - `GET /api/v1/openapi.json` → 確認 `"version": "0.5.0"` 且包含全部 32 個端點（含 `/api/v1/ai/extract-places`）。
-   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.5.0` 且狀態為「已為最新版本」。
+   - `GET /api/v1/openapi.json` → 確認 `"version": "0.5.1"` 且包含全部最新端點（含 `/api/v1/ai/extract-places`、`/api/v1/trips/:channel/invite-link` 與 `/api/v1/invites/accept`）。
+   - 開啟前端首頁頁腳 → 確認顯示 `Light Trip Plan v0.5.1` 且狀態為「已為最新版本」。
 
 ---
 

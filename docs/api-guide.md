@@ -1,17 +1,17 @@
-# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.5.0 Full-Stack Cloudflare)
+# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.5.1 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker v0.5.0+ + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (17 Tools) + Email Workers + Durable Objects (`TripRoomDO`) + 3 Cron Triggers** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證與 `trip_members` RBAC**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、HMAC 簽名媒體單筆與批次續簽、免 Key Gemma 4 多模態收據 OCR／文章抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手、Streamable HTTP MCP Server（**17 組工具**含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+本系統透過 **Cloudflare Worker v0.5.1 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (17 Tools) + Email Workers + Durable Objects (`TripRoomDO`) + 雙 Cron 多工排程** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證、一鍵行程邀請連結 (`?invite=&ch=`) 與 `trip_members` RBAC（含成員撤銷即時斷線淨化）**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、R2 頻道附件清單 (`GET /api/v1/media?channel=`) 與 HMAC 簽名媒體單筆／批次續簽、免 Key Gemma 4 多模態收據 OCR／文章抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手、Streamable HTTP MCP Server（**17 組工具**含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
 
 ---
 
-## 1. 運作流程架構（v0.5.0 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
+## 1. 運作流程架構（v0.5.1 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
 
 ```mermaid
 sequenceDiagram
     participant Auth as Google OAuth / Resend Email
     participant Editor as 編輯者瀏覽器 (Auto-Push 800ms)
-    participant Worker as Cloudflare Worker v0.5.0 (trip-api.domain)
+    participant Worker as Cloudflare Worker v0.5.1 (trip-api.domain)
     participant D1 as Cloudflare D1 (trip_items / users / trip_members)
     participant DO as Durable Objects (TripRoomDO)
     participant Viewer as 唯讀即時觀看者 (?live=token)
@@ -103,14 +103,14 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 ---
 
-## 4. 完整 API 端點總覽 (v0.5.0)
+## 4. 完整 API 端點總覽 (v0.5.1)
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 綁定狀態） |
 | `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
-| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳旅程標題／日期／版本摘要，依 `admin` / `subkey` / `user` 嚴格過濾並排除 `_` 系統鍵） |
+| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳旅程標題／日期／版本摘要與 `authRole`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
 | `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
 | `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
 | `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
@@ -125,13 +125,15 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/auth/magic-link` | 公開 (+ Turnstile) | 透過 Resend 寄出 15 分鐘單次登入連結（每信箱 15 分鐘最多 2 封限流） |
 | `POST` | `/api/v1/auth/magic-link/verify` | 公開 (+ 邀請碼) | 原子單次核銷 Magic Link Token（重放回 `401`）並簽發 `ltp_session` Cookie |
 | `GET` / `POST` | `/api/v1/auth/me` · `/auth/logout` | 公開 / Cookie | 查詢目前多租戶登入狀態與使用者資訊；登出並清除 `ltp_session` Cookie |
-| `GET / POST / DELETE` | `/api/v1/invites` | Master Admin | 管理多租戶註冊邀請碼（配額、期限、撤銷） |
-| `GET / POST / DELETE` | `/api/v1/trips/:channel/members` | `owner` / Admin | 管理單一行程成員角色（`owner` / `editor` / `viewer`） |
+| `GET / POST / DELETE` | `/api/v1/invites` | Master Admin / Owner | 管理多租戶註冊邀請碼（配額、期限、撤銷；Owner 可管理自己建立的邀請碼） |
+| `POST` | `/api/v1/trips/:channel/invite-link` | `owner` / Admin | 產生綁定行程頻道與角色（`editor`/`viewer`）之一鍵邀請碼連結 (`?invite=&ch=`) |
+| `POST` | `/api/v1/invites/accept` | User Session | 已登入成員兌換行程邀請碼並自動加入 `trip_members`（受 `AUTH_RATE_LIMITER` 保護） |
+| `GET / POST / DELETE` | `/api/v1/trips/:channel/members` | `owner` / Admin | 管理單一行程成員角色（`owner` / `editor` / `viewer`；移除時保護 `owner_id` 並通知 `TripRoomDO` 即時踢出 `4003`） |
 | `GET / PATCH` | `/api/v1/user/global` | User JWT | 嚴格依 `user_id` 隔離之個人全域資料（口袋景點庫、特休、世界足跡） |
 | `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`） |
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
-| `POST / GET / DELETE` | `/api/v1/media` | `write` / HMAC / `delete` | R2 憑證與照片上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、24h HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
+| `POST / GET / DELETE` | `/api/v1/media` | `write` / `read` / HMAC / `delete` | R2 憑證與附件上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、`?channel=` 列出頻道附件並簽發 24h `signedUrl`、HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
 | `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離） |
 | `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI（優先 `@cf/google/gemma-4-26b-a4b-it` 多模態 Data URI ＋ Magic Bytes MIME 判別 ＋ 舊視覺模型降級，回傳 `receipt.notes` 品項與免稅標記） |
 | `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON |

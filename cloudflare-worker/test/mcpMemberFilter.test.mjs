@@ -52,7 +52,7 @@ describe("MCP Server v0.5.0 Member Tags & Perspective Filter", () => {
       { auth, env: {}, helpers }
     );
     expect(initRes.status).toBe(200);
-    expect(initRes.body.result.serverInfo.version).toBe("0.5.0");
+    expect(initRes.body.result.serverInfo.version).toBe("0.5.1");
 
     const byName = Object.fromEntries(MCP_TOOLS.map((t) => [t.name, t]));
     expect(byName.get_day_plan.inputSchema.properties.member).toBeDefined();

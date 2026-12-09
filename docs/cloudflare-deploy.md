@@ -1,9 +1,9 @@
-# Cloudflare Worker 全棧架構 (v0.5.0 Beta · 11 Bindings + Multi-Tenant Auth + MCP) — 部署與驗證手冊
+# Cloudflare Worker 全棧架構 (v0.5.1 Beta · 11 Bindings + Multi-Tenant Auth + MCP) — 部署與驗證手冊
 
 > 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
-### 架構分工（v0.5.0 全棧 11 Bindings 條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（5 份 Migrations：`0001` ～ `0005`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
+### 架構分工（v0.5.1 全棧 11 Bindings 條件式架構）
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證、行程邀請綁定與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（6 份 Migrations：`0001` ～ `0006`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
 - **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、D1 寫入失敗自動刪除 R2 防孤兒檔、每週 Cron 自動清理超過 1 小時之無索引孤兒檔、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用與 `ETag` / `304 Not Modified`。
 - **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
@@ -15,13 +15,13 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (54 Suites / 217 Tests) + build (<400KB 主包)"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (55 Suites / 229 Tests) + build"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
-    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS"]
-    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0005)"]
+    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
+    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0006)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署模組化 Worker v0.5.0 (--keep-vars) + /api/v1/health 冒煙檢查"]
+    DryRun --> Deploy["部署模組化 Worker v0.5.1 (--keep-vars) + /api/v1/health 冒煙檢查"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -99,11 +99,11 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（45 Suites / 178 Tests）→ `npm run build`。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（55 Suites / 229 Tests）→ `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
-     - 注入 `SHARED_TRIPS_KV_ID`，並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
-     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0005`）。
+     - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
+     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0006`）。
      - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數），並自動向 `/api/v1/health` 執行部署後冒煙驗證。
 
 ---
@@ -122,7 +122,7 @@ npx wrangler deploy
 
 ---
 
-## 🔍 部署後驗證 SOP (API v0.5.0)
+## 🔍 部署後驗證 SOP (API v0.5.1)
 
 部署完成後，請先在終端機設定變數（不寫入檔案）：
 ```bash
@@ -236,7 +236,7 @@ curl -sS -X POST "$WORKER_URL/mcp" \
 
 ---
 
-## 🚀 Cloudflare 全棧升級設定總覽（v0.5.0 · 11 Bindings + 多租戶 + 即時協作）
+## 🚀 Cloudflare 全棧升級設定總覽（v0.5.1 · 11 Bindings + 多租戶 + 即時協作）
 
 所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX、支援 Safari iOS First-Party `SameSite=Lax` Cookie 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
 
