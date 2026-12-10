@@ -409,6 +409,19 @@ async function authenticateApiRequest(request, env) {
   // 1. 先比對是否為 Master Token (支援多組逗號分隔之管理員金鑰)
   for (const master of masterTokens) {
     if (timingSafeEqualStr(providedToken, master)) {
+      // 若瀏覽器同時攜帶有效的 ltp_session Cookie，安全解析 sessionUserId 供新建頻道自動歸屬（失敗靜默忽略，不影響 Master Token 認證）
+      let sessionUserId = null;
+      const sessionCookie = extractCookie(request, "ltp_session");
+      if (sessionCookie && sessionCookie.split(".").length === 3) {
+        try {
+          const jwtPayload = await verifyUserJwt(env, sessionCookie);
+          if (jwtPayload?.sub) {
+            sessionUserId = String(jwtPayload.sub);
+          }
+        } catch {
+          sessionUserId = null;
+        }
+      }
       return {
         ok: true,
         role: "admin",
@@ -416,6 +429,7 @@ async function authenticateApiRequest(request, env) {
         label: "Master Admin Token",
         permissions: ["read", "write", "delete", "admin"],
         allowedChannels: ["*"],
+        ...(sessionUserId ? { sessionUserId } : {}),
       };
     }
   }

@@ -7,7 +7,7 @@
 import React, { useState, useMemo, useRef, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import {
-    Calendar, Plus, ChevronDown, ChevronRight, Edit2, Archive, ArchiveRestore, Trash2, X, Cloud, CloudDownload, Loader2, RefreshCw,
+    Calendar, Plus, ChevronDown, ChevronRight, Edit2, Archive, ArchiveRestore, Trash2, X, Cloud, CloudDownload, Loader2, RefreshCw, Lock, Unlock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -20,14 +20,21 @@ import {
 import { useI18n } from '../../i18n';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
-import { suggestSyncChannel, sanitizeChannelSlug, isValidSyncChannel } from '../../utils/channelSlug';
+import {
+    suggestSyncChannel,
+    sanitizeChannelSlug,
+    isValidSyncChannel,
+    deriveOwnerSlug,
+    composeOwnerChannel,
+    stripOwnerPrefix,
+} from '../../utils/channelSlug';
 import {
     listRemoteChannels,
     pullFromIngestApi,
     pushToIngestApi,
     setLastSyncedRevision,
 } from '../../services/api/ingestApiService';
-import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
+import { resolveSyncAuthContext, getStoredTeamUser } from '../../services/auth/teamAuthService';
 import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { parseUnifiedJsonInput, executeUnifiedJsonImport, buildFullJsonExport } from '../../services/import/jsonTripImportService';
 import { tripRepo, withRemoteSyncGuard } from '../../services/db';
@@ -76,6 +83,7 @@ export default function TripSwitcher() {
     const [newSyncEnabled, setNewSyncEnabled] = useState(true);
     const [newSyncChannel, setNewSyncChannel] = useState('');
     const [isChannelManuallyEdited, setIsChannelManuallyEdited] = useState(false);
+    const [isCustomChannelUnlocked, setIsCustomChannelUnlocked] = useState(false);
 
     // Edit Trip Form
     const [editingTrip, setEditingTrip] = useState(null);
@@ -86,6 +94,22 @@ export default function TripSwitcher() {
     const [editStatus, setEditStatus] = useState('planning');
     const [editSyncEnabled, setEditSyncEnabled] = useState(false);
     const [editSyncChannel, setEditSyncChannel] = useState('');
+    const [editHadExistingChannel, setEditHadExistingChannel] = useState(false);
+    const [isEditCustomChannelUnlocked, setIsEditCustomChannelUnlocked] = useState(false);
+
+    const currentTeamUser = getStoredTeamUser();
+    const ownerSlug = deriveOwnerSlug(currentTeamUser);
+    const canUnlockCustomChannel = Boolean(resolveSyncAuthContext().storedApiToken);
+    const useNewOwnerPrefix = Boolean(ownerSlug) && !isCustomChannelUnlocked;
+    const useEditOwnerPrefix = Boolean(ownerSlug) && !editHadExistingChannel && !isEditCustomChannelUnlocked;
+
+    const cloudMetaByChannel = useMemo(() => {
+        const map = new Map();
+        for (const ct of cloudTrips || []) {
+            if (ct?.channel) map.set(ct.channel, ct);
+        }
+        return map;
+    }, [cloudTrips]);
 
     const existingChannels = useMemo(
         () => [
@@ -102,12 +126,14 @@ export default function TripSwitcher() {
             setNewSyncChannel('');
             return;
         }
-        setNewSyncChannel(suggestSyncChannel({
+        const suggested = suggestSyncChannel({
             title: newTitle,
             startDate: newStartDate,
             existingChannels,
-        }));
-    }, [isCreateModalOpen, newTitle, newStartDate, newSyncEnabled, isChannelManuallyEdited, existingChannels]);
+            ownerSlug: useNewOwnerPrefix ? ownerSlug : '',
+        });
+        setNewSyncChannel(useNewOwnerPrefix ? stripOwnerPrefix(suggested, ownerSlug) : suggested);
+    }, [isCreateModalOpen, newTitle, newStartDate, newSyncEnabled, isChannelManuallyEdited, existingChannels, ownerSlug, useNewOwnerPrefix]);
 
     // 展開下拉選單時按需查詢雲端旅程清單（60 秒快取，離線／未認證時靜默略過）
     const fetchCloudTrips = async ({ force = false } = {}) => {
@@ -210,6 +236,8 @@ export default function TripSwitcher() {
                     await withRemoteSyncGuard(() => tripRepo.save({
                         ...created,
                         syncChannel: ch,
+                        ...(cloudItem.ownerName ? { cloudOwnerName: cloudItem.ownerName } : {}),
+                        ...(cloudItem.myRole ? { cloudMyRole: cloudItem.myRole } : {}),
                         updatedAt: Date.now(),
                     }));
                 }
@@ -251,19 +279,22 @@ export default function TripSwitcher() {
     const handleCreateSubmit = async (e) => {
         e.preventDefault();
         if (!newTitle.trim()) return;
-            const resolvedChannel = newSyncEnabled
-                ? (sanitizeChannelSlug(newSyncChannel) || suggestSyncChannel({ title: newTitle, startDate: newStartDate, existingChannels }))
-                : '';
-            const createdTrip = await createTrip({
-                title: newTitle.trim(),
-                startDate: newStartDate,
-                endDate: newEndDate,
-                baseCurrency: newCurrency,
-                syncChannel: resolvedChannel,
-            });
+        const resolvedChannel = newSyncEnabled
+            ? (useNewOwnerPrefix
+                ? (composeOwnerChannel(ownerSlug, newSyncChannel) || suggestSyncChannel({ title: newTitle, startDate: newStartDate, existingChannels, ownerSlug }))
+                : (sanitizeChannelSlug(newSyncChannel) || suggestSyncChannel({ title: newTitle, startDate: newStartDate, existingChannels })))
+            : '';
+        const createdTrip = await createTrip({
+            title: newTitle.trim(),
+            startDate: newStartDate,
+            endDate: newEndDate,
+            baseCurrency: newCurrency,
+            syncChannel: resolvedChannel,
+            ...(resolvedChannel && currentTeamUser?.displayName ? { cloudOwnerName: currentTeamUser.displayName, cloudMyRole: 'owner' } : {}),
+        });
 
-            // 若開啟雲端同步且在線已認證，背景自動首次推送開通新頻道
-            if(resolvedChannel && createdTrip && !isEffectivelyOffline()) {
+        // 若開啟雲端同步且在線已認證，背景自動首次推送開通新頻道
+        if (resolvedChannel && createdTrip && !isEffectivelyOffline()) {
             const { endpointUrl, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext();
             if (endpointUrl && hasAuth) {
                 const payload = buildFullJsonExport({ trip: createdTrip });
@@ -279,8 +310,11 @@ export default function TripSwitcher() {
                         cloudCacheRef.current.ts = 0;
                         toast.success(t('tripSwitcher.cloudChannelOpened', { channel: resolvedChannel, rev: res.revision }));
                     }
-                }).catch(() => {
-                    // 離線或權限不足時不阻斷本地建立
+                }).catch((err) => {
+                    const msg = String(err?.message || '');
+                    if (err?.status === 403 || /403|Forbidden|權限不足/i.test(msg)) {
+                        toast.error(t('tripSwitcher.channelConflict403', { channel: resolvedChannel }));
+                    }
                 });
             }
         }
@@ -289,6 +323,7 @@ export default function TripSwitcher() {
         setNewSyncEnabled(true);
         setNewSyncChannel('');
         setIsChannelManuallyEdited(false);
+        setIsCustomChannelUnlocked(false);
         setIsCreateModalOpen(false);
         setIsDropdownOpen(false);
     };
@@ -302,8 +337,15 @@ export default function TripSwitcher() {
         setEditCurrency(trip.baseCurrency || 'TWD');
         setEditStatus(trip.status || 'planning');
         const hasCh = isValidSyncChannel(trip.syncChannel);
+        setEditHadExistingChannel(hasCh);
+        setIsEditCustomChannelUnlocked(false);
         setEditSyncEnabled(hasCh);
-        setEditSyncChannel(hasCh ? trip.syncChannel : suggestSyncChannel({ title: trip.title, startDate: trip.startDate, existingChannels }));
+        if (hasCh) {
+            setEditSyncChannel(trip.syncChannel);
+        } else {
+            const suggested = suggestSyncChannel({ title: trip.title, startDate: trip.startDate, existingChannels, ownerSlug });
+            setEditSyncChannel(ownerSlug ? stripOwnerPrefix(suggested, ownerSlug) : suggested);
+        }
         setIsDropdownOpen(false);
     };
 
@@ -311,7 +353,9 @@ export default function TripSwitcher() {
         e.preventDefault();
         if (!editingTrip || !editTitle.trim()) return;
         const nextChannel = editSyncEnabled
-            ? (sanitizeChannelSlug(editSyncChannel) || suggestSyncChannel({ title: editTitle, startDate: editStartDate, existingChannels }))
+            ? (useEditOwnerPrefix
+                ? (composeOwnerChannel(ownerSlug, editSyncChannel) || suggestSyncChannel({ title: editTitle, startDate: editStartDate, existingChannels, ownerSlug }))
+                : (sanitizeChannelSlug(editSyncChannel) || suggestSyncChannel({ title: editTitle, startDate: editStartDate, existingChannels })))
             : '';
         await updateTrip({
             ...editingTrip,
@@ -321,8 +365,35 @@ export default function TripSwitcher() {
             baseCurrency: editCurrency,
             status: editStatus,
             syncChannel: nextChannel,
+            ...(!editHadExistingChannel && nextChannel && currentTeamUser?.displayName
+                ? { cloudOwnerName: currentTeamUser.displayName, cloudMyRole: 'owner' }
+                : {}),
         });
+        setIsEditCustomChannelUnlocked(false);
         setEditingTrip(null);
+    };
+
+    const renderOwnershipBadge = ({ myRole, ownerName } = {}) => {
+        if (!myRole) return null;
+        if (myRole === 'owner') {
+            return (
+                <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 shrink-0 font-semibold">
+                    {t('tripSwitcher.badgeMine')}
+                </span>
+            );
+        }
+        const roleLabel = myRole === 'editor' ? t('tripSwitcher.roleEditor') : t('tripSwitcher.roleViewer');
+        const badgeText = ownerName
+            ? t('tripSwitcher.badgeSharedBy', { owner: ownerName, role: roleLabel })
+            : t('tripSwitcher.badgeSharedRole', { role: roleLabel });
+        const cls = myRole === 'editor'
+            ? 'bg-violet-50 text-violet-700 border-violet-200'
+            : 'bg-slate-100 text-slate-600 border-slate-200';
+        return (
+            <span className={`text-[10px] px-1.5 py-0.2 rounded-full border shrink-0 font-medium max-w-[140px] truncate ${cls}`} title={badgeText}>
+                {badgeText}
+            </span>
+        );
     };
 
     return (
@@ -392,6 +463,10 @@ export default function TripSwitcher() {
                                             <div className="truncate pr-2 flex-1">
                                                 <div className="text-sm truncate flex items-center gap-1.5">
                                                     <span className="truncate">{trip.title}</span>
+                                                    {renderOwnershipBadge({
+                                                        myRole: cloudMetaByChannel.get(trip.syncChannel)?.myRole || trip.cloudMyRole || '',
+                                                        ownerName: cloudMetaByChannel.get(trip.syncChannel)?.ownerName || trip.cloudOwnerName || '',
+                                                    })}
                                                     {status === 'ongoing' && (
                                                         <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0 font-semibold">
                                                             進行中
@@ -466,6 +541,10 @@ export default function TripSwitcher() {
                                                     <div className="truncate pr-2 flex-1">
                                                         <div className="text-sm truncate flex items-center gap-1.5">
                                                             <span className="truncate">{trip.title}</span>
+                                                            {renderOwnershipBadge({
+                                                                myRole: cloudMetaByChannel.get(trip.syncChannel)?.myRole || trip.cloudMyRole || '',
+                                                                ownerName: cloudMetaByChannel.get(trip.syncChannel)?.ownerName || trip.cloudOwnerName || '',
+                                                            })}
                                                             {status === 'completed' && (
                                                                 <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-slate-200/70 text-slate-600 shrink-0 font-normal">已結束</span>
                                                             )}
@@ -552,6 +631,7 @@ export default function TripSwitcher() {
                                                     <div className="min-w-0 flex-1">
                                                         <div className="text-xs font-bold text-slate-800 truncate flex items-center gap-1.5">
                                                             <span className="truncate">{ct.title || ct.channel}</span>
+                                                            {renderOwnershipBadge({ myRole: ct.myRole, ownerName: ct.ownerName })}
                                                             {ct.revision > 0 && (
                                                                 <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-700 shrink-0">
                                                                     v{ct.revision}
@@ -648,19 +728,62 @@ export default function TripSwitcher() {
                                 </label>
                                 {newSyncEnabled && (
                                     <div>
-                                        <label className="block text-[11px] font-semibold text-indigo-700 mb-1">
-                                            {t('tripSwitcher.syncChannelLabel')}
-                                        </label>
-                                        <input
-                                            type="text"
-                                            value={newSyncChannel}
-                                            onChange={(e) => {
-                                                setIsChannelManuallyEdited(true);
-                                                setNewSyncChannel(e.target.value);
-                                            }}
-                                            placeholder="osaka-2027"
-                                            className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
-                                        />
+                                        <div className="flex items-center justify-between gap-2 mb-1">
+                                            <label className="block text-[11px] font-semibold text-indigo-700">
+                                                {t('tripSwitcher.syncChannelLabel')}
+                                            </label>
+                                            {ownerSlug && canUnlockCustomChannel && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const nextUnlocked = !isCustomChannelUnlocked;
+                                                        setIsCustomChannelUnlocked(nextUnlocked);
+                                                        if (nextUnlocked) {
+                                                            setNewSyncChannel(composeOwnerChannel(ownerSlug, newSyncChannel) || newSyncChannel);
+                                                        } else {
+                                                            setNewSyncChannel(stripOwnerPrefix(newSyncChannel, ownerSlug));
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 transition"
+                                                >
+                                                    {isCustomChannelUnlocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                                                    <span>{isCustomChannelUnlocked ? t('tripSwitcher.lockOwnerPrefix') : t('tripSwitcher.unlockCustomChannel')}</span>
+                                                </button>
+                                            )}
+                                        </div>
+                                        {useNewOwnerPrefix ? (
+                                            <div className="flex items-stretch rounded-lg border border-indigo-200 bg-white overflow-hidden focus-within:border-indigo-500">
+                                                <span className="px-2.5 py-1.5 text-xs font-mono font-bold bg-indigo-100/80 text-indigo-800 border-r border-indigo-200 select-none shrink-0">
+                                                    {ownerSlug}-
+                                                </span>
+                                                <input
+                                                    type="text"
+                                                    value={newSyncChannel}
+                                                    onChange={(e) => {
+                                                        setIsChannelManuallyEdited(true);
+                                                        setNewSyncChannel(e.target.value);
+                                                    }}
+                                                    placeholder="osaka-2027"
+                                                    className="w-full bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none"
+                                                />
+                                            </div>
+                                        ) : (
+                                            <input
+                                                type="text"
+                                                value={newSyncChannel}
+                                                onChange={(e) => {
+                                                    setIsChannelManuallyEdited(true);
+                                                    setNewSyncChannel(e.target.value);
+                                                }}
+                                                placeholder="osaka-2027"
+                                                className="w-full bg-white border border-indigo-200 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                                            />
+                                        )}
+                                        {useNewOwnerPrefix && composeOwnerChannel(ownerSlug, newSyncChannel) && (
+                                            <p className="text-[10px] font-mono text-indigo-800 mt-1">
+                                                {t('tripSwitcher.channelPreview', { channel: composeOwnerChannel(ownerSlug, newSyncChannel) })}
+                                            </p>
+                                        )}
                                         <p className="text-[10px] text-indigo-700/80 mt-1">{t('tripSwitcher.syncChannelHint')}</p>
                                     </div>
                                 )}
@@ -668,7 +791,11 @@ export default function TripSwitcher() {
                             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
-                                    onClick={() => setIsCreateModalOpen(false)}
+                                    onClick={() => {
+                                        setIsCustomChannelUnlocked(false);
+                                        setIsChannelManuallyEdited(false);
+                                        setIsCreateModalOpen(false);
+                                    }}
                                     className="px-4 py-2 rounded-xl text-sm font-bold text-slate-500 hover:bg-slate-100"
                                 >
                                     取消
@@ -695,7 +822,7 @@ export default function TripSwitcher() {
                                 <Edit2 className="w-4 h-4 text-indigo-600" />
                                 <span>編輯旅程資訊</span>
                             </h3>
-                            <button type="button" onClick={() => setEditingTrip(null)} className="text-slate-400 hover:text-slate-700">
+                            <button type="button" onClick={() => { setIsEditCustomChannelUnlocked(false); setEditingTrip(null); }} className="text-slate-400 hover:text-slate-700">
                                 <X className="w-5 h-5" />
                             </button>
                         </div>
@@ -775,13 +902,53 @@ export default function TripSwitcher() {
                                 </label>
                                 {editSyncEnabled ? (
                                     <div>
-                                        <input
-                                            type="text"
-                                            value={editSyncChannel}
-                                            onChange={(e) => setEditSyncChannel(e.target.value)}
-                                            placeholder="tokyo-2026"
-                                            className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
-                                        />
+                                        {!editHadExistingChannel && ownerSlug && canUnlockCustomChannel && (
+                                            <div className="flex justify-end mb-1">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => {
+                                                        const nextUnlocked = !isEditCustomChannelUnlocked;
+                                                        setIsEditCustomChannelUnlocked(nextUnlocked);
+                                                        if (nextUnlocked) {
+                                                            setEditSyncChannel(composeOwnerChannel(ownerSlug, editSyncChannel) || editSyncChannel);
+                                                        } else {
+                                                            setEditSyncChannel(stripOwnerPrefix(editSyncChannel, ownerSlug));
+                                                        }
+                                                    }}
+                                                    className="inline-flex items-center gap-1 text-[10px] font-semibold text-indigo-600 hover:text-indigo-800 transition"
+                                                >
+                                                    {isEditCustomChannelUnlocked ? <Lock className="w-3 h-3" /> : <Unlock className="w-3 h-3" />}
+                                                    <span>{isEditCustomChannelUnlocked ? t('tripSwitcher.lockOwnerPrefix') : t('tripSwitcher.unlockCustomChannel')}</span>
+                                                </button>
+                                            </div>
+                                        )}
+                                        {useEditOwnerPrefix ? (
+                                            <div className="flex items-stretch rounded-lg border border-slate-300 bg-white overflow-hidden focus-within:border-indigo-500">
+                                                <span className="px-2.5 py-1.5 text-xs font-mono font-bold bg-indigo-50 text-indigo-800 border-r border-slate-300 select-none shrink-0">
+                                                    {ownerSlug}-
+                                                </span>
+                                                <input
+                                                    type="text"
+                                                    value={editSyncChannel}
+                                                    onChange={(e) => setEditSyncChannel(e.target.value)}
+                                                    placeholder="osaka-2027"
+                                                    className="w-full bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none"
+                                                />
+                                            </div>
+                                        ) : (
+                                            <input
+                                                type="text"
+                                                value={editSyncChannel}
+                                                onChange={(e) => setEditSyncChannel(e.target.value)}
+                                                placeholder="tokyo-2026"
+                                                className="w-full bg-white border border-slate-300 rounded-lg px-2.5 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-indigo-500"
+                                            />
+                                        )}
+                                        {useEditOwnerPrefix && composeOwnerChannel(ownerSlug, editSyncChannel) && (
+                                            <p className="text-[10px] font-mono text-indigo-700 mt-1">
+                                                {t('tripSwitcher.channelPreview', { channel: composeOwnerChannel(ownerSlug, editSyncChannel) })}
+                                            </p>
+                                        )}
                                         <p className="text-[10px] text-slate-500 mt-1">{t('tripSwitcher.syncChannelHint')}</p>
                                     </div>
                                 ) : (
@@ -791,7 +958,7 @@ export default function TripSwitcher() {
                             <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                                 <button
                                     type="button"
-                                    onClick={() => setEditingTrip(null)}
+                                    onClick={() => { setIsEditCustomChannelUnlocked(false); setEditingTrip(null); }}
                                     className="px-4 py-2 rounded-xl text-sm font-bold text-slate-500 hover:bg-slate-100"
                                 >
                                     取消

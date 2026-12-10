@@ -421,6 +421,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             updatedAt,
             baseRevision,
             actor,
+            ownerId: auth.userId || auth.sessionUserId || null,
           });
           if (d1Res.deduplicated) {
             return json(d1Res.cachedResponse);

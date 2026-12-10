@@ -2579,5 +2579,81 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     })).json();
     expect(osakaTrip.data?.trip?.title).toBe("2027 大阪賞櫻");
     expect(osakaTrip.data?.trip?.startDate).toBe("2027-04-01");
+
+    // 20. 擁有者命名與歸屬升級：Master Token + ltp_session Cookie 自動歸屬 owner_id / trip_members、/channels?meta=true 回傳 ownerName/myRole、MCP list_channels 附帶經 RBAC 過濾之 items
+    const masterCookieIngest = await req("/api/v1/ingest?channel=owner-kyoto-2027&mode=replace", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${MASTER}`,
+        Cookie: `ltp_session=${ownerAuth.accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        trip: { title: "2027 京都紅葉", startDate: "2027-11-15", endDate: "2027-11-20" },
+      }),
+    });
+    expect(masterCookieIngest.status).toBe(200);
+
+    // 驗證 Master Token + 過期/無效 Cookie 不影響 Master 認證
+    const masterBadCookie = await req("/api/v1/channels?meta=true", {
+      headers: {
+        Authorization: `Bearer ${MASTER}`,
+        Cookie: "ltp_session=invalid.jwt.token",
+      },
+    });
+    expect(masterBadCookie.status).toBe(200);
+
+    // 驗證 owner 使用一般 Session 即可看到剛由 Master+Cookie 建立的頻道，且含 ownerName / myRole（絕不回傳 ownerEmail）
+    const ownerMetaAfterMaster = await (await req("/api/v1/channels?meta=true", {
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}` },
+    })).json();
+    const kyotoMeta = (ownerMetaAfterMaster.items || []).find((i) => i.channel === "owner-kyoto-2027");
+    expect(kyotoMeta).toBeTruthy();
+    expect(kyotoMeta.ownerId).toBe(ownerAuth.user.id);
+    expect(kyotoMeta.ownerName).toBe(ownerAuth.user.displayName);
+    expect(kyotoMeta.myRole).toBe("owner");
+    expect(kyotoMeta.ownerEmail).toBeUndefined();
+
+    // 驗證 MCP list_channels 同時保留 channels: string[] 並回傳經 RBAC 過濾之 items
+    const mcpListOwner = await (await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 107, method: "tools/call", params: { name: "list_channels", arguments: {} } }),
+    })).json();
+    const mcpListOwnerParsed = JSON.parse(mcpListOwner?.result?.content?.[0]?.text || "{}");
+    expect(Array.isArray(mcpListOwnerParsed.channels)).toBe(true);
+    expect(mcpListOwnerParsed.channels).toContain("owner-kyoto-2027");
+    const mcpKyotoItem = (mcpListOwnerParsed.items || []).find((i) => i.channel === "owner-kyoto-2027");
+    expect(mcpKyotoItem?.ownerName).toBe(ownerAuth.user.displayName);
+    expect(mcpKyotoItem?.ownerEmail).toBeUndefined();
+
+    // 未授權用戶透過 MCP list_channels 不可看到 owner-kyoto-2027
+    const mcpListOther = await (await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 108, method: "tools/call", params: { name: "list_channels", arguments: {} } }),
+    })).json();
+    const mcpListOtherParsed = JSON.parse(mcpListOther?.result?.content?.[0]?.text || "{}");
+    expect(mcpListOtherParsed.channels || []).not.toContain("owner-kyoto-2027");
+    expect((mcpListOtherParsed.items || []).some((i) => i.channel === "owner-kyoto-2027")).toBe(false);
+
+    // 驗證 Master Admin + Cookie 檢視他人建立的頻道時，myRole 不誤標為 owner（顯示為 editor + 他人 ownerName）
+    const otherCreate = await req("/api/v1/ingest?channel=other-sapporo-2027&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${existingAuth.accessToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trip: { title: "2027 札幌雪祭", startDate: "2027-02-04", endDate: "2027-02-09" } }),
+    });
+    expect(otherCreate.status).toBe(200);
+    const adminWithCookieMeta = await (await req("/api/v1/channels?meta=true", {
+      headers: {
+        Authorization: `Bearer ${MASTER}`,
+        Cookie: `ltp_session=${ownerAuth.accessToken}`,
+      },
+    })).json();
+    const adminOwnItem = (adminWithCookieMeta.items || []).find((i) => i.channel === "owner-kyoto-2027");
+    const adminOtherItem = (adminWithCookieMeta.items || []).find((i) => i.channel === "other-sapporo-2027");
+    expect(adminOwnItem?.myRole).toBe("owner");
+    expect(adminOtherItem?.ownerName).toBe(existingAuth.user.displayName);
+    expect(adminOtherItem?.myRole).toBe("editor");
   });
 });

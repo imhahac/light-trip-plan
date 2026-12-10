@@ -61,7 +61,7 @@ async function d1ReadChannel(env, channel) {
   };
 }
 
-async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null, actor = "ingest" }) {
+async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null, actor = "ingest", ownerId = null }) {
   if (idempotencyKey) {
     const idemRow = await env.TRIPS_DB.prepare(
       "SELECT response_json FROM idempotency_keys WHERE channel = ? AND idem_key = ?"
@@ -74,7 +74,7 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
     }
   }
 
-  const init = await ensureTripItemsInitialized(env, channel);
+  const init = await ensureTripItemsInitialized(env, channel, { ownerId });
   if (!init.ok) {
     throw new Error(init.error || "無法初始化 trips 主表");
   }
@@ -310,6 +310,7 @@ async function d1ListChannelsWithMeta(env) {
               t.title,
               t.revision,
               t.updated_at,
+              t.owner_id,
               (SELECT json_extract(ti.data_json, '$.startDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS start_date,
               (SELECT json_extract(ti.data_json, '$.endDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS end_date
        FROM trips t
@@ -320,6 +321,7 @@ async function d1ListChannelsWithMeta(env) {
       if (!ch || ch.startsWith("_")) continue;
       const prev = byChannel.get(ch);
       const rev = Number(row?.revision) || 0;
+      const ownerId = String(row?.owner_id || prev?.ownerId || "").trim();
       if (!prev || rev >= prev.revision) {
         byChannel.set(ch, {
           channel: ch,
@@ -328,7 +330,10 @@ async function d1ListChannelsWithMeta(env) {
           endDate: String(row?.end_date || prev?.endDate || "").trim(),
           revision: Math.max(rev, prev?.revision || 0),
           updatedAt: row?.updated_at || prev?.updatedAt || null,
+          ownerId,
         });
+      } else if (ownerId && !prev.ownerId) {
+        prev.ownerId = ownerId;
       }
     }
   } catch {
@@ -346,11 +351,49 @@ async function d1ListChannelsWithMeta(env) {
         endDate: "",
         revision: 0,
         updatedAt: null,
+        ownerId: "",
       });
     }
   }
 
-  return Array.from(byChannel.values()).sort((a, b) => a.channel.localeCompare(b.channel));
+  // 4. 獨立批次補齊擁有者顯示名稱（絕不回傳 Email；未套用 0005 migration 無 users 表時安全降級）
+  const ownerNameMap = new Map();
+  const ownerIds = Array.from(
+    new Set(
+      Array.from(byChannel.values())
+        .map((it) => String(it.ownerId || "").trim())
+        .filter((id) => id && id !== "master")
+    )
+  );
+  if (ownerIds.length > 0) {
+    try {
+      for (let i = 0; i < ownerIds.length; i += 50) {
+        const chunk = ownerIds.slice(i, i + 50);
+        const placeholders = chunk.map(() => "?").join(",");
+        const userRes = await env.TRIPS_DB.prepare(
+          `SELECT id, display_name FROM users WHERE id IN (${placeholders})`
+        ).bind(...chunk).all();
+        for (const u of userRes?.results || []) {
+          if (u?.id) {
+            ownerNameMap.set(String(u.id), String(u.display_name || "").trim());
+          }
+        }
+      }
+    } catch {
+      // 尚未套用 0005 migration 時安全略過
+    }
+  }
+
+  return Array.from(byChannel.values())
+    .map((it) => {
+      const ownerId = String(it.ownerId || "").trim();
+      return {
+        ...it,
+        ownerId,
+        ownerName: ownerId && ownerId !== "master" ? (ownerNameMap.get(ownerId) || "") : "",
+      };
+    })
+    .sort((a, b) => a.channel.localeCompare(b.channel));
 }
 
 async function d1CompactCleanup(env, channel) {
@@ -627,7 +670,7 @@ async function syncChannelPayloadToTripItems(env, channel, payload, targetRevisi
   }
 }
 
-async function ensureTripItemsInitialized(env, channel) {
+async function ensureTripItemsInitialized(env, channel, { ownerId = null } = {}) {
   if (!env?.TRIPS_DB) return { ok: false, error: "D1 (TRIPS_DB) 尚未綁定" };
   const existing = await env.TRIPS_DB.prepare(
     "SELECT id, legacy_channel, title, revision, live_share_token, live_share_include_costs, owner_id, created_at, updated_at FROM trips WHERE id = ?"
@@ -693,11 +736,26 @@ async function ensureTripItemsInitialized(env, channel) {
 
   const tripTitle = String(legacyPayload?.trip?.title || legacyPayload?.title || channel).slice(0, 120);
 
-  // 建立 trips 主列（INSERT OR IGNORE 防止併發首次讀取競態）
-  await env.TRIPS_DB.prepare(
+  const resolvedOwnerId = ownerId && String(ownerId).trim() && String(ownerId).trim() !== "master"
+    ? String(ownerId).trim()
+    : "";
+
+  // 建立 trips 主列（INSERT OR IGNORE 防止併發首次讀取競態；有真實用戶 ID 時自動歸屬並加入 trip_members）
+  const insTripRes = await env.TRIPS_DB.prepare(
     `INSERT OR IGNORE INTO trips (id, legacy_channel, title, revision, owner_id, created_at, updated_at)
-     VALUES (?, ?, ?, ?, 'master', ?, ?)`
-  ).bind(channel, channel, tripTitle, legacyRev, updatedAt, updatedAt).run();
+     VALUES (?, ?, ?, ?, ?, ?, ?)`
+  ).bind(channel, channel, tripTitle, legacyRev, resolvedOwnerId || "master", updatedAt, updatedAt).run();
+
+  if (resolvedOwnerId && Number(insTripRes?.meta?.changes || 0) >= 1) {
+    try {
+      await env.TRIPS_DB.prepare(
+        `INSERT OR IGNORE INTO trip_members (trip_id, user_id, role, joined_at)
+         VALUES (?, ?, 'owner', ?)`
+      ).bind(channel, resolvedOwnerId, updatedAt).run();
+    } catch {
+      // 尚未套用 0005 migration 無 trip_members 表時安全略過
+    }
+  }
 
   let migratedCount = 0;
   if (legacyPayload && typeof legacyPayload === "object") {
@@ -805,11 +863,11 @@ async function d1ReadTripOps(env, channel, { sinceRevision = 0, itemType = null 
   };
 }
 
-async function d1ApplyTripOps(env, channel, rawOps, actor = "master") {
+async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId = null } = {}) {
   if (!Array.isArray(rawOps) || rawOps.length === 0 || rawOps.length > MAX_OPS_PER_BATCH) {
     return { ok: false, status: 400, error: `ops 必須為 1 至 ${MAX_OPS_PER_BATCH} 筆的非空陣列` };
   }
-  const init = await ensureTripItemsInitialized(env, channel);
+  const init = await ensureTripItemsInitialized(env, channel, { ownerId });
   if (!init.ok) return { ok: false, status: 500, error: init.error };
 
   const normalized = [];

@@ -575,7 +575,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
         return json({ error: "無效的 JSON 請求內容" }, 400);
       }
       const actor = auth.label || auth.keyId || "master";
-      const applyRes = await d1ApplyTripOps(env, channel, body.ops, actor);
+      const applyRes = await d1ApplyTripOps(env, channel, body.ops, actor, {
+        ownerId: auth.userId || auth.sessionUserId || null,
+      });
       if (!applyRes.ok) {
         return json({ error: applyRes.error, ...(applyRes.conflict ? { conflict: applyRes.conflict } : {}) }, applyRes.status || 400);
       }
@@ -608,7 +610,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
 
       let body = {};
       try { body = await request.json(); } catch { body = {}; }
-      await ensureTripItemsInitialized(env, channel);
+      await ensureTripItemsInitialized(env, channel, {
+        ownerId: auth.userId || auth.sessionUserId || null,
+      });
       const enabled = body.enabled !== false;
       const rotate = body.rotate === true;
       const includeCosts = body.includeCosts === true ? 1 : 0;
@@ -695,17 +699,22 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
 
       const includeMeta = url.searchParams.get("meta") === "true" || url.searchParams.get("meta") === "1";
 
-      // 若為 Team User，查詢 trip_members 授權清單與 trips.owner_id 擁有清單
+      // 若為 Team User，查詢 trip_members 授權清單（含角色）與 trips.owner_id 擁有清單
       let userAllowedSet = null;
+      const userRoleMap = new Map();
       if (auth.role === "user") {
         userAllowedSet = new Set();
         if (env.TRIPS_DB && auth.userId) {
           try {
             const memRes = await env.TRIPS_DB.prepare(
-              "SELECT trip_id FROM trip_members WHERE user_id = ?"
+              "SELECT trip_id, role FROM trip_members WHERE user_id = ?"
             ).bind(auth.userId).all();
             for (const row of memRes?.results || []) {
-              if (row?.trip_id) userAllowedSet.add(String(row.trip_id));
+              if (row?.trip_id) {
+                const tid = String(row.trip_id);
+                userAllowedSet.add(tid);
+                if (row.role) userRoleMap.set(tid, String(row.role));
+              }
             }
           } catch {
             // trip_members 表尚未建立時略過
@@ -715,13 +724,36 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
               "SELECT COALESCE(legacy_channel, id) AS ch FROM trips WHERE owner_id = ?"
             ).bind(auth.userId).all();
             for (const row of ownedRes?.results || []) {
-              if (row?.ch) userAllowedSet.add(String(row.ch));
+              if (row?.ch) {
+                const ch = String(row.ch);
+                userAllowedSet.add(ch);
+                userRoleMap.set(ch, "owner");
+              }
             }
           } catch {
             // trips.owner_id 尚未建立時略過
           }
         }
       }
+
+      const resolveMyRole = (item) => {
+        if (auth.role === "admin") {
+          const effectiveAdminUserId = auth.userId || auth.sessionUserId || "";
+          if (item?.ownerId && item.ownerId !== "master" && item.ownerId !== effectiveAdminUserId) {
+            return "editor";
+          }
+          return "owner";
+        }
+        if (auth.role === "user") {
+          if (item?.ownerId && auth.userId && item.ownerId === auth.userId) return "owner";
+          return userRoleMap.get(item?.channel) || "viewer";
+        }
+        if (auth.role === "subkey") {
+          const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+          return perms.includes("write") || perms.includes("admin") ? "editor" : "viewer";
+        }
+        return "viewer";
+      };
 
       const isChannelAllowed = (ch) => {
         if (!ch || String(ch).startsWith("_")) return false;
@@ -734,7 +766,12 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       if (env.TRIPS_DB) {
         if (includeMeta) {
           const rawItems = await d1ListChannelsWithMeta(env);
-          const items = rawItems.filter((it) => isChannelAllowed(it.channel));
+          const items = rawItems
+            .filter((it) => isChannelAllowed(it.channel))
+            .map((it) => ({
+              ...it,
+              myRole: resolveMyRole(it),
+            }));
           return json({
             success: true,
             storageEngine: "d1-hybrid",
@@ -774,7 +811,21 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
         storageEngine: "kv",
         authRole: auth.role,
         channels: sortedKv,
-        ...(includeMeta ? { items: sortedKv.map((channel) => ({ channel, title: "", startDate: "", endDate: "", revision: 0, updatedAt: null })) } : {}),
+        ...(includeMeta
+          ? {
+              items: sortedKv.map((channel) => ({
+                channel,
+                title: "",
+                startDate: "",
+                endDate: "",
+                revision: 0,
+                updatedAt: null,
+                ownerId: "",
+                ownerName: "",
+                myRole: resolveMyRole({ channel, ownerId: "" }),
+              })),
+            }
+          : {}),
       });
     }
 

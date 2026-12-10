@@ -293,7 +293,7 @@ const MCP_SERVER_INSTRUCTIONS = [
   "2. Daily timeline SSOT is `places`: prefer `add_place` (pass `date: YYYY-MM-DD` and `time: HH:mm` for auto chronological sorting) or `patch_item(type: 'places')` / `reorder_day_places`.",
   "3. `activities` automatically syncs to `places` on write/update/delete; never duplicate the same stop in both `add_activity` and `add_place`.",
   "4. Never write embedded `places` inside `days`.",
-  "5. For a new trip channel, first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
+  "5. For a new trip channel, prefer owner-prefixed naming `<ownerSlug>-<tripSlug>` (e.g. `imhahac-osaka-2027`) to avoid cross-user collisions, and first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
 ].join("\n");
 
 function parseHHmmMinutes(timeStr) {
@@ -383,15 +383,29 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     writeChannel,
     deleteItem,
     listChannels,
+    listChannelsWithMeta,
     summarizePayload,
     allowedItemTypes,
   } = helpers;
 
   try {
     if (toolName === "list_channels") {
+      const toPublicMetaItem = (it) => ({
+        channel: String(it?.channel || ""),
+        title: String(it?.title || ""),
+        ownerName: String(it?.ownerName || ""),
+        startDate: String(it?.startDate || ""),
+        endDate: String(it?.endDate || ""),
+        revision: Number(it?.revision) || 0,
+      });
+
       if (auth.role === "admin") {
         const channels = await listChannels();
-        return { status: 200, body: rpcOk(id, toolText({ channels })) };
+        const rawMeta = typeof listChannelsWithMeta === "function" ? await listChannelsWithMeta() : [];
+        const items = (Array.isArray(rawMeta) ? rawMeta : [])
+          .filter((it) => it?.channel && !String(it.channel).startsWith("_"))
+          .map(toPublicMetaItem);
+        return { status: 200, body: rpcOk(id, toolText({ channels, ...(items.length > 0 ? { items } : {}) })) };
       }
       // 子金鑰／使用者：須具備 read 權限，且僅回傳其被授權存取之頻道（杜絕洩漏其他頻道）
       const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
@@ -400,13 +414,21 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       }
       const allChannels = await listChannels();
       const allowed = [];
+      const allowedSet = new Set();
       for (const item of (Array.isArray(allChannels) ? allChannels : [])) {
         const chName = typeof item === "string" ? item : String(item?.channel || "");
         if (!chName || chName.startsWith("_")) continue;
         const access = await checkKeyAuthorization(auth, "read", chName);
-        if (access?.allowed) allowed.push(item);
+        if (access?.allowed) {
+          allowed.push(item);
+          allowedSet.add(chName);
+        }
       }
-      return { status: 200, body: rpcOk(id, toolText({ channels: allowed })) };
+      const rawMeta = typeof listChannelsWithMeta === "function" ? await listChannelsWithMeta() : [];
+      const items = (Array.isArray(rawMeta) ? rawMeta : [])
+        .filter((it) => it?.channel && allowedSet.has(String(it.channel)))
+        .map(toPublicMetaItem);
+      return { status: 200, body: rpcOk(id, toolText({ channels: allowed, ...(items.length > 0 ? { items } : {}) })) };
     }
 
     if (toolName === "get_weather_forecast") {

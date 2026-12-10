@@ -64,12 +64,72 @@ export function isValidSyncChannel(raw) {
 }
 
 /**
+ * 從團隊登入帳號推導擁有者前綴 slug（最長 20 字元，僅含小寫英數與 -）
+ * 優先順序：email `@` 前綴 > displayName ASCII；未登入或無可用 ASCII 時回傳空字串
+ */
+export function deriveOwnerSlug(teamUser) {
+    if (!teamUser || typeof teamUser !== 'object') return '';
+    const emailRaw = String(teamUser.email || '').trim();
+    const emailLocal = emailRaw.includes('@') ? emailRaw.split('@')[0] : '';
+    const candidates = [emailLocal, String(teamUser.displayName || teamUser.display_name || '').trim()];
+
+    for (const raw of candidates) {
+        if (!raw) continue;
+        const cleaned = raw
+            .toLowerCase()
+            .replace(/[^a-z0-9-]+/g, '-')
+            .replace(/-{2,}/g, '-')
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 20)
+            .replace(/-+$/g, '');
+        if (cleaned && /^[a-z0-9][a-z0-9-]{0,19}$/.test(cleaned)) {
+            return cleaned;
+        }
+    }
+    return '';
+}
+
+/**
+ * 組合 `<ownerSlug>-<tripSuffix>`，自動防重複前綴並確保總長 ≤ 64 字元且符合頻道規範
+ */
+export function composeOwnerChannel(ownerSlug, tripSuffix) {
+    const cleanOwner = deriveOwnerSlug({ displayName: ownerSlug });
+    const cleanSuffix = sanitizeChannelSlug(tripSuffix);
+    if (!cleanOwner) return cleanSuffix;
+    if (!cleanSuffix) return '';
+
+    const prefix = `${cleanOwner}-`;
+    if (cleanSuffix === cleanOwner || cleanSuffix.startsWith(prefix)) {
+        return cleanSuffix.slice(0, 64).replace(/-+$/g, '');
+    }
+    const maxSuffixLen = Math.max(1, 64 - prefix.length);
+    const trimmedSuffix = cleanSuffix.slice(0, maxSuffixLen).replace(/-+$/g, '');
+    return trimmedSuffix ? `${prefix}${trimmedSuffix}` : '';
+}
+
+/**
+ * 若頻道代碼已含 `${ownerSlug}-` 前綴，回傳去除前綴後的後半段（供 UI 編輯輸入框使用）
+ */
+export function stripOwnerPrefix(channel, ownerSlug) {
+    const cleanChannel = sanitizeChannelSlug(channel);
+    const cleanOwner = deriveOwnerSlug({ displayName: ownerSlug });
+    if (!cleanChannel || !cleanOwner) return cleanChannel;
+    const prefix = `${cleanOwner}-`;
+    if (cleanChannel.startsWith(prefix)) {
+        return cleanChannel.slice(prefix.length);
+    }
+    return cleanChannel;
+}
+
+/**
  * 依據旅程標題與出發日期智慧推導 syncChannel，並自動避開現有碰撞
+ * 若傳入 ownerSlug，將自動加上 `<ownerSlug>-` 前綴
  */
 export function suggestSyncChannel({
     title = '',
     startDate = '',
     existingChannels = [],
+    ownerSlug = '',
     fallbackSeed = '',
 } = {}) {
     const rawTitle = String(title || '').trim();
@@ -102,6 +162,12 @@ export function suggestSyncChannel({
         baseSlug = sanitizeChannelSlug(`trip-${year}-${suffix}`);
     }
 
+    // 3.5 套用擁有者前綴（若有）
+    const cleanOwner = deriveOwnerSlug({ displayName: ownerSlug });
+    if (cleanOwner) {
+        baseSlug = composeOwnerChannel(cleanOwner, baseSlug) || baseSlug;
+    }
+
     // 4. 避免與既有頻道衝突（加 -2, -3...）
     const used = new Set(
         (existingChannels || [])
@@ -112,10 +178,10 @@ export function suggestSyncChannel({
         return baseSlug;
     }
     for (let i = 2; i <= 99; i++) {
-        const candidate = `${baseSlug.slice(0, 60)}-${i}`;
+        const candidate = `${baseSlug.slice(0, 60).replace(/-+$/g, '')}-${i}`;
         if (!used.has(candidate.toLowerCase())) {
             return candidate;
         }
     }
-    return `${baseSlug.slice(0, 56)}-${Date.now().toString(36).slice(-4)}`;
+    return `${baseSlug.slice(0, 56).replace(/-+$/g, '')}-${Date.now().toString(36).slice(-4)}`;
 }

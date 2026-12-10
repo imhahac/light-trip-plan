@@ -44,6 +44,7 @@ import {
     pullFromIngestApi,
     pushToIngestApi,
     connectTripRealtime,
+    listRemoteChannels,
 } from '../../services/api/ingestApiService';
 import {
     parseUnifiedJsonInput,
@@ -51,7 +52,7 @@ import {
     buildFullJsonExport,
 } from '../../services/import/jsonTripImportService';
 import { placeItemRepo, packingRepo, expenseRepo, todoRepo, withRemoteSyncGuard } from '../../services/db';
-import { isValidSyncChannel, suggestSyncChannel } from '../../utils/channelSlug';
+import { isValidSyncChannel, suggestSyncChannel, deriveOwnerSlug } from '../../utils/channelSlug';
 import {
     useTicketDataContext,
     useHotelDataContext,
@@ -415,14 +416,65 @@ export default function TrekHeader() {
         };
     }, [isKvMenuOpen, isUserMenuOpen]);
 
+    const [channelOwnerMeta, setChannelOwnerMeta] = useState(null);
+    const channelOwnerCacheRef = useRef({ key: '', ts: 0, meta: null });
+
+    useEffect(() => {
+        if (isSharedView || !boundChannel) {
+            setChannelOwnerMeta(null);
+            return;
+        }
+        const { endpointUrl, apiToken: effectiveToken, storedApiToken, hasTeamSession, hasAuth, authCacheKey } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
+        if (!endpointUrl || !hasAuth) {
+            channelOwnerCacheRef.current = { key: '', ts: 0, meta: null };
+            setChannelOwnerMeta(null);
+            return;
+        }
+        if (!isKvMenuOpen || isEffectivelyOffline()) return;
+        const cacheKey = `${authCacheKey}::${boundChannel}`;
+        const now = Date.now();
+        if (channelOwnerCacheRef.current.key === cacheKey && now - channelOwnerCacheRef.current.ts < 60000) {
+            setChannelOwnerMeta(channelOwnerCacheRef.current.meta);
+            return;
+        }
+        let cancelled = false;
+        listRemoteChannels({
+            endpointUrl,
+            apiToken: effectiveToken,
+            fallbackCookieOn401: Boolean(storedApiToken && hasTeamSession),
+        }).then((res) => {
+            if (cancelled) return;
+            const found = (res?.items || []).find((it) => it?.channel === boundChannel);
+            const nextMeta = found
+                ? {
+                    channel: boundChannel,
+                    ownerName: found.ownerName || '',
+                    myRole: found.myRole || '',
+                }
+                : null;
+            channelOwnerCacheRef.current = { key: cacheKey, ts: Date.now(), meta: nextMeta };
+            setChannelOwnerMeta(nextMeta);
+        }).catch(() => {
+            // 離線或權限不足時靜默略過
+        });
+        return () => { cancelled = true; };
+    }, [isKvMenuOpen, boundChannel, isSharedView, teamUser]);
+
     const handleQuickBindCurrentTrip = async () => {
         if (!activeTrip) return;
+        const activeTeamUser = teamUser || getStoredTeamUser();
+        const ownerSlug = deriveOwnerSlug(activeTeamUser);
         const suggested = suggestSyncChannel({
             title: activeTrip.title,
             startDate: activeTrip.startDate,
             existingChannels: (trips || []).map((tr) => tr.syncChannel).filter(Boolean),
+            ownerSlug,
         });
-        await updateTrip({ ...activeTrip, syncChannel: suggested });
+        await updateTrip({
+            ...activeTrip,
+            syncChannel: suggested,
+            ...(activeTeamUser?.displayName ? { cloudOwnerName: activeTeamUser.displayName, cloudMyRole: 'owner' } : {}),
+        });
         setIsKvMenuOpen(false);
         toast.success(t('header.boundTripChannelSuccess', { channel: suggested }));
     };
@@ -776,6 +828,40 @@ export default function TrekHeader() {
                                                 </span>
                                             )}
                                         </div>
+                                        {(() => {
+                                            const activeMeta = (channelOwnerMeta?.channel === boundChannel ? channelOwnerMeta : null)
+                                                || (activeTrip?.cloudMyRole || activeTrip?.cloudOwnerName
+                                                    ? { ownerName: activeTrip.cloudOwnerName || '', myRole: activeTrip.cloudMyRole || '' }
+                                                    : null);
+                                            if (!activeMeta?.myRole && !activeMeta?.ownerName) return null;
+                                            const roleLabel = activeMeta.myRole === 'owner'
+                                                ? t('header.roleOwner')
+                                                : activeMeta.myRole === 'editor'
+                                                    ? t('header.roleEditor')
+                                                    : activeMeta.myRole === 'viewer'
+                                                        ? t('header.roleViewer')
+                                                        : '';
+                                            return (
+                                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                                                    {activeMeta.ownerName && (
+                                                        <span className="truncate">
+                                                            {t('header.channelOwner', { owner: activeMeta.ownerName })}
+                                                        </span>
+                                                    )}
+                                                    {roleLabel && (
+                                                        <span className={`px-1.5 py-0.5 rounded font-semibold shrink-0 ${
+                                                            activeMeta.myRole === 'owner'
+                                                                ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/30'
+                                                                : activeMeta.myRole === 'editor'
+                                                                    ? 'bg-violet-500/20 text-violet-200 border border-violet-400/30'
+                                                                    : 'bg-slate-700 text-slate-300 border border-slate-600'
+                                                        }`}>
+                                                            {roleLabel}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            );
+                                        })()}
                                         {kvSyncMeta.cfHealth && (
                                             <div className="mt-2 pt-2 border-t border-slate-700/60">
                                                 <div className="text-[10px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">

@@ -32,6 +32,7 @@ import {
   d1WriteChannel,
   d1DeleteItem,
   d1ListChannels,
+  d1ListChannelsWithMeta,
 } from "./lib/d1Storage.js";
 import { authenticateApiRequest } from "./lib/auth.js";
 import { resolveAiGatewayId, searchChannelR2Docs } from "./lib/mediaAndAi.js";
@@ -163,6 +164,7 @@ export default {
         allowedItemTypes: ALLOWED_ITEM_TYPES,
         summarizePayload: summarizeIngestPayload,
         listChannels: async () => (env.TRIPS_DB ? d1ListChannels(env) : []),
+        listChannelsWithMeta: async () => (env.TRIPS_DB ? d1ListChannelsWithMeta(env) : []),
         readChannel: async (ch) => {
           if (env.TRIPS_DB) return d1ReadChannel(env, ch);
           return replayChannelInbox(env.SHARED_TRIPS, ch);
@@ -180,6 +182,7 @@ export default {
               updatedAt,
               baseRevision: null,
               actor,
+              ownerId: auth.userId || auth.sessionUserId || null,
             });
             if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0 && res.appliedOps.length <= 50) {
               await notifyTripRoomOps(env, ctx, ch, res.nextRevision, res.appliedOps, actor);
