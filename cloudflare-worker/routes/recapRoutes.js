@@ -128,16 +128,36 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     const payload = channelData?.payload || channelData?.data || {};
     const trip = payload.trip || {};
 
-    // 清洗景點（僅公開名稱、座標、天數、簡短筆記；嚴格剝離確認號、憑證綁定、成員）
+    // 清洗景點（優先讀取 SSOT payload.places，再相容舊版 payload.days[].places 並去重；嚴格剝離確認號、憑證綁定、成員）
     const rawDays = Array.isArray(payload.days) ? payload.days : [];
+    const rawTopPlaces = Array.isArray(payload.places) ? payload.places : [];
     const publicPlaces = [];
+    const seenPlaceIds = new Set();
     if (Number(link.show_place_timeline) === 1) {
+      for (const p of rawTopPlaces) {
+        if (!p?.name) continue;
+        const pid = String(p.id || "");
+        if (pid) seenPlaceIds.add(pid);
+        publicPlaces.push({
+          id: pid,
+          dayIndex: Number.isFinite(Number(p.dayIndex)) ? Number(p.dayIndex) : 0,
+          date: p.sourceDate || p.date || "",
+          name: String(p.name),
+          lat: Number.isFinite(Number(p.lat)) ? Number(p.lat) : null,
+          lng: Number.isFinite(Number(p.lng)) ? Number(p.lng) : null,
+          category: p.category || "",
+          notes: p.notes ? String(p.notes).slice(0, 120) : "",
+        });
+      }
       rawDays.forEach((d, idx) => {
         const dIdx = Number.isFinite(Number(d?.dayIndex)) ? Number(d.dayIndex) : idx;
         (d?.places || []).forEach((p) => {
           if (!p?.name) return;
+          const pid = String(p.id || "");
+          if (pid && seenPlaceIds.has(pid)) return;
+          if (pid) seenPlaceIds.add(pid);
           publicPlaces.push({
-            id: String(p.id || ""),
+            id: pid,
             dayIndex: dIdx,
             date: d?.date || "",
             name: String(p.name),
@@ -148,6 +168,18 @@ export async function handleRecapRoutes({ request, env, url, json }) {
           });
         });
       });
+      publicPlaces.sort((a, b) => a.dayIndex - b.dayIndex);
+    }
+
+    let computedDaysCount = rawDays.length;
+    if (computedDaysCount === 0 && trip.startDate && trip.endDate) {
+      const diffMs = Date.parse(trip.endDate) - Date.parse(trip.startDate);
+      if (Number.isFinite(diffMs) && diffMs >= 0) {
+        computedDaysCount = Math.floor(diffMs / 86400000) + 1;
+      }
+    }
+    if (computedDaysCount === 0 && publicPlaces.length > 0) {
+      computedDaysCount = publicPlaces.reduce((m, p) => Math.max(m, p.dayIndex + 1), 1);
     }
 
     // 清洗白名單日誌（僅輸出 allowed_journal_ids 內項目與白名單已續簽圖片）
@@ -211,7 +243,7 @@ export async function handleRecapRoutes({ request, env, url, json }) {
           .filter((id) => signedMediaMap[id])
           .map((id) => ({ id, url: signedMediaMap[id] })),
         stats: {
-          daysCount: rawDays.length || 0,
+          daysCount: computedDaysCount || 0,
           placesCount: publicPlaces.length,
           journalsCount: publicJournals.length,
           photosCount: verifiedImageIds.length,

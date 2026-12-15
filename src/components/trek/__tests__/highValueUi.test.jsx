@@ -1,0 +1,121 @@
+import React from 'react';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { I18nProvider } from '../../../i18n';
+import LiveTripCompanionView from '../companion/LiveTripCompanionView';
+import PlaceTicketDrawer from '../timeline/PlaceTicketDrawer';
+import { TaxiCardModal } from '../TaxiCardModal';
+
+vi.mock('../../../services/db', () => ({
+    expenseRepo: { save: vi.fn().mockResolvedValue(true) },
+    placeItemRepo: { save: vi.fn().mockResolvedValue(true) },
+    fileRepo: { getByTrip: vi.fn().mockResolvedValue([]) },
+}));
+
+vi.mock('../../../services/weather/weatherService', () => ({
+    getDayWeather: vi.fn().mockResolvedValue({ icon: '☀️', tempMin: 8, tempMax: 15, precipProb: 10 }),
+}));
+
+vi.mock('../../../services/offline/offlinePackService', () => ({
+    readOfflineCachedMediaUrl: vi.fn().mockResolvedValue({
+        url: 'blob:offline-qr-mock',
+        mimeType: 'image/png',
+        size: 1024,
+    }),
+}));
+
+import { expenseRepo } from '../../../services/db';
+
+const wrap = (ui) => render(<I18nProvider>{ui}</I18nProvider>);
+
+describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        if (!URL.revokeObjectURL) {
+            URL.revokeObjectURL = vi.fn();
+        }
+    });
+
+    it('⭐1 LiveTripCompanionView renders NOW/NEXT stops, navigates stops, and saves 3-second quick expense', async () => {
+        const places = [
+            { id: 'p1', name: '淺草寺', time: '09:00', address: '東京都台東區淺草 2-3-1', lat: 35.71, lng: 139.79 },
+            { id: 'p2', name: '一蘭拉麵 淺草店', time: '12:00', address: '東京都台東區淺草 1-1-16', lat: 35.71, lng: 139.79 },
+        ];
+        wrap(
+            <LiveTripCompanionView
+                activeTrip={{ id: 't1', title: '2026 東京', startDate: '2026-12-23', endDate: '2026-12-28' }}
+                dayDate="2026-12-24"
+                dayIndex={1}
+                places={places}
+                isOngoing
+                onExit={() => {}}
+            />
+        );
+
+        expect(screen.getByText('今日隨身模式')).toBeTruthy();
+        expect(screen.getByText('旅途進行中')).toBeTruthy();
+
+        const amountInput = screen.getByPlaceholderText('金額');
+        fireEvent.change(amountInput, { target: { value: '1200' } });
+        fireEvent.click(screen.getByText('記一筆'));
+
+        await waitFor(() => {
+            expect(expenseRepo.save).toHaveBeenCalledTimes(1);
+        });
+        const savedArg = expenseRepo.save.mock.calls[0][0];
+        expect(savedArg.amount).toBe(1200);
+        expect(savedArg.currency).toBe('JPY');
+    });
+
+    it('⭐2 PlaceTicketDrawer displays linked confirmation code, offline cached QR image, and revokes blob URL on unmount', async () => {
+        const revokeSpy = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+        const { unmount } = wrap(
+            <PlaceTicketDrawer
+                isOpen
+                onClose={() => {}}
+                place={{
+                    id: 'p_sky',
+                    tripId: 't1',
+                    name: '東京晴空塔',
+                    linkedReservationIds: ['res_1'],
+                    linkedMediaIds: ['med_qr_1'],
+                }}
+                reservations={[
+                    { id: 'res_1', title: '晴空塔展望台門票', confirmationCode: 'SKY-8899', type: 'activity' },
+                ]}
+                mediaFiles={[{ id: 'med_qr_1', fileName: 'skytree_qr.png', mimeType: 'image/png' }]}
+            />
+        );
+
+        expect(screen.getByText('SKY-8899')).toBeTruthy();
+        await waitFor(() => {
+            expect(screen.getByAltText('skytree_qr.png')).toBeTruthy();
+        });
+        expect(screen.getByText('離線快取秒開')).toBeTruthy();
+
+        unmount();
+        expect(revokeSpy).toHaveBeenCalledWith('blob:offline-qr-mock');
+        revokeSpy.mockRestore();
+    });
+
+    it('⭐6.2 TaxiCardModal switches to 日韓泰指指通 tab and dynamically updates language & headcount', () => {
+        wrap(
+            <TaxiCardModal
+                isOpen
+                onClose={() => {}}
+                title="東橫INN 東京日本橋"
+                address="東京都中央区日本橋富沢町"
+            />
+        );
+
+        expect(screen.getByText('東橫INN 東京日本橋')).toBeTruthy();
+        fireEvent.click(screen.getByText('日韓泰指指通'));
+        expect(screen.getByText(/2名です/)).toBeTruthy();
+
+        fireEvent.click(screen.getByText('🇰🇷 한국어'));
+        expect(screen.getByText(/2명입니다/)).toBeTruthy();
+
+        fireEvent.click(screen.getByText('🇹🇭 ภาษาไทย'));
+        expect(screen.getByText(/2 คนครับ\/ค่ะ/)).toBeTruthy();
+    });
+});

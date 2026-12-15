@@ -211,6 +211,10 @@ export const MCP_TOOLS = [
         lng: { type: "number" },
         durationMin: { type: "number" },
         members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
+        linkedReservationIds: { type: "array", items: { type: "string" }, description: "Optional linked reservation/ticket IDs for One-Tap Ticket Drawer" },
+        linkedMediaIds: { type: "array", items: { type: "string" }, description: "Optional linked R2 media IDs (QR code / PDF)" },
+        googlePlaceId: { type: "string", description: "Optional Google Place ID for on-demand enrichment" },
+        googleMapsUri: { type: "string", description: "Optional Google Maps URI" },
       },
       required: ["channel", "name"],
     },
@@ -247,6 +251,8 @@ export const MCP_TOOLS = [
         participants: { type: "array", items: { type: "string" }, description: "Split participants (defaults to ['我'])" },
         date: { type: "string", description: "YYYY-MM-DD" },
         notes: { type: "string" },
+        isTaxFree: { type: "boolean", description: "Optional flag for Japan JPY Tax-Free store shopping tracker" },
+        taxFreeStore: { type: "string", description: "Optional Tax-Free store name (e.g. Don Quijote Shinjuku)" },
       },
       required: ["channel", "title", "amount"],
     },
@@ -261,6 +267,32 @@ export const MCP_TOOLS = [
         onlyIncomplete: { type: "boolean", description: "If true, returns only unpacked / uncompleted items" },
       },
       required: ["channel"],
+    },
+  },
+  {
+    name: "list_journals",
+    description: "List travel journal entries (journalEntries) for a trip channel (requires read permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+      },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "add_journal",
+    description: "Create a travel journal entry (journalEntries) in a trip channel with instant WebSocket sync (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        title: { type: "string", description: "Journal entry title" },
+        mood: { type: "string", enum: ["amazing", "happy", "foodie", "tired", "rainy"] },
+        bodyMarkdown: { type: "string", description: "Journal body text / markdown" },
+      },
+      required: ["channel", "title"],
     },
   },
 ];
@@ -465,7 +497,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     const channel = sanitizeChannel(args.channel);
 
     // ── Read tools ──
-    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos"].includes(toolName)) {
+    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos", "list_journals"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -571,6 +603,20 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           })),
         };
       }
+
+      if (toolName === "list_journals") {
+        const journals = Array.isArray(p.journalEntries)
+          ? p.journalEntries
+          : (Array.isArray(p.journals) ? p.journals : []);
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({
+            channel,
+            count: journals.length,
+            journalEntries: journals,
+          })),
+        };
+      }
     }
 
     // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
@@ -592,7 +638,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     // ── Write tools ──
-    if (["add_activity", "add_hotel", "add_todo", "add_place", "reorder_day_places", "add_expense", "patch_item"].includes(toolName)) {
+    if (["add_activity", "add_hotel", "add_todo", "add_place", "reorder_day_places", "add_expense", "add_journal", "patch_item"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -695,6 +741,16 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           lng: lng !== null ? lng : (dupExisting?.lng ?? null),
           ...(durationMin ? { durationMin } : {}),
           ...(members.length > 0 ? { members } : {}),
+          ...(Array.isArray(args.linkedReservationIds)
+            ? { linkedReservationIds: args.linkedReservationIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 20) }
+            : {}),
+          ...(Array.isArray(args.linkedMediaIds)
+            ? { linkedMediaIds: args.linkedMediaIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 20) }
+            : {}),
+          ...(args.googlePlaceId ? { googlePlaceId: String(args.googlePlaceId).trim().slice(0, 160) } : {}),
+          ...(args.googleMapsUri && /^https:\/\//i.test(String(args.googleMapsUri))
+            ? { googleMapsUri: String(args.googleMapsUri).trim().slice(0, 300) }
+            : {}),
         };
         const remainingDayPlaces = dupExisting
           ? existingDayPlaces.filter((pl) => pl.id !== dupExisting.id)
@@ -760,6 +816,29 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               participants,
               date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10),
               notes: String(args.notes || "").slice(0, 300),
+              ...(args.isTaxFree ? { isTaxFree: true } : {}),
+              ...(args.taxFreeStore ? { taxFreeStore: String(args.taxFreeStore).trim().slice(0, 80) } : {}),
+            },
+          ],
+        };
+      } else if (toolName === "add_journal") {
+        const cleanTitle = String(args.title || "").trim();
+        if (!cleanTitle) {
+          return { status: 200, body: rpcErr(id, -32602, "add_journal 需要非空 title") };
+        }
+        const allowedMoods = new Set(["amazing", "happy", "foodie", "tired", "rainy"]);
+        const mood = allowedMoods.has(String(args.mood || "")) ? String(args.mood) : "happy";
+        const jRand = crypto.randomUUID().slice(0, 6);
+        payload = {
+          journalEntries: [
+            {
+              id: `journal_mcp_${Date.now()}_${jRand}`,
+              date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10),
+              title: cleanTitle.slice(0, 120),
+              mood,
+              bodyMarkdown: String(args.bodyMarkdown || "").slice(0, 4000),
+              photos: [],
+              createdAt: Date.now(),
             },
           ],
         };

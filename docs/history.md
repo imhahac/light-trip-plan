@@ -17,7 +17,11 @@
 - **Phase 5（擁有者命名空間 ＋ 免 Key 航線地圖 ＋ Pay-as-you-go Google Maps 按需代理 · 2026-12-10 ～ 2026-12-15）**：
   - **行程／頻道擁有者命名空間 (`<ownerSlug>-<tripSlug>`)**：`channelSlug.js` 支援 Email 前綴推導與防重複拼接；`auth.js` 支援 Master Token 同時攜帶 `ltp_session` Cookie 安全解析 `sessionUserId` 自動寫入 `trips.owner_id` ＋ `trip_members(owner)`；`/api/v1/channels?meta=true`、`TripSwitcher`、`TrekHeader` 與 MCP `list_channels` 全面補齊 `ownerName` / `myRole` 歸屬辨識（Admin 檢視他人頻道不誤標為「我的」）。
   - **前端零 Google Key 與 `TripMap.jsx` MapLibre GL 升級**：`TripMap.jsx` 改採 `MapLibreView` 內嵌 `MAP_STYLES[0]`（Esri 街圖）＋ `style.load` / `ResizeObserver` 防轉圈卡死；`deploy.yml` 全面清空 GitHub Pages 與 `trip.imcloud.dev` 前端 `VITE_GOOGLE_MAPS_API_KEY`。
-  - **Cloudflare Worker Pay-as-you-go 防爆代理 (`mapsProxyRoutes.js`)**：實作 `/api/v1/maps/quota`、`/places/search`（Pro 4,000/月）、`/places/enrich`（Enterprise 850/月，獨立 `googleRating` 保留多時段 `ranges` 與 `googleMapsUri` 白名單防 XSS）、`/routes/transit`（Routes Transit 8,000/月，色票驗證與過去時間防呆）；採 Edge Cache ＋ D1 `WeakSet` 月／日雙層 **Fail-Closed** 配額護欄；全倉測試擴充至 **57 Suites / 243 Tests** 全綠。
+  - **Cloudflare Worker Pay-as-you-go 防爆代理 (`mapsProxyRoutes.js`)**：實作 `/api/v1/maps/quota`、`/places/search`（Pro 4,000/月）、`/places/enrich`（Enterprise 850/月，獨立 `googleRating` 保留多時段 `ranges` 與 `googleMapsUri` 白名單防 XSS）、`/routes/transit`（Routes Transit 8,000/月，色票驗證與過去時間防呆）；採 Edge Cache ＋ D1 `WeakSet` 月／日雙層 **Fail-Closed** 配額護欄。
+- **2026-12-15（手機端體驗大改造 ＋ 8 項深度優化 ＋ 6 大高價值差異化新功能 ＋ MCP 19 Tools）**：
+  - **手機端零破版與地圖零白屏**：修復 `< lg` 地圖白屏、子分頁直排、Hero 按鈕裁切與底部導覽直切地圖，新增地圖底部 Peek 景點卡與 Playwright 390px E2E 回歸測試。
+  - **8 項深度優化**：清除舊前端 `VITE_GOOGLE_MAPS_API_KEY` 分支、補齊成員中心 4 項邊界修復、雲端下拉 Google Maps 配額儀表板、`AddPlaceModal` 按需 Google 搜尋、Google 轉乘摘要持久化＋一鍵車資記帳、離線 Outbox 狀態透明化與一鍵補送、日期平移後自動公休日健檢。
+  - **6 大高價值差異化功能 & MCP 19 Tools**：實作「今日隨身卡片模式」、「景點 ↔ 憑證離線秒開抽屜」、「日韓泰指指通＋JPY ¥5,500 免稅計算機＋行李限重配額」、「一鍵套用範本換日期」、「多圖截圖 Gemma 4 Vision 批次抽景點」、「嚴格白名單互動旅途回顧頁 `?recap=`（`0005_recap_links.sql` 防 IDOR/PDF 外洩＋撤銷 410）與 9:16 限動海報」；MCP 同步升級至 **19 Tools**（新增 `list_journals`/`add_journal` 與憑證／免稅欄位），全倉測試擴充至 **62 Suites / 257 Tests** 全綠。
 
 ---
 

@@ -13,7 +13,7 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 19 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**57 Suites / 243 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**416 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 20 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**62 Suites / 257 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**433 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`，含 390px 手機地圖與無水平溢位回歸鎖）。
 
 ---
 
@@ -47,7 +47,12 @@
   6. **擁有者頻道命名空間、前端零 Google Key 與 Pay-as-you-go 混合強化（2026-12-10 ～ 2026-12-15）**：
      - **擁有者命名空間 (`<ownerSlug>-<tripSlug>`)**：`channelSlug.js` 新增 `deriveOwnerSlug` / `composeOwnerChannel` / `stripOwnerPrefix`；新建與首次綁定頻道自動帶入 Email `@` 前綴（Master Token 可解鎖自訂），既有歷史頻道 100% 原名保留；`auth.js` 支援 Master Token 同時攜帶 `ltp_session` Cookie 安全解析 `sessionUserId` 自動歸屬 `trips.owner_id` ＋ `trip_members(owner)`；`/api/v1/channels?meta=true` 回傳 `ownerId` / `ownerName` / `myRole`（Admin 檢視他人頻道不誤標為「我的」），`TripSwitcher`、`TrekHeader`（60 秒快取）與 MCP `list_channels`（RBAC 過濾 `items`）全面支援歸屬辨識。
      - **航線地圖 `TripMap.jsx` 免 Key MapLibre GL 升級 ＋ `deploy.yml` 全面移除前端 Google Key**：`TripMap.jsx` 改用內嵌 `MAP_STYLES[0]`（Esri 街圖）搭配 `style.load` / `load` / `ResizeObserver` 防卡死，GitHub Pages 與 `trip.imcloud.dev` 前端皆清空 `VITE_GOOGLE_MAPS_API_KEY`，零前端地圖金鑰暴露。
-     - **Cloudflare Worker Pay-as-you-go 零帳單防爆代理 (`mapsProxyRoutes.js`)**：新增 `GET /api/v1/maps/quota`、`POST /api/v1/maps/places/search`（Pro 4,000/月）、`POST /api/v1/maps/places/enrich`（Enterprise 850/月，補齊多時段營業時間與獨立 `googleRating`／`googleRatingCount`，絕不覆寫自評 `place.rating`，`googleMapsUri` 嚴格白名單防 XSS）、`POST /api/v1/maps/routes/transit`（Routes Transit 8,000/月，含路線色票／起迄站／車資與過去時間防呆）；採 Edge Cache 命中不扣次 ＋ D1 `WeakSet` 隔離建表 ＋ 月／日雙層 **Fail-Closed** 配額護欄（新增 `mapsProxy.test.mjs`，全倉達 **57 Suites / 243 Tests**）。
+     - **Cloudflare Worker Pay-as-you-go 零帳單防爆代理 (`mapsProxyRoutes.js`)**：新增 `GET /api/v1/maps/quota`、`POST /api/v1/maps/places/search`（Pro 4,000/月）、`POST /api/v1/maps/places/enrich`（Enterprise 850/月，補齊多時段營業時間與獨立 `googleRating`／`googleRatingCount`，絕不覆寫自評 `place.rating`，`googleMapsUri` 嚴格白名單防 XSS）、`POST /api/v1/maps/routes/transit`（Routes Transit 8,000/月，含路線色票／起迄站／車資與過去時間防呆）；採 Edge Cache 命中不扣次 ＋ D1 `WeakSet` 隔離建表 ＋ 月／日雙層 **Fail-Closed** 配額護欄。
+   - **手機端 UX 全面升級、8 項深度打磨與 6 大高價值差異化功能（含 MCP 19 Tools 升級）**：
+     - **手機端零破版與零白屏**：根治 `< lg` 地圖切換白屏（Lazy-Once + Visibility + `100dvh`）、子分頁橫向防直排、Hero 緊湊收合 + Action Sheet、地圖底部橫向 Peek 景點卡與精巧 44px AI 浮球，並以 Playwright `390×844` E2E 鎖定無水平溢位。
+     - **8 項現有功能深度打磨**：徹底移除前端舊 `VITE_GOOGLE_MAPS_API_KEY`／Geocoder 分支、補齊 `TripMembersModal` 雲端優先撤銷與離線 `viewer` 回退、頂部 Google Maps 免費配額儀表板、`AddPlaceModal` 接入按需 Google 精準搜尋、Google 轉乘 `<200B` 持久化＋24h 快取＋一鍵車資記帳、離線 Outbox `⏳ N` 徽章與一鍵補送、日期平移後自動公休日健檢。
+     - **6 大高價值差異化新功能**：① 旅途進行中「今日隨身卡片模式」（NOW/NEXT ＋ 天氣營業燈號 ＋ 3 秒快記花費）；② 景點 ↔ 預訂憑證雙向關聯抽屜（離線旅遊包優先快取秒開 QR/PDF）；③ 多圖截圖（≤3 張）Gemma 4 Vision 批次抽景點；④ 嚴格白名單互動旅途回顧頁（`?recap=`，`0005_recap_links.sql` 防跨頻道 IDOR 與 PDF 外洩＋隨時撤銷 410）與純前端 Canvas 9:16 限動海報 PNG；⑤ `?view=` 一鍵套用為我的範本（全量重編 UUID＋清個資＋平移公休健檢）；⑥ 日本／亞洲自由行百寶箱（JPY ¥5,500 免稅湊單計算機、日韓泰指指通大字卡、託運 23kg＋手提 7kg 行李限重配額）。
+     - **MCP 升級至 19 Tools**：新增 `list_journals` / `add_journal`，並於 `add_place` 支援憑證與 Google Place 關聯、`add_expense` 支援免稅店標記；全倉自動化驗證達 **62 Suites / 257 Tests** 全綠。
 
 ---
 

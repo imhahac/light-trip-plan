@@ -97,7 +97,7 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 
 ---
 
-## 4. 完整 17 組 MCP Tools 規格總覽
+## 4. 完整 19 組 MCP Tools 規格總覽
 
 ### 4.1 查詢與檢索類（需 `read` 權限）
 
@@ -112,17 +112,19 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | **`get_global_collections`** | 無 | 無 | 讀取 `_global` 跨旅程口袋景點庫、特休紀錄與世界足跡 Bucket List（需授權 `_global`）。 |
 | **`get_weather_forecast`** | `lat`, `lng` | 無 | 透過 Open-Meteo 查詢指定座標 7 天天氣預報（溫度、降雨機率、WMO 天氣碼）。 |
 | **`search_trip_docs`** | `channel`, `query` | 無 | 透過 Cloudflare AI Search 語意檢索該頻道上傳至 R2 的 PDF 票券、訂房確認單與日誌（強制隔離單一頻道目錄 `media/<channel>/`）。 |
+| **`list_journals`** | `channel` | 無 | 讀取旅程日誌清單（`journalEntries`），可供 AI 整理遊記或協助挑選 `?recap=` 白名單回顧內容。 |
 
 ### 4.2 寫入、排程與刪除類（需 `write` / `delete` 權限）
 
 | Tool 名稱 | 權限 | 必填參數 | 選填參數 | 功能說明 |
 | :--- | :---: | :--- | :--- | :--- |
-| **`add_place`** | `write` | `channel`, `name` | `date` (`YYYY-MM-DD`, **推薦**), `dayIndex`, `time` (`HH:mm`), `address`, `notes`, `lat`, `lng`, `durationMin`, `members` | **每日時間軸首選寫入工具（SSOT）**：傳入 `date` 與 `time` 會自動換算 `dayIndex`、標記 `sourceDate`、依時間順序插入正確順位，並自動防止同日同名重複建立。 |
+| **`add_place`** | `write` | `channel`, `name` | `date` (`YYYY-MM-DD`, **推薦**), `dayIndex`, `time` (`HH:mm`), `address`, `notes`, `lat`, `lng`, `durationMin`, `members`, `linkedReservationIds`, `linkedMediaIds`, `googlePlaceId`, `googleMapsUri` | **每日時間軸首選寫入工具（SSOT）**：傳入 `date` 與 `time` 會自動換算 `dayIndex`、標記 `sourceDate`、依時間順序插入正確順位，並支援綁定票券憑證與 Google Place ID。 |
 | **`reorder_day_places`** | `write` | `channel`, `dayIndex`, `orderedPlaceIds` | 無 | 依指定 ID 順序重排當日景點，**無損保留**未列於清單中的其他成員景點及 `members` / `alternatives` 等所有欄位。 |
 | **`add_activity`** | `write` | `channel`, `title`, `startDate` | `time`, `location`, `notes`, `members` | 新增票券／活動項目，後端會**自動同步建立對應的 `place_<actId>` 景點卡片**並即時廣播（請勿重複再呼叫 `add_place`）。 |
 | **`add_hotel`** | `write` | `channel`, `name`, `checkIn`, `checkOut` | `address`, `confirmationNo`, `members` | 新增或合併住宿紀錄（支援指派特定成員分房）。 |
 | **`add_todo`** | `write` | `channel`, `title` | `dueDate`, `priority` (`low`/`medium`/`high`) | 新增行前待辦事項。 |
-| **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes` | 新增旅途花費分帳紀錄（支援多幣別與指定分攤成員）。 |
+| **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes`, `isTaxFree`, `taxFreeStore` | 新增旅途花費分帳紀錄（支援多幣別、指定分攤成員與日本 JPY 免稅店湊單標記）。 |
+| **`add_journal`** | `write` | `channel`, `title` | `date` (`YYYY-MM-DD`), `mood` (`amazing`/`happy`/`foodie`/`tired`/`rainy`), `bodyMarkdown` | 新增一篇旅途日誌（`journalEntries`），並透過 Durable Objects WebSocket 秒級同步至網頁與手機。 |
 | **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點。 |
 | **`delete_item`** | `delete` | `channel`, `type`, `id` | 無 | 以 Tombstone 刪除單筆項目；刪除 `activities` 時會自動連動軟刪除關聯的 `places` 卡片。 |
 
