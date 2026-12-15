@@ -160,6 +160,28 @@ async function deleteItem(storeName, id) {
     return res;
 }
 
+async function putItemsBatch(storeName, items = [], { requireId = false, preserveUpdatedAt = false } = {}) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    const db = await getDB();
+    const tx = db.transaction(storeName, 'readwrite');
+    const now = Date.now();
+    const saved = [];
+    for (const item of items) {
+        if (!item || (requireId && !item.id)) continue;
+        const itemWithTimestamp = {
+            ...item,
+            updatedAt: preserveUpdatedAt ? (item.updatedAt || now) : now,
+        };
+        await tx.store.put(itemWithTimestamp);
+        saved.push(itemWithTimestamp);
+    }
+    await tx.done;
+    for (const savedItem of saved) {
+        emitLocalMutation(storeName, 'upsert', savedItem.id || savedItem.countryCode, savedItem);
+    }
+    return saved;
+}
+
 async function getByIndex(storeName, indexName, value) {
     const db = await getDB();
     return db.getAllFromIndex(storeName, indexName, value);
@@ -253,15 +275,7 @@ export const dayPlanRepo = {
     get: (id) => getById(STORES.DAY_PLANS, id),
     save: (dayPlan) => putItem(STORES.DAY_PLANS, dayPlan),
     delete: (id) => deleteItem(STORES.DAY_PLANS, id),
-    saveBatch: async (dayPlans) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.DAY_PLANS, 'readwrite');
-        for (const plan of dayPlans) {
-            await tx.store.put({ ...plan, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return dayPlans;
-    }
+    saveBatch: (dayPlans) => putItemsBatch(STORES.DAY_PLANS, dayPlans),
 };
 
 export const placeItemRepo = {
@@ -271,15 +285,7 @@ export const placeItemRepo = {
     getByTrip: (tripId) => getByIndex(STORES.PLACE_ITEMS, 'tripId', tripId),
     save: (place) => putItem(STORES.PLACE_ITEMS, place),
     delete: (id) => deleteItem(STORES.PLACE_ITEMS, id),
-    saveBatch: async (places) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.PLACE_ITEMS, 'readwrite');
-        for (const place of places) {
-            await tx.store.put({ ...place, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return places;
-    }
+    saveBatch: (places) => putItemsBatch(STORES.PLACE_ITEMS, places),
 };
 
 export const dayNoteRepo = {
@@ -293,15 +299,7 @@ export const reservationRepo = {
     get: (id) => getById(STORES.RESERVATIONS, id),
     save: (reservation) => putItem(STORES.RESERVATIONS, reservation),
     delete: (id) => deleteItem(STORES.RESERVATIONS, id),
-    saveBatch: async (reservations) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.RESERVATIONS, 'readwrite');
-        for (const res of reservations) {
-            await tx.store.put({ ...res, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return reservations;
-    }
+    saveBatch: (reservations) => putItemsBatch(STORES.RESERVATIONS, reservations),
 };
 
 export const expenseRepo = {
@@ -310,15 +308,7 @@ export const expenseRepo = {
     get: (id) => getById(STORES.EXPENSES, id),
     save: (expense) => putItem(STORES.EXPENSES, expense),
     delete: (id) => deleteItem(STORES.EXPENSES, id),
-    saveBatch: async (expenses) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.EXPENSES, 'readwrite');
-        for (const exp of expenses) {
-            await tx.store.put({ ...exp, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return expenses;
-    }
+    saveBatch: (expenses) => putItemsBatch(STORES.EXPENSES, expenses),
 };
 
 export const packingRepo = {
@@ -326,15 +316,7 @@ export const packingRepo = {
     getByTrip: (tripId) => getByIndex(STORES.PACKING_ITEMS, 'tripId', tripId),
     save: (item) => putItem(STORES.PACKING_ITEMS, item),
     delete: (id) => deleteItem(STORES.PACKING_ITEMS, id),
-    saveBatch: async (items) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.PACKING_ITEMS, 'readwrite');
-        for (const item of items) {
-            await tx.store.put({ ...item, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return items;
-    }
+    saveBatch: (items) => putItemsBatch(STORES.PACKING_ITEMS, items),
 };
 
 export const todoRepo = {
@@ -342,15 +324,7 @@ export const todoRepo = {
     getByTrip: (tripId) => getByIndex(STORES.TODOS, 'tripId', tripId),
     save: (todo) => putItem(STORES.TODOS, todo),
     delete: (id) => deleteItem(STORES.TODOS, id),
-    saveBatch: async (todos) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.TODOS, 'readwrite');
-        for (const td of todos) {
-            await tx.store.put({ ...td, updatedAt: Date.now() });
-        }
-        await tx.done;
-        return todos;
-    }
+    saveBatch: (todos) => putItemsBatch(STORES.TODOS, todos),
 };
 
 export const fileRepo = {
@@ -468,16 +442,7 @@ export const collectionRepo = {
         createdAt: item.createdAt || Date.now(),
         updatedAt: Date.now(),
     }),
-    saveBatch: async (items = []) => {
-        const db = await getDB();
-        const tx = db.transaction(STORES.COLLECTIONS, 'readwrite');
-        for (const item of items) {
-            if (!item || !item.id) continue;
-            await tx.store.put({ ...item, updatedAt: item.updatedAt || Date.now() });
-        }
-        await tx.done;
-        return items;
-    },
+    saveBatch: (items = []) => putItemsBatch(STORES.COLLECTIONS, items, { requireId: true, preserveUpdatedAt: true }),
     delete: (id) => deleteItem(STORES.COLLECTIONS, id),
 };
 
