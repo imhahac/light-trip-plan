@@ -938,6 +938,7 @@
   "companion.ticketBtn": "亮出憑證",
   "companion.ticketCountBtn": "憑證 ({{count}})",
   "companion.statusCardTitle": "天氣與營業狀態",
+  "companion.openNowBadge": "營業中",
   "companion.rainChance": "降雨機率 {{pct}}%",
   "companion.weatherHint": "尚無此站座標天氣資料",
   "companion.planBTitle": "一鍵切換 Plan B 備案",

@@ -11,17 +11,32 @@
 
 import { getDistanceFromLatLonInKm } from '../../utils/geoUtils';
 
+function hasValidCoords(p) {
+    if (!p) return false;
+    if (p.lat === null || p.lat === undefined || p.lat === '' || p.lng === null || p.lng === undefined || p.lng === '') return false;
+    const lat = Number(p.lat);
+    const lng = Number(p.lng);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+    if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return false;
+    return true;
+}
+
 function calcDistance(p1, p2) {
-    if (!p1 || !p2) return 0;
-    const dist = getDistanceFromLatLonInKm(p1.lat, p1.lng, p2.lat, p2.lng);
+    if (!hasValidCoords(p1) || !hasValidCoords(p2)) return 0;
+    const dist = getDistanceFromLatLonInKm(Number(p1.lat), Number(p1.lng), Number(p2.lat), Number(p2.lng));
     return dist != null ? dist : 0;
 }
 
 export function calculateTotalRouteDistance(places) {
     if (!places || places.length < 2) return 0;
     let total = 0;
-    for (let i = 0; i < places.length - 1; i++) {
-        total += calcDistance(places[i], places[i + 1]);
+    let prevValid = null;
+    for (let i = 0; i < places.length; i++) {
+        if (!hasValidCoords(places[i])) continue;
+        if (prevValid) {
+            total += calcDistance(prevValid, places[i]);
+        }
+        prevValid = places[i];
     }
     return Math.round(total * 100) / 100; // 保留兩位小數 (km)
 }
@@ -30,9 +45,10 @@ export function calculateTotalRouteDistance(places) {
  * 2-opt 路徑最佳化
  * @param {Array<Object>} places
  * @param {number} maxIterations
+ * @param {{ keepFirstFixed?: boolean }} [options={}]
  * @returns {{ optimizedPlaces: Array<Object>, originalDistance: number, optimizedDistance: number, improvedKm: number }}
  */
-export function optimizeRouteWith2Opt(places, maxIterations = 500) {
+export function optimizeRouteWith2Opt(places, maxIterations = 500, options = {}) {
     if (!places || places.length <= 2) {
         const d = calculateTotalRouteDistance(places);
         return {
@@ -43,14 +59,19 @@ export function optimizeRouteWith2Opt(places, maxIterations = 500) {
         };
     }
 
+    const keepFirstFixed = options.keepFirstFixed !== false;
     const n = places.length;
     const originalDistance = calculateTotalRouteDistance(places);
     let route = [...places];
 
-    // 判斷哪些 index 是不可動的 (起點、迄點、或被使用者顯式鎖定的 index)
+    // 判斷哪些 index 是不可動的：
+    // 1. 第 1 站預設固定為當日出發起點（防早上退房／車站出發被翻到晚上）
+    // 2. 終點飯店錨點 (isAnchorEnd) 固定在最後 1 站
+    // 3. 顯式鎖定景點 (isLocked) 或無有效座標的景點固定不動（防距離為 0 干擾排序）
     const isFixed = (idx) => {
-        if (idx === 0 && route[0]?.isAnchorStart) return true;
+        if (idx === 0 && (keepFirstFixed || route[0]?.isAnchorStart)) return true;
         if (idx === n - 1 && route[n - 1]?.isAnchorEnd) return true;
+        if (!hasValidCoords(route[idx])) return true;
         return Boolean(route[idx]?.isLocked);
     };
 
@@ -70,8 +91,13 @@ export function optimizeRouteWith2Opt(places, maxIterations = 500) {
 
     const totalExactDistance = (arr) => {
         let sum = 0;
-        for (let i = 0; i < arr.length - 1; i++) {
-            sum += calcDistance(arr[i], arr[i + 1]);
+        let prevValid = null;
+        for (let i = 0; i < arr.length; i++) {
+            if (!hasValidCoords(arr[i])) continue;
+            if (prevValid) {
+                sum += calcDistance(prevValid, arr[i]);
+            }
+            prevValid = arr[i];
         }
         return sum;
     };

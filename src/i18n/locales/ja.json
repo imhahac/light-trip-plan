@@ -938,6 +938,7 @@
   "companion.ticketBtn": "チケット表示",
   "companion.ticketCountBtn": "チケット ({{count}})",
   "companion.statusCardTitle": "天気・営業ステータス",
+  "companion.openNowBadge": "営業中",
   "companion.rainChance": "降水確率 {{pct}}%",
   "companion.weatherHint": "このスポットの天気データはありません",
   "companion.planBTitle": "ワンタップで Plan B に切替",

@@ -10,8 +10,17 @@
  */
 
 import { parseTimeToMinutes } from './dateHelpers';
+import { getDistanceFromLatLonInKm } from './geoUtils';
 
 const MAX_TIME_MINUTES = 23 * 60 + 55; // 23:55
+const URBAN_TRANSIT_FALLBACK_KMH = 18; // 市區大眾運輸含步行轉乘均速估算
+
+function hasValidCoord(p) {
+    if (!p || p.lat === null || p.lat === undefined || p.lat === '' || p.lng === null || p.lng === undefined || p.lng === '') return false;
+    const lat = Number(p.lat);
+    const lng = Number(p.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
+}
 
 /**
  * 將分鐘數格式化為 HH:mm
@@ -75,10 +84,20 @@ export function recalculateDayTimeline(places, legStatsMap = {}, options = {}) {
             ? Number(cur.durationMin)
             : defaultDwellMin;
 
+        // 交通時間優先順序：1) 已實測持久化之大眾運輸摘要 → 2) legStatsMap 實測段間時間 → 3) 兩點座標市區均速估算 → 4) defaultTransitMin
+        const persistedTransitMin = Number(next?.legTransitSummary?.durationMin);
         const legStat = legStatsMap?.[cur.id];
-        const transitMin = legStat && Number.isFinite(Number(legStat.durationMinutes)) && Number(legStat.durationMinutes) > 0
-            ? Math.round(Number(legStat.durationMinutes))
-            : defaultTransitMin;
+        let transitMin = defaultTransitMin;
+        if (Number.isFinite(persistedTransitMin) && persistedTransitMin > 0) {
+            transitMin = Math.round(persistedTransitMin);
+        } else if (legStat && Number.isFinite(Number(legStat.durationMinutes)) && Number(legStat.durationMinutes) > 0) {
+            transitMin = Math.round(Number(legStat.durationMinutes));
+        } else if (hasValidCoord(cur) && hasValidCoord(next)) {
+            const km = getDistanceFromLatLonInKm(Number(cur.lat), Number(cur.lng), Number(next.lat), Number(next.lng));
+            if (Number.isFinite(km) && km > 0) {
+                transitMin = Math.max(8, Math.round(((km * 1.3) / URBAN_TRANSIT_FALLBACK_KMH) * 60));
+            }
+        }
 
         const rawArrivalMin = currentStartMin + curDwell + transitMin;
 

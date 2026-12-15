@@ -50,6 +50,7 @@ export default function DayWeatherAndHotelHeader({
                         {t('dayHeader.stopsCount', { count: placesCount })}
                         {routeStats && (
                             <span className="ml-2 font-bold text-indigo-600 dark:text-indigo-400">
+                                {routeStats.modeLabel === 'transit' ? '🚆 ' : routeStats.modeLabel === 'mixed' ? '🧭 ' : '🚗 '}
                                 {t('dayHeader.routeSummary', { km: routeStats.distanceKm, min: routeStats.durationMinutes })}
                             </span>
                         )}

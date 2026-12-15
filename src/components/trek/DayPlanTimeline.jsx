@@ -407,6 +407,27 @@ export default function DayPlanTimeline({
                             p.id === updatedTarget.id ? updatedTarget : p
                         ),
                     }));
+                    // 即時同步單段實測轉乘分鐘數至 legStatsMap 與頂部總耗時
+                    if (legRes.fromPlace?.id && compact.durationMin > 0) {
+                        setLegStatsMap((prev) => {
+                            const nextMap = {
+                                ...(prev || {}),
+                                [legRes.fromPlace.id]: {
+                                    ...(prev?.[legRes.fromPlace.id] || { fromId: legRes.fromPlace.id, toId: legRes.toPlace.id }),
+                                    durationMinutes: compact.durationMin,
+                                    mode: 'transit',
+                                    source: 'google',
+                                },
+                            };
+                            const summedMin = Object.values(nextMap).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
+                            if (summedMin > 0) {
+                                setRouteStats((prevStats) => (prevStats
+                                    ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
+                                    : prevStats));
+                            }
+                            return nextMap;
+                        });
+                    }
                 }
             } else {
                 toast.info(t('mapsProxy.googleTransitNoResult'));

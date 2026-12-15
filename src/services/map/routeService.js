@@ -30,14 +30,31 @@ function haversineKm(a, b) {
 }
 
 function buildFallbackRoute(coordinates, profile = 'driving') {
-    let dist = 0;
-    for (let i = 1; i < coordinates.length; i++) {
-        dist += haversineKm(coordinates[i - 1], coordinates[i]) * 1.22;
-    }
     const speed = FALLBACK_SPEED_KMH[profile] || 35;
+    let dist = 0;
+    const legs = [];
+    for (let i = 1; i < coordinates.length; i++) {
+        const segKm = haversineKm(coordinates[i - 1], coordinates[i]) * 1.22;
+        dist += segKm;
+        const segMin = Math.max(1, Math.round((segKm / speed) * 60));
+        if (coordinates[i - 1]?.id) {
+            legs.push({
+                fromId: coordinates[i - 1].id,
+                toId: coordinates[i]?.id || null,
+                distanceKm: Math.round(segKm * 10) / 10,
+                durationMinutes: segMin,
+                mode: profile,
+                estimated: true,
+            });
+        }
+    }
+    const totalMinutes = legs.length > 0
+        ? legs.reduce((s, l) => s + l.durationMinutes, 0)
+        : Math.max(1, Math.round((dist / speed) * 60));
     return {
         distanceKm: Math.round(dist * 10) / 10,
-        durationMinutes: Math.max(1, Math.round((dist / speed) * 60)),
+        durationMinutes: totalMinutes,
+        legs,
         geometry: {
             type: 'LineString',
             coordinates: coordinates.map((c) => [Number(c.lng), Number(c.lat)]),
@@ -70,14 +87,20 @@ export function buildOsrmEndpointUrl(coordString, profile = 'driving') {
  * @returns {Promise<{distanceKm: number, durationMinutes: number, geometry: Object, estimated?: boolean, profile: string}|null>}
  */
 export async function getOSRMRoute(coordinates, profile = 'driving') {
-    if (!coordinates || coordinates.length < 2) return null;
+    const valid = (coordinates || []).filter(
+        (c) => c && c.lat !== null && c.lat !== undefined && c.lat !== '' &&
+               c.lng !== null && c.lng !== undefined && c.lng !== '' &&
+               Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng)) &&
+               !(Math.abs(Number(c.lat)) < 0.0001 && Math.abs(Number(c.lng)) < 0.0001)
+    );
+    if (valid.length < 2) return null;
 
     if (isEffectivelyOffline()) {
-        return buildFallbackRoute(coordinates, profile);
+        return buildFallbackRoute(valid, profile);
     }
 
     // OSRM 格式為: lng,lat;lng,lat;...
-    const coordString = coordinates
+    const coordString = valid
         .map(c => `${Number(c.lng).toFixed(5)},${Number(c.lat).toFixed(5)}`)
         .join(';');
 
@@ -89,24 +112,35 @@ export async function getOSRMRoute(coordinates, profile = 'driving') {
         const res = await fetch(url, { signal: controller.signal });
         if (!res.ok) {
             logger.warn(`OSRM Route (${profile}) failed with status: ${res.status}, using fallback`);
-            return buildFallbackRoute(coordinates, profile);
+            return buildFallbackRoute(valid, profile);
         }
         const data = await res.json();
         if (data.code !== 'Ok' || !data.routes || data.routes.length === 0) {
-            return buildFallbackRoute(coordinates, profile);
+            return buildFallbackRoute(valid, profile);
         }
 
         const route = data.routes[0];
+        const legs = Array.isArray(route.legs)
+            ? route.legs.map((leg, idx) => ({
+                fromId: valid[idx]?.id || null,
+                toId: valid[idx + 1]?.id || null,
+                distanceKm: Math.round(((Number(leg.distance) || 0) / 1000) * 10) / 10,
+                durationMinutes: Math.max(1, Math.round((Number(leg.duration) || 0) / 60)),
+                mode: profile,
+                estimated: false,
+            })).filter((l) => l.fromId)
+            : [];
         return {
             distanceKm: Math.round((route.distance / 1000) * 10) / 10,
             durationMinutes: Math.max(1, Math.round(route.duration / 60)),
+            legs,
             geometry: route.geometry,
             estimated: false,
             profile,
         };
     } catch (err) {
         logger.warn(`OSRM route (${profile}) error, using Haversine fallback:`, err);
-        return buildFallbackRoute(coordinates, profile);
+        return buildFallbackRoute(valid, profile);
     } finally {
         clearTimeout(timer);
     }

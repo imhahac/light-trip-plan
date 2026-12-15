@@ -47,4 +47,18 @@ describe('tspService - 2-opt TSP Route Optimizer', () => {
         expect(result.optimizedPlaces[result.optimizedPlaces.length - 1].id).toBe('Hotel_End');
         expect(result.improvedKm).toBeGreaterThan(0);
     });
+
+    it('keeps first departure stop fixed by default and never shuffles invalid (0,0) or null-coord stops', () => {
+        const places = [
+            { id: 'MorningCheckout', name: '飯店退房寄放行李', lat: 35.69, lng: 139.78 },
+            { id: 'NoCoordNote', name: '無座標備註站', lat: null, lng: null },
+            { id: 'FarSpot', name: '六本木', lat: 35.66, lng: 139.73 },
+            { id: 'NearSpot', name: '日本橋', lat: 35.68, lng: 139.77 },
+        ];
+        const result = optimizeRouteWith2Opt(places);
+        expect(result.optimizedPlaces[0].id).toBe('MorningCheckout');
+        expect(result.optimizedPlaces[1].id).toBe('NoCoordNote');
+        expect(result.optimizedPlaces[2].id).toBe('NearSpot');
+        expect(result.optimizedPlaces[3].id).toBe('FarSpot');
+    });
 });

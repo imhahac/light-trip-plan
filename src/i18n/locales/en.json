@@ -938,6 +938,7 @@
   "companion.ticketBtn": "Tickets",
   "companion.ticketCountBtn": "Tickets ({{count}})",
   "companion.statusCardTitle": "Weather & Opening Status",
+  "companion.openNowBadge": "Open",
   "companion.rainChance": "Rain {{pct}}%",
   "companion.weatherHint": "No weather coordinates available for this stop",
   "companion.planBTitle": "One-Tap Plan B Swap",

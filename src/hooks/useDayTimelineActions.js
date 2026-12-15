@@ -403,6 +403,32 @@ export function useDayTimelineActions({
                 truncated: activeDayPlaces.length - 1 > maxLegs,
                 legs: hydratedLegs,
             });
+            // 將實測大眾運輸耗時同步回寫 legStatsMap 與上方總耗時，避免頂部仍顯示開車 17 分鐘的誤導數據
+            const transitOverrides = {};
+            hydratedLegs.forEach((leg) => {
+                const dur = Number(leg?.itineraries?.[0]?.durationMin);
+                if (leg?.fromPlace?.id && Number.isFinite(dur) && dur > 0) {
+                    transitOverrides[leg.fromPlace.id] = {
+                        fromId: leg.fromPlace.id,
+                        toId: leg.toPlace?.id || null,
+                        durationMinutes: Math.round(dur),
+                        mode: 'transit',
+                        source: leg.source || 'transitous',
+                    };
+                }
+            });
+            if (Object.keys(transitOverrides).length > 0) {
+                setLegStatsMap((prev) => {
+                    const merged = { ...(prev || {}), ...transitOverrides };
+                    const summedMin = Object.values(merged).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
+                    if (summedMin > 0) {
+                        setRouteStats((prevStats) => (prevStats
+                            ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
+                            : prevStats));
+                    }
+                    return merged;
+                });
+            }
         } finally {
             setIsQueryingTransit(false);
         }
@@ -413,22 +439,40 @@ export function useDayTimelineActions({
         const hasCustomModes = placesToRoute.some((p) => p.travelModeToNext && p.travelModeToNext !== 'driving');
         const osrmResult = hasCustomModes
             ? await getMultiLegRoute(placesToRoute)
-            : await getOSRMRoute(placesToRoute.map((p) => ({ lat: p.lat, lng: p.lng })), 'driving');
+            : await getOSRMRoute(placesToRoute.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng })), 'driving');
 
         if (osrmResult) {
+            const map = {};
+            let usedTransitOverride = false;
+            if (Array.isArray(osrmResult.legs)) {
+                osrmResult.legs.forEach((leg) => {
+                    if (leg.fromId) map[leg.fromId] = { ...leg };
+                });
+            }
+            // 若目標景點已有實測大眾運輸摘要 (legTransitSummary)，優先採用真實大眾運輸耗時覆寫開車時間
+            for (let i = 0; i < placesToRoute.length - 1; i += 1) {
+                const cur = placesToRoute[i];
+                const next = placesToRoute[i + 1];
+                const realTransitMin = Number(next?.legTransitSummary?.durationMin);
+                if (cur?.id && Number.isFinite(realTransitMin) && realTransitMin > 0) {
+                    map[cur.id] = {
+                        ...(map[cur.id] || { fromId: cur.id, toId: next?.id || null }),
+                        durationMinutes: Math.round(realTransitMin),
+                        mode: 'transit',
+                    };
+                    usedTransitOverride = true;
+                }
+            }
+            const legValues = Object.values(map);
+            const totalDurationMin = legValues.length > 0
+                ? legValues.reduce((sum, l) => sum + (Number(l?.durationMinutes) || 0), 0)
+                : osrmResult.durationMinutes;
+            setLegStatsMap(map);
             setRouteStats({
                 distanceKm: osrmResult.distanceKm,
-                durationMinutes: osrmResult.durationMinutes,
+                durationMinutes: totalDurationMin,
+                modeLabel: usedTransitOverride ? 'transit' : (hasCustomModes ? 'mixed' : 'driving'),
             });
-            if (Array.isArray(osrmResult.legs)) {
-                const map = {};
-                osrmResult.legs.forEach((leg) => {
-                    map[leg.fromId] = leg;
-                });
-                setLegStatsMap(map);
-            } else {
-                setLegStatsMap({});
-            }
             if (onRouteCalculated) {
                 onRouteCalculated(osrmResult.geometry);
             }

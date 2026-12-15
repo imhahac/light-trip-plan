@@ -59,4 +59,17 @@ describe('placeDurationCascade', () => {
         expect(late.places[1].time).toBe('23:55');
         expect(late.warnings.some((w) => w.type === 'overflow')).toBe(true);
     });
+
+    it('prioritizes persisted legTransitSummary over driving legStatsMap and estimates urban transit from coords when missing', () => {
+        const places = [
+            { id: 's1', name: '馬喰町', time: '09:00', durationMin: 30, lat: 35.6938, lng: 139.7824 },
+            { id: 's2', name: '銀座', time: '', durationMin: 60, lat: 35.6717, lng: 139.7649, legTransitSummary: { durationMin: 21 } },
+            { id: 's3', name: '六本木', time: '', durationMin: 60, lat: 35.6604, lng: 139.7292 },
+        ];
+        // s1 -> s2 should use legTransitSummary 21m (NOT driving 5m): 09:00 + 30 + 21 = 09:51
+        // s2 -> s3 (~3.5km -> *1.3 / 18kmh * 60 ≈ 15m): 09:51 + 60 + ~15 = 11:06
+        const res = recalculateDayTimeline(places, { s1: { durationMinutes: 5 } });
+        expect(res.places[1].time).toBe('09:51');
+        expect(res.places[2].time).toBe('11:06');
+    });
 });

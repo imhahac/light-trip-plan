@@ -13,7 +13,7 @@ vi.mock('../../../services/db', () => ({
 }));
 
 vi.mock('../../../services/weather/weatherService', () => ({
-    getDayWeather: vi.fn().mockResolvedValue({ icon: '☀️', tempMin: 8, tempMax: 15, precipProb: 10 }),
+    getDayWeather: vi.fn().mockResolvedValue({ icon: '🌧️', tempMin: 8, tempMax: 15, rainProb: 80 }),
 }));
 
 vi.mock('../../../services/offline/offlinePackService', () => ({
@@ -38,7 +38,15 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
 
     it('⭐1 LiveTripCompanionView renders NOW/NEXT stops, navigates stops, and saves 3-second quick expense', async () => {
         const places = [
-            { id: 'p1', name: '淺草寺', time: '09:00', address: '東京都台東區淺草 2-3-1', lat: 35.71, lng: 139.79 },
+            {
+                id: 'p1',
+                name: '淺草寺',
+                time: '09:00',
+                address: '東京都台東區淺草 2-3-1',
+                lat: 35.71,
+                lng: 139.79,
+                openingHours: { open: '09:00', close: '17:00', closedDays: [4] }, // 2026-12-24 is Thursday (4)
+            },
             { id: 'p2', name: '一蘭拉麵 淺草店', time: '12:00', address: '東京都台東區淺草 1-1-16', lat: 35.71, lng: 139.79 },
         ];
         wrap(
@@ -54,6 +62,11 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
 
         expect(screen.getByText('今日隨身模式')).toBeTruthy();
         expect(screen.getByText('旅途進行中')).toBeTruthy();
+        await waitFor(() => {
+            expect(screen.getByText('降雨機率 80%')).toBeTruthy();
+        });
+        const closedBadge = screen.getByText(/公休/);
+        expect(closedBadge.className).toContain('bg-rose-100');
 
         const amountInput = screen.getByPlaceholderText('金額');
         fireEvent.change(amountInput, { target: { value: '1200' } });

@@ -265,6 +265,7 @@ export const dayPlanRepo = {
 };
 
 export const placeItemRepo = {
+    getAll: () => getAll(STORES.PLACE_ITEMS),
     get: (id) => getById(STORES.PLACE_ITEMS, id),
     getByDayPlan: (dayPlanId) => getByIndex(STORES.PLACE_ITEMS, 'dayPlanId', dayPlanId),
     getByTrip: (tripId) => getByIndex(STORES.PLACE_ITEMS, 'tripId', tripId),

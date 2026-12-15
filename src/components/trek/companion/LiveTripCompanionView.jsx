@@ -99,11 +99,18 @@ export default function LiveTripCompanionView({
     const openingStatus = useMemo(() => {
         if (!currentPlace?.openingHours || !dayDate) return null;
         try {
-            return evaluateOpeningHours(currentPlace, dayDate);
+            const evalRes = evaluateOpeningHours(currentPlace, dayDate);
+            if (!evalRes) {
+                return { tone: 'open', text: t('companion.openNowBadge') };
+            }
+            if (evalRes.status === 'CLOSED_TODAY' || evalRes.status === 'OUTSIDE_HOURS') {
+                return { tone: 'closed', text: evalRes.detail || evalRes.status };
+            }
+            return { tone: 'warn', text: evalRes.detail || evalRes.status };
         } catch {
             return null;
         }
-    }, [currentPlace, dayDate]);
+    }, [currentPlace, dayDate, t]);
 
     const linkedCount =
         (Array.isArray(currentPlace?.linkedReservationIds) ? currentPlace.linkedReservationIds.length : 0) +
@@ -306,14 +313,14 @@ export default function LiveTripCompanionView({
                             {openingStatus && (
                                 <span
                                     className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
-                                        openingStatus.status === 'closed'
+                                        openingStatus.tone === 'closed'
                                             ? 'bg-rose-100 text-rose-800'
-                                            : openingStatus.status === 'closing_soon'
+                                            : openingStatus.tone === 'warn'
                                                 ? 'bg-amber-100 text-amber-800'
                                                 : 'bg-emerald-100 text-emerald-800'
                                     }`}
                                 >
-                                    {openingStatus.label || openingStatus.status}
+                                    {openingStatus.text}
                                 </span>
                             )}
                         </div>
@@ -324,7 +331,7 @@ export default function LiveTripCompanionView({
                                     {weather.icon || '🌤️'} {weather.tempMin}°C ~ {weather.tempMax}°C
                                 </span>
                                 <span>
-                                    {t('companion.rainChance', { pct: weather.precipProb ?? 0 })}
+                                    {t('companion.rainChance', { pct: weather.rainProb ?? weather.precipProb ?? 0 })}
                                 </span>
                             </div>
                         ) : (
