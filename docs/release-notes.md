@@ -13,7 +13,7 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 20 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**62 Suites / 257 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**433 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`，含 390px 手機地圖與無水平溢位回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 20 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**64 Suites / 267 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**436 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`，含 390px 手機地圖與無水平溢位回歸鎖）。
 
 ---
 
@@ -52,7 +52,12 @@
      - **手機端零破版與零白屏**：根治 `< lg` 地圖切換白屏（Lazy-Once + Visibility + `100dvh`）、子分頁橫向防直排、Hero 緊湊收合 + Action Sheet、地圖底部橫向 Peek 景點卡與精巧 44px AI 浮球，並以 Playwright `390×844` E2E 鎖定無水平溢位。
      - **8 項現有功能深度打磨**：徹底移除前端舊 `VITE_GOOGLE_MAPS_API_KEY`／Geocoder 分支、補齊 `TripMembersModal` 雲端優先撤銷與離線 `viewer` 回退、頂部 Google Maps 免費配額儀表板、`AddPlaceModal` 接入按需 Google 精準搜尋、Google 轉乘 `<200B` 持久化＋24h 快取＋一鍵車資記帳、離線 Outbox `⏳ N` 徽章與一鍵補送、日期平移後自動公休日健檢。
      - **6 大高價值差異化新功能**：① 旅途進行中「今日隨身卡片模式」（NOW/NEXT ＋ 天氣營業燈號 ＋ 3 秒快記花費）；② 景點 ↔ 預訂憑證雙向關聯抽屜（離線旅遊包優先快取秒開 QR/PDF）；③ 多圖截圖（≤3 張）Gemma 4 Vision 批次抽景點；④ 嚴格白名單互動旅途回顧頁（`?recap=`，`0005_recap_links.sql` 防跨頻道 IDOR 與 PDF 外洩＋隨時撤銷 410）與純前端 Canvas 9:16 限動海報 PNG；⑤ `?view=` 一鍵套用為我的範本（全量重編 UUID＋清個資＋平移公休健檢）；⑥ 日本／亞洲自由行百寶箱（JPY ¥5,500 免稅湊單計算機、日韓泰指指通大字卡、託運 23kg＋手提 7kg 行李限重配額）。
-     - **MCP 升級至 19 Tools**：新增 `list_journals` / `add_journal`，並於 `add_place` 支援憑證與 Google Place 關聯、`add_expense` 支援免稅店標記；全倉自動化驗證達 **62 Suites / 257 Tests** 全綠。
+     - **MCP 升級至 19 Tools**：新增 `list_journals` / `add_journal`，並於 `add_place` 支援憑證與 Google Place 關聯、`add_expense` 支援免稅店標記。
+     - **實戰穩定性、PWA 防全白、批次 Auto-Push 與成員中心強化**：
+       - **智慧最佳化／路線時間演算法修復**：修復 `tspService.js` 無座標防呆與起點鎖定、`routeService.js` 逐段 `legs` 回傳、`placeDurationCascade.js` 優先採用實測轉乘／路網耗時並即時同步至時間軸路網統計；補齊 `placeItemRepo.getAll()`。
+       - **PWA 發版過期 Chunk 與全白畫面 4 層自癒**：升級 `lazyWithRetry.js`（解除舊 SW、清除非票券快取並保留 `ltp-offline-pack-v1`、`?_refresh` 重載）、`main.jsx` 監聽 `vite:preloadError`、`ErrorBoundary.jsx` 新版本更新降級卡；補上 `index.html` 零依賴啟動守衛、`public/_headers` 防快取標頭與 `vite.config.js` `navigateFallbackDenylist`。
+       - **批次寫入 `saveBatch` Auto-Push 閉環**：`db/index.js` 統一 `putItemsBatch()` 於交易提交後派發 `treklite:local-mutation`（遵守 `withRemoteSyncGuard` 防 Echo-Loop），一鍵套用行李範本、一鍵結清債務、景點拖曳排序／2-opt／停留重算皆即時自動同步至雲端。
+       - **旅程成員範圍隔離與孤兒舊標籤清理**：`filterItemsForTrip()` 隔離跨旅程票券／活動標籤、Banner 成員數對齊正式 `activeTrip.members`、`TripMembersModal` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員／清除標籤」。全倉自動化驗證達 **64 Suites / 267 Tests** 全綠。
 
 ---
 

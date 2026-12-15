@@ -21,7 +21,12 @@
 - **2026-12-15（手機端體驗大改造 ＋ 8 項深度優化 ＋ 6 大高價值差異化新功能 ＋ MCP 19 Tools）**：
   - **手機端零破版與地圖零白屏**：修復 `< lg` 地圖白屏、子分頁直排、Hero 按鈕裁切與底部導覽直切地圖，新增地圖底部 Peek 景點卡與 Playwright 390px E2E 回歸測試。
   - **8 項深度優化**：清除舊前端 `VITE_GOOGLE_MAPS_API_KEY` 分支、補齊成員中心 4 項邊界修復、雲端下拉 Google Maps 配額儀表板、`AddPlaceModal` 按需 Google 搜尋、Google 轉乘摘要持久化＋一鍵車資記帳、離線 Outbox 狀態透明化與一鍵補送、日期平移後自動公休日健檢。
-  - **6 大高價值差異化功能 & MCP 19 Tools**：實作「今日隨身卡片模式」、「景點 ↔ 憑證離線秒開抽屜」、「日韓泰指指通＋JPY ¥5,500 免稅計算機＋行李限重配額」、「一鍵套用範本換日期」、「多圖截圖 Gemma 4 Vision 批次抽景點」、「嚴格白名單互動旅途回顧頁 `?recap=`（`0005_recap_links.sql` 防 IDOR/PDF 外洩＋撤銷 410）與 9:16 限動海報」；MCP 同步升級至 **19 Tools**（新增 `list_journals`/`add_journal` 與憑證／免稅欄位），全倉測試擴充至 **62 Suites / 257 Tests** 全綠。
+  - **6 大高價值差異化功能 & MCP 19 Tools**：實作「今日隨身卡片模式」、「景點 ↔ 憑證離線秒開抽屜」、「日韓泰指指通＋JPY ¥5,500 免稅計算機＋行李限重配額」、「一鍵套用範本換日期」、「多圖截圖 Gemma 4 Vision 批次抽景點」、「嚴格白名單互動旅途回顧頁 `?recap=`（`0005_recap_links.sql` 防 IDOR/PDF 外洩＋撤銷 410）與 9:16 限動海報」；MCP 同步升級至 **19 Tools**（新增 `list_journals`/`add_journal` 與憑證／免稅欄位）。
+  - **實戰穩定性、PWA 防白屏、批次同步與成員中心加固（2026-12-15 晚間）**：
+    - **智慧最佳化與路網時間算法修復**：`tspService.js` 強化無座標防呆與起點鎖定、`routeService.js` 回傳逐段 `legs`、`placeDurationCascade.js` 優先採用實測轉乘／路網耗時（18 km/h 市區保底）並於 `useDayTimelineActions` / `DayPlanTimeline` 即時同步路網卡片；補齊 `placeItemRepo.getAll()`。
+    - **PWA 發版過期 Chunk 與全白畫面 4 層自癒**：升級 `lazyWithRetry.js`（解除舊 SW ＋ 清除非票券快取並保留 `ltp-offline-pack-v1` ＋ `?_refresh` 強制重載）、`main.jsx` 攔截 `vite:preloadError`、`ErrorBoundary.jsx` 改顯友善新版本更新卡；新增 `index.html` 零依賴內建啟動守衛、`public/_headers` 防快取標頭與 `vite.config.js` `navigateFallbackDenylist`，根治 Cloudflare Pages SPA fallback 回傳 `text/html` 導致入口腳本被阻擋的全白問題。
+    - **批次寫入 `saveBatch` Auto-Push 全面閉環**：`db/index.js` 抽出共用 `putItemsBatch()` 於 `tx.done` 後逐筆派發 `treklite:local-mutation`（遵守 `withRemoteSyncGuard` 零 Echo-Loop），補齊一鍵套用行李範本、一鍵結清債務、景點拖曳排序／2-opt／停留重算等 7 個 Repository 的自動雲端同步。
+    - **旅程成員範圍隔離、內外計數統一與孤兒舊標籤清理**：`memberFilter.js` 新增 `filterItemsForTrip()` 防止其他歷史旅程票券／活動汙染成員清單；`SplitPlannerView.jsx` Banner 成員數統一對齊正式 `activeTrip.members`；`TripMembersModal.jsx` ＋ `tripMemberService.js` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員（`allowMerge`）／清除標籤」。全倉自動化測試擴充至 **64 Suites / 267 Tests** 全綠。
 
 ---
 
