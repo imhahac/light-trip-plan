@@ -134,3 +134,7 @@ ReactDOM.createRoot(document.getElementById('root')).render(
         )}
     </React.StrictMode>,
 );
+
+if (typeof window !== 'undefined') {
+    window.__LTP_APP_MOUNTED__ = true;
+}
