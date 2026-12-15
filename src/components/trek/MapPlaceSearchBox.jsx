@@ -5,8 +5,10 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { Search, Loader2, X, Plus, Navigation } from 'lucide-react';
+import { Search, Loader2, X, Plus, Navigation, Sparkles } from 'lucide-react';
+import { toast } from 'sonner';
 import { searchPlaces } from '../../services/places/placeSearchService';
+import { checkGoogleMapsProxyAvailable, searchPlacesWithGoogle } from '../../services/map/googleMapsProxyService';
 import { useI18n } from '../../i18n';
 
 export default function MapPlaceSearchBox({
@@ -18,10 +20,12 @@ export default function MapPlaceSearchBox({
     biasCenter = null,
     className = 'w-full sm:w-72',
 }) {
-    const { t } = useI18n();
+    const { lang, t } = useI18n();
     const [query, setQuery] = useState('');
     const [results, setResults] = useState([]);
     const [isSearching, setIsSearching] = useState(false);
+    const [isGoogleSearching, setIsGoogleSearching] = useState(false);
+    const [googleProxyEnabled, setGoogleProxyEnabled] = useState(false);
     const [isOpen, setIsOpen] = useState(false);
     const boxRef = useRef(null);
     const abortRef = useRef(null);
@@ -83,14 +87,53 @@ export default function MapPlaceSearchBox({
 
     useEffect(() => {
         if (!isOpen) return undefined;
+        let cancelled = false;
+        const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+        const isPublicSharePage = Boolean(params && (params.has('view') || params.has('live')));
+        if (!isPublicSharePage) {
+            checkGoogleMapsProxyAvailable().then((ok) => {
+                if (!cancelled) setGoogleProxyEnabled(Boolean(ok));
+            });
+        } else {
+            setGoogleProxyEnabled(false);
+        }
         const onPointerDown = (e) => {
             if (boxRef.current && !boxRef.current.contains(e.target)) {
                 setIsOpen(false);
             }
         };
         document.addEventListener('mousedown', onPointerDown);
-        return () => document.removeEventListener('mousedown', onPointerDown);
+        return () => {
+            cancelled = true;
+            document.removeEventListener('mousedown', onPointerDown);
+        };
     }, [isOpen]);
+
+    const handleGoogleSearch = async () => {
+        const q = query.trim();
+        if (q.length < 2 || isGoogleSearching) return;
+        setIsGoogleSearching(true);
+        try {
+            const center = biasCenterRef.current;
+            const res = await searchPlacesWithGoogle({
+                query: q,
+                biasLat: center?.lat,
+                biasLng: center?.lng,
+                lang,
+                maxResultCount: 5,
+            });
+            if (res.places.length === 0) {
+                toast.info(t('mapsProxy.googleNoResults'));
+            } else {
+                setResults(res.places);
+                toast.success(t('mapsProxy.googleSearchFound', { count: res.places.length }));
+            }
+        } catch (err) {
+            toast.error(err.message || t('mapsProxy.googleSearchFailed'));
+        } finally {
+            setIsGoogleSearching(false);
+        }
+    };
 
     return (
         <div ref={boxRef} className={`relative ${className}`}>
@@ -163,6 +206,11 @@ export default function MapPlaceSearchBox({
                                         <span className="font-bold text-slate-800 dark:text-slate-100 truncate">
                                             {place.name}
                                         </span>
+                                        {place.source === 'google' && (
+                                            <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800 shrink-0">
+                                                Google
+                                            </span>
+                                        )}
                                         {place.categoryLabel && (
                                             <span className="text-[9px] font-bold px-1 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 shrink-0">
                                                 {place.categoryLabel}
@@ -194,6 +242,19 @@ export default function MapPlaceSearchBox({
                                 )}
                             </div>
                         ))
+                    )}
+                    {googleProxyEnabled && query.trim().length >= 2 && (
+                        <div className="p-2 bg-slate-50/90 dark:bg-slate-800/70">
+                            <button
+                                type="button"
+                                disabled={isGoogleSearching}
+                                onClick={handleGoogleSearch}
+                                className="w-full py-1.5 px-2.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center justify-center gap-1.5 transition disabled:opacity-50"
+                            >
+                                {isGoogleSearching ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-amber-500" />}
+                                <span>{isGoogleSearching ? t('mapsProxy.googleSearching') : t('mapsProxy.googleSearchBtn')}</span>
+                            </button>
+                        </div>
                     )}
                 </div>
             )}

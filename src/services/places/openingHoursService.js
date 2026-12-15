@@ -157,6 +157,9 @@ export function normalizeOpeningHours(value) {
         const ranges = Array.isArray(value.ranges)
             ? value.ranges.filter((r) => r && r.open && r.close)
             : undefined;
+        const weekdayDescriptions = Array.isArray(value.weekdayDescriptions)
+            ? value.weekdayDescriptions.map((s) => String(s || '').trim()).filter(Boolean)
+            : undefined;
         return {
             open,
             close,
@@ -164,6 +167,8 @@ export function normalizeOpeningHours(value) {
             closedDays,
             is24h: Boolean(value.is24h || (open === '00:00' && close === '24:00' && closedDays.length === 0)),
             ...(value.rawOsm ? { rawOsm: String(value.rawOsm) } : {}),
+            ...(weekdayDescriptions && weekdayDescriptions.length > 0 ? { weekdayDescriptions } : {}),
+            ...(value.source ? { source: String(value.source) } : {}),
         };
     }
     return null;

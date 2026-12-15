@@ -70,4 +70,22 @@ describe('openingHoursService', () => {
         const splitClosed = { name: '拉麵名店', time: '15:30', openingHours: 'Mo-Su 11:00-14:30, 17:30-22:00' };
         expect(evaluateOpeningHours(splitClosed, '2026-12-24')?.status).toBe('OUTSIDE_HOURS');
     });
+
+    it('preserves Google weekdayDescriptions and source metadata in normalizeOpeningHours', () => {
+        const googleOh = normalizeOpeningHours({
+            open: '10:00',
+            close: '21:00',
+            closedDays: [2],
+            is24h: false,
+            weekdayDescriptions: ['星期一: 10:00 – 21:00', '星期二: 公休'],
+            source: 'google',
+        });
+        expect(googleOh).toMatchObject({
+            open: '10:00',
+            close: '21:00',
+            closedDays: [2],
+            source: 'google',
+            weekdayDescriptions: ['星期一: 10:00 – 21:00', '星期二: 公休'],
+        });
+    });
 });

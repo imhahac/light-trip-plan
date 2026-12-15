@@ -13,6 +13,7 @@ import {
     ChevronDown,
     Loader2,
     Search,
+    Sparkles,
     Users,
 } from 'lucide-react';
 import { normalizeMembers } from '../../../utils/memberFilter';
@@ -48,6 +49,12 @@ export default function EditPlaceModal({
     editOhRawOsm,
     isFetchingOsmOh,
     onLookupOsmHours,
+    googleProxyEnabled = false,
+    isFetchingGoogleEnrich = false,
+    onLookupGoogleEnrich = null,
+    editGoogleRating = null,
+    editGoogleRatingCount = null,
+    editGoogleEnrichedAt = '',
     editPlaceRating,
     setEditPlaceRating,
     editPlacePhotoUrl,
@@ -218,16 +225,43 @@ export default function EditPlaceModal({
                                             />
                                             <span>24 小時營業（不觸發打烊預警）</span>
                                         </label>
-                                        <button
-                                            type="button"
-                                            onClick={onLookupOsmHours}
-                                            disabled={isFetchingOsmOh}
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 disabled:opacity-50"
-                                        >
-                                            {isFetchingOsmOh ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
-                                            <span>自動查 OSM</span>
-                                        </button>
+                                        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                                            <button
+                                                type="button"
+                                                onClick={onLookupOsmHours}
+                                                disabled={isFetchingOsmOh}
+                                                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border border-sky-200 dark:border-sky-800 text-[11px] font-bold text-sky-700 dark:text-sky-300 disabled:opacity-50"
+                                            >
+                                                {isFetchingOsmOh ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                                                <span>自動查 OSM</span>
+                                            </button>
+                                            {googleProxyEnabled && typeof onLookupGoogleEnrich === 'function' && (
+                                                <button
+                                                    type="button"
+                                                    onClick={onLookupGoogleEnrich}
+                                                    disabled={isFetchingGoogleEnrich}
+                                                    className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 disabled:opacity-50"
+                                                    title={editGoogleEnrichedAt ? `上次更新：${String(editGoogleEnrichedAt).slice(0, 10)}（點擊重新查詢）` : '按需呼叫 Google Places 補齊營業時間與評分'}
+                                                >
+                                                    {isFetchingGoogleEnrich ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3 text-amber-500" />}
+                                                    <span>{isFetchingGoogleEnrich ? '查詢中...' : 'Google 補營業/評價'}</span>
+                                                </button>
+                                            )}
+                                        </div>
                                     </div>
+                                    {Number.isFinite(Number(editGoogleRating)) && Number(editGoogleRating) > 0 && (
+                                        <div className="text-[11px] font-semibold text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 rounded-lg px-2.5 py-1 flex items-center justify-between gap-2">
+                                            <span>
+                                                Google 評分：★ {Number(editGoogleRating).toFixed(1)}
+                                                {Number(editGoogleRatingCount) > 0 ? ` (${Number(editGoogleRatingCount).toLocaleString()} 則評價)` : ''}
+                                            </span>
+                                            {editGoogleEnrichedAt && (
+                                                <span className="text-[10px] opacity-75 font-mono">
+                                                    {String(editGoogleEnrichedAt).slice(0, 10)}
+                                                </span>
+                                            )}
+                                        </div>
+                                    )}
                                     {!editOhIs24h && (
                                         <>
                                             <div className="grid grid-cols-2 gap-2">

@@ -46,6 +46,7 @@ import {
 import { handleRealtimeAndMediaRoutes } from "./routes/realtimeAndMediaRoutes.js";
 import { handleAiRoutes } from "./routes/aiRoutes.js";
 import { handleAuthAndTripsRoutes } from "./routes/authAndTripsRoutes.js";
+import { handleMapsProxyRoutes } from "./routes/mapsProxyRoutes.js";
 import { handleIngestAndKeysRoutes } from "./routes/ingestAndKeysRoutes.js";
 import { handleScheduled, handleEmail } from "./routes/cronAndEmailHandlers.js";
 
@@ -121,6 +122,7 @@ export default {
         cronEnabled: true,
         lineConfigured: Boolean(env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_USER_ID),
         resendConfigured: Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL && env.NOTIFY_EMAIL_TO),
+        googleMapsProxyConfigured: Boolean(env.GOOGLE_MAPS_SERVER_KEY),
         ts: new Date().toISOString(),
       });
     }
@@ -263,6 +265,9 @@ export default {
 
     const authOrTripsRes = await handleAuthAndTripsRoutes(routeCtx);
     if (authOrTripsRes) return authOrTripsRes;
+
+    const mapsProxyRes = await handleMapsProxyRoutes(routeCtx);
+    if (mapsProxyRes) return mapsProxyRes;
 
     return handleIngestAndKeysRoutes(routeCtx);
   },

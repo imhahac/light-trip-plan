@@ -169,6 +169,39 @@ export default function DayPlaceCard({
                                 </span>
                             )}
                             <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
+                            {Number.isFinite(Number(place.googleRating)) && Number(place.googleRating) > 0 && (() => {
+                                const safeGoogleUri = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i.test(String(place.googleMapsUri || ''))
+                                    ? place.googleMapsUri
+                                    : '';
+                                const ratingLabel = (
+                                    <>
+                                        <span>★ {Number(place.googleRating).toFixed(1)}</span>
+                                        {Number(place.googleRatingCount) > 0 && (
+                                            <span className="text-[9px] opacity-80">
+                                                ({Number(place.googleRatingCount) >= 1000
+                                                    ? `${(Number(place.googleRatingCount) / 1000).toFixed(1)}k`
+                                                    : Number(place.googleRatingCount)})
+                                            </span>
+                                        )}
+                                    </>
+                                );
+                                return safeGoogleUri ? (
+                                    <a
+                                        href={safeGoogleUri}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100 shrink-0"
+                                        title={t('mapsProxy.openGoogleReviews')}
+                                    >
+                                        {ratingLabel}
+                                    </a>
+                                ) : (
+                                    <span className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 shrink-0">
+                                        {ratingLabel}
+                                    </span>
+                                );
+                            })()}
                             {Array.isArray(place.members) && place.members.length > 0 && (
                                 <span
                                     className="text-[10px] bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200 border border-violet-200/80 dark:border-violet-700/70 font-bold px-1.5 py-0.2 rounded-full shrink-0"

@@ -51,7 +51,8 @@ jobs:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
-          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          # 前端全面免 Google Maps Key（所有 Google Places/Routes 皆由 Worker 加密 Secret GOOGLE_MAPS_SERVER_KEY 統一控管，杜絕 Pay-as-you-go 未控管扣款）
+          VITE_GOOGLE_MAPS_API_KEY: ""
         run: npm run build
 
       # 將打包好的 dist 資料夾上傳為 artifact，供部署 job 使用
@@ -239,7 +240,8 @@ jobs:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
-          VITE_GOOGLE_MAPS_API_KEY: ${{ secrets.VITE_GOOGLE_MAPS_API_KEY }}
+          # 前端全面免 Google Maps Key（所有 Google Places/Routes 皆由 Worker 加密 Secret GOOGLE_MAPS_SERVER_KEY 統一控管，杜絕 Pay-as-you-go 未控管扣款）
+          VITE_GOOGLE_MAPS_API_KEY: ""
         run: npm run build
 
       - name: Deploy to Cloudflare Pages

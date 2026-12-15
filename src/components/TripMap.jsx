@@ -1,162 +1,220 @@
 import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
-import { AIRPORT_COORDINATES, loadGoogleMapsApi, getAirportCoordinates } from '../utils/geoUtils';
+import * as maplibregl from 'maplibre-gl';
+import 'maplibre-gl/dist/maplibre-gl.css';
+import { AIRPORT_COORDINATES, geocodeAddress } from '../utils/geoUtils';
+import { getOSRMRoute } from '../services/map/routeService';
 import { logger } from '../utils/logger';
 import { MAP } from '../constants/config';
 import { HotelForMapPropType, TripForMapPropType } from '../types/propTypes';
 import MapPlaceSearchBox from './trek/MapPlaceSearchBox';
 import { useI18n } from '../i18n';
 
+const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const FLIGHT_SOURCE_ID = 'tripmap-flights-src';
+const FLIGHT_LAYER_ID = 'tripmap-flights-layer';
+const DAY_ROUTE_SOURCE_ID = 'tripmap-day-route-src';
+const DAY_ROUTE_LAYER_ID = 'tripmap-day-route-layer';
+
+function escapeHtml(text) {
+    return String(text || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
+
+/**
+ * 產生平滑大圓航線弧線座標點 ([lng, lat][])
+ */
+function buildArcCoordinates(from, to, steps = 28) {
+    const coords = [];
+    const lat1 = Number(from.lat);
+    const lng1 = Number(from.lng);
+    const lat2 = Number(to.lat);
+    const lng2 = Number(to.lng);
+    let dLng = lng2 - lng1;
+    if (dLng > 180) dLng -= 360;
+    if (dLng < -180) dLng += 360;
+    const dist = Math.hypot(lat2 - lat1, dLng);
+    const arcLift = Math.min(12, dist * 0.14);
+
+    for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const lng = lng1 + dLng * t;
+        const lat = lat1 + (lat2 - lat1) * t + Math.sin(Math.PI * t) * arcLift;
+        coords.push([lng, Math.max(-85, Math.min(85, lat))]);
+    }
+    return coords;
+}
+
+function createDotMarkerEl(color, emoji) {
+    const el = document.createElement('div');
+    el.style.width = '26px';
+    el.style.height = '26px';
+    el.style.borderRadius = '9999px';
+    el.style.background = color;
+    el.style.border = '2px solid #ffffff';
+    el.style.boxShadow = '0 2px 6px rgba(15,23,42,0.35)';
+    el.style.display = 'flex';
+    el.style.alignItems = 'center';
+    el.style.justifyContent = 'center';
+    el.style.fontSize = '12px';
+    el.style.cursor = 'pointer';
+    el.textContent = emoji;
+    return el;
+}
+
 export default function TripMap({ itinerary, hotels, onClearSelectedTrip, selectedTripId, selectedHotelId }) {
     const { t } = useI18n();
     const mapRef = useRef(null);
-    const [mapInstance, setMapInstance] = useState(null);
+    const mapInstanceRef = useRef(null);
+    const [mapReady, setMapReady] = useState(false);
     const [error, setError] = useState(null);
     const [isLoading, setIsLoading] = useState(true);
     const markersRef = useRef([]);
     const searchMarkerRef = useRef(null);
-    const directionsRendererRef = useRef(null);
-    const [selectedDay, setSelectedDay] = useState(null); // null means All Days
-    const [travelMode, setTravelMode] = useState('TRANSIT'); // TRANSIT or DRIVING
+    const [selectedDay, setSelectedDay] = useState(null);
+    const [travelMode, setTravelMode] = useState('TRANSIT');
     const [travelTimeInfo, setTravelTimeInfo] = useState(null);
     const [customCoords, setCustomCoords] = useState({});
 
-    // 動態解析 itinerary 中未知的機場座標
+    // 動態解析 itinerary 中未知的機場座標（免 Key Nominatim 回退）
     useEffect(() => {
-        const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-        if (!apiKey) return;
-
+        let cancelled = false;
         const scanAndResolveAirports = async () => {
             const neededCodes = new Set();
-            itinerary.forEach(trip => {
-                trip.segments?.forEach(seg => {
+            itinerary.forEach((trip) => {
+                trip.segments?.forEach((seg) => {
                     if (seg.from) neededCodes.add(seg.from.split(' ')[0].toUpperCase());
                     if (seg.to) neededCodes.add(seg.to.split(' ')[0].toUpperCase());
                 });
             });
 
-            const newCoords = { ...customCoords };
+            const newCoords = {};
             let hasNew = false;
 
             for (const code of neededCodes) {
+                if (cancelled) return;
                 if (!AIRPORT_COORDINATES[code] && !customCoords[code]) {
-                    const coords = await getAirportCoordinates(code, apiKey);
-                    if (coords) {
-                        newCoords[code] = coords;
-                        hasNew = true;
+                    try {
+                        const coords = await geocodeAddress(`${code} International Airport`);
+                        if (coords?.lat && coords?.lng) {
+                            newCoords[code] = { lat: coords.lat, lng: coords.lng };
+                            hasNew = true;
+                        }
+                    } catch {
+                        // 靜默略過無法解析之機場代碼
                     }
                 }
             }
 
-            if (hasNew) {
-                setCustomCoords(newCoords);
+            if (hasNew && !cancelled) {
+                setCustomCoords((prev) => ({ ...prev, ...newCoords }));
             }
         };
 
         scanAndResolveAirports();
+        return () => { cancelled = true; };
     }, [itinerary]);
 
-    // 當切換行程時，重置 selectedDay
+    // 切換行程時重置 selectedDay
     useEffect(() => {
         setSelectedDay(null);
         setTravelTimeInfo(null);
-        if (directionsRendererRef.current) {
-            directionsRendererRef.current.setMap(null);
-        }
     }, [selectedTripId]);
 
+    // 初始化免 Key MapLibre GL 向量地圖
     useEffect(() => {
+        if (!mapRef.current) return undefined;
         let isMounted = true;
         let map = null;
+        try {
+            map = new maplibregl.Map({
+                container: mapRef.current,
+                style: MAP_STYLE_URL,
+                center: [MAP.DEFAULT_CENTER.lng, MAP.DEFAULT_CENTER.lat],
+                zoom: MAP.DEFAULT_ZOOM,
+                attributionControl: true,
+            });
+            map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
+            mapInstanceRef.current = map;
 
-        const initMap = async () => {
-            const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-            if (!apiKey) {
-                if (isMounted) {
-                    setError('請在環境變數或 Secrets 中設定 Google Maps API 金鑰才能使用地圖功能。');
-                    setIsLoading(false);
-                }
-                return;
+            map.on('load', () => {
+                if (!isMounted) return;
+                setMapReady(true);
+                setIsLoading(false);
+            });
+            map.on('error', (e) => {
+                logger.warn('TripMap MapLibre error:', e?.error || e);
+            });
+        } catch (e) {
+            logger.error('TripMap init error:', e);
+            if (isMounted) {
+                setError('向量地圖初始化失敗，請檢查瀏覽器 WebGL 支援或網路連線。');
+                setIsLoading(false);
             }
-            try {
-                await loadGoogleMapsApi(apiKey);
-                if (!isMounted || !mapRef.current) return;
-                
-                if (!window.google || !window.google.maps) {
-                    throw new Error('Google Maps API failed to load properly.');
-                }
+        }
 
-                // 避免記憶體洩漏：確保清除前一次可能的殘留
-                if (mapRef.current.firstChild) {
-                   mapRef.current.innerHTML = '';
-                }
-
-                map = new window.google.maps.Map(mapRef.current, {
-                    center: MAP.DEFAULT_CENTER,
-                    zoom: MAP.DEFAULT_ZOOM,
-                    mapTypeId: 'roadmap',
-                    mapTypeControl: false,
-                    streetViewControl: false,
-                    fullscreenControl: true
-                });
-                
-                if (isMounted) {
-                    setMapInstance(map);
-                    setIsLoading(false);
-                }
-            } catch (e) {
-                logger.error('Map init error:', e);
-                if (isMounted) {
-                    setError('地圖載入失敗，請檢查網路連線或 API 金鑰權限。');
-                    setIsLoading(false);
-                }
+        return () => {
+            isMounted = false;
+            markersRef.current.forEach((m) => m.remove());
+            markersRef.current = [];
+            if (searchMarkerRef.current) {
+                searchMarkerRef.current.remove();
+                searchMarkerRef.current = null;
             }
-        };
-        initMap();
-
-        return () => { 
-            isMounted = false; 
-            if (map && window.google) {
-                window.google.maps.event.clearInstanceListeners(map);
+            if (map) {
+                map.remove();
             }
+            mapInstanceRef.current = null;
+            setMapReady(false);
         };
     }, []);
 
+    // 更新航線、機場、飯店、活動標記與當日路線
     useEffect(() => {
-        if (!mapInstance || !window.google) return;
+        const map = mapInstanceRef.current;
+        if (!map || !mapReady) return undefined;
+        let cancelled = false;
 
-        // 清除舊的標記與路線
-        markersRef.current.forEach(m => m.setMap(null));
+        // 清除舊標記與圖層
+        markersRef.current.forEach((m) => m.remove());
         markersRef.current = [];
-        if (directionsRendererRef.current) directionsRendererRef.current.setMap(null);
         setTravelTimeInfo(null);
 
-        const bounds = new window.google.maps.LatLngBounds();
+        if (map.getLayer(FLIGHT_LAYER_ID)) map.removeLayer(FLIGHT_LAYER_ID);
+        if (map.getSource(FLIGHT_SOURCE_ID)) map.removeSource(FLIGHT_SOURCE_ID);
+        if (map.getLayer(DAY_ROUTE_LAYER_ID)) map.removeLayer(DAY_ROUTE_LAYER_ID);
+        if (map.getSource(DAY_ROUTE_SOURCE_ID)) map.removeSource(DAY_ROUTE_SOURCE_ID);
+
+        const bounds = new maplibregl.LngLatBounds();
         let hasPoints = false;
         const processedAirports = new Set();
-        
+        const flightFeatures = [];
+
         const targetTrip = selectedTripId && itinerary.length > 0 ? itinerary[0] : null;
 
         const getPointsForDay = () => {
-            if (selectedDay === null) return { displayHotels: hotels, displayActivities: itinerary.flatMap(t => t.matchedActivities || []) };
+            if (selectedDay === null) {
+                return { displayHotels: hotels, displayActivities: itinerary.flatMap((tr) => tr.matchedActivities || []) };
+            }
             if (!targetTrip || !targetTrip.tripStartAt) return { displayHotels: [], displayActivities: [] };
-            
+
             const targetDate = new Date(targetTrip.tripStartAt.getTime());
             targetDate.setDate(targetDate.getDate() + (selectedDay - 1));
             targetDate.setHours(0, 0, 0, 0);
-
             const targetTime = targetDate.getTime();
 
-            const displayHotels = hotels.filter(h => {
-                const cin = new Date(h.checkIn).setHours(0,0,0,0);
-                const cout = new Date(h.checkOut).setHours(0,0,0,0);
-                // 住宿包含當天晚上 (checkOut 那天不算)
+            const displayHotels = hotels.filter((h) => {
+                const cin = new Date(h.checkIn).setHours(0, 0, 0, 0);
+                const cout = new Date(h.checkOut).setHours(0, 0, 0, 0);
                 return cin <= targetTime && cout > targetTime;
             });
 
-            const displayActivities = itinerary.flatMap(t => t.matchedActivities || []).filter(a => {
-                const sDate = new Date(a.startDate).setHours(0,0,0,0);
-                const eDate = a.endDate ? new Date(a.endDate).setHours(0,0,0,0) : sDate;
+            const displayActivities = itinerary.flatMap((tr) => tr.matchedActivities || []).filter((a) => {
+                const sDate = new Date(a.startDate).setHours(0, 0, 0, 0);
+                const eDate = a.endDate ? new Date(a.endDate).setHours(0, 0, 0, 0) : sDate;
                 return sDate <= targetTime && eDate >= targetTime;
             });
 
@@ -165,198 +223,178 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
         const { displayHotels, displayActivities } = getPointsForDay();
 
-        // 1. 繪製機場與飛行航線 (只在「全部天數」時顯示)
+        // 1. 機場與飛行航線（全部天數時顯示）
         if (selectedDay === null) {
-            itinerary.forEach(trip => {
-            trip.segments?.forEach(seg => {
-                const fromCode = (seg.from || '').split(' ')[0];
-                const toCode = (seg.to || '').split(' ')[0];
-                
-                const fromCoords = AIRPORT_COORDINATES[fromCode] || customCoords[fromCode];
-                const toCoords = AIRPORT_COORDINATES[toCode] || customCoords[toCode];
+            itinerary.forEach((trip) => {
+                trip.segments?.forEach((seg) => {
+                    const fromCode = (seg.from || '').split(' ')[0].toUpperCase();
+                    const toCode = (seg.to || '').split(' ')[0].toUpperCase();
+                    const fromCoords = AIRPORT_COORDINATES[fromCode] || customCoords[fromCode];
+                    const toCoords = AIRPORT_COORDINATES[toCode] || customCoords[toCode];
 
-                // 標記機場
-                [ { code: fromCode, coords: fromCoords }, { code: toCode, coords: toCoords } ].forEach(pt => {
-                    if (pt.code && pt.coords && !processedAirports.has(pt.code)) {
-                        processedAirports.add(pt.code);
-                        const marker = new window.google.maps.Marker({
-                            position: pt.coords, map: mapInstance, title: pt.code,
-                            icon: { url: 'https://maps.google.com/mapfiles/ms/icons/blue-dot.png' },
-                            zIndex: 2
-                        });
-                        const infoWindow = new window.google.maps.InfoWindow({
-                            content: `<div style="padding: 4px; min-width: 100px;">
-                                <strong style="color: #1d4ed8; font-family: sans-serif;">✈️ 機場: ${pt.code}</strong>
-                            </div>`
-                        });
-                        marker.addListener('click', () => infoWindow.open(mapInstance, marker));
-                        markersRef.current.push(marker);
-                        bounds.extend(pt.coords);
-                        hasPoints = true;
-                    }
-                });
-
-                // 畫出飛行軌跡連線
-                if (fromCoords && toCoords) {
-                    const flightPath = new window.google.maps.Polyline({
-                        path: [fromCoords, toCoords], geodesic: true,
-                        strokeColor: '#4F46E5', strokeOpacity: 0.6, strokeWeight: 2,
-                        icons: [{ icon: { path: window.google.maps.SymbolPath.FORWARD_CLOSED_ARROW }, offset: '50%' }],
-                        map: mapInstance, zIndex: 1
-                    });
-                    markersRef.current.push(flightPath);
-                }
-            });
-        });
-        }
-
-        // 2. 繪製飯店位置
-        displayHotels.forEach(hotel => {
-            if (hotel.lat && hotel.lng) {
-                const coords = { lat: hotel.lat, lng: hotel.lng };
-                const marker = new window.google.maps.Marker({
-                    position: coords, map: mapInstance, title: hotel.name,
-                    icon: { url: 'https://maps.google.com/mapfiles/ms/icons/red-dot.png' },
-                    zIndex: 3
-                });
-                const infoWindow = new window.google.maps.InfoWindow({
-                    content: `<div style="padding: 4px; min-width: 120px; font-family: sans-serif;">
-                        <strong style="color: #dc2626;">🏨 ${hotel.name}</strong>
-                        <div style="font-size: 12px; margin-top: 4px; color: #4b5563;">${hotel.address || ''}</div>
-                    </div>`
-                });
-                marker.addListener('click', () => infoWindow.open(mapInstance, marker));
-                markersRef.current.push(marker);
-                bounds.extend(coords);
-                hasPoints = true;
-            }
-        });
-
-        // 3. 繪製活動位置
-        displayActivities.forEach(act => {
-            if (act.lat && act.lng) {
-                const coords = { lat: act.lat, lng: act.lng };
-                const marker = new window.google.maps.Marker({
-                        position: coords, map: mapInstance, title: act.title,
-                        icon: { url: 'https://maps.google.com/mapfiles/ms/icons/orange-dot.png' },
-                        zIndex: 4
-                    });
-                    const infoWindow = new window.google.maps.InfoWindow({
-                        content: `<div style="padding: 4px; min-width: 120px; font-family: sans-serif;">
-                            <strong style="color: #ea580c;">🎫 ${act.title}</strong>
-                            <div style="font-size: 12px; margin-top: 4px; color: #4b5563;">${act.location || ''}</div>
-                        </div>`
-                    });
-                marker.addListener('click', () => infoWindow.open(mapInstance, marker));
-                markersRef.current.push(marker);
-                bounds.extend(coords);
-                hasPoints = true;
-            }
-        });
-
-        // 4. Directions API 路線繪製
-        if (selectedDay !== null && (displayHotels.length > 0 || displayActivities.length > 0)) {
-            const directionsService = new window.google.maps.DirectionsService();
-            const directionsRenderer = new window.google.maps.DirectionsRenderer({
-                map: mapInstance,
-                suppressMarkers: true, // 我們自己畫 marker
-                polylineOptions: {
-                    strokeColor: travelMode === 'TRANSIT' ? '#0ea5e9' : '#8b5cf6',
-                    strokeOpacity: 0.8,
-                    strokeWeight: 5
-                }
-            });
-            directionsRendererRef.current = directionsRenderer;
-
-            // 決定 Waypoints: 飯店起點 -> 活動 1 -> 活動 2 -> 飯店終點
-            const hotelLoc = displayHotels.length > 0 && displayHotels[0].lat ? { lat: displayHotels[0].lat, lng: displayHotels[0].lng } : null;
-            const actLocs = displayActivities.filter(a => a.lat && a.lng).map(a => ({ location: { lat: a.lat, lng: a.lng }, stopover: true }));
-
-            let origin = hotelLoc || (actLocs.length > 0 ? actLocs.shift().location : null);
-            let destination = hotelLoc || (actLocs.length > 0 ? actLocs.pop().location : origin);
-            
-            if (origin && destination) {
-                const request = {
-                    origin,
-                    destination,
-                    waypoints: actLocs,
-                    travelMode: window.google.maps.TravelMode[travelMode],
-                };
-
-                directionsService.route(request, (result, status) => {
-                    if (status === 'OK') {
-                        directionsRenderer.setDirections(result);
-                        
-                        // 計算總時間
-                        let totalSeconds = 0;
-                        const legs = result.routes[0].legs;
-                        legs.forEach(leg => {
-                            totalSeconds += leg.duration?.value || 0;
-                        });
-                        
-                        if (totalSeconds > 0) {
-                            const hrs = Math.floor(totalSeconds / 3600);
-                            const mins = Math.floor((totalSeconds % 3600) / 60);
-                            setTravelTimeInfo(hrs > 0 ? `${hrs} 小時 ${mins} 分鐘` : `${mins} 分鐘`);
+                    [{ code: fromCode, coords: fromCoords }, { code: toCode, coords: toCoords }].forEach((pt) => {
+                        if (pt.code && pt.coords && !processedAirports.has(pt.code)) {
+                            processedAirports.add(pt.code);
+                            const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
+                                `<div style="padding:4px;font-family:sans-serif;"><strong style="color:#1d4ed8;">✈️ ${escapeHtml(pt.code)}</strong></div>`
+                            );
+                            const marker = new maplibregl.Marker({ element: createDotMarkerEl('#2563eb', '✈️') })
+                                .setLngLat([pt.coords.lng, pt.coords.lat])
+                                .setPopup(popup)
+                                .addTo(map);
+                            markersRef.current.push(marker);
+                            bounds.extend([pt.coords.lng, pt.coords.lat]);
+                            hasPoints = true;
                         }
-                    } else {
-                        logger.warn('Directions query failed:', status);
-                        setTravelTimeInfo('無法計算路線');
+                    });
+
+                    if (fromCoords && toCoords) {
+                        flightFeatures.push({
+                            type: 'Feature',
+                            geometry: {
+                                type: 'LineString',
+                                coordinates: buildArcCoordinates(fromCoords, toCoords),
+                            },
+                            properties: { from: fromCode, to: toCode },
+                        });
                     }
+                });
+            });
+        }
+
+        if (flightFeatures.length > 0) {
+            map.addSource(FLIGHT_SOURCE_ID, {
+                type: 'geojson',
+                data: { type: 'FeatureCollection', features: flightFeatures },
+            });
+            map.addLayer({
+                id: FLIGHT_LAYER_ID,
+                type: 'line',
+                source: FLIGHT_SOURCE_ID,
+                paint: {
+                    'line-color': '#4F46E5',
+                    'line-width': 2.5,
+                    'line-opacity': 0.7,
+                    'line-dasharray': [2, 1.5],
+                },
+            });
+        }
+
+        // 2. 飯店標記
+        displayHotels.forEach((hotel) => {
+            if (hotel.lat && hotel.lng) {
+                const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
+                    `<div style="padding:4px;max-width:220px;font-family:sans-serif;"><strong style="color:#dc2626;">🏨 ${escapeHtml(hotel.name)}</strong><div style="font-size:12px;margin-top:4px;color:#4b5563;">${escapeHtml(hotel.address)}</div></div>`
+                );
+                const marker = new maplibregl.Marker({ element: createDotMarkerEl('#dc2626', '🏨') })
+                    .setLngLat([hotel.lng, hotel.lat])
+                    .setPopup(popup)
+                    .addTo(map);
+                markersRef.current.push(marker);
+                bounds.extend([hotel.lng, hotel.lat]);
+                hasPoints = true;
+            }
+        });
+
+        // 3. 活動標記
+        displayActivities.forEach((act) => {
+            if (act.lat && act.lng) {
+                const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
+                    `<div style="padding:4px;max-width:220px;font-family:sans-serif;"><strong style="color:#ea580c;">🎫 ${escapeHtml(act.title)}</strong><div style="font-size:12px;margin-top:4px;color:#4b5563;">${escapeHtml(act.location)}</div></div>`
+                );
+                const marker = new maplibregl.Marker({ element: createDotMarkerEl('#ea580c', '🎫') })
+                    .setLngLat([act.lng, act.lat])
+                    .setPopup(popup)
+                    .addTo(map);
+                markersRef.current.push(marker);
+                bounds.extend([act.lng, act.lat]);
+                hasPoints = true;
+            }
+        });
+
+        // 4. 當日免費 OSRM 路線繪製（免 Google Directions Key）
+        if (selectedDay !== null) {
+            const hotelLoc = displayHotels.length > 0 && displayHotels[0].lat ? { lat: displayHotels[0].lat, lng: displayHotels[0].lng } : null;
+            const actLocs = displayActivities.filter((a) => a.lat && a.lng).map((a) => ({ lat: a.lat, lng: a.lng }));
+            const routeStops = hotelLoc && actLocs.length > 0
+                ? [hotelLoc, ...actLocs, hotelLoc]
+                : actLocs;
+
+            if (routeStops.length >= 2) {
+                const mode = travelMode === 'DRIVING' ? 'driving' : 'walking';
+                getOSRMRoute(routeStops, mode).then((res) => {
+                    if (cancelled || !mapInstanceRef.current || !res) return;
+                    const m = mapInstanceRef.current;
+                    if (Array.isArray(res.geometry?.coordinates) && res.geometry.coordinates.length >= 2) {
+                        if (m.getLayer(DAY_ROUTE_LAYER_ID)) m.removeLayer(DAY_ROUTE_LAYER_ID);
+                        if (m.getSource(DAY_ROUTE_SOURCE_ID)) m.removeSource(DAY_ROUTE_SOURCE_ID);
+                        m.addSource(DAY_ROUTE_SOURCE_ID, {
+                            type: 'geojson',
+                            data: { type: 'Feature', geometry: res.geometry, properties: {} },
+                        });
+                        m.addLayer({
+                            id: DAY_ROUTE_LAYER_ID,
+                            type: 'line',
+                            source: DAY_ROUTE_SOURCE_ID,
+                            paint: {
+                                'line-color': travelMode === 'TRANSIT' ? '#0ea5e9' : '#8b5cf6',
+                                'line-width': 4,
+                                'line-opacity': 0.85,
+                            },
+                        });
+                    }
+                    if (res.durationMinutes > 0) {
+                        const hrs = Math.floor(res.durationMinutes / 60);
+                        const mins = res.durationMinutes % 60;
+                        setTravelTimeInfo(hrs > 0 ? `${hrs} 小時 ${mins} 分鐘 (${res.distanceKm} km)` : `${mins} 分鐘 (${res.distanceKm} km)`);
+                    }
+                }).catch(() => {
+                    if (!cancelled) setTravelTimeInfo('無法計算路線');
                 });
             }
         }
 
-        // 調整視野以包含所有點
+        // 調整視野
         if (hasPoints) {
-            mapInstance.fitBounds(bounds);
-            // 如果有選中的飯店，則將地圖中心移到該飯店並放大
             if (selectedHotelId) {
-                const targetHotel = hotels.find(h => h.id === selectedHotelId);
+                const targetHotel = hotels.find((h) => h.id === selectedHotelId);
                 if (targetHotel && targetHotel.lat && targetHotel.lng) {
-                    mapInstance.setCenter({ lat: targetHotel.lat, lng: targetHotel.lng });
-                    mapInstance.setZoom(MAP.HOTEL_FOCUS_ZOOM);
+                    map.flyTo({ center: [targetHotel.lng, targetHotel.lat], zoom: MAP.HOTEL_FOCUS_ZOOM, duration: 500 });
+                    return () => { cancelled = true; };
                 }
-            } else {
-                // 避免如果只有一個點時放得太大
-                const listener = window.google.maps.event.addListener(mapInstance, "idle", () => {
-                    if (mapInstance.getZoom() > MAP.MAX_SINGLE_POINT_ZOOM) mapInstance.setZoom(MAP.MAX_SINGLE_POINT_ZOOM);
-                    window.google.maps.event.removeListener(listener);
-                });
             }
+            map.fitBounds(bounds, { padding: 56, maxZoom: MAP.MAX_SINGLE_POINT_ZOOM, duration: 500 });
         }
-    }, [mapInstance, itinerary, hotels, selectedDay, travelMode, selectedTripId, customCoords]);
+
+        return () => { cancelled = true; };
+    }, [mapReady, itinerary, hotels, selectedDay, travelMode, selectedTripId, selectedHotelId, customCoords]);
 
     const targetTrip = selectedTripId && itinerary.length > 0 ? itinerary[0] : null;
 
     const clearSearchMarker = () => {
         if (searchMarkerRef.current) {
-            searchMarkerRef.current.setMap(null);
+            searchMarkerRef.current.remove();
             searchMarkerRef.current = null;
         }
     };
 
     const handleSelectSearchPlace = (place) => {
-        if (!mapInstance || !window.google?.maps) return;
+        const map = mapInstanceRef.current;
+        if (!map) return;
         const lat = Number(place?.lat);
         const lng = Number(place?.lng);
         if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
         clearSearchMarker();
-        const pos = { lat, lng };
-        const marker = new window.google.maps.Marker({
-            position: pos,
-            map: mapInstance,
-            title: place.name,
-            animation: window.google.maps.Animation.DROP,
-        });
-        const info = new window.google.maps.InfoWindow({
-            content: `<div style="font-size:12px;max-width:220px;"><strong>${String(place.name || '').replace(/</g, '&lt;')}</strong><div style="color:#64748b;margin-top:2px;">${String(place.address || '').replace(/</g, '&lt;')}</div></div>`,
-        });
-        info.addListener('closeclick', clearSearchMarker);
-        info.open(mapInstance, marker);
+        const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
+            `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(place.name)}</strong><div style="color:#64748b;margin-top:2px;">${escapeHtml(place.address)}</div></div>`
+        );
+        const marker = new maplibregl.Marker({ color: '#4f46e5' })
+            .setLngLat([lng, lat])
+            .setPopup(popup)
+            .addTo(map);
+        marker.togglePopup();
         searchMarkerRef.current = marker;
-        mapInstance.panTo(pos);
-        mapInstance.setZoom(14);
+        map.flyTo({ center: [lng, lat], zoom: 14, duration: 500 });
     };
 
     return (

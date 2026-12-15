@@ -384,6 +384,8 @@ export function useDayTimelineActions({
                         legIndex,
                         fromName: from.name || `站點 ${legIndex}`,
                         toName: to.name || `站點 ${legIndex + 1}`,
+                        fromPlace: from,
+                        toPlace: to,
                         ...res,
                     };
                 })

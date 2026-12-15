@@ -26,6 +26,11 @@ import { addMemberToTrip } from '../../services/trips/tripMemberService';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
 import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
+import {
+    checkGoogleMapsProxyAvailable,
+    enrichPlaceWithGoogle,
+    queryGoogleTransitRoute,
+} from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
@@ -190,6 +195,27 @@ export default function DayPlanTimeline({
         }
     }, [selectedDayIndex]);
 
+    const [googleProxyEnabled, setGoogleProxyEnabled] = useState(false);
+    const [isFetchingGoogleEnrich, setIsFetchingGoogleEnrich] = useState(false);
+    const [queryingGoogleLegIndex, setQueryingGoogleLegIndex] = useState(null);
+    const [editGoogleRating, setEditGoogleRating] = useState(null);
+    const [editGoogleRatingCount, setEditGoogleRatingCount] = useState(null);
+    const [editGooglePlaceId, setEditGooglePlaceId] = useState('');
+    const [editGoogleMapsUri, setEditGoogleMapsUri] = useState('');
+    const [editGoogleEnrichedAt, setEditGoogleEnrichedAt] = useState('');
+    const [editOhWeekdayDescriptions, setEditOhWeekdayDescriptions] = useState([]);
+    const [editOhRanges, setEditOhRanges] = useState([]);
+    const [editOhSource, setEditOhSource] = useState('');
+
+    useEffect(() => {
+        if (isSharedView || (!editingPlace && !transitResult)) return undefined;
+        let cancelled = false;
+        checkGoogleMapsProxyAvailable().then((ok) => {
+            if (!cancelled) setGoogleProxyEnabled(Boolean(ok));
+        });
+        return () => { cancelled = true; };
+    }, [isSharedView, editingPlace, transitResult]);
+
     const handleOpenEditPlace = (place) => {
         setEditingPlace(place);
         setEditPlaceName(place.name || '');
@@ -202,6 +228,14 @@ export default function DayPlanTimeline({
         setEditOhClosedDays(normOh?.closedDays || []);
         setEditOhIs24h(Boolean(normOh?.is24h));
         setEditOhRawOsm(normOh?.rawOsm || '');
+        setEditOhWeekdayDescriptions(Array.isArray(normOh?.weekdayDescriptions) ? normOh.weekdayDescriptions : []);
+        setEditOhRanges(Array.isArray(normOh?.ranges) ? normOh.ranges : []);
+        setEditOhSource(normOh?.source || '');
+        setEditGoogleRating(Number.isFinite(Number(place.googleRating)) ? Number(place.googleRating) : null);
+        setEditGoogleRatingCount(Number.isFinite(Number(place.googleRatingCount)) ? Number(place.googleRatingCount) : null);
+        setEditGooglePlaceId(place.googlePlaceId || '');
+        setEditGoogleMapsUri(place.googleMapsUri || '');
+        setEditGoogleEnrichedAt(place.googleEnrichedAt || '');
         setShowOhSection(Boolean(normOh && (normOh.open || normOh.close || normOh.closedDays.length > 0 || normOh.is24h || normOh.rawOsm)));
         setEditPlaceAddress(place.address || '');
         setEditPlaceDayIndex(place.dayIndex ?? selectedDayIndex);
@@ -269,6 +303,93 @@ export default function DayPlanTimeline({
         }
     };
 
+    const handleLookupGoogleEnrich = async () => {
+        if (!editingPlace || isFetchingGoogleEnrich) return;
+        setIsFetchingGoogleEnrich(true);
+        try {
+            const res = await enrichPlaceWithGoogle({
+                googlePlaceId: editGooglePlaceId || editingPlace.googlePlaceId || '',
+                name: editPlaceName || editingPlace.name,
+                lat: editingPlace.lat,
+                lng: editingPlace.lng,
+                address: editPlaceAddress || editingPlace.address || '',
+                lang,
+            });
+            if (!res.found || !res.enriched) {
+                toast.info(t('mapsProxy.googleEnrichNotFound'));
+                return;
+            }
+            const en = res.enriched;
+            if (en.openingHours) {
+                setEditOhOpen(en.openingHours.open || '');
+                setEditOhClose(en.openingHours.close || '');
+                setEditOhClosedDays(en.openingHours.closedDays || []);
+                setEditOhIs24h(Boolean(en.openingHours.is24h));
+                setEditOhWeekdayDescriptions(Array.isArray(en.openingHours.weekdayDescriptions) ? en.openingHours.weekdayDescriptions : []);
+                setEditOhRanges(Array.isArray(en.openingHours.ranges) ? en.openingHours.ranges : []);
+                setEditOhSource('google');
+                setShowOhSection(true);
+            }
+            if (Number.isFinite(en.googleRating)) setEditGoogleRating(en.googleRating);
+            if (Number.isFinite(en.googleRatingCount)) setEditGoogleRatingCount(en.googleRatingCount);
+            if (en.googlePlaceId) setEditGooglePlaceId(en.googlePlaceId);
+            if (en.googleMapsUri) setEditGoogleMapsUri(en.googleMapsUri);
+            if (en.googleEnrichedAt) setEditGoogleEnrichedAt(en.googleEnrichedAt);
+            if (!editPlaceAddress.trim() && en.formattedAddress) {
+                setEditPlaceAddress(en.formattedAddress);
+            }
+            toast.success(
+                en.googleRating
+                    ? t('mapsProxy.googleEnrichSuccessWithRating', { rating: en.googleRating.toFixed(1) })
+                    : t('mapsProxy.googleEnrichSuccess')
+            );
+        } catch (err) {
+            toast.error(err.message || t('mapsProxy.googleEnrichFailed'));
+        } finally {
+            setIsFetchingGoogleEnrich(false);
+        }
+    };
+
+    const handleQueryGoogleTransitLeg = async (legRes) => {
+        if (!legRes?.fromPlace || !legRes?.toPlace || queryingGoogleLegIndex !== null) return;
+        setQueryingGoogleLegIndex(legRes.legIndex);
+        try {
+            let departureIso = null;
+            const dayDate = tripDays[selectedDayIndex]?.date;
+            if (dayDate && legRes.fromPlace.time && /^\d{1,2}:\d{2}/.test(String(legRes.fromPlace.time))) {
+                const hhmm = String(legRes.fromPlace.time).slice(0, 5).padStart(5, '0');
+                const cand = new Date(`${dayDate}T${hhmm}:00`);
+                if (!Number.isNaN(cand.getTime()) && cand.getTime() > Date.now() + 60_000) {
+                    departureIso = cand.toISOString();
+                }
+            }
+            const gRes = await queryGoogleTransitRoute({
+                from: legRes.fromPlace,
+                to: legRes.toPlace,
+                departureIso,
+                lang,
+            });
+            setTransitResult((prev) => {
+                if (!prev || !Array.isArray(prev.legs)) return prev;
+                return {
+                    ...prev,
+                    legs: prev.legs.map((l) =>
+                        l.legIndex === legRes.legIndex
+                            ? { ...l, ok: gRes.ok, source: 'google', itineraries: gRes.itineraries }
+                            : l
+                    ),
+                };
+            });
+            if (!gRes.ok) {
+                toast.info(t('mapsProxy.googleTransitNoResult'));
+            }
+        } catch (err) {
+            toast.error(err.message || t('mapsProxy.googleTransitFailed'));
+        } finally {
+            setQueryingGoogleLegIndex(null);
+        }
+    };
+
     const handleSaveEditPlace = async (e) => {
         e.preventDefault();
         if (!editingPlace || !editPlaceName.trim()) return;
@@ -288,14 +409,20 @@ export default function DayPlanTimeline({
             ? Math.min(1440, Math.round(Number(editPlaceDurationMin)))
             : null;
 
-        const hasOpeningHours = Boolean(editOhIs24h || editOhOpen.trim() || editOhClose.trim() || editOhClosedDays.length > 0 || editOhRawOsm.trim());
+        const hasOpeningHours = Boolean(editOhIs24h || editOhOpen.trim() || editOhClose.trim() || editOhClosedDays.length > 0 || editOhRawOsm.trim() || editOhWeekdayDescriptions.length > 0);
+        const preserveRanges = !editOhIs24h && editOhRanges.length > 1
+            && editOhRanges[0]?.open === editOhOpen.trim()
+            && editOhRanges[editOhRanges.length - 1]?.close === editOhClose.trim();
         const openingHoursObj = hasOpeningHours
             ? {
                 open: editOhIs24h ? '00:00' : editOhOpen.trim(),
                 close: editOhIs24h ? '23:59' : editOhClose.trim(),
+                ...(preserveRanges ? { ranges: editOhRanges } : {}),
                 closedDays: editOhIs24h ? [] : [...editOhClosedDays].sort((a, b) => a - b),
                 is24h: Boolean(editOhIs24h),
                 ...(editOhRawOsm.trim() ? { rawOsm: editOhRawOsm.trim() } : {}),
+                ...(editOhWeekdayDescriptions.length > 0 ? { weekdayDescriptions: editOhWeekdayDescriptions } : {}),
+                ...(editOhSource ? { source: editOhSource } : {}),
             }
             : null;
 
@@ -318,6 +445,11 @@ export default function DayPlanTimeline({
             openingHours: openingHoursObj,
             address: editPlaceAddress.trim(),
             rating: Number(editPlaceRating) || 0,
+            ...(Number.isFinite(editGoogleRating) ? { googleRating: editGoogleRating } : {}),
+            ...(Number.isFinite(editGoogleRatingCount) ? { googleRatingCount: editGoogleRatingCount } : {}),
+            ...(editGooglePlaceId ? { googlePlaceId: editGooglePlaceId } : {}),
+            ...(editGoogleMapsUri ? { googleMapsUri: editGoogleMapsUri } : {}),
+            ...(editGoogleEnrichedAt ? { googleEnrichedAt: editGoogleEnrichedAt } : {}),
             customPhotoUrl: safePhoto || null,
             members: normalizedPlaceMembers,
             dayIndex: targetDayIndex,
@@ -1164,10 +1296,13 @@ export default function DayPlanTimeline({
                 }}
             />
 
-            {/* 3.3 Transitous 逐段大眾運輸規劃結果卡片（U4 抽離為 DayTransitPanel） */}
+            {/* 3.3 Transitous ＋ 按需 Google Routes 逐段大眾運輸規劃結果卡片 */}
             <DayTransitPanel
                 transitResult={transitResult}
                 onClose={() => setTransitResult(null)}
+                googleProxyEnabled={googleProxyEnabled}
+                queryingGoogleLegIndex={queryingGoogleLegIndex}
+                onQueryGoogleLeg={handleQueryGoogleTransitLeg}
             />
 
             {/* F2：雨天 Plan B 預覽勾選與批次切換橫幅（U4 抽離為獨立子元件） */}
@@ -1312,6 +1447,12 @@ export default function DayPlanTimeline({
                 editOhRawOsm={editOhRawOsm}
                 isFetchingOsmOh={isFetchingOsmOh}
                 onLookupOsmHours={handleLookupOsmHours}
+                googleProxyEnabled={googleProxyEnabled}
+                isFetchingGoogleEnrich={isFetchingGoogleEnrich}
+                onLookupGoogleEnrich={handleLookupGoogleEnrich}
+                editGoogleRating={editGoogleRating}
+                editGoogleRatingCount={editGoogleRatingCount}
+                editGoogleEnrichedAt={editGoogleEnrichedAt}
                 editPlaceRating={editPlaceRating}
                 setEditPlaceRating={setEditPlaceRating}
                 editPlacePhotoUrl={editPlacePhotoUrl}
