@@ -1,397 +1,90 @@
-# 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.5.1 Full-Stack Cloudflare)
+# 🔌 Light Trip Plan API 與 MCP 串接指南 (`v0.5.1`)
 
-本系統透過 **Cloudflare Worker v0.5.1 + D1 (SQLite 列級正規化) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (17 Tools) + Email Workers + Durable Objects (`TripRoomDO`) + 雙 Cron 多工排程** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證、一鍵行程邀請連結 (`?invite=&ch=`) 與 `trip_members` RBAC（含成員撤銷即時斷線淨化）**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、R2 頻道附件清單 (`GET /api/v1/media?channel=`) 與 HMAC 簽名媒體單筆／批次續簽、免 Key Gemma 4 多模態收據 OCR／文章抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手、Streamable HTTP MCP Server（**17 組工具**含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
-您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
+本文件說明 Cloudflare Worker (`flight-api-proxy`) 提供的 REST API、多租戶認證機制、Google Maps 省錢按需代理與原生 MCP Server 規格。
 
----
-
-## 1. 運作流程架構（v0.5.1 多租戶認證 + 列級 CAS 即時協作 + 唯讀直播觀看 + MCP）
-
-```mermaid
-sequenceDiagram
-    participant Auth as Google OAuth / Resend Email
-    participant Editor as 編輯者瀏覽器 (Auto-Push 800ms)
-    participant Worker as Cloudflare Worker v0.5.1 (trip-api.domain)
-    participant D1 as Cloudflare D1 (trip_items / users / trip_members)
-    participant DO as Durable Objects (TripRoomDO)
-    participant Viewer as 唯讀即時觀看者 (?live=token)
-
-    Note over Auth,Worker: 1. 多租戶認證 (或沿用 Master / Sub-Key Bearer)
-    Editor->>Worker: POST /api/v1/auth/google 或 /magic-link/verify (+ inviteCode)
-    Worker->>Auth: 驗證 Google RS256 JWKS (6h Edge快取) 或原子核銷 Magic Link
-    Worker->>D1: 寫入 users / 核銷 invite_codes
-    Worker-->>Editor: Set-Cookie ltp_session (HttpOnly, Secure, SameSite=Lax)
-
-    Note over Editor,Viewer: 2. Hibernatable WebSocket 連線 (ping/pong 零喚醒)
-    Editor->>Worker: POST /api/v1/realtime/ticket → GET /api/v1/realtime?ticket=
-    Viewer->>Worker: GET /api/v1/realtime/viewer-ticket?liveToken= → WS 升級
-    DO-->>Editor: 廣播 presence (N 人在線 + 編輯軟鎖 focus)
-
-    Note over Editor,Viewer: 3. 唯一主庫 SSOT (trips + trip_items) 單批原子 CAS 與 MCP 秒同步
-    Editor->>Worker: PATCH /api/v1/trips/:channel/ops 或 POST /mcp (patch_item / add_activity)
-    Worker->>D1: 驗證 trip_members RBAC → 前置檢核＋單批原子 CAS 更新 trip_items
-    Worker->>DO: 廣播 op_applied (含更新項目與連動 place_<actId>)
-    DO-->>Editor: 秒級推送 op_applied (對齊 boundTripId ＋ 更新 DataContext & IndexedDB)
-    DO-->>Viewer: 推送已剝離 price / expenses / tripBudgets 之即時更新
-    Viewer->>Worker: GET /api/v1/trips/:channel/live-ops?liveToken=
-    Worker-->>Viewer: 回傳即時行程（後端強制剝離 price / expenses / budget / tripBudgets）
-```
+預設端點範例：`https://trip-api.imcloud.dev`（完整 OpenAPI JSON 規格可由 `GET /api/v1/openapi.json` 取得）。
 
 ---
 
-## 2. 前置設定
+## 1. 認證方式（SSOT）
 
-### 步驟一：於 Cloudflare Worker 設定環境變數與 Secrets
-1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com) ➔ **Workers & Pages** ➔ 選擇您的 Worker（如 `flight-api-proxy`）。
-2. 進入 **Settings** ➔ **Variables and Secrets**：
-   - **`API_SECRET_TOKEN`**（必填，Secret）：高強度隨機字串，支援逗號分隔多組主管理金鑰（例如 `ltp_master_1,ltp_master_2`）。
-   - **`ALLOWED_ORIGINS`**（選填）：逗號分隔 CORS 白名單（預設已放行 `https://imhahac.github.io` 與 `http://localhost:5173`）。
-   - **`REQUIRE_PROXY_AUTH`**（選填）：設為 `"true"` 可強制 `?api=aviationstack|airlabs` 代理端點必須攜帶有效 Token。
-3. 確認 **KV Namespace Bindings** 已綁定變數名稱 `SHARED_TRIPS`。
+所有受保護的 `/api/v1/*` 與 `/mcp` 端點均透過 `authenticateApiRequest` 驗證，支援三種憑證：
 
-```bash
-# 使用 wrangler CLI 設定主管理金鑰
-npx wrangler secret put API_SECRET_TOKEN
-```
-
-### 步驟二：於網頁端啟用自動拉取與互動測試
-1. 開啟網頁右上角 **「📤 匯入匯出 & 手冊」** ➔ 切換至 **「🔌 API 寫入接口」** 分頁。
-2. 填入 **Worker API 端點網址**、**同步 Token（推薦使用限權子金鑰 `ltp_sk_...`）** 與 **雲端通道名稱 (`channel`)**。
-3. 點擊 **「測試連線 & 檢查金鑰 (whoami)」** 確認連線與權限，預設拉取策略為安全的「合併同步 (`merge`)」；設定完成後，頂部導覽列會顯示 **☁️ 雲端同步狀態膠囊**（自動偵測 **D1 強一致 / KV**，啟用 Durable Objects 時同步顯示 `N 在線` 與背景即時同步），可隨時一鍵拉取或推送。
-
----
-
-## 3. 認證機制、子金鑰與安全防護
-
-所有受保護的 `/api/v1/*` 端點皆強制要求認證，支援以下 HTTP Headers：
-
-| Header 名稱 | 格式範例 | 說明 |
+| 憑證類型 | 傳遞方式 | 權限範圍 |
 | :--- | :--- | :--- |
-| **`Authorization`** | `Authorization: Bearer <TOKEN>` | 標準 Bearer Token 認證（推薦） |
-| **`X-API-Key`** | `X-API-Key: <TOKEN>` | 適合 API Gateway、iOS 捷徑或 Webhook 工具 |
-| **`X-Idempotency-Key`** | `X-Idempotency-Key: act-20261225-01` | 選填（最長 64 字元）；重試相同 Key 時自動去重，避免重複寫入 |
-
-### 3.1 權限層級與安全防護
-- **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
-- **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
-- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `authGuard.js` **Fail-Closed RBAC**（預設 `allowedChannels: []`、`checkTripMemberAccess` 強制校驗 `trip_members.trip_id` 與既有歷史頻道擁有權，防併發雙 `owner` 競態與 KV 搶佔，套用於 `/trips/:channel/ops`、`/ingest`、`/export`、`/media`、`/realtime` 與 `/mcp`），個人全域資料則強制隔離於 `/api/v1/user/global`。
-- **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
-- **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
-- **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
-
-### 3.2 子金鑰管理 API (`/api/v1/keys`，僅限 Master Token)
-```bash
-# 1. 簽發新子金鑰 (POST /api/v1/keys)
-curl -X POST "https://<YOUR_WORKER_URL>/api/v1/keys" \
-  -H "Authorization: Bearer <YOUR_MASTER_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "label": "旅伴小明",
-    "permissions": ["read", "write"],
-    "allowedChannels": ["tokyo2026"],
-    "expiresInDays": 30
-  }'
-
-# 2. 查詢已簽發子金鑰清單 (GET /api/v1/keys)
-curl -X GET "https://<YOUR_WORKER_URL>/api/v1/keys" \
-  -H "Authorization: Bearer <YOUR_MASTER_TOKEN>"
-
-# 3. 立即撤銷指定子金鑰 (DELETE /api/v1/keys?id=key_xxxx)
-curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
-  -H "Authorization: Bearer <YOUR_MASTER_TOKEN>"
-```
+| **Master Admin Token** | `Authorization: Bearer <API_SECRET_TOKEN>` 或 `X-API-Key` | 全系統管理員（`read` / `write` / `delete` / `admin`）。若請求同時攜帶有效 `ltp_session` Cookie，會安全解析 `sessionUserId` 供新建頻道自動歸屬擁有者。 |
+| **子金鑰（Sub-Key）** | `Authorization: Bearer ltp_sk_...` | 依簽發時指定之 `permissions`（`read` / `write` / `delete`）與 `allowedChannels` 嚴格隔離（Fail-Closed）。 |
+| **團隊帳號 Session JWT** | First-Party HttpOnly Cookie `ltp_session` 或 `Authorization: Bearer <JWT>` | 依 `trips.owner_id` 與 `trip_members`（`owner` / `editor` / `viewer`）授權；不可存取 `_` 開頭系統保留頻道。 |
 
 ---
 
-## 4. 完整 API 端點總覽 (v0.5.1)
+## 2. 核心 REST API 端點總覽
 
-| 方法 | 路徑 | 權限要求 | 用途說明 |
+### 2.1 系統診斷與規格
+- `GET /api/v1/health`：回報版本（`0.5.1`）、部署 ID、D1 / R2 / KV / DO / AI / AI Search / Workflows / Rate Limiter 綁定狀態，以及 `googleMapsProxyConfigured` 布林旗標。
+- `GET /api/v1/openapi.json`：OpenAPI 3.1 規格。
+- `GET /api/v1/whoami`：檢視目前憑證角色與權限。
+
+### 2.2 行程同步與頻道管理
+- `GET /api/v1/channels`（支援 `?meta=true`）：
+  - 回傳目前憑證有權存取的頻道清單（排除 `_global` 等系統頻道）。
+  - `?meta=true` 額外回傳 `items[]`：`{ channel, title, startDate, endDate, revision, updatedAt, ownerId, ownerName, myRole }`（**絕不暴露 `ownerEmail`**）。
+- `GET /api/v1/ingest?channel=<ch>&sinceRevision=<n>`：強一致讀取整包行程資料（支援 `summaryOnly`、`type`、`date` 篩選）。
+- `POST` / `PUT` / `PATCH /api/v1/ingest?channel=<ch>&mode=merge|replace`：寫入或合併行程資料（支援 `If-Match` / `baseRevision` 樂觀鎖與 `X-Idempotency-Key` 冪等鍵；新頻道自動寫入 `trips.owner_id` 與 `trip_members(owner)`）。
+- `DELETE /api/v1/ingest?channel=<ch>&type=<type>&id=<id>`：單筆 Tombstone 刪除（清空整頻道限定 Master Admin）。
+- `GET` / `PATCH /api/v1/trips/:channel/ops`：項目級細粒度增量讀寫（支援單筆 `baseVersion` CAS 衝突檢查）。
+- `GET /api/v1/export?channel=<ch>&format=json|ics|gpx|csv`：直接匯出多種格式。
+
+### 2.3 多租戶帳號、邀請碼與成員 RBAC
+- `POST /api/v1/auth/google`：Google ID Token 登入／註冊（須驗證 `GOOGLE_CLIENT_ID` 受眾）。
+- `POST /api/v1/auth/magic-link` & `GET /api/v1/auth/magic-link/verify`：Email 魔法連結登入。
+- `GET /api/v1/auth/me` & `POST /api/v1/auth/logout`：查詢與登出目前 Session。
+- `POST /api/v1/trips/:channel/invite-link`：為指定行程產生帶頻道與角色綁定之邀請碼（`LTP-XXXXXXXX`）。
+- `GET` / `POST` / `DELETE /api/v1/trips/:channel/members`：查詢、指派或移除行程成員（移除時即時推播 Durable Object `member_revoked` 清除快取；禁止移除或降級原始擁有者）。
+
+### 2.4 即時協作、分享與媒體
+- `POST /api/v1/realtime/ticket` & `GET /api/v1/realtime?ticket=<wst_...>`：核發與核銷一次性 WebSocket 連線票券。
+- `POST /api/v1/trips/:channel/live-share` & `GET /api/v1/live-ops?channel=<ch>&token=<live_...>`：啟用／撤銷即時唯讀直播分享（自動剝除 `memberProfiles` 等隱私欄位）。
+- `POST /share` & `GET /share/:uuid`：建立與讀取 30 天 TTL 靜態分享快照。
+- `GET` / `POST` / `DELETE /api/v1/media`：R2 附件清單、上傳與刪除（簽章下載連結）。
+
+### 2.5 Google Maps 省錢按需代理（Pay-as-you-go Fail-Closed 防爆）
+所有端點皆強制要求登入認證（Sub-Key 須具 `read` 權限）＋ `API_RATE_LIMITER` ＋ Edge Cache 優先命中（HIT 不扣次）＋ D1 原子「月＋日雙層硬上限」（無 D1/KV 或寫入失敗回 `503` Fail-Closed；超額回 `429`）：
+
+| 端點 | 對應 Google SKU | 預設月上限 / 日上限 | 說明 |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 綁定狀態） |
-| `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
-| `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
-| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳旅程標題／日期／版本摘要與 `authRole`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
-| `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
-| `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
-| `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
-| `DELETE` | `/api/v1/ingest` | `delete` | 帶 `?type=&id=` 為**單筆 Tombstone 刪除**；未帶則清空整個通道 |
-| `POST` | `/api/v1/ingest/compact` | `write` | 手動觸發指定通道 Inbox 壓縮合併回單一快照鍵 |
-| `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision`，首次自動 `db.batch()` 懶遷移） |
-| `PATCH` | `/api/v1/trips/:channel/ops` | `write` + RBAC (`owner`/`editor`) | 項目列級 CAS 併發寫入（突破 900KB 上限、支援 20 人並發零 409 互蓋並廣播 `TripRoomDO`） |
-| `POST` | `/api/v1/trips/:channel/live-share` | `write` + RBAC | 產生或撤銷唯讀即時觀看 `liveToken`（不需帳號即可即時觀看行程更新） |
-| `GET` | `/api/v1/trips/:channel/live-ops` | `liveToken` | 唯讀即時觀看增量讀取（後端強制剝離 `expenses`、`price`、`budget` 與 `trip.memberProfiles` Email 隱私欄位） |
-| `GET` | `/api/v1/realtime/viewer-ticket` | `liveToken` | 唯讀觀看者換取 60 秒一次性 WebSocket 票券（加入 `TripRoomDO` 唯讀監聽） |
-| `POST` | `/api/v1/auth/google` | 公開 (+ 邀請碼) | 驗證 Google ID Token（Web Crypto RS256 JWKS）並簽發 `ltp_session` First-Party Cookie |
-| `POST` | `/api/v1/auth/magic-link` | 公開 (+ Turnstile) | 透過 Resend 寄出 15 分鐘單次登入連結（每信箱 15 分鐘最多 2 封限流） |
-| `POST` | `/api/v1/auth/magic-link/verify` | 公開 (+ 邀請碼) | 原子單次核銷 Magic Link Token（重放回 `401`）並簽發 `ltp_session` Cookie |
-| `GET` / `POST` | `/api/v1/auth/me` · `/auth/logout` | 公開 / Cookie | 查詢目前多租戶登入狀態與使用者資訊；登出並清除 `ltp_session` Cookie |
-| `GET / POST / DELETE` | `/api/v1/invites` | Master Admin / Owner | 管理多租戶註冊邀請碼（配額、期限、撤銷；Owner 可管理自己建立的邀請碼） |
-| `POST` | `/api/v1/trips/:channel/invite-link` | `owner` / Admin | 產生綁定行程頻道與角色（`editor`/`viewer`）之一鍵邀請碼連結 (`?invite=&ch=`) |
-| `POST` | `/api/v1/invites/accept` | User Session | 已登入成員兌換行程邀請碼並自動加入 `trip_members`（受 `AUTH_RATE_LIMITER` 保護） |
-| `GET / POST / DELETE` | `/api/v1/trips/:channel/members` | `owner` / Admin | 管理單一行程成員角色（`owner` / `editor` / `viewer`；移除時保護 `owner_id` 並通知 `TripRoomDO` 即時踢出 `4003`） |
-| `GET / PATCH` | `/api/v1/user/global` | User JWT | 嚴格依 `user_id` 隔離之個人全域資料（口袋景點庫、特休、世界足跡） |
-| `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`） |
-| `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
-| `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
-| `POST / GET / DELETE` | `/api/v1/media` | `write` / `read` / HMAC / `delete` | R2 憑證與附件上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、`?channel=` 列出頻道附件並簽發 24h `signedUrl`、HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
-| `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離） |
-| `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI（優先 `@cf/google/gemma-4-26b-a4b-it` 多模態 Data URI ＋ Magic Bytes MIME 判別 ＋ 舊視覺模型降級，回傳 `receipt.notes` 品項與免稅標記） |
-| `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON |
-| `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
-| `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
-| `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，**17 核心 Tools** ＋ `initialize.instructions` 統一規範：`add_place` 支援 `date` 與時間序自動插入、`patch_item(trips/places/activities)` 統一連動與秒級廣播、`reorder_day_places` 無損保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`） |
-| `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
-| `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
-
-> 💡 `/api/v1/sync` 為 `/api/v1/ingest` 的完全等效別名。
+| `GET /api/v1/maps/quota` | — | — | 查詢本月與今日 3 個 SKU 桶之 `{ dayUsed, dayLimit, monthUsed, monthLimit }` 與 `configured` 狀態。 |
+| `POST /api/v1/maps/places/search` | Places API (New) · **Pro**（官方免費 5,000/月） | `4,000` / `150` | 鎖定最小 Pro FieldMask（`id, displayName, formattedAddress, location, googleMapsUri, primaryTypeDisplayName`），Edge Cache 24h。 |
+| `POST /api/v1/maps/places/enrich` | Places API (New) · **Enterprise**（官方免費 1,000/月） | `850` / `30` | 單點補齊結構化 `openingHours`（含多時段 `ranges` 與 `closedDays`）、`googleRating`、`googleRatingCount`、`googlePlaceId`、`googleMapsUri`；**絕不請求高價 `reviews` / `photos`**。Edge Cache 24h。 |
+| `POST /api/v1/maps/routes/transit` | Routes API · **Transit**（官方免費 10,000/月） | `8,000` / `300` | 單段大眾運輸轉乘估算（含路線色票、起迄站、停靠站數與預估車資）；自動省略過去時間避免 400。Edge Cache 15m。 |
 
 ---
 
-## 5. 核心端點詳細規格
+## 3. 原生 MCP Server (`POST /mcp`)
 
-### 5.1 寫入與局部更新：`POST` / `PUT` / `PATCH /api/v1/ingest`
+採用 **Streamable HTTP JSON-RPC 2.0**（協定版本 `2024-11-05`，`serverInfo: light-trip-plan-mcp v0.5.1`），嚴格共用既有 Bearer Token 認證與頻道 RBAC 隔離。
 
-- **Query Parameters**：
-  - `channel`（選填，預設 `default`）：`^[a-zA-Z0-9_-]{1,64}$`
-  - `mode`（選填，預設 `merge`；`PUT` 預設 `replace`；`PATCH` 強制 `merge`）
-  - `dryRun=true`（選填）：僅驗證格式並回傳預期 `projectedSummary`，**不寫入 D1 / KV**（零寫入額度消耗）
-  - `createSnapshot=true`（選填，預設 `false`）：顯式要求時才建立 30 天免認證 `?magic=` / `?view=` 公開快照，避免機敏資料隱性暴露
-- **Payload 大小上限**：`900 KB`（以 UTF-8 實際位元組數精準計算，安全低於 D1 單列 1 MB 上限）。
+### 內建操作規則（`initialize.instructions`）
+1. 修改前先讀：`list_channels` → `get_trip_summary` → `get_day_plan`，確認精確 ID 與 `startDate`。
+2. 每日時間軸單一真相源（SSOT）為 `places`：優先使用 `add_place`（傳入 `date: YYYY-MM-DD` 與 `time: HH:mm` 自動依時間順序插入）或 `patch_item(type: 'places')` / `reorder_day_places`。
+3. `activities` 寫入／更新／刪除會自動連動對應 `places`，請勿重複新增。
+4. 嚴禁於 `days` 物件中嵌入冗餘 `places` 陣列。
+5. 開新行程頻道時建議採 `<ownerSlug>-<tripSlug>` 命名，並先呼叫 `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })`。
 
-#### 支援的 Request Body 欄位（可混搭傳入）
+### 常用 MCP Tools
+- **查詢類**：`list_channels`（回傳 `channels: string[]` ＋ 經 RBAC 過濾之 `items` 歸屬摘要）、`get_trip_summary`、`get_day_plan`（支援 `member` 視角篩選）、`get_weather_forecast`、`search_trip_docs`。
+- **寫入／排程類**：`add_place`、`add_activity`、`add_expense`、`add_todo`、`patch_item`、`delete_item`、`reorder_day_places`。
 
-| 單筆簡寫欄位 (Object) | 批量陣列欄位 (Array) | 說明 |
-| :--- | :--- | :--- |
-| `"ticket": { ... }` | `"tickets": [ ... ]` | 機票訂單（去回程日期、航班號、機場、票價） |
-| `"hotel": { ... }` | `"hotels": [ ... ]` | 飯店住宿（`name`, `checkIn`, `checkOut`, `priceTotal`, `lat`, `lng`） |
-| `"activity": { ... }` | `"activities": [ ... ]` | 活動／交通／景點（`title`, `startDate`, `time`, `lat`, `lng`, `notes`） |
-| `"place": { ... }` | `"places": [ ... ]` | 每日排程景點（`name`, `dayIndex`, `lat`, `lng`, `rating`, `travelModeToNext`） |
-| `"day": { ... }` | `"days": [ ... ]` | 每日主題與景點清單 |
-| `"reservation": { ... }` | `"reservations": [ ... ]` | 16 種通用預訂憑證 |
-| `"expense": { ... }` | `"expenses": [ ... ]` | 多幣別記帳支出（支援 `paidBy` 或多人 `payers`） |
-| `"packingItem": { ... }` | `"packingItems": [ ... ]` | 行李清單項目（含 `bagName`, `weightGrams`, `isPacked`） |
-| `"todo": { ... }` | `"todos": [ ... ]` | 行前待辦事項（含 `priority`, `dueDate`, `isDone`） |
-| `"collabItem": { ... }` | `"collabItems": [ ... ]` | 旅伴共筆項目（`kind: note \| link \| poll \| next`） |
-| `"collection": { ... }` | `"collections": [ ... ]` | 跨旅程口袋景點庫（通常同步於 `_global` 系統隔離頻道） |
-| `"journalEntry": { ... }` | `"journalEntries": [ ... ]` | 旅途日誌項目（支援 R2 永久 `r2Id` 與批次簽名續期） |
-| `"vacayLeave": { ... }` | `"vacayLeaves": [ ... ]` | 特休與連假規劃紀錄（通常同步於 `_global` 頻道） |
-| `"atlasBucketItem": { ... }` | `"atlasBucket": [ ... ]` | 世界足跡 Bucket List（通常同步於 `_global` 頻道） |
-
-> 🔒 **系統頻道隔離慣例 (`_global`)**：以底線 `_` 開頭的頻道（如 `_global`）用於跨旅程全域資料同步，Worker 會自動將其排除於 `GET /api/v1/channels` 列表與每日 Cron 推播外，不污染一般行程頻道。
-
----
-
-### 5.2 讀取與篩選查詢：`GET /api/v1/ingest`
-
-- **Query Parameters**：
-  - `channel`（選填，預設 `default`）
-  - `sinceRevision`（選填）：若雲端 `revision <= sinceRevision`，回傳 `hasUpdate: false`（不傳 `data`）。
-  - `summaryOnly=true`（選填）：僅回傳 `revision`、`updatedAt`、`summary` 與 `tombstoneCount`（省流量與 AI Token）。
-  - `type`（選填，逗號分隔）：例如 `type=activities,expenses`，僅回傳指定陣列。
-  - `date`（選填，`YYYY-MM-DD`）：僅回傳符合該日期的項目。
-- 帶入 `type` 或 `date` 時，回應將明確標記 **`"filtered": true`**，並於一般讀取回應附帶 **`"tombstones": [...]`** 供同步端識別已刪除項目。
-
----
-
-### 5.3 單筆刪除與清空：`DELETE /api/v1/ingest`（需 `delete` 權限）
-
-- **單筆 Tombstone 刪除（推薦）**：
-  - `?channel=<ch>&type=<field>&id=<itemId>`
-  - 不會清空整個通道；於 Inbox 記錄 Tombstone 並於讀取時濾除該筆項目。
-- **清空整個通道**：
-  - `?channel=<ch>`（不帶 `type` 與 `id`），將清空 D1 該頻道資料與 Tombstone（KV 回退模式則刪除該通道所有 KV 鍵）。
-
----
-
-### 5.4 標準格式直接匯出：`GET /api/v1/export`（需 `read` 權限）
-
-- **Query Parameters**：
-  - `channel`（選填，預設 `default`）
-  - `format`：`ics`（RFC 5545 行事曆）、`gpx`（GPX 1.1 航點）、`csv`（費用報表 UTF-8 BOM，自動防 Excel 公式注入）、`json`（預設）。
-
----
-
-## 6. 實戰呼叫範例
-
-### 範例一：單筆追加活動（含 `X-Idempotency-Key` 冪等保護）
-```bash
-curl -X POST "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&mode=merge" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "X-Idempotency-Key: act-20261225-dinner-01" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "activity": {
-      "id": "act-2026-1225-dinner",
-      "title": "六本木燒肉晚餐",
-      "category": "dining",
-      "startDate": "2026-12-25",
-      "time": "19:30",
-      "location": "六本木之丘",
-      "currency": "JPY",
-      "price": 8000,
-      "priceTWD": 1760,
-      "lat": 35.6604,
-      "lng": 139.7292,
-      "notes": "已預約 19:30 雙人位"
-    }
-  }'
-```
-
-### 範例二：局部更新 (`PATCH`) 與寫入試跑 (`?dryRun=true`)
-```bash
-# 僅將待辦標記為完成，不覆蓋其他欄位
-curl -X PATCH "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{ "todo": { "id": "todo-jr-pass", "isDone": true } }'
-
-# 試跑驗證 JSON 格式與合併筆數（零 D1 / KV 寫入）
-curl -X POST "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&dryRun=true" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{ "expense": { "id": "exp-1", "title": "拉麵", "amount": 1480, "currency": "JPY" } }'
-```
-
-### 範例三：單筆刪除 (`DELETE ?type=&id=`)
-```bash
-curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&type=activities&id=act-2026-1225-dinner" \
-  -H "Authorization: Bearer <YOUR_DELETE_ENABLED_TOKEN>"
-```
-
-### 範例四：篩選查詢與一行匯出 `.ics` / `.csv` / `.gpx`
-```bash
-# 只看摘要筆數（省流量與 AI Token）
-curl -s -H "Authorization: Bearer <YOUR_TOKEN>" \
-  "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&summaryOnly=true"
-
-# 篩選特定日期的活動與費用
-curl -s -H "Authorization: Bearer <YOUR_TOKEN>" \
-  "https://<YOUR_WORKER_URL>/api/v1/ingest?channel=tokyo2026&type=activities,expenses&date=2026-12-25"
-
-# 直接下載標準行事曆、費用 CSV 與 GPX 航跡
-curl -fsSL -H "Authorization: Bearer <YOUR_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/export?channel=tokyo2026&format=ics" -o trip.ics
-curl -fsSL -H "Authorization: Bearer <YOUR_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/export?channel=tokyo2026&format=csv" -o expenses.csv
-curl -fsSL -H "Authorization: Bearer <YOUR_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/export?channel=tokyo2026&format=gpx" -o route.gpx
-```
-
-### 範例五：診斷端點、金鑰自檢與 OpenAPI 3.1
-```bash
-# 健康檢查 & OpenAPI 3.1 規格（無須認證）
-curl -s "https://<YOUR_WORKER_URL>/api/v1/health"
-curl -s "https://<YOUR_WORKER_URL>/api/v1/openapi.json"
-
-# 檢驗目前憑證角色與權限
-curl -s -H "Authorization: Bearer <YOUR_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/whoami"
-
-# 列出所有活躍通道 (僅 Master Token) & 手動壓縮 Inbox
-curl -s -H "Authorization: Bearer <YOUR_MASTER_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/channels"
-curl -X POST -H "Authorization: Bearer <YOUR_TOKEN>" "https://<YOUR_WORKER_URL>/api/v1/ingest/compact?channel=tokyo2026"
-```
-
-### 範例六：使用 Python 腳本自動寫入行程
-```python
-import requests
-
-WORKER_URL = "https://<YOUR_WORKER_URL>/api/v1/ingest"
-API_TOKEN = "<YOUR_TOKEN>"
-
-resp = requests.post(
-    WORKER_URL,
-    params={"channel": "tokyo2026", "mode": "merge"},
-    headers={
-        "Authorization": f"Bearer {API_TOKEN}",
-        "X-Idempotency-Key": "act-20261226-nikko-01",
-    },
-    json={
-        "activity": {
-            "id": "act-2026-1226-nikko",
-            "title": "日光東照宮參拜",
-            "category": "attraction",
-            "startDate": "2026-12-26",
-            "time": "11:45",
-            "location": "日光東照宮",
-            "currency": "JPY",
-            "price": 2200,
-            "priceTWD": 484,
-            "lat": 36.7581,
-            "lng": 139.5988,
-            "notes": "世界遺產巡遊巴士一日券 ¥600 + 門票 ¥1,600",
-        }
-    },
-    timeout=10,
-)
-print(resp.status_code, resp.json())
-```
-
-### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-Worker 內建零依賴 MCP Server（**17 組旅遊工具**：`list_channels`、`get_global_data`、`get_trip_summary`、`get_day_plan`、`list_bookings`、`get_budget_summary`、`get_packing_and_todos`、`add_activity`、`add_hotel`、`add_todo`、`add_place`、`reorder_day_places`、`add_expense`、`patch_item`、`delete_item`、`search_trip_docs` 等），其中 `reorder_day_places` 完整無損保留未列成員景點與 `members`/`alternatives` 欄位，並全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
-
-**Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
+### 客戶端設定範例（Claude Desktop / Cursor）
 ```json
 {
   "mcpServers": {
     "light-trip-plan": {
-      "type": "http",
-      "url": "https://<YOUR_WORKER_URL>/mcp",
+      "url": "https://trip-api.imcloud.dev/mcp",
       "headers": {
-        "Authorization": "Bearer <YOUR_SUB_KEY>"
+        "Authorization": "Bearer ltp_sk_your_subkey_here"
       }
     }
   }
 }
 ```
-```bash
-# 列出 MCP 工具清單
-curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-
-# 呼叫工具：查詢指定頻道摘要
-curl -s -X POST "https://<YOUR_WORKER_URL>/mcp" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_trip_summary","arguments":{"channel":"tokyo2026"}}}'
-```
-
-### 範例八：列級併發同步 (`/trips/:channel/ops`) 與多租戶邀請碼／RBAC
-```bash
-# 1. Admin 建立邀請碼（上限 20 人使用）
-curl -s -X POST "https://<YOUR_WORKER_URL>/api/v1/invites" \
-  -H "Authorization: Bearer <YOUR_MASTER_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"label":"2026東京團","maxUses":20,"expiresInDays":30}'
-
-# 2. 寄出 Email Magic Link（需已設定 RESEND_API_KEY）
-curl -s -X POST "https://<YOUR_WORKER_URL>/api/v1/auth/magic-link" \
-  -H "Content-Type: application/json" \
-  -d '{"email":"member@example.com"}'
-
-# 3. 列級增量寫入單一景點（不覆蓋他人同時編輯的其他項目）
-curl -s -X PATCH "https://<YOUR_WORKER_URL>/api/v1/trips/tokyo2026/ops" \
-  -H "Authorization: Bearer <YOUR_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"ops":[{"op":"upsert","itemType":"places","itemId":"place-sensoji","baseVersion":0,"data":{"name":"淺草寺","time":"09:30","dayIndex":1}}]}'
-
-# 4. 指派行程成員權限 (owner / editor / viewer)
-curl -s -X POST "https://<YOUR_WORKER_URL>/api/v1/trips/tokyo2026/members" \
-  -H "Authorization: Bearer <YOUR_MASTER_TOKEN>" \
-  -H "Content-Type: application/json" \
-  -d '{"email":"member@example.com","role":"editor"}'
-```
-
----
-
-## 7. HTTP 狀態碼與錯誤排解
-
-| 狀態碼 | 原因 | 解決方式 |
-| :--- | :--- | :--- |
-| **`200 OK`** | 操作成功 | 回傳 JSON 內含 `revision` 與 `summary`（或匯出檔案） |
-| **`400 Bad Request`** | JSON 語法錯誤或單筆刪除缺少合法 `type`/`id` | 檢查 JSON 格式與 Query 參數 |
-| **`401 Unauthorized`** | 缺少認證標頭、Token 不符或子金鑰已撤銷／過期 | 確認 `Authorization: Bearer` 或 `X-API-Key`；可用 `/api/v1/whoami` 檢查 |
-| **`403 Forbidden`** | 子金鑰缺少對應權限（`read`/`write`/`delete`）、跨通道存取或非 Master 呼叫管理端點 | 改用具備對應權限之金鑰或重新簽發子金鑰 |
-| **`413 Payload Too Large`** | 單次請求超過 `900 KB` (UTF-8 位元組) | 移除大型 Base64，大檔請改直傳 Google Drive 或 R2 `/api/v1/media` |
-| **`429 Too Many Requests`** | 同來源 IP 60 秒內認證失敗達 20 次 | 依 `Retry-After` 標頭等待 60 秒並確認 Token 正確 |
-| **`500 Internal Server Error`** | `SHARED_TRIPS` KV 未綁定 | 於 Cloudflare Worker Settings ➔ Bindings 綁定 `SHARED_TRIPS` |
-| **`503 Service Unavailable`** | Worker 尚未設定 `API_SECRET_TOKEN` | 於 Cloudflare Worker Settings ➔ Variables and Secrets 新增 `API_SECRET_TOKEN` |

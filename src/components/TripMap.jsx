@@ -8,9 +8,10 @@ import { logger } from '../utils/logger';
 import { MAP } from '../constants/config';
 import { HotelForMapPropType, TripForMapPropType } from '../types/propTypes';
 import MapPlaceSearchBox from './trek/MapPlaceSearchBox';
+import { MAP_STYLES } from './trek/MapLibreView';
 import { useI18n } from '../i18n';
 
-const MAP_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
+const DEFAULT_MAP_STYLE = MAP_STYLES[0].style;
 const FLIGHT_SOURCE_ID = 'tripmap-flights-src';
 const FLIGHT_LAYER_ID = 'tripmap-flights-layer';
 const DAY_ROUTE_SOURCE_ID = 'tripmap-day-route-src';
@@ -124,15 +125,30 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
         setTravelTimeInfo(null);
     }, [selectedTripId]);
 
-    // 初始化免 Key MapLibre GL 向量地圖
+    // 初始化免 Key MapLibre GL 向量地圖（複用 MapLibreView 內嵌圖資樣式，零外部 style JSON / glyph 阻塞）
     useEffect(() => {
         if (!mapRef.current) return undefined;
         let isMounted = true;
         let map = null;
+        let readyHandled = false;
+        const markReady = () => {
+            if (!isMounted || readyHandled) return;
+            readyHandled = true;
+            setMapReady(true);
+            setIsLoading(false);
+            if (mapInstanceRef.current) {
+                mapInstanceRef.current.resize();
+                setTimeout(() => { if (mapInstanceRef.current) mapInstanceRef.current.resize(); }, 150);
+            }
+        };
+
+        const fallbackTimer = setTimeout(markReady, 4000);
+        let resizeObserver = null;
+
         try {
             map = new maplibregl.Map({
                 container: mapRef.current,
-                style: MAP_STYLE_URL,
+                style: DEFAULT_MAP_STYLE,
                 center: [MAP.DEFAULT_CENTER.lng, MAP.DEFAULT_CENTER.lat],
                 zoom: MAP.DEFAULT_ZOOM,
                 attributionControl: true,
@@ -140,14 +156,20 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
             map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'bottom-right');
             mapInstanceRef.current = map;
 
-            map.on('load', () => {
-                if (!isMounted) return;
-                setMapReady(true);
-                setIsLoading(false);
-            });
+            map.once('style.load', markReady);
+            map.once('load', markReady);
             map.on('error', (e) => {
                 logger.warn('TripMap MapLibre error:', e?.error || e);
             });
+
+            if (typeof ResizeObserver !== 'undefined') {
+                resizeObserver = new ResizeObserver(() => {
+                    if (mapInstanceRef.current) {
+                        mapInstanceRef.current.resize();
+                    }
+                });
+                resizeObserver.observe(mapRef.current);
+            }
         } catch (e) {
             logger.error('TripMap init error:', e);
             if (isMounted) {
@@ -158,6 +180,8 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
         return () => {
             isMounted = false;
+            clearTimeout(fallbackTimer);
+            if (resizeObserver) resizeObserver.disconnect();
             markersRef.current.forEach((m) => m.remove());
             markersRef.current = [];
             if (searchMarkerRef.current) {

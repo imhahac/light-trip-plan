@@ -1,181 +1,43 @@
-# 📜 版本升級紀錄 (Upgrade History · `docs/history.md`)
+# 📜 Light Trip Plan 系統演進紀錄
 
-本文件集中記錄 **Light Trip Plan** 之重大架構演進與功能升級里程碑；正式版本發布說明、升級／回滾檢查清單與最終使用者操作指引請參閱 [release-notes.md](./release-notes.md) 與 [user-guide.md](./user-guide.md)，最新部署與 API 規格請以 [README.md](../README.md)、[deployment.md](./deployment.md)、[api-guide.md](./api-guide.md) 與 [cloudflare-deploy.md](./cloudflare-deploy.md) 為準。
-
----
-
-## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、R2 附件同步與自癒加固 · 2026-12-07 ～ 2026-12-09
-
-- **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。
-- **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測、不同成員分組豁免、嚴格經緯度防 `(0,0)` Null Island 誤報、交通轉乘豁免與跨午夜修正）與按需 AI 修正建議。
-- **Phase 3（U4 / U5 / U6 / F4 / F5）**：`DayPlanTimeline.jsx` 抽離 7 大元件／Hook（`DayPlaceCard`、`useDayTimelineActions`、`DayTabsStrip`、`DayTimelineToolbar`、`DayTransitPanel`、`PlaceAlternativesPanel`、`RainyPlanBBanner`），並抽離 `CostMemberFilterBar` 與 `ExportTabPanel`；建立前後端共用純函式 `cloudflare-worker/lib/sharedPure.js`（`@shared`）；MCP Server 擴充至 **17 工具**；改採 **雙 Cron 多工排程**（`15 0 * * *` 每日推播 + `0 * * * *` 每小時登機前 24h/3h IATA 時區提醒並於每週日 03:00 UTC 共用清理，省下 Free 帳號 Cron 配額）；新增 Playwright E2E 煙霧測試與非阻斷 CI。
-- **Phase 4（多租戶協作實戰加固 · 2026-12-08 ～ 2026-12-09）**：
-  - **一鍵行程邀請連結與三模式分享**：D1 新增 `0006_invite_trip_binding.sql`、`POST /api/v1/trips/:channel/invite-link` 與 `POST /api/v1/invites/accept`；`ShareButton` 升級三模式明確區分（團隊協作邀請／即時唯讀觀看含停用鈕／30 天靜態快照含 `places`）並補齊三語系與 Safari 複製；CI 自動注入 `GOOGLE_CLIENT_ID`。
-  - **三層成員撤銷即時淨化與 SSOT 認證解析**：`TripRoomDO` 新增 `POST /revoke-member`（推播 `member_revoked` 並關閉 `4003`）、`DELETE /members` 保護 `owner_id`；新增 `revokedChannelPurge.js`（9-Store 級聯淨化，保護純本地草稿與擁有者行程）；抽出 `resolveSyncAuthContext()` 統一全站 Token/Cookie 優先序、`/api/v1/channels` 納入 `trips.owner_id` 並回傳 `authRole`、支援 `401` 自動回退 Cookie、`authGuard` 對齊 `legacy_channel`。
-  - **整備中心 R2 附件跨裝置同步與同步去重／日期自癒**：Worker 新增 `GET /api/v1/media?channel=...`，`PackingAndTodoManager` 自動同步 JPEG/PNG/WebP/PDF/GPX 至 R2；`jsonTripImportService` 首次匯入保留原 ID、合併依內容鍵自癒重複項目、3 層優先序日期推導、`resolveDayIndex` 日期優先重算，以及 `DayPlanTimeline` 超界 `dayIndex` 自動歸位自癒。
-  - **統一旅程成員中心 (`TripMembersModal` / `tripMemberService.js`) 與 MCP 規則全面統一**：旅程橫幅新增獨立「👥 成員」中心整合同行旅伴雙軌模型（`members` + `memberProfiles`）、雲端 RBAC 與一鍵邀請，實作防撞名全旅程級聯改名（含 `settlementLogs` 與 `expenses.shares`）、軟移除、全站工作台雙向回寫與公開分享／直播強制剝離 `memberProfiles` 防 Email 外洩；MCP 補齊 `initialize.instructions`、`add_place(date)` 時間序插入與去重、`patch_item(trips)` 修復、消除 D1 `days[].places` 舊快照遮蔽與外部活動秒級連動 `places`；全倉測試擴充至 **56 Suites / 233 Tests** 全綠。
+本文件精簡紀錄 Light Trip Plan 自初期原型至 `v0.5.1` 的核心架構演進里程碑。
 
 ---
 
-## v0.5.0 (Beta) — SSOT 唯一主庫收斂、MCP 秒同步、五大智慧規劃、全景時間軸重構與全棧技術債清償 · 2026-12-03 ～ 2026-12-04
-
-### 0. 架構收斂 (`trips / trip_items` SSOT)、MCP WebSocket 秒同步、資安紅隊加固與技術債清償（TD-01 ～ TD-10）
-- **D1 唯一主庫 SSOT 與 MCP 即時秒同步**：將 `/api/v1/ingest`、`/mcp`、`/api/v1/trips/:channel/ops` 與 Email Workers 全面收斂至 `trips + trip_items`（免新 SQL Migration，淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；舊 `channels` 與 KV 退居一次性唯讀懶遷移）。MCP 寫入／刪除直接向 `TripRoomDO` 廣播精準 `op_applied`；前端 `autoPushSyncService.applyRemoteOps` 強制對齊本機 `boundTripId`、透過 `onGlobalDataOps` 即時更新 `DataContext`（`activities / hotels / tickets`）並原地連動刷新本機 IndexedDB `place_<actId>` 卡片（另含 `visibilitychange` 休眠回前景補齊）。
-- **深度資安與資料完整性修復**：封鎖 `POST /api/v1/auth/magic-link` 的 `redirectOrigin` Open Redirect 釣魚漏洞；`verifyGoogleIdToken` 強制 `GOOGLE_CLIENT_ID` Fail-Closed；修復 `authGuard.js` 新頻道併發雙 `owner` 競態與 KV 搶佔、`auth.js` 邀請碼併發名額外洩、`authAndTripsRoutes.js` `trip_members.trip_id` SQL 欄位修正；離線 `syncOutbox` 完整保留並補送 `deleteOps`；`CostManager` 接入 `calculateSettleUpReport` 外幣小數位與不平衡警示；`d1ApplyTripOps` 升級前置檢核＋單批原子 `db.batch()` CAS；R2 上傳失敗自動刪檔＋每週日 Cron 清理 >1h 孤兒檔。
-- **Worker 18 檔模組化、ESLint 防線與前端 Bundle 瘦身 43.5%**：`d1Storage.js` 拆出 `kvLegacyReplay.js`、`d1SubKeysRepo.js` 與 JSDoc DTO 合約 `types.js`；`package.json` 新增 `lint:worker` 涵蓋全 18 支 Worker 模組；前端對 `CostManager`、`PackingAndTodoManager`、`ExportImportModal`、`TeamAuthModal` 實作 `React.lazy` 並獨立 `recharts` chunk，主入口 `index-*.js` 由 `1,469 KB` 降至 **`829 KB`**（全倉達 **45 Suites / 178 Tests** 100% 通過）。
-- **地點搜尋雙引擎升級與全地圖修復**：`placeSearchService.js` 升級 Photon + Nominatim 雙引擎融合、台灣防誤轉、座標/短網址直解與 OSM `extratags`；`AddPlaceModal` 升級 3 分頁連續新增；修復 `DayPlanTimeline` 全部 `undoManager` `execute:` 卡死 Bug、`CollectionsView` 富資訊氣泡與 `AtlasView` 移除造訪國 (`status: 'excluded'`)。
-
-### 1. 旅程全景時間軸 (`TripTimeline`) 介面重構（Phase 1–3）與 8 項審查修復（B-01 ～ B-08）
-- **連續日曆骨架 (`src/hooks/useTripSchedule.js`)**：改採純 UTC 日期遞增（免疫 DST／時區偏移），自動補齊中間自由日與 `stayingHotels`（續住飯店），內建安全折疊閾值（總跨距 > 45 天或空白 > 7 天折疊為間隔條，防止跨年外站票 DOM 爆炸），並依**絕對日期（`YYYY-MM-DD`）**掛載當日景點杜絕跨趟污染。
-- **滿寬可折疊卡片與登機證航段卡 (`TripCard` / `TripCostPanel` / `FlightItem`)**：移除雙欄模式下壓縮 224px 的左側欄與浮動遮擋徽章，改為「頂部摘要條＋下方滿寬時間軸」並補齊全元件 Dark Mode；`FlightItem` 升級為登機證風格（跨時區真實飛行時長、未填抵達時間絕不捏造 2 小時、紅眼跨夜 `+1` 自動推算、轉機等候膠囊、Inline `⋯` 展開管理列顯示可讀 `tripLabels`）。
-- **雙入口地圖連動與跨分頁整合 (`SplitPlannerView` / `TripTimelineView` / `TripCategoryView` / `HotelStayCard`)**：補齊 `HotelStayCard` `onClick`/`className` 與 Dark Mode；統一傳遞 `(hotel.id, comboKey)` 修復雙入口飯店定位；實作趟次與本日景點地圖聚焦（手機 `< 1024px` 自動切換至地圖視圖）與「每日行程 Day X →」一鍵跳轉。
-- **8 項審查修復與回歸測試 (B-01 ～ B-08)**：修復舊版 `localStorage` 首次點擊「景點」開關無效、紅眼航班無 `arrivalDate` 時長與轉機誤算、關閉篩選誤標「自由日」（改顯「此日項目已篩選隱藏」）、本地搜尋補齊景點名稱、虛擬行程不誤撈全旅程景點、超支顯示真實百分比（如 `150% · 超支`）＋ `Escape` 取消、全景新增 POI 即時刷新與手機自動切地圖；新增 `useTripSchedule.test.js`（4 tests）與 `TripTimeline.test.jsx`（6 tests），全倉達 **42 Suites / 158 Tests** 全綠。
-
-### 2. 後端 Cloudflare Worker 與前端 `DayPlanTimeline` 模組化重構
-- **Cloudflare Worker 15 檔案 ESM 模組化**：將原 5,782 行單體 `cloudflare-worker/worker.js` 精簡為 **258 行**入口與路由分發層（完整保留 `TripRoomDO`、`DailyDigestWorkflow` 與測試具名匯出），拆分為 9 個核心模組（`cloudflare-worker/lib/`：`authGuard.js`、`auth.js`、`d1Storage.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`）與 5 個領域路由／排程模組（`cloudflare-worker/routes/`：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。
-- **`DayPlanTimeline.jsx` 純 UI 子元件抽離**：由 2,654 行精簡至 **2,077 行**，不動核心狀態與 IndexedDB 接線，抽離 4 個純 UI 子元件至 `src/components/trek/timeline/`（`DayWeatherAndHotelHeader.jsx`、`DayReservationsBanner.jsx`、`AddPlaceModal.jsx`、`EditPlaceModal.jsx`）。
-
-### 3. 全棧架構與資安審計 8 項修復（F-01 ～ F-08）與實機缺陷修補
-- **後端 RBAC 與原子併發加固 (F-01 ～ F-03)**：抽出 `cloudflare-worker/lib/authGuard.js` 落實 `role === "user"` Fail-Closed（`allowedChannels: []`），全數 12 條傳統路由與 `mcpHandler.js` 切換至 `checkTripMemberAccess` 並檢查 `channels` 表防搶佔；`d1ApplyTripOps` 重寫為條件式原子 SQL CAS（`WHERE version = ?` / `INSERT OR IGNORE`、`RETURNING revision`、`MAX_OPS_PER_BATCH = 80`）；`d1Hybrid.test.mjs` 擴充至 21 項整合測試。
-- **前端 409 衝突與離線佇列閉環 (F-04 / F-05)**：`autoPushSyncService.js` 與 `TrekHeader.jsx` 納入 `STORES.TRIPS` 追蹤 `_remoteVersion`/`baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線失敗自動入列 `syncOutbox`（新增 `autoPushSyncService.test.js` 3 tests）。
-- **CI/CD 與 SCA 加固 (F-06 / F-08)**：`.github/workflows/deploy.yml` 設 `cancel-in-progress: false` 並新增部署後 `/api/v1/health` 冒煙檢查；補齊 D1 Time Travel 復原 SOP；升級 `qs@6.17.1` 使 `npm audit --omit=dev --audit-level=moderate` 達 **0 vulnerabilities**。
-- **實機操作缺陷修復**：修復 Day 3 活動未自動轉入時間軸（`jsonTripImportService.js` 逐日檢查＋`DayPlanTimeline` 一鍵「同步本日 / 整趟全部同步」）、修復地圖搜尋加入錯誤天數（`useLocalStorage.js` 新增 `queueMicrotask` `treklite:ls-sync` 同分頁即時同步＋`useLocalStorage.test.jsx`）、清除殘留 `v4.0` 字串、修復 `PackingAndTodoManager` 讀錯 `isPacked` 與 `routeService` 空座標過濾。
-
-### 4. 五大智慧規劃核心功能（#1 / #2 / #3 / #4 / #8）
-- **#1 停留時間與骨牌式時間軸重算**：新增 `src/utils/placeDurationCascade.js` 與測試，於 `DayPlanTimeline.jsx` 加入 `durationMin` 快選、工具列「⏱️ 依停留重算」（鎖定點不動並重置錨點、支援 `Ctrl+Z`）、編輯時間可選順延後續站點，並升級 `isTransferTight` 納入停留耗時與可捲動暗色編輯 Modal。
-- **#2 雨天備案 Plan B ＋ 旅伴投票**：新增 `src/utils/placeAlternatives.js` 與測試，於景點卡片支援折疊式 Plan B 清單、依帳號/裝置去重 👍 投票與「⇄ 切換為主行程」一鍵對調。
-- **#3 貼文章／URL AI 批次抽景點**：Worker 新增 `POST /api/v1/ai/extract-places`（逐跳 `redirect: "manual"` SSRF 防護、200 KB 串流截斷、Workers AI 萃取上限 25 筆），前端新增 `aiPlaceExtractService.js`（1100ms Nominatim 節流＋取消鈕）與 `AiPlaceExtractorPanel.jsx` 嵌入 `ExportImportModal` 與 `CollectionsView`。
-- **#4 景點營業時間＆公休日預警**：新增 `src/services/places/openingHoursService.js` 與測試，雙態相容既有 OSM `opening_hours` 字串、支援 `24/7` 與跨夜營業（`18:00–02:00`）、免費 Overpass 查詢（7 天快取）與純離線黃/紅燈預警。
-- **#8 天氣穿搭建議連動行李 ＋ 周遊券回本計算機**：`weatherService.js` 補回傳 `wmoCode`，新增 `outfitAdvisorService.js` 與天氣徽章點擊展開穿搭卡（一鍵去重寫入 `packingRepo`）；新增 `TransitPassCalculator.jsx` 嵌入 `CostManager.jsx`，並修復 `CostManager` 既有行內預算儲存雙參數 Bug 與 `jsonTripImportService.js` 匯入匯出欄位保留。
+## `v0.5.1` — 混合地圖防爆強化、擁有者命名空間與成員中心（2026-12）
+- **前端零 Google Key ＋ Pay-as-you-go 按需代理**：
+  - 將 `TripMap.jsx` 升級為免 Key **MapLibre GL**（複用內嵌 Esri / OSM 樣式＋`style.load`/`ResizeObserver` 防卡死），並全面清空 `deploy.yml` 前端 `VITE_GOOGLE_MAPS_API_KEY`。
+  - 新增 Cloudflare Worker `mapsProxyRoutes.js`（`GOOGLE_MAPS_SERVER_KEY`），實作按需 Places Pro 搜尋、Places Enterprise 單點營業與獨立 `googleRating` 富化、Routes Transit 單段日本轉乘與車資估算，搭配 Edge Cache ＋ D1 月／日雙層 **Fail-Closed** 配額護欄與 `/api/v1/maps/quota`。
+- **擁有者命名空間與歸屬區分**：
+  - 新建／首次綁定雲端頻道採用 `<ownerSlug>-<tripSlug>`，保留既有歷史頻道零破壞；Master Token + `ltp_session` Cookie 自動歸屬 `trips.owner_id` ＋ `trip_members(owner)`。
+  - `/api/v1/channels?meta=true`、`TripSwitcher`、`TrekHeader` 與 MCP `list_channels` 全面支援擁有者與角色辨識（不洩漏 Email）。
+- **整合式旅遊成員中心與多租戶穩定性**：
+  - 推出 `TripMembersModal` 整合本機旅伴與雲端 RBAC，支援更名跨 6 表聯動、軟移除與公開分享隱私剝離。
+  - 實作 Durable Objects 撤權即時清除快取、R2 附件同步、JSON 匯入去重、三種分享模式（靜態快照／即時直播／邀請碼共編）。
+- **MCP 統一排程規則與時間軸自癒**：
+  - `d1Storage` 移除 `days[].places` 冗餘快照；MCP `add_place(date)` 依時間自動排序、活動↔景點雙向連動、`initialize.instructions` 規範化。
+  - 精簡 Worker Cron Triggers 為 2 組符合 Cloudflare Free Plan 上限；全套測試擴增至 **57 套 / 243 項**。
 
 ---
 
-## v0.4.2 (Beta) — 旅程與雲端頻道 1:1 自動綁定、雲端旅程探索與 8 項競態安全加固 · 2026-12-03
-
-- **旅程與頻道 1:1 自動綁定 (`Trip.syncChannel` + `channelSlug.js`)**：新建旅程預設勾選同步並自動依城市／英文／年份推導可編輯頻道代碼（自動 `-2` 去重）；既有主旅程首次升級無感繼承原頻道；切換旅程即時切換頂部雲端膠囊、Auto-Push、Durable Objects WS 與 `TeamAuthModal` RBAC 頻道。
-- **純本地草稿安全隔離與 8 項紅隊防線 (R-01 ～ R-08)**：未綁定草稿暫停 Auto-Push／WS 並顯示「本地模式」膠囊（一鍵開啟同步）；`App.jsx` 開頁自動拉取略過草稿；`autoPushSyncService` 綁定不可變 `tripId + channel` 過濾跨旅程事件；`TrekHeader` WS 拉取防切換競態；複製旅程與分享副本強制清空 `syncChannel`。
-- **「☁️ 雲端其他旅程」一鍵拉取與 `GET /api/v1/channels?meta=true`**：後端以 SQLite 原生 `json_extract` 聯集查詢 `channels` 與 `trips` 兩表並嚴格依 `admin` / `subkey` / `user` 過濾權限；前端 `TripSwitcher` 展開自動按需掃描（60 秒快取），點擊以 `merge + new + withRemoteSyncGuard` 安全拉取。
-- **MCP `list_channels` 子金鑰安全過濾與測試擴充**：支援子金鑰於 Cloudflare MCP Portal 呼叫 `list_channels` 僅回傳已授權頻道；全倉測試擴充至 **34 Suites / 128 Tests**、OpenAPI 升級至 `0.4.2`。
+## `v0.5.0` — 旅程智慧化與深度模組拆分
+- 推出 **營業時間與公休日離線預警**（支援多時段午休、跨夜營業與 OSM 查詢）、**雨天 Plan B 批次切換**、**停留時間骨牌順延**、**行程健檢** 與 **公路旅行排程模式**。
+- 完成 `DayPlanTimeline` 模組拆分（`DayPlaceCard`、`DayTransitPanel`、`EditPlaceModal`、`useDayTimelineActions`），導入三語系預載零閃爍與 `lazyWithRetry` 首屏防白屏。
 
 ---
 
-## v0.4.1 (Beta) — Cloudflare 11 Bindings、Workers AI 機票解析、整合帳號選單與完整三語 i18n · 2026-12-03
-
-### Cloudflare 11 Bindings 全棧升級（100% 相容 Free Plan）
-- **Version Metadata (`CF_VERSION_METADATA`)**：自動注入真實部署 `id` / `timestamp` 至 `/api/v1/health` (`workerDeployment`)，並於頂部雲端狀態面板即時顯示 `Worker v0.4.1 · #<shortId>`。
-- **原生雙級 Rate Limiters (`AUTH_RATE_LIMITER` 20/60s + `API_RATE_LIMITER` 120/60s)**：保護登入端點（明確豁免唯讀 `GET /api/v1/auth/me` 防辦公室 NAT 誤殺）與 `/api/v1/ai/*`、`/mcp`（依 `userId || keyId || ip` 分桶），未綁定時優雅回退並於超限回傳標準 `429` + `Retry-After: 60`。
-- **Cloudflare Workflows (`DailyDigestWorkflow`)**：`scheduled()` 優先派發耐久型批次推播（每步處理 5 頻道 + 3 次指數退避重試 + `cron_runs` 冪等防重 + 安全吞掉 `10405` 重複 ID）；新增 `GET /api/v1/workflows/digest/:id` 與 `POST /api/v1/notify/test?async=true`（CI 條件開關 `ENABLE_WORKFLOWS=true`）。
-- **AI Search (`TRIP_SEARCH` · 條件開關 `AI_SEARCH_INSTANCE_NAME`)**：新增 `POST /api/v1/ai/search`、`/api/v1/ai/chat` `includeDocs` 檢索增強與 MCP 第 13 組工具 **`search_trip_docs`**，強制於後端鎖定 `filters: { type: "eq", key: "folder", value: "media/<channel>/" }` 杜絕跨團資料外洩；前端 `AiAssistantDrawer` 新增「📎 同步檢索本行程憑證與日誌」開關與來源晶片。
-- **部署與測試加固**：`wrangler.toml` 升級 `compatibility_date = "2026-03-27"` 並加上 `deploy.yml` `--keep-vars`；`vite.config.js` 加入 Vitest 專用 `cloudflare:workers` mock alias；`d1Hybrid.test.mjs` 擴充至 18 項整合測試（全倉 **33 Suites / 122 Tests** 通過），OpenAPI 同步升級至 `0.4.1`（31 個端點）。
-
-### 票券 PDF 智慧解析、整合帳號選單與三語收尾
-- **PDF 雙層解析升級**：改用 Vite 本地打包 `pdf.worker.min.mjs?url` 解決跨網域 Worker 錯誤，修正 `check-in` 誤判飯店與多語日期／機場 Regex，並串接 Workers AI `/api/v1/ai/parse-booking` 與審核視窗欄位微調。
-- **整合式「帳號與雲端」選單**：將團隊登入（`TeamAuthModal`）與 Google Drive & 日曆漸進授權合併為單一下拉入口，自動帶入 Gmail `hint` 並提供精準登出選項；補齊 `ShareButton` Live Share 連結與 `?live=&ch=` 唯讀即時觀看橫幅。
-- **地圖搜尋與全站三語 i18n 補齊**：關閉地圖搜尋氣泡自動清除臨時標記；補齊 `ExportImportModal` 全部 6 個分頁與系統狀態視窗之繁中／英／日三語 JSON 翻譯（`locales.test.js` 100% 對齊）。
+## `v0.4.x` — Cloudflare 全棧邊緣引擎與多租戶 RBAC
+- 儲存引擎升級為 **D1 SQLite 正規化主庫 (`trips` / `trip_items`) ＋ KV 快照 ＋ R2 媒體 ＋ Durable Objects 即時協作室 ＋ Workflows 每日推播 ＋ Workers AI / AI Search**。
+- 建立多租戶帳號認證（Google OAuth / Magic Link / 邀請碼 / HttpOnly Session Cookie）與 `authGuard.js` Fail-Closed 授權守門員。
+- 導入原生 **MCP Server (`POST /mcp`, JSON-RPC 2.0)** 與多語系（繁中／英文／日文）。
 
 ---
 
-## v0.4.0 (Beta) — 多租戶即時協作架構升級 (Phase 1 ～ 4)、標準三語 i18n、全地圖搜尋與時間順序防呆 · 2026-12-02
-
-全面升級至支援 **100+ 成員與 20 人並發即時編輯／同步觀看** 的 Cloudflare 全棧多租戶架構（6 Bindings + 5 D1 Migrations），並同步完成前端國際化、全地圖搜尋與行程時間排序防呆：
-
-### Phase 4：多租戶身分認證、邀請碼控管與 `trip_members` RBAC
-- **D1 Migration `0005_multi_tenant_auth.sql`**：新增 `users`、`invite_codes`、`auth_sessions`、`trip_members` 四張表與索引。
-- **Google OAuth (Web Crypto RS256 JWKS) + Resend Email Magic Link**：新增 `/api/v1/auth/google`（Edge 快取 Google JWKS 6 小時）、`/api/v1/auth/magic-link`（Turnstile + 15 分鐘 2 封速率限制）與 `/api/v1/auth/magic-link/verify`（原子單次核銷、重放回 `401`），核發 First-Party `HttpOnly; Secure; SameSite=Lax` Session Cookie (`ltp_session`) 與 HS256 JWT，100% 向下相容 Master Token 與 Sub-Keys。
-- **邀請碼、RBAC 與個人全域隔離**：新增 `/api/v1/invites`、`/api/v1/trips/:channel/members`（`owner` / `editor` / `viewer`）並套用於 `/trips/:channel/ops` 與 `/live-share`；新增 `/api/v1/user/global` 嚴格依 `user_id` 隔離個人全域資料。
-- **Cron 批次保護**：設定 `MAX_CRON_CHANNELS_PER_RUN = 20` 防止大量頻道逾時，每週排程同步清理過期 `auth_sessions`。
-
-### Phase 3：Durable Objects 即時協作、唯讀同步觀看與 800ms Auto-Push
-- **`TripRoomDO` 即時協作升級**：新增 `setWebSocketAutoResponse("ping", "pong")` 零喚醒心跳、防休眠 `serializeAttachment` 成員 Presence 與編輯欄位軟鎖 (`focus`)。
-- **唯讀即時觀看（後端隱私剝離）**：新增 `POST /api/v1/trips/:channel/live-share`、`GET /api/v1/realtime/viewer-ticket` 與 `GET /api/v1/trips/:channel/live-ops`，後端強制剝離費用與預算欄位。
-- **前端 800ms 自動推送 (`autoPushSyncService.js`)**：於 `db/index.js` 單點派發 `treklite:local-mutation` 並以 `withRemoteSyncGuard()` 防止遠端回寫死循環，內建 Local Dirty Guard 保護未推送變更，整合至 `TrekHeader.jsx`。
-
-### Phase 2：D1 項目列正規化 (`trip_items`) 與 20 人零衝突併發
-- **D1 Migration `0004_item_rows_v4.sql`**：新增 `trips`、`trip_items`、`user_global_items` 三張正規化表。
-- **列級 CAS 端點 (`GET / PATCH /api/v1/trips/:channel/ops`)**：透過 `db.batch()` 從舊版 `channels` 單格 JSON 原子懶遷移至項目列，徹底突破 900KB 上限並實現 20 人同時編輯不同景點零 `409` 互蓋。
-
-### Phase 1：AI Gateway、配額安全防護、Traces 與 Analytics Engine
-- **AI Gateway (`default`) + 自動直連回退**：Workers AI 優先經 Cloudflare AI Gateway 路由，異常時無縫回退直連；新增 `0003_phase1_quotas.sql` (`ai_user_daily_usage`) 實施每戶每日 AI 額度控管，並修正 Workers AI 回應之 `\'` 跳脫與預解析物件處理。
-- **R2 頻道配額與 CORS 加固**：R2 強制每頻道 `50 MB` 上限（超限回 `413`）；僅對白名單精確來源回傳 `Access-Control-Allow-Credentials: true`。
-- **可觀測性與遙測**：啟用 `[observability.traces]`（`head_sampling_rate = 0.1`）與 Workers Analytics Engine（Dataset `light_trip_metrics` / Binding `ANALYTICS`，CI 條件開關 `ENABLE_ANALYTICS_ENGINE=true`）。
-
-### 前端體驗升級：標準三語 i18n、全地圖搜尋與時間順序防呆
-- **業界標準 JSON 三語系重構 (`src/i18n/locales/zh-TW.json` / `en.json` / `ja.json`)**：10 個核心元件全面改用 `t('namespace.key', params)`，同步更新 `document.documentElement.lang`，並新增 `locales.test.js` 守門（100% Key 與佔位符對齊）；順手修復 `VacayView.jsx` 之 `sug.totalDaysOff` 顯示錯漏與 AI 模型下拉選單名稱。
-- **全地圖通用地點搜尋 (`MapPlaceSearchBox.jsx`)**：統一接入 4 大地圖視圖（`MapLibreView`、`CollectionsView`、`AtlasView`、`TripMap`），支援 OSM Nominatim 即時搜尋定位。
-- **行程時間順序防呆 (`placeTimeSort.js` + `DayPlanTimeline.jsx`)**：工具列新增「依時間排序」按鈕（支援 `Ctrl+Z` 復原）、`⚠️ 時間順序倒掛` 警示膠囊可直接點擊一鍵排順、「修改景點資訊」補上預計時間 (`HH:mm`) 欄位；跨天移動、修改時間、JSON 合併匯入與 AI 新增景點皆自動依時間插入正確順位，2-opt 最佳化產生倒掛時亦主動提示。
+## `v0.3.x` — 五大工作區整合與開源地圖轉型
+- 擴充五大工作區：`My Trips`、`Vacay`（特休試算）、`Atlas`（旅遊足跡）、`Collections`（靈感口袋庫）、`Journey`（旅遊日誌）。
+- 每日地圖導入免 Token **MapLibre GL**、**Photon + Nominatim** 融合搜尋、**OSRM** 道路路線與 **Transitous** 大眾運輸，奠定離線優先 PWA 架構。
 
 ---
 
-## v0.3.1 (Beta) — TREK 空間介面重構、頁腳版本檢查與 Workers Free 深度優化 · 2026-12-01
-
-### UI/UX 與空間導覽升級（方案 A 混合版）
-- **單一亮色全域頂部導覽列 (`TrekHeader.jsx` + `TripSwitcher.jsx`)**：將 5 大全域入口（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`）置於頂部置中膠囊，抽出獨立 `TripSwitcher.jsx` 並於 `My Trips` 內與 4 大工作台合併成單一情境列，釋放垂直視野。
-- **4 大全頁空間視圖取代舊彈窗**：`VacayView.jsx`（12 個月週一起始互動日曆＋浮動筆刷列）、`AtlasView.jsx`（Esri 淺灰免費世界地圖＋頂部搜尋膠囊＋底部毛玻璃 HUD）、`CollectionsView.jsx`（三欄式口袋庫＋Esri 街圖）、`JourneyView.jsx`（大片封面 Hero Banner＋`ALL JOURNEYS` 卡片牆）。
-- **頁腳靜態編譯版本檢查 (`BuildFooter.jsx` + `dist/version.json`)**：編譯期注入 Git Short SHA 與時間戳並輸出不被 SW precache 的 `version.json`，即時確認是否為最新靜態版本並支援一鍵清除 PWA 快取重整。
-- **深色模式與紅隊加固**：補齊半透明亮色元件之 `html[data-theme="dark"]` 樣式、修正唯讀分享 (`?view=`) 強制離開個人全域 Hub、修正 `CollectionsView` 無座標點 Null Island `[0, 0]` 錯判與 `VacayView` 多日假重複疊加防呆，並清除 3 個已淘汰舊彈窗死碼。
-
-### Cloudflare Workers Free Tier 規格優化與 OpenAPI 3.1 同步
-- **`POST /api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用**：將 D1 查詢由 50 次降至 1 次 Subrequest，大幅降低 10ms CPU 消耗；`GET /api/v1/media/:id` 新增 `ETag` / `304 Not Modified`。
-- **雙 Cron Triggers (`15 0 * * *` + `0 3 * * SUN`)**：每週日 11:00 TW 自動批次清理 D1 過期 `idempotency_keys`、`ws_tickets`、`ai_daily_usage` 與 `cron_runs`。
-- **安全上限與 Edge Cache**：`MAX_PAYLOAD_BYTES` 調高至 **`900 KB`**（精準 UTF-8 位元組檢查）、`AI_DAILY_LIMIT` 預設調高至 **`50` 次/日**、短網址 (`24h`) 與航班查詢 (`5m`) 啟用免費 `caches.default` Edge Cache（採用真實 Worker Origin），並同步補全 `/api/v1/openapi.json` 至 **`2.5.0`** 全部端點。
-
----
-
-## v0.3.0 (Beta) — TREK 全方位對標升級 (T1 ～ T3 · IndexedDB v5) · 2026-12-01
-
-### T3 梯次：世界足跡與旅途回憶錄
-- **🗺️ Atlas 世界足跡統計 (`AtlasModal.jsx` + `atlasStatsService.js`)**：利用 7,917 離線機場庫自動計算總飛行公里數、繞地球圈數、造訪國家／機場、總出國天數與最常搭航空，支援願望清單 (`atlasBucket`) 與 `_global` 雲端同步。
-- **📔 Journey 旅途日誌與回憶錄 PDF (`JourneyView.jsx` + `TripBrochureModal.jsx`)**：新增「行程工作台 → 旅途日誌」分頁與 A4 PDF 日誌章節；照片永久存不可變 `r2Id` 並透過 Worker **`POST /api/v1/media/sign-batch`** 自動續簽 24h URL（無 R2 自動回退離線壓縮 Base64）。
-
-### T2 梯次：智慧規劃、特休連假與輕量 MCP Server
-- **🤖 內建 AI 旅遊規劃助手 (`AiAssistantDrawer.jsx` + `POST /api/v1/ai/chat`)**：支援 Workers AI（免 Key）＋ BYOK（Gemini / OpenAI），所有修改必經 **Apply / Discard 確認卡片**並保留 15 分鐘一鍵復原。
-- **🗓️ Vacay 特休假與連假規劃器 (`VacayModal.jsx` + `holidayService.js`)**：內建 **台灣 2025–2027 國定假日與補假表**（100% 離線）＋ Nager.Date 日本／多國假日，自動推薦「請 X 休 Y」連假並一鍵轉建旅程。
-- **🔌 Worker 輕量 MCP Server (`POST /mcp` + `cloudflare-worker/lib/mcpHandler.js`)**：標準 JSON-RPC 2.0 Streamable HTTP，提供 12 核心 Tools，納入 `429` 限流與 Sub-Key 權限／頻道隔離。
-
-### T1 梯次：出遊實用核心
-- **IndexedDB v4 → v5（19 → 23 Stores）與 `_global` 頻道隔離**：新增 `collections`、`journalEntries`、`vacayLeaves`、`atlasBucket`；`deleteTrip` 級聯清理日誌並解除特休綁定；Worker 擴充 `ALLOWED_ITEM_TYPES` 並使 Cron 排除 `_global`。
-- **地圖 7 分類探索周邊 ＋ TSP 跨鎖定槽位最佳化**：`MapLibreView.jsx` 支援一鍵存入口袋庫；`tspService.js` 支援跨鎖定節點交換以降低真實總距離。
-- **📌 Collections 口袋景點庫 ＋ 📱 手機版 5 格底部導覽列**：獨立跨旅程收藏庫（`React.lazy`）與適配 iOS safe-area 之單手底部列。
-
----
-
-## v0.2.4 (Beta) — Cloudflare 全棧升級 (Phase CF-1 ～ CF-4) · 2026-11-30
-
-全階段採**專案專屬單層子網域**（`trip` / `trip-api` / `trip-in` / `trip-mail`）與 **CI 條件式綁定**（未設定時自動降級，完全相容 Cloudflare Free Plan）。
-
-### Phase CF-4：Durable Objects 即時廣播室 ＋ Turnstile 公開分享防護
-- **Durable Objects (`TripRoomDO`)**：採用 SQLite-backed (`new_sqlite_classes`) 與 Hibernatable WebSockets (`ctx.acceptWebSocket`) 達成待機零耗時即時推播；前端先透過 `POST /api/v1/realtime/ticket` 申請 60 秒一次性 D1 票券，再以 `GET /api/v1/realtime?ticket=` 核銷升級（防重放、不在 URL 暴露長效密鑰）。
-- **即時在線人數與無聲自動拉取**：D1 / KV / Email 寫入後自動廣播 `revision_bumped`；頂部同步膠囊即時顯示 `N 在線` 並背景拉取最新版本。
-- **Cloudflare Turnstile 防護**：於 `POST /share` 支援選配 `TURNSTILE_SECRET_KEY` 驗證匿名請求；攜帶有效 API Bearer Token 或 `SHARE_SECRET_TOKEN` 自動放行。
-- **CI 條件式開關**：`.github/workflows/deploy.yml` 新增 `ENABLE_DURABLE_OBJECTS=true` 條件注入。
-
-### Phase CF-3：Email Workers 防偽收信 ＋ Cloudflare Pages 雙軌主站
-- **零依賴 MIME 解析器 (`cloudflare-worker/lib/mimeParser.js`)**：支援 RFC 2047 UTF-8 Base64 / Quoted-Printable 主旨解碼、`multipart` 擷取與 `+` 子地址／主旨 `[channel]` 頻道路由。
-- **三重防偽收信 (`worker.email`)**：`ALLOWED_EMAIL_SENDERS` Fail-Closed 白名單 + `Authentication-Results` (`dkim=pass` / `spf=pass`) + 選配 `EMAIL_INGEST_PIN`；解析後自動寫入 D1 並由 Resend 回寄確認信。
-- **雙軌主站路徑 (`vite.config.js`)**：透過 `VITE_BASE_PATH` 同時支援 Cloudflare Pages (`/` · `trip.<domain>`) 與 GitHub Pages (`/light-trip-plan/`)。
-
-### Phase CF-2：R2 HMAC 簽名媒體儲存 ＋ Workers AI 免 Key 收據／訂房辨識
-- **R2 媒體憑證 (`/api/v1/media`)**：支援 MIME 白名單與 ≤ 10MB 上傳，以 Web Crypto HMAC-SHA256 簽發 24 小時簽名 URL；`DayPlanTimeline.jsx` 偵測 `r2Bound: true` 自動走 R2，否則無縫回退 Base64。
-- **Workers AI (`/api/v1/ai/parse-receipt` & `/api/v1/ai/parse-booking`)**：內建 D1 `ai_daily_usage` 每日額度保護（觸頂回 `429`）；`CostManager.jsx` 新增「☁️ Workers AI（免填 Key）」選項並保留 BYOK Gemini / OpenAI 備援。
-- **CI 條件式開關**：新增 `TRIPS_R2_BUCKET_NAME` 與 `ENABLE_WORKERS_AI=true`。
-
-### Phase CF-1：Observability ＋ D1 擴充表 ＋ Cron 雙軌每日推播
-- **D1 Migration `0002_ops_and_media.sql`**：新增 `cron_runs`、`ai_daily_usage`、`media_files`、`ws_tickets` 四張擴充表。
-- **Worker Observability & Cron (`15 0 * * *`)**：每日 08:15 台灣時間讀取 D1 活躍頻道，依 `cron_runs` 去重後並行發送 **LINE Messaging API** 與 **Resend HTML 卡片信**，並順手清理過期冪等鍵與 WS 票券。
-- **即時測試端點**：新增 Master 專用 `POST /api/v1/notify/test?channel=&dryRun=true|false`。
-
----
-
-## v0.2.2 (Beta) — Hybrid D1 + KV 強一致同步與高質感 UI/UX 升級 · 2026-11-29
-
-- **Cloudflare D1 Hybrid 引擎 (`0001_init.sql`)**：`/api/v1/*` 寫入改走 D1 SQLite ACID 交易與 `If-Match` 樂觀併發控制；未綁定 D1 時自動回退 KV（並修正同毫秒單調排序鍵 `nextMonotonicInboxKey`），既有 KV 頻道於首次存取自動懶遷移至 D1。
-- **前端同步引擎感知 UI**：頂部狀態膠囊與匯出設定頁自動偵測線上 Worker 實際引擎（`D1 強一致` / `KV`），並透過 `treklite:sync-revision-updated` 事件即時同步全站 `vN` 版本號。
-- **UI/UX 深度打磨**：全站三語星期與週末色標、換宿提醒、景點時間緊湊／倒掛預警、全螢幕計程車地址卡、`CostManager` 行內預算編輯與雙分頁簡化，以及 Google Auth `localStorage` 持久化自動續期。
-- **測試強化**：將 `cloudflare-worker/test/d1Hybrid.test.mjs` 納入 Vitest 真實 `node:sqlite` 整合測試套件。
-
----
-
-## v0.2.1 (Beta) — 外部認證 API、大眾運輸路線與離線核心 · 2026-11-27
-
-- **Cloudflare Worker REST API**：提供 `/api/v1/ingest`（`POST`/`PUT`/`PATCH`/`DELETE`）、單筆 Tombstone 刪除、`?dryRun=true`、`X-Idempotency-Key` 冪等防重、`/api/v1/keys` 分權子金鑰、`/api/v1/export`（`ics`/`gpx`/`csv`/`json`）與 `/api/v1/openapi.json`（OpenAPI 3.1）。
-- **行程與地圖核心**：IndexedDB v4（19 Stores）離線優先儲存、MapLibre 3D 向量圖資、逐段 OSRM / Transitous 大眾運輸 / 2-opt TSP 路徑最佳化、GPX 坡度與走廊 POI、7,917+ 全球離線機場時區庫。
+## `v0.1.x` – `v0.2.x` — 離線機票與旅程管理原型
+- 建立 React + Vite + IndexedDB 本地機票／住宿／活動管理、PDF／JSON 匯入、Google Drive 備份與基礎航班查詢代理。

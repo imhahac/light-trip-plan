@@ -1,269 +1,83 @@
-# Cloudflare Worker 全棧架構 (v0.5.1 Beta · 11 Bindings + Multi-Tenant Auth + MCP) — 部署與驗證手冊
+# ☁️ Cloudflare 全棧部署指南 (`v0.5.1`)
 
-> 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
-
-### 架構分工（v0.5.1 全棧 11 Bindings 條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證、行程邀請綁定與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（6 份 Migrations：`0001` ～ `0006`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
-- **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
-- **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、D1 寫入失敗自動刪除 R2 防孤兒檔、每週 Cron 自動清理超過 1 小時之無索引孤兒檔、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用與 `ETag` / `304 Not Modified`。
-- **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
-- **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
-- **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
-- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：內建 **17 組旅遊 MCP Tools**（含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
-
-### CI/CD 自動化部署與條件式綁定流程
-
-```mermaid
-flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (56 Suites / 233 Tests) + build"]
-    Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
-    Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
-    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
-    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0006)"]
-    Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署模組化 Worker v0.5.1 (--keep-vars) + /api/v1/health 冒煙檢查"]
-```
-
-本手冊提供兩條部署路徑：
-- **路徑 A：GitHub Actions 自動化部署 (推薦)** — 透過 `.github/workflows/deploy.yml` 通過 CI 門禁後自動注入 KV ID、執行 `--dry-run` 驗證並發布。
-- **路徑 B：Cloudflare Dashboard / Wrangler CLI 手動部署** — 直接在網頁或本機終端機操作，適合快速測試或排錯。
+本指南說明如何將 Light Trip Plan 後端 Worker（`flight-api-proxy`）與全套 Cloudflare 免費方案服務（D1、R2、KV、Durable Objects、Workers AI、Workflows、AI Search）部署上線，並設定 **Pay-as-you-go 零帳單防爆版 Google Maps 代理**。
 
 ---
 
-## 共通步驟 1：建立 KV Namespace (不論哪種路徑皆必備)
+## 1. Cloudflare 資源綁定清單
 
-1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com)。
-2. 於左側選單選擇 **Workers & Pages** → **KV**。
-3. 點擊 **Create a namespace**。
-4. **Name**：輸入 `SHARED_TRIPS`（或自訂易辨識名稱）。
-5. **複製 Namespace ID**（32 位十六進位字串，例如 `a1b2c3d4e5f67890123456789abcdef0`）。
-
----
-
-## 共通步驟 1.5：建立 D1 資料庫（推薦，啟用 Hybrid 強一致模式）
-
-1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com)。
-2. 左側選單選擇 **Workers & Pages** → **D1 SQL Database** → 點擊 **Create**。
-3. **Database name**：輸入 `light-trip-plan-db`；**Location**：建議選擇 **Asia-Pacific (APAC)**。
-4. 建立完成後複製 **Database ID**（UUID 格式），稍後填入 GitHub Variable `TRIPS_D1_DATABASE_ID`。
+| 服務 | Binding 名稱 | 用途 | Free Plan 注意事項 |
+| :--- | :--- | :--- | :--- |
+| **D1 SQLite** | `TRIPS_DB` | 強一致主庫（`trips` / `trip_items` / `users` / `trip_members` / `sub_keys` / `maps_quota_usage`） | 建議建於 APAC 區；CI 自動套用 `migrations/` |
+| **KV Namespace** | `SHARED_TRIPS` | `/share/:uuid` 30 天唯讀分享快照與無 D1 時之回退儲存 | 每日寫入上限 1,000 次（Google Maps 快取已改走 Edge Cache 不耗 KV） |
+| **R2 Bucket** | `TRIP_MEDIA` | 行程附件、票券 PDF 與照片原檔儲存 | 10 GB 免費儲存、零流出費 |
+| **Durable Objects** | `TRIP_ROOMS` | 即時協作室 WebSocket 推播、在線人數、撤權淨空通知 | SQLite-backed DO 相容 Free Plan |
+| **Workers AI** | `AI` | AI 旅遊顧問與行程解析 | 搭配 AI Gateway 監控用量 |
+| **AI Search** | `TRIP_SEARCH` | R2 票券與行程文件語意檢索（選配） | 需先於 Dashboard 建立實例 |
+| **Workflows** | `DIGEST_WORKFLOW` | 每日行程推播耐久任務（LINE / Resend） | 選配啟用 |
+| **Rate Limiters** | `AUTH_RATE_LIMITER` / `API_RATE_LIMITER` | 邊緣雙級限流（Auth 20/60s、API 120/60s） | 內建於 `wrangler.toml` |
+| **Cron Triggers** | `[triggers]` | 每日 08:15 TW 推播 (`15 0 * * *`) ＋ 每小時登機提醒暨週日清理 (`0 * * * *`) | 精簡為 **2 組**，符合帳號 5 Cron Free 上限 |
 
 ---
 
-## 共通步驟 2：設定 Worker 機密與環境變數 (Cloudflare 端)
+## 2. `wrangler.toml` 關鍵設計
 
-> ⚠️ **重要提醒**：`.github/workflows/deploy.yml` 僅負責將程式碼與條件式資源綁定（KV / D1 / R2 / AI / Durable Objects）部署至 Cloudflare，**不會**自動把 GitHub Secrets 同步為 Worker Secrets。請務必在 **Cloudflare Dashboard → 您的 Worker (`flight-api-proxy`) → Settings → Variables and Secrets**（或本機執行 `wrangler secret put`）設定以下變數：
-
-| 變數名稱 | 類型 | 必填 | 說明 |
-| :--- | :--- | :---: | :--- |
-| `API_SECRET_TOKEN` | **Secret** | 🟢 啟用 `/api/v1/*` 必備 | Master API Key，供外部 cURL / AI Agent / 自動化腳本存取 `/api/v1/*`。支援**逗號分隔多把金鑰**（如 `key_new,key_old`）以實現零停機輪替。 |
-| `JWT_SECRET` | **Secret** | 🟢 啟用多租戶強烈建議 | 獨立 HS256 Session JWT 簽章密鑰（避免與 `API_SECRET_TOKEN` 耦合，輪替主金鑰不登出用戶；可於 `/api/v1/health` 檢核 `jwtSecretIsolated: true`）。 |
-| `GOOGLE_CLIENT_ID` | Variable / Secret | 🟢 啟用 Google 登入必備 | Google OAuth Web Client ID（Fail-Closed 驗證 `aud`，未設定時 `/api/v1/auth/google` 一律拒絕）。 |
-| `ALLOWED_ORIGINS` | Variable | ⚪ 選填 (強烈建議自訂網域時設定) | CORS 與 Magic Link `redirectOrigin` 白名單（逗號分隔，防釣魚轉址）。未設定時預設為 `https://trip.imcloud.dev,https://imhahac.github.io,http://localhost:5173,http://127.0.0.1:5173`。 |
-| `SHARE_SECRET_TOKEN` | **Secret** | ⚪ 選填 | 若設定，則 `POST /share` 必須攜帶 `Authorization: Bearer` 或 `X-API-Key` 才允許建立公開快照；若 `API_SECRET_TOKEN` 未設定，亦會回退使用此值。 |
-| `REQUIRE_PROXY_AUTH` | Variable | ⚪ 選填 | 設為 `"true"` 時，付費航班查詢代理（`/?api=aviationstack\|airlabs`）強制要求驗證 API 金鑰以防額度遭盜用；`?api=unshorten` 仍維持公開並受 SSRF 保護。預設不要求。 |
-| `AVIATIONSTACK_API_KEY` | **Secret** | ⚪ 選填 | AviationStack 航班查詢 API 金鑰（用於 `/?api=aviationstack`）。 |
-| `AIRLABS_API_KEY` | **Secret** | ⚪ 選填 | AirLabs 航班查詢 API 金鑰（用於 `/?api=airlabs`）。 |
-
-若使用 Wrangler CLI 設定機密：
-```bash
-cd cloudflare-worker
-npx wrangler secret put API_SECRET_TOKEN
-# 選填：
-npx wrangler secret put AVIATIONSTACK_API_KEY
-npx wrangler secret put AIRLABS_API_KEY
-```
+[cloudflare-worker/wrangler.toml](../cloudflare-worker/wrangler.toml) 已內建：
+- `keep_vars = true`（且 CI 執行 `wrangler deploy --keep-vars`）：確保您在 Cloudflare Dashboard 手動設定的純文字 Variables **不會**在下次自動部署時被清空。
+- 動態綁定佔位符：CI 會自動依 GitHub Variables（`SHARED_TRIPS_KV_ID`、`TRIPS_D1_DATABASE_ID`、`TRIP_MEDIA_R2_BUCKET`、`ENABLE_DURABLE_OBJECTS`、`ENABLE_WORKFLOWS`、`ENABLE_ANALYTICS_ENGINE`、`AI_SEARCH_INSTANCE_NAME`）附加對應設定，避免將真實 ID 提交進版本庫。
 
 ---
 
-## 🚀 路徑 A：GitHub Actions 自動化部署 (推薦)
+## 3. Worker Secrets 與 Variables 設定
 
-### 1. 設定 GitHub Repository Secrets 與 Variables
-請至 GitHub 儲存庫的 **Settings** → **Secrets and variables** → **Actions**：
+前往 Cloudflare Dashboard → **Workers & Pages** → **`flight-api-proxy`** → **Settings** → **Variables and Secrets**：
 
-- **Variables (公開變數)**：
-  - `SHARED_TRIPS_KV_ID`：填入共通步驟 1 取得的 **KV Namespace ID**。
-  - `TRIPS_D1_DATABASE_ID`（推薦）：填入共通步驟 1.5 取得的 **D1 Database ID**（設定後 CI 會自動附加 `[[d1_databases]]` 並執行 `wrangler d1 migrations apply --remote`）。
-  - `VITE_FLIGHT_PROXY_URL`：填入您的 Worker 網址（例如 `https://flight-api-proxy.<your-subdomain>.workers.dev`，供前端 Vite 建置時注入）。
+### 3.1 必填 Secrets（Type 選 **Secret** 加密儲存）
+| 名稱 | 說明 |
+| :--- | :--- |
+| `API_SECRET_TOKEN` | Master Admin 金鑰（支援逗號分隔多組輪替） |
+| `JWT_SECRET` | 團隊多租戶 Session JWT 獨立簽章密鑰（建議 32+ 字元隨機字串） |
 
-- **Secrets (機密)**：
-  - `CLOUDFLARE_API_TOKEN`：具備 `Workers Scripts: Edit` 與 **`D1: Edit`** 權限的 Cloudflare API Token。
+### 3.2 選配功能 Secrets
+| 名稱 | 說明 |
+| :--- | :--- |
+| **`GOOGLE_MAPS_SERVER_KEY`** | **按需 Google Places / Routes 代理金鑰**（僅於後端使用，絕不外洩至前端） |
+| `AIRLABS_API_KEY` / `AVIATIONSTACK_API_KEY` | 航班動態查詢代理金鑰 |
+| `LINE_CHANNEL_ACCESS_TOKEN` / `LINE_USER_ID` | LINE 每日行程推播 |
+| `RESEND_API_KEY` | Resend 信件（Magic Link 與每日推播） |
+| `TURNSTILE_SECRET_KEY` | 公開分享防機器人驗證 |
 
-#### 🔑 如何取得 `CLOUDFLARE_API_TOKEN`？
-1. 登入 [Cloudflare Dashboard](https://dash.cloudflare.com)。
-2. 點擊右上角人像圖示 → **My Profile** → 左側 **API Tokens**。
-3. 點擊 **Create Token** → 找到 **Edit Cloudflare Workers** 模板並點擊 **Use template**。
-4. 在 Permissions 區塊確認具備 `Workers Scripts: Edit`，若要啟用 D1 自動遷移，**請按 `+ Add more` 補加 `Account` → `D1` → `Edit`**。
-5. **Account Resources** 選擇您的帳號；**Zone Resources** 選擇 **All zones**（或指定網域）。
-6. 點擊 **Continue to summary** → **Create Token**，複製 Token 並填入 GitHub Secret `CLOUDFLARE_API_TOKEN`。
-
-### 2. CI/CD 部署流程與門禁原理
-- 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
-- 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（56 Suites / 233 Tests）→ `npm run build`。
-  2. **`deploy-worker`（`needs: build`）**：
-     - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
-     - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
-     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0006`）。
-     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數），並自動向 `/api/v1/health` 執行部署後冒煙驗證。
-
----
-
-## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
-
-> ⚠️ **注意**：v0.5.0 Worker 已全面重構為 **18 檔案 ESM 模組化架構**（`worker.js` 精簡為入口分發層，匯入 `lib/` 12 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`types.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 5 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
-
-```bash
-cd cloudflare-worker
-npx wrangler login
-# 將 wrangler.toml 中的 __KV_ID__ 暫時改為真實 KV Namespace ID（注意勿將真實 ID commit 回 Git）
-npx wrangler deploy --dry-run
-npx wrangler deploy
-```
-
----
-
-## 🔍 部署後驗證 SOP (API v0.5.1)
-
-部署完成後，請先在終端機設定變數（不寫入檔案）：
-```bash
-export WORKER_URL="https://trip-api.<your-domain>"
-export API_TOKEN="<YOUR_API_SECRET_TOKEN>"
-```
-
-### 1. 健康檢查與全棧 6 Bindings 確認（免認證）
-```bash
-curl -sS "$WORKER_URL/api/v1/health"
-```
-預期回傳包含 `"ok": true`、`"storageEngine": "d1-hybrid"`、`"d1Bound": true`、`"kvBound": true`、`"jwtSecretIsolated"`，以及選配項目狀態（`r2Bound`、`aiBound`、`aiGatewayId: "default"`、`analyticsBound`、`doBound`、`turnstileEnabled`、`emailIngestConfigured`、`lineConfigured`、`resendConfigured`）。
-
-### 1.5 多租戶登入狀態檢查（免認證）
-```bash
-curl -sS "$WORKER_URL/api/v1/auth/me"
-```
-預期回傳 HTTP `200`：`{"authenticated":false,"user":null}`。
-
-### 2. OpenAPI 3.1 規格書確認（免認證）
-```bash
-curl -sS "$WORKER_URL/api/v1/openapi.json" | head -c 300
-```
-預期回傳 `{"openapi":"3.1.0",...}`。
-
-### 3. 驗證認證與金鑰角色（`/api/v1/whoami`）
-```bash
-curl -sS "$WORKER_URL/api/v1/whoami" \
-  -H "Authorization: Bearer $API_TOKEN"
-```
-預期回傳 `{"success": true, "role": "admin", "keyId": "master", "permissions": ["read", "write", "delete", "admin"], "allowedChannels": ["*"], ...}`。
-
-### 4. 預演驗證（Dry-Run，不寫入 D1 / KV）
-```bash
-curl -sS -X POST "$WORKER_URL/api/v1/ingest?channel=verify-smoke&mode=merge&dryRun=true" \
-  -H "Authorization: Bearer $API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"activity": {"id": "smoke-1", "title": "部署驗證測試", "startDate": "2026-12-24", "time": "20:00"}}'
-```
-預期回傳 `"success": true, "dryRun": true` 與 `projectedSummary`。
-
-### 5. 完整寫入 → 讀取 → 局部修改 (`PATCH`) → 匯出 → 清理驗證
-```bash
-# 5a. 寫入測試資料
-curl -sS -X POST "$WORKER_URL/api/v1/ingest?channel=verify-smoke&mode=merge" \
-  -H "Authorization: Bearer $API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"activity": {"id": "smoke-1", "title": "部署驗證測試", "startDate": "2026-12-24", "time": "20:00"}}'
-
-# 5b. 局部修改 (PATCH — 僅傳 id 與欲更新欄位，其餘欄位保留)
-curl -sS -X PATCH "$WORKER_URL/api/v1/ingest?channel=verify-smoke" \
-  -H "Authorization: Bearer $API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"activity": {"id": "smoke-1", "time": "21:30"}}'
-
-# 5c. 讀取頻道並驗證版本與資料
-curl -sS "$WORKER_URL/api/v1/ingest?channel=verify-smoke" \
-  -H "X-API-Key: $API_TOKEN"
-
-# 5d. 測試行事曆匯出 (.ics)
-curl -sS "$WORKER_URL/api/v1/export?channel=verify-smoke&format=ics" \
-  -H "Authorization: Bearer $API_TOKEN"
-
-# 5e. 清理測試頻道
-curl -sS -X DELETE "$WORKER_URL/api/v1/ingest?channel=verify-smoke" \
-  -H "Authorization: Bearer $API_TOKEN"
-```
-
-### 6. 唯讀快照分享測試 (`/share`)
-```bash
-# 建立快照（若已設定 SHARE_SECRET_TOKEN，請加上 -H "Authorization: Bearer <SHARE_SECRET_TOKEN>"）
-SHARE_ID=$(curl -sS -X POST "$WORKER_URL/share" \
-  -H "Content-Type: application/json" \
-  -d '{"trip":{"name":"Smoke Test"},"activities":[]}' | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.id || '');")
-
-# 讀取快照
-curl -sS "$WORKER_URL/share/$SHARE_ID"
-```
-
-### 7. MCP Server 驗證 (`POST /mcp`)
-```bash
-curl -sS -X POST "$WORKER_URL/mcp" \
-  -H "Authorization: Bearer $API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-```
-預期回傳 JSON-RPC 2.0 回應且 `result.tools` 包含 13 組旅遊工具。
-
----
-
-## 🧯 常見問題排錯 (Troubleshooting)
-
-| 現象 / HTTP 狀態碼 | 常見原因 | 解法 |
+### 3.3 常用純文字 Variables
+| 名稱 | 範例／預設值 | 說明 |
 | :--- | :--- | :--- |
-| **`500` KV namespace `SHARED_TRIPS` 未綁定** | `wrangler.toml` 綁定名稱錯誤或 Dashboard 未綁定 KV | 確認 Binding Variable name 嚴格為 `SHARED_TRIPS`（全大寫），且 `/api/v1/health` 回傳 `"kvBound": true`。 |
-| **`401 Unauthorized`** | 未帶金鑰、金鑰拼錯，或 `API_SECRET_TOKEN` 設在 GitHub Secrets 而未設在 Cloudflare Worker Secrets | 至 Cloudflare Dashboard → Worker → **Settings → Variables and Secrets** 設定 `API_SECRET_TOKEN`。 |
-| **`403 Forbidden`** | 使用了子金鑰 (Sub-Key) 但缺少對應 `permissions`（如 `write`/`delete`/`admin`）或頻道不在 `allowedChannels` 白名單 | 呼叫 `/api/v1/whoami` 確認目前金鑰的 `role`、`permissions` 與 `allowedChannels`。 |
-| **`429 Too Many Requests`** | 同來源 IP 60 秒內認證失敗達 20 次（防暴力破解保護） | 確認金鑰正確，並依回應 Header `Retry-After: 60` 等待冷卻後重試。 |
-| **瀏覽器前端 CORS 錯誤** | 前端網域不在 `ALLOWED_ORIGINS` 白名單內 | 至 Cloudflare Worker 環境變數新增 `ALLOWED_ORIGINS`，加入您的前端來源（不含結尾斜線，例如 `https://yourname.github.io`）。 |
-| **前端分享按鈕顯示 🔒 或無法同步** | 前端未設定 `VITE_FLIGHT_PROXY_URL` | 在 GitHub Actions Variables 填入 `VITE_FLIGHT_PROXY_URL` 並重新觸發建置。 |
+| `ALLOWED_ORIGINS` | `https://trip.imcloud.dev,https://...` | CORS 白名單（精確比對，支援 Cookie Credentials） |
+| `GOOGLE_CLIENT_ID` | `xxx.apps.googleusercontent.com` | Google 登入受眾驗證（也可由 GitHub Var 自動注入） |
+| `ALLOWED_EMAIL_SENDERS` | `you@gmail.com` | Email 轉寄自動匯入白名單 |
+| `GOOGLE_MAPS_PRO_DAILY_CAP` / `MONTHLY_CAP` | `150` / `4000` | Places Pro 搜尋日／月硬上限（官方免費 5,000/月） |
+| `GOOGLE_MAPS_ENT_DAILY_CAP` / `MONTHLY_CAP` | `30` / `850` | Places Enterprise 單點富化日／月硬上限（官方免費 1,000/月） |
+| `GOOGLE_MAPS_ROUTES_DAILY_CAP` / `MONTHLY_CAP` | `300` / `8000` | Routes Transit 日／月硬上限（官方免費 10,000/月） |
 
 ---
 
-## 分享機制說明
+## 4. Google Cloud Console（Pay-as-you-go 零帳單雙重保險）
 
-| 項目 | 說明 |
-|---|---|
-| **有效期** | 唯讀分享快照 (`/share`) 有效期為 **30 天**（到期 KV 自動刪除）；Ingest 頻道資料 (`/api/v1/ingest`) 於 **D1 模式永久保存**（KV 回退模式為 90 天滑動過期）。 |
-| **連結格式** | `https://trip.<domain>/?view=<UUID>`（Cloudflare Pages 主站）或 `https://<your-domain>/light-trip-plan/?view=<UUID>`（GitHub Pages 備援） |
-| **安全性** | 唯讀存取且支援分享範圍過濾（`shareScopes`），並可選配 `TURNSTILE_SECRET_KEY` 對匿名 `POST /share` 進行 Cloudflare Turnstile 人機驗證（帶有效 API Token 自動放行）。 |
+若啟用 `GOOGLE_MAPS_SERVER_KEY`，請於 GCP Console 同步設定：
+
+1. **Keys & Credentials → API restrictions**：
+   - 選擇 **Restrict key**，**只勾選**：`Places API (New)`、`Routes API`。
+   - **取消勾選**舊版 `Places API`、`Geocoding API`、`Maps JavaScript API`、`Directions API`（本專案皆不呼叫）。
+   - **Application restrictions**：選 **None**（Cloudflare Worker 伺服器端呼叫無固定瀏覽器 Referrer）。
+2. **Quotas 每日硬上限**：
+   - `Places API (New)` → `GetPlaceRequest per day` 設 **`30`**、`SearchTextRequest per day` 設 **`100`**。
+   - `Routes API` → `Directions - ComputeRoutes per request quota per day` 設 **`200`**。
+3. **Billing Budget Alert**：設定 **\$1 USD** 預算警示通知。
 
 ---
 
-## 🚀 Cloudflare 全棧升級設定總覽（v0.5.1 · 11 Bindings + 多租戶 + 即時協作）
+## 5. 上線健康驗證
 
-所有進階服務均採**專案專屬單層子網域**（保留主網域 GWS MX、支援 Safari iOS First-Party `SameSite=Lax` Cookie 與 Cloudflare Free Plan 單層 Universal SSL 相容性）及**條件式 CI 綁定**（未設定時自動降級，不阻斷部署）：
-
-### 1. 子網域規劃
-| 子網域 | 用途 | 對應服務 |
-| :--- | :--- | :--- |
-| `trip.<domain>` | 雙軌主站前端（`VITE_BASE_PATH=/`） | Cloudflare Pages |
-| `trip-api.<domain>` | Worker v4.0 REST / Ops / Auth / AI / R2 / WS API（與前端同 eTLD+1，原生支援 First-Party Cookie） | Cloudflare Workers Custom Domain |
-| `trip-in.<domain>` | 轉寄確認信自動入庫（`import@trip-in.<domain>`） | Cloudflare Email Routing Subdomain |
-| `trip-mail.<domain>` | 每日摘要、入庫確認與 Magic Link 寄信（`noreply@trip-mail.<domain>`） | Resend Verified Subdomain |
-
-### 2. GitHub Actions Variables 條件式開關 (`.github/workflows/deploy.yml`)
-| GitHub Variable | 對應階段 | 說明（未設定時自動跳過） |
-| :--- | :---: | :--- |
-| `VITE_FLIGHT_PROXY_URL` | 基礎 | Worker API 端點網址（**強烈建議設為 `https://trip-api.<domain>`** 以啟用 Safari iOS First-Party Cookie） |
-| `SHARED_TRIPS_KV_ID` | 基礎 | KV Namespace ID（`/share` 快照與回退儲存） |
-| `TRIPS_D1_DATABASE_ID` | D1 Hybrid / v4.0 | D1 Database ID（啟用 D1 強一致、列級 `trip_items`、多租戶表與自動 Migrations `0001` ～ `0005`） |
-| `TRIPS_R2_BUCKET_NAME` | CF-2 / v4.0 | R2 Bucket 名稱（啟用 `/api/v1/media` HMAC 簽名媒體與 50MB/頻道配額） |
-| `ENABLE_WORKERS_AI` | CF-2 / v4.0 | 設為 `true` 啟用 `[ai]` 綁定（透過 AI Gateway `default` 路由 + 自動直連回退） |
-| `CF_PAGES_PROJECT_NAME` | CF-3 | Cloudflare Pages 專案名稱（如 `light-trip-plan`，啟用 CI 以 `VITE_BASE_PATH=/` 自動雙軌發布） |
-| `ENABLE_DURABLE_OBJECTS` | CF-4 / v4.0 | 設為 `true` 啟用 `TripRoomDO`（Hibernatable WS、Presence、軟鎖與唯讀即時觀看） |
-| `ENABLE_ANALYTICS_ENGINE` | v4.0 | 設為 `true` 啟用 `ANALYTICS` 綁定（需先於 Dashboard → Analytics Engine 建立 Dataset `light_trip_metrics`、Binding `ANALYTICS`） |
-| `ENABLE_WORKFLOWS` | v4.1 | 設為 `true` 啟用 `DailyDigestWorkflow`（Cloudflare Workflows 每步 5 頻道耐久批次推播 + 自動重試） |
-| `AI_SEARCH_INSTANCE_NAME` | v4.1 | 填入 Dashboard → AI Search 建立之實例名稱（指向 R2 `light-trip-media`），自動啟用 `TRIP_SEARCH` 單頻道憑證語意檢索 |
-
-### 3. Cloudflare Worker Secrets / Vars（依需設定）
-- **每日 08:15 推播（單次上限 20 頻道）**：`LINE_CHANNEL_ACCESS_TOKEN`、`LINE_USER_ID`、`RESEND_API_KEY`、`RESEND_FROM_EMAIL`、`NOTIFY_EMAIL_TO`、`CRON_NOTIFY_CHANNELS`
-- **媒體、AI Gateway 與配額**：`MEDIA_SIGNING_SECRET`（未設時以 `API_SECRET_TOKEN` 衍生）、`AI_DAILY_LIMIT`（預設 `50`）、`AI_GATEWAY_ID`（預設 `default`）
-- **Email Workers 防偽收信**：`ALLOWED_EMAIL_SENDERS`（必填白名單，逗號分隔）、`EMAIL_INGEST_PIN`（選填通關碼）、`CRON_DEFAULT_CHANNEL`
-- **v4.0 多租戶認證與防護**：`GOOGLE_CLIENT_ID`（啟用 Google OAuth 嚴格 `aud` 驗證）、`JWT_SECRET`（選填，未設時回退 `MEDIA_SIGNING_SECRET` / `API_SECRET_TOKEN`）、`TURNSTILE_SECRET_KEY`（選填，防護匿名 `POST /share` 與 Magic Link）
+部署完成後存取 `GET https://trip-api.imcloud.dev/api/v1/health`，確認回傳：
+- `"ok": true`、`"version": "0.5.1"`
+- `"d1Bound": true`、`"r2Bound": true`、`"doBound": true`
+- `"googleMapsProxyConfigured": true`（設定 `GOOGLE_MAPS_SERVER_KEY` 後即為 `true`）
+- 已登入帳號可呼叫 `GET /api/v1/maps/quota` 隨時檢視本月與今日各 SKU 剩餘免費額度。
