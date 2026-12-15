@@ -20,6 +20,44 @@ export {
 };
 
 /**
+ * 篩選屬於當前旅程的票券／活動項目，避免其他歷史旅程的成員標籤跨旅程污染可用成員清單。
+ * 優先比對 item.tripId；若舊資料無 tripId，則以日期是否落於旅程 startDate~endDate（前後寬容 ±2 天）判斷。
+ */
+export function filterItemsForTrip(items = [], trip = null) {
+    if (!Array.isArray(items) || items.length === 0) return [];
+    if (!trip) return items;
+    const tripId = trip.id ? String(trip.id) : '';
+    const startMs = trip.startDate ? Date.parse(`${String(trip.startDate).slice(0, 10)}T00:00:00Z`) : NaN;
+    const endMs = (trip.endDate || trip.startDate)
+        ? Date.parse(`${String(trip.endDate || trip.startDate).slice(0, 10)}T00:00:00Z`)
+        : NaN;
+    const hasWindow = Number.isFinite(startMs) && Number.isFinite(endMs);
+    const padMs = 2 * 86400000;
+
+    return items.filter((item) => {
+        if (!item || typeof item !== 'object') return false;
+        if (item.tripId && tripId) {
+            return String(item.tripId) === tripId;
+        }
+        if (!hasWindow) return true;
+        const rawDates = [
+            item.date,
+            item.departureDate,
+            item.arrivalDate,
+            item.startDate,
+            item.endDate,
+            item.checkIn,
+            item.checkOut,
+        ].filter(Boolean);
+        if (rawDates.length === 0) return false;
+        return rawDates.some((d) => {
+            const ms = Date.parse(`${String(d).slice(0, 10)}T00:00:00Z`);
+            return Number.isFinite(ms) && ms >= startMs - padMs && ms <= endMs + padMs;
+        });
+    });
+}
+
+/**
  * 從旅程設定與所有項目中收集不重複的可用成員清單（保留 trip.members 順序優先）
  */
 export function collectAvailableMembers({

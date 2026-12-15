@@ -262,6 +262,7 @@ export async function renameTripMemberCascade({
     trip,
     oldName,
     newName,
+    allowMerge = false,
     repos = {
         tripRepo,
         placeItemRepo,
@@ -286,9 +287,9 @@ export async function renameTripMemberCascade({
     const oldK = normKey(cleanOld);
     const newK = normKey(cleanNew);
 
-    // 防止改名為與既有其他成員撞名（僅允許同名的大小寫調整）
+    // 防止改名為與既有其他成員撞名（僅允許同名的大小寫調整，或明確指定 allowMerge 合併孤兒標籤）
     const collision = base.memberProfiles.some((p) => normKey(p.name) === newK && normKey(p.name) !== oldK);
-    if (collision) {
+    if (collision && !allowMerge) {
         return { ok: false, error: `成員「${cleanNew}」已存在，請使用不同名稱` };
     }
 
@@ -531,4 +532,167 @@ export function removeMemberFromTrip(trip, memberName) {
         memberProfiles: remaining,
         removedProfile,
     };
+}
+
+/**
+ * 找出出現在當前旅程項目（景點／預訂／機票／活動）但不在正式 trip.members 名單上的孤兒標籤
+ */
+export function findOrphanMemberTags({
+    trip = null,
+    places = [],
+    reservations = [],
+    tickets = [],
+    activities = [],
+} = {}) {
+    const official = normalizeMemberProfiles(trip?.members, trip?.memberProfiles).members;
+    const officialKeys = new Set(official.map(normKey));
+    const seen = new Set();
+    const orphans = [];
+
+    const scanList = (arr) => {
+        for (const item of Array.isArray(arr) ? arr : []) {
+            const tags = [
+                ...(Array.isArray(item?.members) ? item.members : []),
+                ...(Array.isArray(item?.travellers) ? item.travellers : []),
+            ];
+            for (const raw of normalizeMembers(tags)) {
+                const k = normKey(raw);
+                if (!k || officialKeys.has(k) || seen.has(k)) continue;
+                seen.add(k);
+                orphans.push(raw);
+            }
+        }
+    };
+
+    scanList(places);
+    scanList(reservations);
+    scanList(tickets);
+    scanList(activities);
+    return orphans;
+}
+
+function removeFromStringArray(arr, targetName) {
+    if (!Array.isArray(arr) || arr.length === 0) return { next: arr, changed: false };
+    const targetK = normKey(targetName);
+    let changed = false;
+    const next = [];
+    for (const raw of arr) {
+        const s = String(raw || '').trim();
+        if (!s) continue;
+        if (normKey(s) === targetK) {
+            changed = true;
+            continue;
+        }
+        next.push(s);
+    }
+    return { next, changed };
+}
+
+/**
+ * 從當前旅程所有項目中清除指定的孤兒成員標籤（不刪除項目本身）
+ */
+export async function removeOrphanMemberTagCascade({
+    trip,
+    tagName,
+    repos = {
+        placeItemRepo,
+        reservationRepo,
+        packingRepo,
+        todoRepo,
+    },
+    dataSetters = {},
+} = {}) {
+    const cleanTag = String(tagName || '').trim();
+    if (!trip?.id || !cleanTag) {
+        return { ok: false, error: '標籤名稱不可為空' };
+    }
+
+    const updatedCounts = {
+        places: 0,
+        reservations: 0,
+        packingItems: 0,
+        todos: 0,
+    };
+
+    if (repos.placeItemRepo) {
+        const allPlaces = await repos.placeItemRepo.getByTrip(trip.id).catch(() => []);
+        const changed = [];
+        for (const p of allPlaces || []) {
+            const res = removeFromStringArray(p?.members, cleanTag);
+            if (res.changed) changed.push({ ...p, members: res.next });
+        }
+        if (changed.length > 0) {
+            await repos.placeItemRepo.saveBatch(changed);
+            updatedCounts.places = changed.length;
+        }
+    }
+
+    if (repos.reservationRepo) {
+        const allRes = await repos.reservationRepo.getByTrip(trip.id).catch(() => []);
+        const changed = [];
+        for (const r of allRes || []) {
+            const mRes = removeFromStringArray(r?.members, cleanTag);
+            const tRes = removeFromStringArray(r?.travellers, cleanTag);
+            if (mRes.changed || tRes.changed) {
+                changed.push({
+                    ...r,
+                    ...(mRes.changed ? { members: mRes.next } : {}),
+                    ...(tRes.changed ? { travellers: tRes.next } : {}),
+                });
+            }
+        }
+        if (changed.length > 0) {
+            await repos.reservationRepo.saveBatch(changed);
+            updatedCounts.reservations = changed.length;
+        }
+    }
+
+    if (repos.packingRepo) {
+        const allPack = await repos.packingRepo.getByTrip(trip.id).catch(() => []);
+        const changed = [];
+        for (const pk of allPack || []) {
+            if (pk?.assignee && normKey(pk.assignee) === normKey(cleanTag)) {
+                changed.push({ ...pk, assignee: '' });
+            }
+        }
+        if (changed.length > 0) {
+            await repos.packingRepo.saveBatch(changed);
+            updatedCounts.packingItems = changed.length;
+        }
+    }
+
+    if (repos.todoRepo) {
+        const allTodos = await repos.todoRepo.getByTrip(trip.id).catch(() => []);
+        const changed = [];
+        for (const td of allTodos || []) {
+            if (td?.assignee && normKey(td.assignee) === normKey(cleanTag)) {
+                changed.push({ ...td, assignee: '' });
+            }
+        }
+        if (changed.length > 0) {
+            await repos.todoRepo.saveBatch(changed);
+            updatedCounts.todos = changed.length;
+        }
+    }
+
+    if (typeof dataSetters.setActivities === 'function') {
+        dataSetters.setActivities((prev) => (Array.isArray(prev) ? prev.map((act) => {
+            const res = removeFromStringArray(act?.members, cleanTag);
+            return res.changed ? { ...act, members: res.next } : act;
+        }) : prev));
+    }
+    if (typeof dataSetters.setHotels === 'function') {
+        dataSetters.setHotels((prev) => (Array.isArray(prev) ? prev.map((h) => {
+            const res = removeFromStringArray(h?.members, cleanTag);
+            return res.changed ? { ...h, members: res.next } : h;
+        }) : prev));
+    }
+    if (typeof dataSetters.setTickets === 'function') {
+        dataSetters.setTickets((prev) => (Array.isArray(prev) ? prev.map((tk) => {
+            const res = removeFromStringArray(tk?.members, cleanTag);
+            return res.changed ? { ...tk, members: res.next } : tk;
+        }) : prev));
+    }
+
+    return { ok: true, updatedCounts };
 }

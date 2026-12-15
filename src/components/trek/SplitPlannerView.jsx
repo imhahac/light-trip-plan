@@ -62,6 +62,8 @@ import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHe
 import { parseIsoDateUtc, formatIsoDateUtc } from '../../hooks/useTripSchedule';
 import {
     ALL_MEMBERS_VALUE,
+    normalizeMembers,
+    filterItemsForTrip,
     collectAvailableMembers,
     filterItemsByMember,
     matchesMemberPerspective,
@@ -317,16 +319,32 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         }
     }, [currentSubTab, loadAllTripPlaces]);
 
-    // 收集當前旅程可用成員清單（trip.members + 景點 / 機票 / 活動 / 預訂標籤），切換旅程時自動重置無效視角
+    // 僅取屬於當前旅程的票券與活動，避免其他歷史旅程的成員標籤跨旅程污染可用成員清單
+    const tripScopedTickets = useMemo(
+        () => filterItemsForTrip(tickets, activeTrip),
+        [tickets, activeTrip]
+    );
+    const tripScopedActivities = useMemo(
+        () => filterItemsForTrip(activities, activeTrip),
+        [activities, activeTrip]
+    );
+
+    // 正式旅程成員名單（與「旅程成員中心」完全同步計數）
+    const officialMembers = useMemo(
+        () => normalizeMembers(activeTrip?.members),
+        [activeTrip?.members]
+    );
+
+    // 收集當前旅程可用成員清單（trip.members + 當前旅程景點 / 機票 / 活動 / 預訂標籤），切換旅程時自動重置無效視角
     const availableMembers = useMemo(
         () => collectAvailableMembers({
             trip: activeTrip,
             places: allTripPlaces,
-            tickets,
-            activities,
+            tickets: tripScopedTickets,
+            activities: tripScopedActivities,
             reservations,
         }),
-        [activeTrip, allTripPlaces, tickets, activities, reservations]
+        [activeTrip, allTripPlaces, tripScopedTickets, tripScopedActivities, reservations]
     );
 
     useEffect(() => {
@@ -806,9 +824,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                 >
                                                     <Users className="w-3.5 h-3.5 text-indigo-300" />
                                                     <span className="hidden sm:inline">{t('tripMembers.openBtn')}</span>
-                                                    {availableMembers.length > 0 && (
+                                                    {officialMembers.length > 0 && (
                                                         <span className="text-[10px] px-1 rounded bg-white/20 text-white">
-                                                            {availableMembers.length}
+                                                            {officialMembers.length}
                                                         </span>
                                                     )}
                                                 </button>
@@ -900,7 +918,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                 className="px-2 py-1 rounded-lg bg-white/10 text-white text-[11px] font-bold flex items-center gap-1 border border-white/20"
                                             >
                                                 <Users className="w-3 h-3 text-indigo-300" />
-                                                <span>{availableMembers.length || 1}</span>
+                                                <span>{officialMembers.length || 1}</span>
                                             </button>
                                         )}
                                     </div>
@@ -1448,6 +1466,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                         refreshTrips={refreshTrips}
                         activeMemberFilter={activeMemberFilter}
                         setActiveMemberFilter={setActiveMemberFilter}
+                        tickets={tripScopedTickets}
+                        activities={tripScopedActivities}
                         dataSetters={{ setTickets, setHotels, setActivities }}
                     />
                 </Suspense>

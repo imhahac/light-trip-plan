@@ -29,6 +29,8 @@ import {
     getTripMemberUsageStats,
     renameTripMemberCascade,
     removeMemberFromTrip,
+    findOrphanMemberTags,
+    removeOrphanMemberTagCascade,
 } from '../../services/trips/tripMemberService';
 import {
     resolveSyncAuthContext,
@@ -50,6 +52,8 @@ export default function TripMembersModal({
     refreshTrips,
     activeMemberFilter,
     setActiveMemberFilter,
+    tickets = [],
+    activities = [],
     dataSetters = {},
 }) {
     const { t } = useI18n();
@@ -83,6 +87,7 @@ export default function TripMembersModal({
     const [confirmRemoveMember, setConfirmRemoveMember] = useState(null);
     const [alsoRevokeCloud, setAlsoRevokeCloud] = useState(false);
     const [isRemoving, setIsRemoving] = useState(false);
+    const [orphanActionBusy, setOrphanActionBusy] = useState('');
 
     const syncChannel = String(activeTrip?.syncChannel || '').trim();
     const authCtx = useMemo(() => (isOpen ? resolveSyncAuthContext() : resolveSyncAuthContext()), [isOpen]);
@@ -200,6 +205,17 @@ export default function TripMembersModal({
         return map;
     }, [rbacMembers]);
 
+    const orphanTags = useMemo(
+        () => findOrphanMemberTags({
+            trip: activeTrip,
+            places: tripData.places,
+            reservations: tripData.reservations,
+            tickets,
+            activities,
+        }),
+        [activeTrip, tripData.places, tripData.reservations, tickets, activities]
+    );
+
     if (!isOpen || !activeTrip || typeof document === 'undefined' || !document.body) return null;
 
     const handleAddCompanion = async (e) => {
@@ -219,6 +235,72 @@ export default function TripMembersModal({
         };
         await updateTrip({ ...activeTrip, ...next }, { silent: true });
         toast.success(t('tripMembers.syncedRbacSuccess', { count: rbacReconcile.addedNames.length || rbacReconcile.updatedCount }));
+    };
+
+    const handleAdoptOrphanTag = async (tagName) => {
+        if (isReadOnlyViewer || !tagName) return;
+        setOrphanActionBusy(tagName);
+        try {
+            const next = addMemberToTrip(activeTrip, tagName);
+            await updateTrip({ ...activeTrip, ...next }, { silent: true });
+            toast.success(`已將「${tagName}」納入正式成員名單`);
+        } finally {
+            setOrphanActionBusy('');
+        }
+    };
+
+    const handleMergeOrphanTag = async (tagName, targetName) => {
+        if (isReadOnlyViewer || !tagName || !targetName) return;
+        setOrphanActionBusy(tagName);
+        try {
+            const res = await renameTripMemberCascade({
+                trip: activeTrip,
+                oldName: tagName,
+                newName: targetName,
+                allowMerge: true,
+                dataSetters,
+            });
+            if (!res.ok) {
+                toast.error(res.error || '合併標籤失敗');
+                return;
+            }
+            if (activeMemberFilter && activeMemberFilter.toLowerCase() === tagName.toLowerCase()) {
+                setActiveMemberFilter?.(targetName);
+            }
+            await refreshTrips?.(activeTrip.id);
+            await loadUsageAndRbac();
+            toast.success(`已將舊標籤「${tagName}」合併至「${targetName}」`);
+        } catch (err) {
+            toast.error(err?.message || '合併標籤失敗');
+        } finally {
+            setOrphanActionBusy('');
+        }
+    };
+
+    const handleRemoveOrphanTag = async (tagName) => {
+        if (isReadOnlyViewer || !tagName) return;
+        setOrphanActionBusy(tagName);
+        try {
+            const res = await removeOrphanMemberTagCascade({
+                trip: activeTrip,
+                tagName,
+                dataSetters,
+            });
+            if (!res.ok) {
+                toast.error(res.error || '清除標籤失敗');
+                return;
+            }
+            if (activeMemberFilter && activeMemberFilter.toLowerCase() === tagName.toLowerCase()) {
+                setActiveMemberFilter?.('all');
+            }
+            await refreshTrips?.(activeTrip.id);
+            await loadUsageAndRbac();
+            toast.success(`已清除未列管舊標籤「${tagName}」`);
+        } catch (err) {
+            toast.error(err?.message || '清除標籤失敗');
+        } finally {
+            setOrphanActionBusy('');
+        }
     };
 
     const handleConfirmRename = async (oldName) => {
@@ -570,6 +652,69 @@ export default function TripMembersModal({
                                         </div>
                                     );
                                 })}
+                            </div>
+                        )}
+
+                        {/* 未列管舊標籤偵測與一鍵合併／清理 */}
+                        {!isReadOnlyViewer && orphanTags.length > 0 && (
+                            <div className="mt-3 p-3 rounded-xl border border-amber-300/60 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/30 space-y-2">
+                                <div className="flex items-center gap-1.5 text-xs font-bold text-amber-800 dark:text-amber-300">
+                                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                                    <span>偵測到未列管舊標籤 ({orphanTags.length})</span>
+                                </div>
+                                <p className="text-[11px] text-amber-700/90 dark:text-amber-300/80 leading-relaxed">
+                                    這些名稱出現在本趟行程的景點或預訂標籤中，但不在上方正式名單內。可納入名單、合併至現有成員，或直接清除標籤。
+                                </p>
+                                <div className="space-y-1.5">
+                                    {orphanTags.map((tag) => {
+                                        const busy = orphanActionBusy === tag;
+                                        return (
+                                            <div
+                                                key={tag}
+                                                className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white/80 dark:bg-slate-900/60 border border-amber-200/70 dark:border-amber-800/60"
+                                            >
+                                                <span className="text-xs font-bold text-slate-800 dark:text-slate-100">{tag}</span>
+                                                <div className="flex flex-wrap items-center gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        disabled={busy}
+                                                        onClick={() => handleAdoptOrphanTag(tag)}
+                                                        className="px-2 py-1 rounded-md text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white disabled:opacity-50 transition"
+                                                    >
+                                                        納入名單
+                                                    </button>
+                                                    {memberProfiles.length > 0 && (
+                                                        <select
+                                                            disabled={busy}
+                                                            defaultValue=""
+                                                            onChange={(e) => {
+                                                                const target = e.target.value;
+                                                                if (target) handleMergeOrphanTag(tag, target);
+                                                                e.target.value = '';
+                                                            }}
+                                                            className="px-2 py-1 rounded-md text-[11px] font-bold bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200 border border-amber-300/70 dark:border-amber-700/70 cursor-pointer disabled:opacity-50"
+                                                        >
+                                                            <option value="">合併至成員…</option>
+                                                            {memberProfiles.map((p) => (
+                                                                <option key={p.name} value={p.name}>
+                                                                    合併至 {p.name}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    )}
+                                                    <button
+                                                        type="button"
+                                                        disabled={busy}
+                                                        onClick={() => handleRemoveOrphanTag(tag)}
+                                                        className="px-2 py-1 rounded-md text-[11px] font-bold bg-rose-50 dark:bg-rose-950/60 hover:bg-rose-100 text-rose-600 dark:text-rose-300 border border-rose-200 dark:border-rose-800 disabled:opacity-50 transition"
+                                                    >
+                                                        清除標籤
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
                             </div>
                         )}
                     </div>

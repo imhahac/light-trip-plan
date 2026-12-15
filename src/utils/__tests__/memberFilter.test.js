@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
     ALL_MEMBERS_VALUE,
     normalizeMembers,
+    filterItemsForTrip,
     collectAvailableMembers,
     matchesMemberPerspective,
     filterItemsByMember,
@@ -67,5 +68,29 @@ describe('memberFilter (Member Tags & Perspective Filter)', () => {
         const merged = mergeFilteredDayPlaces(full, reorderedVisible, '小明');
         expect(merged.map((p) => p.id)).toEqual(['p1', 'p4', 'p2', 'p3']);
         expect(merged.map((p) => p.orderIndex)).toEqual([0, 1, 2, 3]);
+    });
+
+    it('filters tickets and activities to the active trip so past/other trip members do not leak into current trip', () => {
+        const activeTrip = { id: 'trip-tokyo', startDate: '2026-12-23', endDate: '2027-01-03', members: ['Haha Chou', 'Haha C'] };
+        const tickets = [
+            { id: 't-cur', date: '2026-12-23', members: ['Haha C'] },
+            { id: 't-past', date: '2025-05-01', members: ['Haha'] },
+            { id: 't-other-id', tripId: 'trip-osaka', date: '2026-12-25', members: ['Ghost'] },
+        ];
+        const activities = [
+            { id: 'a-cur', startDate: '2026-12-28', members: ['Haha Chou'] },
+            { id: 'a-past', startDate: '2025-05-02', members: ['OldUser'] },
+        ];
+
+        const scopedTickets = filterItemsForTrip(tickets, activeTrip);
+        const scopedActivities = filterItemsForTrip(activities, activeTrip);
+
+        expect(scopedTickets.map((t) => t.id)).toEqual(['t-cur']);
+        expect(scopedActivities.map((a) => a.id)).toEqual(['a-cur']);
+        expect(collectAvailableMembers({
+            trip: activeTrip,
+            tickets: scopedTickets,
+            activities: scopedActivities,
+        })).toEqual(['Haha Chou', 'Haha C']);
     });
 });

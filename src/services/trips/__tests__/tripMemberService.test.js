@@ -18,6 +18,8 @@ import {
     getTripMemberUsageStats,
     renameTripMemberCascade,
     removeMemberFromTrip,
+    findOrphanMemberTags,
+    removeOrphanMemberTagCascade,
 } from '../tripMemberService';
 import { buildFilteredShareSnapshot } from '../../shareService';
 
@@ -159,5 +161,43 @@ describe('tripMemberService (統一旅程成員中心)', () => {
         }, { includeCosts: true });
         expect(snap.trip.members).toEqual(['Haha C']);
         expect(snap.trip.memberProfiles).toBeUndefined();
+    });
+
+    it('detects orphan member tags, merges them into an existing member with allowMerge, and removes orphan tags cleanly', async () => {
+        const trip = {
+            id: 'trip_orphan',
+            title: 'Tokyo',
+            members: ['Haha Chou', 'Haha C'],
+            memberProfiles: [{ name: 'Haha Chou' }, { name: 'Haha C' }],
+        };
+        await tripRepo.save(trip);
+        await placeItemRepo.save({ id: 'p_orf_1', tripId: 'trip_orphan', name: '淺草寺', members: ['Haha'] });
+        await reservationRepo.save({ id: 'r_orf_1', tripId: 'trip_orphan', title: '飯店', travellers: ['Haha', 'Haha Chou'] });
+
+        const places = await placeItemRepo.getByTrip('trip_orphan');
+        const reservations = await reservationRepo.getByTrip('trip_orphan');
+        expect(findOrphanMemberTags({ trip, places, reservations })).toEqual(['Haha']);
+
+        // 1. Merge orphan 'Haha' -> existing 'Haha C'
+        const mergeRes = await renameTripMemberCascade({
+            trip,
+            oldName: 'Haha',
+            newName: 'Haha C',
+            allowMerge: true,
+        });
+        expect(mergeRes.ok).toBe(true);
+        expect(mergeRes.trip.members).toEqual(['Haha Chou', 'Haha C']);
+        expect((await placeItemRepo.get('p_orf_1')).members).toEqual(['Haha C']);
+        expect((await reservationRepo.get('r_orf_1')).travellers).toEqual(['Haha C', 'Haha Chou']);
+
+        // 2. Remove another orphan tag without deleting the item itself
+        await placeItemRepo.save({ id: 'p_orf_2', tripId: 'trip_orphan', name: '澀谷', members: ['GhostTag', 'Haha C'] });
+        const rmRes = await removeOrphanMemberTagCascade({
+            trip: mergeRes.trip,
+            tagName: 'GhostTag',
+        });
+        expect(rmRes.ok).toBe(true);
+        expect(rmRes.updatedCounts.places).toBe(1);
+        expect((await placeItemRepo.get('p_orf_2')).members).toEqual(['Haha C']);
     });
 });
