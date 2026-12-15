@@ -24,22 +24,15 @@ export const validateEnv = () => {
     const warnings = [];
     const errors = [];
     
-    // 檢查 Google Client ID (僅影響 Google 雲端同步)
+    // 檢查 Google Client ID (僅影響 Google 雲端同步與團隊登入)
     const googleClientId = import.meta.env.VITE_GOOGLE_CLIENT_ID;
     if (!googleClientId || isPlaceholder(googleClientId)) {
         warnings.push('未設定 VITE_GOOGLE_CLIENT_ID：Google 雲端備份與日曆同步將處於離線訪客模式。');
     }
 
-    // 檢查 Google Maps Key (已升級為免 Token 向量地圖 MapLibre，Google Maps 僅作可選備份)
-    const googleMapsKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-    if (!googleMapsKey || isPlaceholder(googleMapsKey)) {
-        warnings.push('未設定 VITE_GOOGLE_MAPS_API_KEY：系統將優先使用免 Token 的高效能向量地圖。');
-    }
-
-    // 嚴格生產模式檢查 (選填)
+    // 嚴格生產模式檢查 (選填；前端地圖全面採用免 Key MapLibre，不再檢查 VITE_GOOGLE_MAPS_API_KEY)
     if (import.meta.env.VITE_STRICT_ENV === 'true') {
         if (!googleClientId || isPlaceholder(googleClientId)) errors.push(ERRORS.MISSING_CLIENT_ID);
-        if (!googleMapsKey || isPlaceholder(googleMapsKey)) errors.push('遺失 VITE_GOOGLE_MAPS_API_KEY。');
     }
 
     if (errors.length > 0) {

@@ -32,7 +32,7 @@ function sleepWithAbort(ms, signal) {
 /**
  * 呼叫 Worker POST /api/v1/ai/extract-places 萃取文章或 URL 中的景點清單
  */
-export async function extractPlacesWithAI({ text = '', url = '', channel = '', signal } = {}) {
+export async function extractPlacesWithAI({ text = '', url = '', images = [], channel = '', signal } = {}) {
     const cfg = getStoredApiSyncConfig();
     const baseUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
     if (!baseUrl) {
@@ -57,6 +57,7 @@ export async function extractPlacesWithAI({ text = '', url = '', channel = '', s
         body: JSON.stringify({
             ...(text ? { text } : {}),
             ...(url ? { url } : {}),
+            ...(Array.isArray(images) && images.length > 0 ? { images } : {}),
         }),
         signal,
     });

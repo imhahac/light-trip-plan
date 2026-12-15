@@ -4,7 +4,7 @@
  */
 
 import React from 'react';
-import { Train, Sparkles, Loader2 } from 'lucide-react';
+import { Train, Sparkles, Loader2, Wallet } from 'lucide-react';
 import { useI18n } from '../../i18n';
 
 export default function DayTransitPanel({
@@ -13,6 +13,7 @@ export default function DayTransitPanel({
     googleProxyEnabled = false,
     queryingGoogleLegIndex = null,
     onQueryGoogleLeg = null,
+    onLogFare = null,
 }) {
     const { t } = useI18n();
     if (!transitResult || !Array.isArray(transitResult.legs)) return null;
@@ -78,8 +79,21 @@ export default function DayTransitPanel({
                                                 <span className="font-bold text-slate-700">
                                                     {t('transit.optionSummary', { index: i + 1, min: it.durationMin, transfers: it.transfers })}
                                                     {it.fareText && (
-                                                        <span className="ml-1.5 px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px]">
-                                                            {it.fareText}
+                                                        <span className="ml-1.5 inline-flex items-center gap-1">
+                                                            <span className="px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 font-mono text-[10px]">
+                                                                {it.fareText}
+                                                            </span>
+                                                            {typeof onLogFare === 'function' && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => onLogFare(legRes, it)}
+                                                                    className="px-1.5 py-0.2 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[10px] font-bold inline-flex items-center gap-0.5 transition"
+                                                                    title={t('transit.logFareTitle')}
+                                                                >
+                                                                    <Wallet className="w-2.5 h-2.5" />
+                                                                    <span>{t('transit.logFareBtn')}</span>
+                                                                </button>
+                                                            )}
                                                         </span>
                                                     )}
                                                 </span>

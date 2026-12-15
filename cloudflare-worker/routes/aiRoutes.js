@@ -266,11 +266,31 @@ export async function handleAiRoutes({ request, env, url, json }) {
 
       const rawTextInput = String(body.text || "").trim();
       const rawUrlInput = String(body.url || "").trim();
-      if (!rawTextInput && !rawUrlInput) {
-        return json({ error: "請提供文章文字 (text) 或公開網址 (url)" }, 400);
+      const rawImages = Array.isArray(body.images) ? body.images : [];
+      if (!rawTextInput && !rawUrlInput && rawImages.length === 0) {
+        return json({ error: "請提供文章文字 (text)、公開網址 (url) 或截圖 (images)" }, 400);
       }
       if (rawTextInput.length > 64 * 1024) {
         return json({ error: "文章內容上限為 64KB，請精簡後再試" }, 400);
+      }
+      if (rawImages.length > 3) {
+        return json({ error: "單次最多上傳 3 張截圖，請分批辨識" }, 400);
+      }
+      const validImages = [];
+      let totalImageChars = 0;
+      for (const img of rawImages) {
+        const s = String(img || "").trim();
+        if (!/^data:image\/(webp|jpeg|jpg|png);base64,[A-Za-z0-9+/=]+$/i.test(s)) {
+          return json({ error: "截圖格式不支援，僅接受壓縮後的 JPEG / PNG / WebP Data URL" }, 400);
+        }
+        if (s.length > 320 * 1024) {
+          return json({ error: "單張截圖過大（上限約 220KB），請先壓縮後再送出" }, 400);
+        }
+        totalImageChars += s.length;
+        validImages.push(s);
+      }
+      if (totalImageChars > 900 * 1024) {
+        return json({ error: "截圖總大小超過上限（約 650KB），請減少張數或重新壓縮" }, 400);
       }
 
       const validateSafePublicUrl = (candidate) => {
@@ -439,26 +459,84 @@ export async function handleAiRoutes({ request, env, url, json }) {
       let aiResp;
       let aiModelUsed = null;
       const aiStart = Date.now();
+      const systemPrompt =
+        "You extract concrete travel places (attractions, restaurants, cafes, shops, parks, hotels) from travel articles, notes, or screenshots into strict JSON ONLY (no markdown, no explanation). " +
+        "Return an object: {\"places\": [{\"name\": \"\", \"city\": \"\", \"category\": \"attraction|restaurant|cafe|shopping|nature|hotel\", \"suggestedDurationMin\": 60, \"note\": \"\"}]}. " +
+        "Extract at most 25 distinct, real places that are EXPLICITLY visible or mentioned in the provided input; NEVER invent, guess, or add places not present. Keep name concise and searchable on OpenStreetMap/Google Maps, include city/region for accurate geocoding, and keep note under 60 chars.";
       try {
-        ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
-          kind: "text",
-          skipCache: true,
-          payload: {
-            messages: [
-              {
-                role: "system",
-                content:
-                  "You extract concrete travel places (attractions, restaurants, cafes, shops, parks, hotels) from travel articles or notes into strict JSON ONLY (no markdown, no explanation). " +
-                  "Return an object: {\"places\": [{\"name\": \"\", \"city\": \"\", \"category\": \"attraction|restaurant|cafe|shopping|nature|hotel\", \"suggestedDurationMin\": 60, \"note\": \"\"}]}. " +
-                  "Extract at most 25 distinct, real places that are EXPLICITLY mentioned in the provided text; NEVER invent, guess, or add places not present in the source text. Keep name concise and searchable on OpenStreetMap/Google Maps, include city/region for accurate geocoding, and keep note under 60 chars.",
+        if (validImages.length > 0) {
+          // ⭐3 多圖截圖 Vision 萃取：主模型 Gemma 4 單次多圖；若失敗且有多張，自動逐張降級後合併
+          try {
+            ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+              kind: "vision",
+              skipCache: true,
+              payload: {
+                messages: [
+                  { role: "system", content: systemPrompt },
+                  {
+                    role: "user",
+                    content: [
+                      {
+                        type: "text",
+                        text: sourceText
+                          ? `Extract all travel places shown in these screenshots and accompanying note:\n${sourceText.slice(0, 2000)}`
+                          : "Extract all travel places, restaurants, cafes, or shops shown in these screenshots.",
+                      },
+                      ...validImages.map((imgUrl) => ({
+                        type: "image_url",
+                        image_url: { url: imgUrl },
+                      })),
+                    ],
+                  },
+                ],
+                max_tokens: 1536,
+                temperature: 0.2,
               },
-              { role: "user", content: sourceText.slice(0, 12000) },
-            ],
-            max_tokens: 1536,
-            temperature: 0.2,
-            repetition_penalty: 1.1,
-          },
-        }));
+            }));
+          } catch (multiErr) {
+            if (validImages.length <= 1) throw multiErr;
+            const mergedPlaces = [];
+            for (const singleImg of validImages) {
+              const singleRes = await runWorkersAiWithFallback(env, {
+                kind: "vision",
+                skipCache: true,
+                payload: {
+                  messages: [
+                    { role: "system", content: systemPrompt },
+                    {
+                      role: "user",
+                      content: [
+                        { type: "text", text: "Extract all travel places, restaurants, cafes, or shops shown in this screenshot." },
+                        { type: "image_url", image_url: { url: singleImg } },
+                      ],
+                    },
+                  ],
+                  max_tokens: 1024,
+                  temperature: 0.2,
+                },
+              });
+              aiModelUsed = singleRes.model;
+              const chunkParsed = extractJsonObjectFromText(extractWorkersAiText(singleRes.resp));
+              const chunkList = Array.isArray(chunkParsed?.places) ? chunkParsed.places : (Array.isArray(chunkParsed) ? chunkParsed : []);
+              mergedPlaces.push(...chunkList);
+            }
+            aiResp = { response: JSON.stringify({ places: mergedPlaces }) };
+          }
+        } else {
+          ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
+            kind: "text",
+            skipCache: true,
+            payload: {
+              messages: [
+                { role: "system", content: systemPrompt },
+                { role: "user", content: sourceText.slice(0, 12000) },
+              ],
+              max_tokens: 1536,
+              temperature: 0.2,
+              repetition_penalty: 1.1,
+            },
+          }));
+        }
       } catch (err) {
         auditLog("ai_extract_places_error", { keyId: auth.keyId, channel, error: err?.message || String(err) });
         return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);

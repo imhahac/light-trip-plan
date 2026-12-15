@@ -478,7 +478,7 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
                 </div>
             )}
 
-            <div className="w-full h-[500px] bg-slate-100 rounded-2xl overflow-hidden shadow-inner border border-slate-200 relative">
+            <div className="w-full h-[62dvh] min-h-[340px] sm:h-[500px] bg-slate-100 rounded-2xl overflow-hidden shadow-inner border border-slate-200 relative">
                 {!error && (
                     <div className="absolute top-3 left-3 right-3 sm:left-auto z-20 sm:w-72">
                         <MapPlaceSearchBox

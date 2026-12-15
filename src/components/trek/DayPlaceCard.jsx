@@ -51,6 +51,7 @@ export default function DayPlaceCard({
     onToggleNavMenu,
     onCloseNavMenu,
     onOpenTaxiCard,
+    onOpenTicketDrawer = null,
     onToggleAltsExpand,
     onToggleAddAltForm,
     onToggleAltVote,
@@ -202,6 +203,31 @@ export default function DayPlaceCard({
                                     </span>
                                 );
                             })()}
+                            {place.legTransitSummary?.durationMin > 0 && (
+                                <span
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 shrink-0"
+                                    title={place.legTransitSummary.summary || undefined}
+                                >
+                                    🚆 {place.legTransitSummary.durationMin}m
+                                    {place.legTransitSummary.fareText ? ` · ${place.legTransitSummary.fareText}` : ''}
+                                </span>
+                            )}
+                            {((Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.length : 0) +
+                                (Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.length : 0)) > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={(e) => {
+                                        e.stopPropagation();
+                                        onOpenTicketDrawer?.(place);
+                                    }}
+                                    className="inline-flex items-center gap-0.5 text-[10px] font-extrabold px-2 py-0.2 rounded-full bg-emerald-100 hover:bg-emerald-200 dark:bg-emerald-950/70 text-emerald-800 dark:text-emerald-200 border border-emerald-300 dark:border-emerald-700 shrink-0 transition cursor-pointer"
+                                    title={t('ticketDrawer.openBadgeTitle')}
+                                >
+                                    🎟️ {t('ticketDrawer.badgeLabel', {
+                                        count: (place.linkedReservationIds?.length || 0) + (place.linkedMediaIds?.length || 0),
+                                    })}
+                                </button>
+                            )}
                             {Array.isArray(place.members) && place.members.length > 0 && (
                                 <span
                                     className="text-[10px] bg-violet-100 dark:bg-violet-900/50 text-violet-800 dark:text-violet-200 border border-violet-200/80 dark:border-violet-700/70 font-bold px-1.5 py-0.2 rounded-full shrink-0"

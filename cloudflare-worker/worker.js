@@ -47,6 +47,7 @@ import { handleRealtimeAndMediaRoutes } from "./routes/realtimeAndMediaRoutes.js
 import { handleAiRoutes } from "./routes/aiRoutes.js";
 import { handleAuthAndTripsRoutes } from "./routes/authAndTripsRoutes.js";
 import { handleMapsProxyRoutes } from "./routes/mapsProxyRoutes.js";
+import { handleRecapRoutes } from "./routes/recapRoutes.js";
 import { handleIngestAndKeysRoutes } from "./routes/ingestAndKeysRoutes.js";
 import { handleScheduled, handleEmail } from "./routes/cronAndEmailHandlers.js";
 
@@ -268,6 +269,9 @@ export default {
 
     const mapsProxyRes = await handleMapsProxyRoutes(routeCtx);
     if (mapsProxyRes) return mapsProxyRes;
+
+    const recapRes = await handleRecapRoutes(routeCtx);
+    if (recapRes) return recapRes;
 
     return handleIngestAndKeysRoutes(routeCtx);
   },

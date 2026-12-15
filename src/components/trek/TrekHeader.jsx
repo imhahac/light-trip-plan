@@ -51,7 +51,7 @@ import {
     executeUnifiedJsonImport,
     buildFullJsonExport,
 } from '../../services/import/jsonTripImportService';
-import { placeItemRepo, packingRepo, expenseRepo, todoRepo, withRemoteSyncGuard } from '../../services/db';
+import { placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, syncOutboxRepo, withRemoteSyncGuard } from '../../services/db';
 import { isValidSyncChannel, suggestSyncChannel, deriveOwnerSlug } from '../../utils/channelSlug';
 import {
     useTicketDataContext,
@@ -68,6 +68,7 @@ const TeamAuthModal = lazy(() => import('./TeamAuthModal'));
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
 import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveSyncAuthContext, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { fetchGoogleMapsQuota } from '../../services/map/googleMapsProxyService';
 
 const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 const TREK_TOP_NAV = [
@@ -138,6 +139,19 @@ export default function TrekHeader() {
     const [onlineCount, setOnlineCount] = useState(0);
     const [onlineMembers, setOnlineMembers] = useState([]);
     const [isSendingNotifyTest, setIsSendingNotifyTest] = useState(false);
+    const [mapsQuota, setMapsQuota] = useState(null);
+    const [isLoadingMapsQuota, setIsLoadingMapsQuota] = useState(false);
+    const [outboxItems, setOutboxItems] = useState([]);
+    const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
+
+    const refreshOutboxCount = async () => {
+        try {
+            const pending = await syncOutboxRepo.getPending();
+            setOutboxItems(Array.isArray(pending) ? pending : []);
+        } catch {
+            // ignore
+        }
+    };
 
     const ticketContext = useTicketDataContext();
     const hotelContext = useHotelDataContext();
@@ -205,6 +219,77 @@ export default function TrekHeader() {
             .catch(() => {});
         return () => controller.abort();
     }, [kvSyncMeta.configured, kvSyncMeta.endpointUrl, isKvMenuOpen, manualOffline]);
+
+    useEffect(() => {
+        refreshOutboxCount();
+        if (typeof window === 'undefined') return undefined;
+        const onRefresh = () => { refreshOutboxCount(); };
+        window.addEventListener('treklite:sync-revision-updated', onRefresh);
+        window.addEventListener('online', onRefresh);
+        return () => {
+            window.removeEventListener('treklite:sync-revision-updated', onRefresh);
+            window.removeEventListener('online', onRefresh);
+        };
+    }, [isKvMenuOpen, manualOffline]);
+
+    const handleRetryOutbox = async () => {
+        if (isFlushingOutbox || isEffectivelyOffline()) return;
+        const { endpointUrl, apiToken } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
+        if (!endpointUrl || !apiToken) {
+            toast.error(t('header.outboxNeedAuth'));
+            return;
+        }
+        setIsFlushingOutbox(true);
+        try {
+            const res = await flushOfflineOutbox({ endpointUrl, apiToken });
+            await refreshOutboxCount();
+            refreshKvMeta();
+            if (res.conflicts?.length > 0) {
+                setActiveConflict(res.conflicts[0]);
+                toast.warning(t('header.outboxConflictFound', { count: res.conflicts.length }));
+            } else if (res.flushed > 0) {
+                toast.success(t('header.outboxFlushedSuccess', { count: res.flushed }));
+            } else {
+                toast.info(t('header.outboxEmpty'));
+            }
+        } catch (err) {
+            toast.error(err?.message || t('header.outboxRetryFailed'));
+        } finally {
+            setIsFlushingOutbox(false);
+        }
+    };
+
+    const handleDiscardOutbox = async () => {
+        try {
+            await syncOutboxRepo.clearAll();
+            setOutboxItems([]);
+            toast.success(t('header.outboxCleared'));
+        } catch (err) {
+            toast.error(err?.message || '清除待同步項目失敗');
+        }
+    };
+
+    // 展開雲端選單且 Worker 已啟用 Google Maps 代理時，讀取本月免費配額用量
+    useEffect(() => {
+        if (!isKvMenuOpen || !kvSyncMeta.cfHealth?.googleMapsProxyConfigured || isEffectivelyOffline()) {
+            return undefined;
+        }
+        let cancelled = false;
+        setIsLoadingMapsQuota(true);
+        fetchGoogleMapsQuota()
+            .then((data) => {
+                if (!cancelled && data?.buckets) {
+                    setMapsQuota(data);
+                }
+            })
+            .catch(() => {})
+            .finally(() => {
+                if (!cancelled) setIsLoadingMapsQuota(false);
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [isKvMenuOpen, kvSyncMeta.cfHealth?.googleMapsProxyConfigured, manualOffline]);
 
     // 即時監聽全站同步版本更新事件（App 自動拉取、切換旅程或 ExportImportModal 推拉後立即同步頂部 vN 徽章）
     useEffect(() => {
@@ -544,14 +629,15 @@ export default function TrekHeader() {
         }
         setIsKvSyncing(true);
         try {
-            const [places, pItems, expItems, todos] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                    journalRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], []];
+                : [[], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -561,6 +647,7 @@ export default function TrekHeader() {
                 expenses: expItems,
                 packingItems: pItems,
                 todos,
+                journalEntries,
                 tickets: ticketContext.tickets,
                 hotels: hotelContext.rawHotels,
                 activities: activityContext.activities,
@@ -780,6 +867,14 @@ export default function TrekHeader() {
                                         {t('header.onlineCount', { count: onlineCount })}
                                     </span>
                                 )}
+                                {outboxItems.length > 0 && (
+                                    <span
+                                        title={t('header.outboxPendingTitle', { count: outboxItems.length })}
+                                        className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-extrabold shrink-0"
+                                    >
+                                        ⏳ {outboxItems.length}
+                                    </span>
+                                )}
                                 <ChevronDown className={`w-3 h-3 ${boundChannel ? 'text-emerald-600/70' : 'text-slate-400'}`} />
                             </button>
 
@@ -902,10 +997,78 @@ export default function TrekHeader() {
                                                         })}
                                                     </div>
                                                 )}
+                                                {/* 🗺️ Google Maps 本月免費額度儀表板 */}
+                                                {kvSyncMeta.cfHealth.googleMapsProxyConfigured && (
+                                                    <div className="mt-2 pt-2 border-t border-slate-700/60">
+                                                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-300 mb-1.5">
+                                                            <span>🗺️ {t('header.mapsQuotaTitle')}</span>
+                                                            {isLoadingMapsQuota && (
+                                                                <RefreshCw className="w-2.5 h-2.5 animate-spin text-slate-400" />
+                                                            )}
+                                                        </div>
+                                                        {mapsQuota?.buckets ? (
+                                                            <div className="space-y-1.5">
+                                                                {[
+                                                                    { key: 'places_pro', label: 'Pro' },
+                                                                    { key: 'places_enterprise', label: 'Enterprise' },
+                                                                    { key: 'routes_transit', label: 'Transit' },
+                                                                ].map(({ key, label }) => {
+                                                                    const b = mapsQuota.buckets[key];
+                                                                    if (!b) return null;
+                                                                    const pct = b.monthLimit > 0 ? Math.min(100, Math.round((b.monthUsed / b.monthLimit) * 100)) : 0;
+                                                                    const barColor = pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-400' : 'bg-emerald-400';
+                                                                    return (
+                                                                        <div key={key} className="space-y-0.5" title={`今日 ${b.dayUsed}/${b.dayLimit}`}>
+                                                                            <div className="flex items-center justify-between text-[10px] font-mono">
+                                                                                <span className="text-slate-400">{label}</span>
+                                                                                <span className="text-slate-200">{b.monthUsed} / {b.monthLimit}</span>
+                                                                            </div>
+                                                                            <div className="w-full h-1 bg-slate-700 rounded-full overflow-hidden">
+                                                                                <div className={`h-full ${barColor} rounded-full transition-all`} style={{ width: `${pct}%` }} />
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                })}
+                                                            </div>
+                                                        ) : (
+                                                            <div className="text-[10px] text-slate-400">
+                                                                {isLoadingMapsQuota ? t('header.mapsQuotaLoading') : t('header.mapsQuotaReady')}
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
                                             </div>
                                         )}
                                     </div>
                                     <div className="py-1 px-1.5 space-y-1">
+                                        {outboxItems.length > 0 && (
+                                            <div className="mb-1.5 p-2 rounded-lg bg-amber-500/15 border border-amber-400/30 space-y-1.5">
+                                                <div className="flex items-center justify-between text-[11px] font-bold text-amber-200">
+                                                    <span>⏳ {t('header.outboxPendingTitle', { count: outboxItems.length })}</span>
+                                                </div>
+                                                <div className="text-[10px] text-amber-100/80 truncate">
+                                                    {outboxItems[0]?.label || t('header.outboxDefaultLabel')}
+                                                </div>
+                                                <div className="flex items-center gap-1.5 pt-0.5">
+                                                    <button
+                                                        type="button"
+                                                        disabled={isFlushingOutbox || manualOffline}
+                                                        onClick={handleRetryOutbox}
+                                                        className="flex-1 px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-[10px] font-extrabold transition"
+                                                    >
+                                                        {isFlushingOutbox ? t('header.outboxRetrying') : t('header.outboxRetryBtn')}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        disabled={isFlushingOutbox}
+                                                        onClick={handleDiscardOutbox}
+                                                        className="px-2 py-1 rounded bg-slate-700 hover:bg-rose-600/80 text-slate-200 text-[10px] font-bold transition"
+                                                    >
+                                                        {t('header.outboxDiscardBtn')}
+                                                    </button>
+                                                </div>
+                                            </div>
+                                        )}
                                         <button
                                             type="button"
                                             onClick={handleQuickKvPull}

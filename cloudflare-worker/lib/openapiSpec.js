@@ -113,7 +113,7 @@ function buildOpenApiSpec(origin) {
         post: { summary: "Workers AI booking/confirmation text extractor (default 50/day D1 quota guard)" },
       },
       "/api/v1/ai/extract-places": {
-        post: { summary: "Workers AI batch place extractor from article text or public URL (hop-by-hop SSRF guard & 200KB stream cap)" },
+        post: { summary: "Workers AI batch place extractor from article text, public URL, or up to 3 compressed screenshots (Gemma 4 Vision + SSRF guard)" },
       },
       "/api/v1/ai/chat": {
         post: { summary: "Workers AI travel assistant returning structured Apply/Discard proposals (optional includeDocs RAG via AI Search)" },
@@ -142,6 +142,15 @@ function buildOpenApiSpec(origin) {
       },
       "/api/v1/trips/{channel}/live-share": {
         post: { summary: "Create or revoke read-only live-share token for a trip channel" },
+      },
+      "/api/v1/trips/{channel}/recap": {
+        post: { summary: "Create strict-whitelist public trip recap link (Owner/Admin only; channel-scoped image/* IDOR guard)" },
+      },
+      "/api/v1/trips/{channel}/recap/{token}": {
+        delete: { summary: "Immediately revoke a public trip recap link (subsequent GET returns 410 Gone)" },
+      },
+      "/api/v1/recap/{token}": {
+        get: { summary: "Public read-only sanitized trip recap with dynamically re-signed whitelisted image URLs (strips all PII/PDF/finance)", security: [] },
       },
       "/api/v1/trips/{channel}/live-ops": {
         get: { summary: "Read live trip items via ?liveToken= with server-side price/budget stripping", security: [] },

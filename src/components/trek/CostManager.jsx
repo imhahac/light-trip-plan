@@ -63,6 +63,7 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { addMemberToTrip } from '../../services/trips/tripMemberService';
+import { calculateJapanTaxFreeProgress } from '../../services/finance/taxFreeCalculator';
 
 export const EXPENSE_CATEGORIES = [
     { key: 'food', label: '餐飲美食', emoji: '🍽️' },
@@ -253,6 +254,13 @@ export default function CostManager() {
     useEffect(() => {
         loadCustomExpenses();
     }, [loadCustomExpenses, dataVersion]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onExpenseUpdated = () => { loadCustomExpenses(); };
+        window.addEventListener('treklite:expense-updated', onExpenseUpdated);
+        return () => window.removeEventListener('treklite:expense-updated', onExpenseUpdated);
+    }, [loadCustomExpenses]);
 
     // 2. 當幣別變動時，即時獲取預估匯率 (統一採用 exchangerate-api)
     useEffect(() => {
@@ -994,6 +1002,44 @@ export default function CostManager() {
             {scope === 'trip' && activeTrip && (
                 <TransitPassCalculator activeTrip={activeTrip} updateTrip={updateTrip} />
             )}
+
+            {/* ⭐6.1 日本免稅門檻湊單計算機（嚴格僅統計 JPY 購物） */}
+            {(() => {
+                const taxFree = calculateJapanTaxFreeProgress(customExpenses, { taxIncluded: true });
+                if (taxFree.groups.length === 0) return null;
+                return (
+                    <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-amber-900">
+                                🏷️ 日本免稅門檻湊單計算機（¥5,500 含稅 · 僅計 JPY 購物）
+                            </span>
+                            {taxFree.totalEligibleRefundJpy > 0 && (
+                                <span className="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                    預估可退稅 ≈ ¥{taxFree.totalEligibleRefundJpy.toLocaleString()}
+                                </span>
+                            )}
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                            {taxFree.groups.slice(0, 6).map((g) => (
+                                <div key={g.key} className="bg-white rounded-xl p-2.5 border border-amber-100 space-y-1 text-xs">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span className="font-bold text-slate-800 truncate">{g.storeName}</span>
+                                        <span className="font-mono font-extrabold text-slate-900 shrink-0">¥{g.totalJpy.toLocaleString()}</span>
+                                    </div>
+                                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div className={`h-full rounded-full ${g.reached ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${g.progressPct}%` }} />
+                                    </div>
+                                    <div className={`text-[10px] font-bold ${g.reached ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                        {g.reached
+                                            ? `✅ 已達門檻 · 預估退稅 ¥${g.estimatedRefundJpy.toLocaleString()}（僅供參考）`
+                                            : `還差 ¥${g.remainingJpy.toLocaleString()} 達免稅門檻`}
+                                    </div>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            })()}
 
             {/* ── 模組 A：成本與 CP 值分析儀表板 ── */}
             {subView === 'analytics' && (

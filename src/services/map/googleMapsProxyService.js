@@ -182,3 +182,105 @@ export async function fetchGoogleMapsQuota() {
     if (!res.ok) return null;
     return res.json().catch(() => null);
 }
+
+// ── 24h 本機轉乘詳細路線快取 + 精簡 D1 摘要 (< 200 bytes) + 車資解析 ──────────────
+const TRANSIT_CACHE_KEY = 'ltp_google_transit_cache_v1';
+const TRANSIT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_TRANSIT_CACHE_ENTRIES = 30;
+
+function makeTransitCacheKey(fromId, toId) {
+    return `${String(fromId || '')}__${String(toId || '')}`;
+}
+
+export function saveTransitCache(fromId, toId, itineraries) {
+    if (!fromId || !toId || !Array.isArray(itineraries) || itineraries.length === 0) return;
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+        const raw = window.localStorage.getItem(TRANSIT_CACHE_KEY);
+        const store = raw ? JSON.parse(raw) : {};
+        const now = Date.now();
+        // 清理過期項目
+        for (const k of Object.keys(store)) {
+            if (!store[k] || now - (store[k].savedAt || 0) > TRANSIT_CACHE_TTL_MS) {
+                delete store[k];
+            }
+        }
+        store[makeTransitCacheKey(fromId, toId)] = {
+            savedAt: now,
+            itineraries: itineraries.slice(0, 2),
+        };
+        const keys = Object.keys(store);
+        if (keys.length > MAX_TRANSIT_CACHE_ENTRIES) {
+            keys
+                .sort((a, b) => (store[a]?.savedAt || 0) - (store[b]?.savedAt || 0))
+                .slice(0, keys.length - MAX_TRANSIT_CACHE_ENTRIES)
+                .forEach((k) => delete store[k]);
+        }
+        window.localStorage.setItem(TRANSIT_CACHE_KEY, JSON.stringify(store));
+    } catch {
+        // localStorage 滿或無權限時靜默忽略
+    }
+}
+
+export function loadTransitCache(fromId, toId) {
+    if (!fromId || !toId) return null;
+    if (typeof window === 'undefined' || !window.localStorage) return null;
+    try {
+        const raw = window.localStorage.getItem(TRANSIT_CACHE_KEY);
+        if (!raw) return null;
+        const store = JSON.parse(raw);
+        const entry = store?.[makeTransitCacheKey(fromId, toId)];
+        if (!entry || !Array.isArray(entry.itineraries)) return null;
+        if (Date.now() - (entry.savedAt || 0) > TRANSIT_CACHE_TTL_MS) return null;
+        return entry.itineraries;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 產出 < 200 bytes 的精簡轉乘摘要，安全寫入 D1 trip_items（不碰觸 90KB 單筆上限）
+ */
+export function buildCompactLegTransitSummary(itinerary) {
+    if (!itinerary) return null;
+    const lineNames = Array.isArray(itinerary.legs)
+        ? itinerary.legs
+            .filter((l) => l.routeShortName && l.mode !== 'WALK')
+            .map((l) => l.routeShortName)
+            .slice(0, 3)
+            .join(' → ')
+        : '';
+    return {
+        durationMin: Number(itinerary.durationMin) || 0,
+        transfers: Number(itinerary.transfers) || 0,
+        fareText: String(itinerary.fareText || '').slice(0, 24),
+        summary: lineNames.slice(0, 60),
+        updatedAt: Date.now(),
+    };
+}
+
+/**
+ * 從 Google Routes fareText（如 "¥210"、"JPY 320"、"NT$35"、"$2.90"）解析金額與幣別供記帳
+ */
+export function parseFareText(fareText) {
+    const raw = String(fareText || '').trim();
+    if (!raw) return null;
+    const numMatch = raw.replace(/,/g, '').match(/(\d+(?:\.\d+)?)/);
+    if (!numMatch) return null;
+    const amount = Number(numMatch[1]);
+    if (!Number.isFinite(amount) || amount <= 0) return null;
+
+    let currency = 'JPY';
+    const upper = raw.toUpperCase();
+    if (/NT\$|TWD/.test(upper)) currency = 'TWD';
+    else if (/JPY|¥|￥|円/.test(upper)) currency = 'JPY';
+    else if (/KRW|₩/.test(upper)) currency = 'KRW';
+    else if (/EUR|€/.test(upper)) currency = 'EUR';
+    else if (/GBP|£/.test(upper)) currency = 'GBP';
+    else if (/HKD|HK\$/.test(upper)) currency = 'HKD';
+    else if (/SGD|S\$/.test(upper)) currency = 'SGD';
+    else if (/THB|฿/.test(upper)) currency = 'THB';
+    else if (/USD|\$/.test(upper)) currency = 'USD';
+
+    return { amount, currency };
+}

@@ -9,19 +9,20 @@
 - **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
 - **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
 - **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
-- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：內建 **17 組旅遊 MCP Tools**（含 `add_place`、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰過濾）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
+- **Google Maps Pay-as-you-go 零帳單防爆代理 (`routes/mapsProxyRoutes.js`)**：將 `GOOGLE_MAPS_SERVER_KEY` 封裝於 Worker 加密 Secret（前端完全免 Key），提供按需 `POST /api/v1/maps/places/search`（Pro 4,000/月）、`POST /api/v1/maps/places/enrich`（Enterprise 850/月）、`POST /api/v1/maps/routes/transit`（Routes Transit 8,000/月）與 `GET /api/v1/maps/quota`；結合 Edge Cache 命中不扣次 ＋ D1 原子月／日雙層 **Fail-Closed** 配額表 (`maps_quota_usage`)，搭配 GCP Console Quotas 雙重防爆。
+- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：內建 **17 組旅遊 MCP Tools**（含 `list_channels` 附帶經 RBAC 過濾之 `items` 歸屬摘要、`add_place(date)` 依時間自動插入、`reorder_day_places` 無損成員保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
 
 ### CI/CD 自動化部署與條件式綁定流程
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (56 Suites / 233 Tests) + build"]
-    Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/)"]
-    Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/)"]
+    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (57 Suites / 243 Tests) + build"]
+    Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/ · 零前端 Google Key)"]
+    Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/ · 零前端 Google Key)"]
     Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
     Inject --> Migrate["D1 Remote Migrations (0001 ~ 0006)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署模組化 Worker v0.5.1 (--keep-vars) + /api/v1/health 冒煙檢查"]
+    DryRun --> Deploy["部署模組化 Worker v0.5.1 (19 檔 · --keep-vars) + /api/v1/health 冒煙檢查"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -63,6 +64,10 @@ flowchart LR
 | `REQUIRE_PROXY_AUTH` | Variable | ⚪ 選填 | 設為 `"true"` 時，付費航班查詢代理（`/?api=aviationstack\|airlabs`）強制要求驗證 API 金鑰以防額度遭盜用；`?api=unshorten` 仍維持公開並受 SSRF 保護。預設不要求。 |
 | `AVIATIONSTACK_API_KEY` | **Secret** | ⚪ 選填 | AviationStack 航班查詢 API 金鑰（用於 `/?api=aviationstack`）。 |
 | `AIRLABS_API_KEY` | **Secret** | ⚪ 選填 | AirLabs 航班查詢 API 金鑰（用於 `/?api=airlabs`）。 |
+| `GOOGLE_MAPS_SERVER_KEY` | **Secret** | ⚪ 選填 | 按需 Google Places (New) / Routes API 後端專用金鑰（GCP 僅勾選 `Places API (New)` 與 `Routes API`，Application restrictions 選 `None`；建議於 GCP Quotas 設 `GetPlaceRequest=30/day`、`SearchTextRequest=100/day`、`ComputeRoutes=200/day` 並設 \$1 預算警示）。 |
+| `GOOGLE_MAPS_PRO_DAILY_CAP` / `MONTHLY_CAP` | Variable | ⚪ 選填 | Places Pro 搜尋日／月硬上限（預設 `150` / `4000`；`wrangler.toml` 已設 `keep_vars = true` 保留 Dashboard 手動設定）。 |
+| `GOOGLE_MAPS_ENT_DAILY_CAP` / `MONTHLY_CAP` | Variable | ⚪ 選填 | Places Enterprise 單點富化日／月硬上限（預設 `30` / `850`）。 |
+| `GOOGLE_MAPS_ROUTES_DAILY_CAP` / `MONTHLY_CAP` | Variable | ⚪ 選填 | Routes Transit 日／月硬上限（預設 `300` / `8000`）。 |
 
 若使用 Wrangler CLI 設定機密：
 ```bash
@@ -99,7 +104,7 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（56 Suites / 233 Tests）→ `npm run build`。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（57 Suites / 243 Tests）→ `npm run build`。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
@@ -110,7 +115,7 @@ npx wrangler secret put AIRLABS_API_KEY
 
 ## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-> ⚠️ **注意**：v0.5.0 Worker 已全面重構為 **18 檔案 ESM 模組化架構**（`worker.js` 精簡為入口分發層，匯入 `lib/` 12 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`types.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 5 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+> ⚠️ **注意**：v0.5.1 Worker 採 **19 檔案 ESM 模組化架構**（`worker.js` 入口分發層，匯入 `lib/` 12 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`types.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 6 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`mapsProxyRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
 
 ```bash
 cd cloudflare-worker

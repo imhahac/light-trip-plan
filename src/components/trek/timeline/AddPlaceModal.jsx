@@ -17,8 +17,14 @@ import {
     WifiOff,
     History,
     Navigation,
+    Sparkles,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import { isEffectivelyOffline } from '../../../services/sync/offlineModeService';
+import {
+    checkGoogleMapsProxyAvailable,
+    searchPlacesWithGoogle,
+} from '../../../services/map/googleMapsProxyService';
 
 const RECENT_SEARCH_KEY = 'ltp_recent_place_searches';
 const MAX_RECENT_SEARCHES = 6;
@@ -61,6 +67,8 @@ export default function AddPlaceModal({
     onSelectResult,
     collections = [],
     onAddManualPlace = null,
+    biasLat = null,
+    biasLng = null,
 }) {
     const [activeTab, setActiveTab] = useState('search'); // 'search' | 'collections' | 'manual'
     const [addedKeys, setAddedKeys] = useState(() => new Set());
@@ -68,6 +76,9 @@ export default function AddPlaceModal({
     const [hasSearched, setHasSearched] = useState(false);
     const [recentSearches, setRecentSearches] = useState([]);
     const [collectionFilter, setCollectionFilter] = useState('');
+    const [googleProxyReady, setGoogleProxyReady] = useState(false);
+    const [isGoogleSearching, setIsGoogleSearching] = useState(false);
+    const [googleResults, setGoogleResults] = useState([]);
 
     // 手動自訂表單
     const [manualName, setManualName] = useState('');
@@ -78,14 +89,26 @@ export default function AddPlaceModal({
     const inputRef = useRef(null);
     const offline = isEffectivelyOffline();
 
-    // 開啟時重設局部狀態並載入最近搜尋
+    // 開啟時重設局部狀態並載入最近搜尋與 Google 代理可用狀態
     useEffect(() => {
-        if (!isOpen) return;
+        if (!isOpen) return undefined;
         setAddedKeys(new Set());
         setHighlightIdx(-1);
         setHasSearched(false);
         setRecentSearches(loadRecentSearches());
         setCollectionFilter('');
+        setGoogleResults([]);
+        let cancelled = false;
+        checkGoogleMapsProxyAvailable()
+            .then((ok) => {
+                if (!cancelled) setGoogleProxyReady(Boolean(ok));
+            })
+            .catch(() => {
+                if (!cancelled) setGoogleProxyReady(false);
+            });
+        return () => {
+            cancelled = true;
+        };
     }, [isOpen]);
 
     // 全域 Esc 關閉
@@ -116,10 +139,42 @@ export default function AddPlaceModal({
         return () => clearTimeout(timer);
     }, [isOpen, activeTab, searchQuery, onAutoSearch]);
 
-    // 結果更新時重設鍵盤高亮索引
+    // 結果更新時重設鍵盤高亮索引；關鍵字變動時清除前次 Google 搜尋結果
     useEffect(() => {
         setHighlightIdx(-1);
-    }, [searchResults]);
+    }, [searchResults, googleResults]);
+
+    useEffect(() => {
+        setGoogleResults([]);
+    }, [searchQuery]);
+
+    const handleGoogleSearch = async () => {
+        const q = String(searchQuery || '').trim();
+        if (q.length < 2 || isGoogleSearching) return;
+        setIsGoogleSearching(true);
+        setHasSearched(true);
+        try {
+            const { places, quota } = await searchPlacesWithGoogle({
+                query: q,
+                biasLat,
+                biasLng,
+            });
+            setGoogleResults(places);
+            setRecentSearches(saveRecentSearch(q));
+            if (places.length === 0) {
+                toast.info(`Google 精準搜尋未找到「${q}」的結果`);
+            } else {
+                const quotaNote = quota ? `（本月 ${quota.monthUsed}/${quota.monthLimit}）` : '';
+                toast.success(`Google 精準搜尋找到 ${places.length} 筆結果${quotaNote}`);
+            }
+        } catch (err) {
+            toast.error(err?.message || 'Google 精準搜尋失敗');
+        } finally {
+            setIsGoogleSearching(false);
+        }
+    };
+
+    const displayedResults = googleResults.length > 0 ? googleResults : searchResults;
 
     const filteredCollections = useMemo(() => {
         const q = collectionFilter.trim().toLowerCase();
@@ -160,21 +215,21 @@ export default function AddPlaceModal({
         if (!q) return;
         setHasSearched(true);
         setRecentSearches(saveRecentSearch(q));
-        if (highlightIdx >= 0 && searchResults[highlightIdx]) {
-            handlePickPlace(searchResults[highlightIdx]);
+        if (highlightIdx >= 0 && displayedResults[highlightIdx]) {
+            handlePickPlace(displayedResults[highlightIdx]);
             return;
         }
         onSearchSubmit?.(e);
     };
 
     const handleSearchKeyDown = (e) => {
-        if (searchResults.length === 0) return;
+        if (displayedResults.length === 0) return;
         if (e.key === 'ArrowDown') {
             e.preventDefault();
-            setHighlightIdx((prev) => (prev + 1) % searchResults.length);
+            setHighlightIdx((prev) => (prev + 1) % displayedResults.length);
         } else if (e.key === 'ArrowUp') {
             e.preventDefault();
-            setHighlightIdx((prev) => (prev <= 0 ? searchResults.length - 1 : prev - 1));
+            setHighlightIdx((prev) => (prev <= 0 ? displayedResults.length - 1 : prev - 1));
         }
     };
 
@@ -383,34 +438,48 @@ export default function AddPlaceModal({
                                 </div>
                             )}
 
-                            {!isSearching && searchResults.length === 0 && hasSearched && (
+                            {!isSearching && !isGoogleSearching && displayedResults.length === 0 && hasSearched && (
                                 <div className="text-center py-7 space-y-2.5 bg-slate-50 dark:bg-slate-800/60 rounded-xl border border-dashed border-slate-200 dark:border-slate-700 px-4">
                                     <p className="text-xs font-bold text-slate-600 dark:text-slate-300">
                                         找不到「{searchQuery}」的精準地標
                                     </p>
                                     <p className="text-[11px] text-slate-400">
-                                        若是新開幕店家或小巷餐廳，可直接手動自訂名稱加入行程
+                                        若是新開幕店家或小巷餐廳，可嘗試按需 Google 精準搜尋或手動自訂名稱
                                     </p>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setManualName(searchQuery.trim());
-                                            setActiveTab('manual');
-                                        }}
-                                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
-                                    >
-                                        <PenLine className="w-3.5 h-3.5" />
-                                        以「{searchQuery.trim()}」手動建立
-                                    </button>
+                                    <div className="flex flex-wrap items-center justify-center gap-2">
+                                        {googleProxyReady && !offline && String(searchQuery || '').trim().length >= 2 && (
+                                            <button
+                                                type="button"
+                                                onClick={handleGoogleSearch}
+                                                disabled={isGoogleSearching}
+                                                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-amber-700 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-xs font-bold transition"
+                                            >
+                                                <Sparkles className="w-3.5 h-3.5" />
+                                                <span>用 Google 精準搜尋（按需）</span>
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setManualName(searchQuery.trim());
+                                                setActiveTab('manual');
+                                            }}
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition"
+                                        >
+                                            <PenLine className="w-3.5 h-3.5" />
+                                            以「{searchQuery.trim()}」手動建立
+                                        </button>
+                                    </div>
                                 </div>
                             )}
 
-                            {searchResults.map((res, idx) => {
+                            {displayedResults.map((res, idx) => {
                                 const isAdded = addedKeys.has(getItemKey(res.id || res.name));
                                 const isHighlighted = idx === highlightIdx;
+                                const isGoogleItem = Boolean(res.googlePlaceId || res.source === 'google_places');
                                 return (
                                     <div
-                                        key={res.id}
+                                        key={res.id || res.googlePlaceId || `${res.name}-${idx}`}
                                         onClick={() => handlePickPlace(res)}
                                         className={`p-3 rounded-xl border cursor-pointer transition flex items-center justify-between gap-3 ${
                                             isAdded
@@ -428,6 +497,11 @@ export default function AddPlaceModal({
                                                 <span className="font-bold text-sm text-slate-900 dark:text-white truncate">
                                                     {res.name}
                                                 </span>
+                                                {isGoogleItem && (
+                                                    <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-700 shrink-0">
+                                                        Google
+                                                    </span>
+                                                )}
                                                 {res.categoryLabel && (
                                                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 shrink-0">
                                                         {res.categoryLabel}
@@ -470,6 +544,25 @@ export default function AddPlaceModal({
                                     </div>
                                 );
                             })}
+
+                            {/* 結果底部按需 Google 精準搜尋觸發列 */}
+                            {googleProxyReady && !offline && displayedResults.length > 0 && googleResults.length === 0 && String(searchQuery || '').trim().length >= 2 && (
+                                <div className="pt-1.5">
+                                    <button
+                                        type="button"
+                                        onClick={handleGoogleSearch}
+                                        disabled={isGoogleSearching}
+                                        className="w-full py-2 px-3 rounded-xl border border-dashed border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-950/30 hover:bg-amber-100/80 dark:hover:bg-amber-900/40 text-amber-800 dark:text-amber-200 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition disabled:opacity-60"
+                                    >
+                                        {isGoogleSearching ? (
+                                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                        ) : (
+                                            <Sparkles className="w-3.5 h-3.5" />
+                                        )}
+                                        <span>{isGoogleSearching ? 'Google 精準搜尋中...' : '找不到想要的？用 Google 精準搜尋（按需）'}</span>
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}

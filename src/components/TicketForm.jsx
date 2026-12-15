@@ -75,11 +75,8 @@ export default function TicketForm() {
             const targetArrivalDate = getOffsetDate(flightDate, flightData.dayOffset);
             const isReverse = formData.type === 'reverse';
 
-            const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-            if (apiKey) {
-                if (flightData.originIata) getAirportCoordinates(flightData.originIata.toUpperCase(), apiKey);
-                if (flightData.destIata) getAirportCoordinates(flightData.destIata.toUpperCase(), apiKey);
-            }
+            if (flightData.originIata) getAirportCoordinates(flightData.originIata.toUpperCase());
+            if (flightData.destIata) getAirportCoordinates(flightData.destIata.toUpperCase());
 
             setFormData(prev => ({
                 ...prev,
@@ -154,11 +151,8 @@ export default function TicketForm() {
 
         const departCode = (formData.departRegion || '').split(' ')[0].toUpperCase();
         const returnCode = (formData.returnRegion || '').split(' ')[0].toUpperCase();
-        const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-        if (apiKey) {
-            if (departCode) getAirportCoordinates(departCode, apiKey);
-            if (returnCode) getAirportCoordinates(returnCode, apiKey);
-        }
+        if (departCode) getAirportCoordinates(departCode);
+        if (returnCode) getAirportCoordinates(returnCode);
 
         onAddTicket(newTicket);
         setFormData(defaultFormData);

@@ -21,15 +21,20 @@ import {
     mergeFilteredDayPlaces,
     normalizeMembers,
 } from '../../utils/memberFilter';
-import { placeItemRepo, packingRepo, collectionRepo, withRemoteSyncGuard } from '../../services/db';
+import { placeItemRepo, packingRepo, collectionRepo, expenseRepo, fileRepo, withRemoteSyncGuard } from '../../services/db';
 import { addMemberToTrip } from '../../services/trips/tripMemberService';
 import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
-import { getStoredApiSyncConfig, uploadMediaToR2 } from '../../services/api/ingestApiService';
+import { getStoredApiSyncConfig, uploadMediaToR2, listMediaFromR2 } from '../../services/api/ingestApiService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
+import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
 import {
     checkGoogleMapsProxyAvailable,
     enrichPlaceWithGoogle,
     queryGoogleTransitRoute,
+    saveTransitCache,
+    buildCompactLegTransitSummary,
+    parseFareText,
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
@@ -51,6 +56,9 @@ import DayWeatherAndHotelHeader from './timeline/DayWeatherAndHotelHeader';
 import DayReservationsBanner from './timeline/DayReservationsBanner';
 import AddPlaceModal from './timeline/AddPlaceModal';
 import EditPlaceModal from './timeline/EditPlaceModal';
+import PlaceTicketDrawer from './timeline/PlaceTicketDrawer';
+import LiveTripCompanionView from './companion/LiveTripCompanionView';
+import { isTripOngoing, resolveTodayDayIndex } from '../../services/trips/companionModeService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useI18n } from '../../i18n';
@@ -64,7 +72,7 @@ export default function DayPlanTimeline({
 }) {
     const { t, lang } = useI18n();
     const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips, updateTrip, isSharedView, sharedTripData } = useTrek();
-    const { activeMemberFilter = ALL_MEMBERS_VALUE } = useUIContext();
+    const { activeMemberFilter = ALL_MEMBERS_VALUE, isCompanionMode, setIsCompanionMode } = useUIContext();
     const activeReservations = unifiedReservations || reservations;
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
     const [dayPlacesMap, setDayPlacesMap] = useState({}); // { [dayIndex]: places[] }
@@ -156,6 +164,10 @@ export default function DayPlanTimeline({
     const [editPlaceRating, setEditPlaceRating] = useState(0);
     const [editPlacePhotoUrl, setEditPlacePhotoUrl] = useState('');
     const [editPlaceMembers, setEditPlaceMembers] = useState([]);
+    const [editLinkedReservationIds, setEditLinkedReservationIds] = useState([]);
+    const [editLinkedMediaIds, setEditLinkedMediaIds] = useState([]);
+    const [tripMediaFiles, setTripMediaFiles] = useState([]);
+    const [ticketDrawerPlace, setTicketDrawerPlace] = useState(null);
 
     // v0.5.0：骨牌碰撞警示、Plan B 展開/新增、天氣穿搭建議
     const [cascadeWarningsMap, setCascadeWarningsMap] = useState({});
@@ -242,6 +254,8 @@ export default function DayPlanTimeline({
         setEditPlaceRating(Number(place.rating) || 0);
         setEditPlacePhotoUrl(place.customPhotoUrl || '');
         setEditPlaceMembers(normalizeMembers(place.members));
+        setEditLinkedReservationIds(Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.map(String) : []);
+        setEditLinkedMediaIds(Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.map(String) : []);
     };
 
     const handleUploadCustomPhoto = async (e) => {
@@ -380,13 +394,55 @@ export default function DayPlanTimeline({
                     ),
                 };
             });
-            if (!gRes.ok) {
+            if (gRes.ok && Array.isArray(gRes.itineraries) && gRes.itineraries.length > 0) {
+                // 24h 本機快取詳細轉乘站點 + 寫入 <200 bytes 精簡摘要至目標景點（持久化不爆 D1 上限）
+                saveTransitCache(legRes.fromPlace.id, legRes.toPlace.id, gRes.itineraries);
+                const compact = buildCompactLegTransitSummary(gRes.itineraries[0]);
+                if (compact && legRes.toPlace?.id) {
+                    const updatedTarget = { ...legRes.toPlace, legTransitSummary: compact };
+                    placeItemRepo.save(updatedTarget).catch(() => {});
+                    setDayPlacesMap((prev) => ({
+                        ...prev,
+                        [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) =>
+                            p.id === updatedTarget.id ? updatedTarget : p
+                        ),
+                    }));
+                }
+            } else {
                 toast.info(t('mapsProxy.googleTransitNoResult'));
             }
         } catch (err) {
             toast.error(err.message || t('mapsProxy.googleTransitFailed'));
         } finally {
             setQueryingGoogleLegIndex(null);
+        }
+    };
+
+    const handleLogTransitFare = async (legRes, itinerary) => {
+        if (!activeTrip?.id || !itinerary?.fareText) return;
+        const parsed = parseFareText(itinerary.fareText);
+        if (!parsed) {
+            toast.error('無法解析車資金額');
+            return;
+        }
+        try {
+            const expense = {
+                id: `exp_transit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                tripId: activeTrip.id,
+                title: `交通：${legRes.fromName} → ${legRes.toName}`,
+                amount: parsed.amount,
+                currency: parsed.currency,
+                category: 'transport',
+                date: tripDays[selectedDayIndex]?.date || activeTrip.startDate || new Date().toISOString().slice(0, 10),
+                payer: '我',
+                splitAmong: ['我'],
+                notes: `${itinerary.durationMin}分 · 轉乘${itinerary.transfers}次（Google 轉乘估算）`,
+                createdAt: Date.now(),
+            };
+            await expenseRepo.save(expense);
+            toast.success(t('transit.logFareSuccess', { fare: itinerary.fareText }));
+        } catch (err) {
+            toast.error(err?.message || '記帳失敗');
         }
     };
 
@@ -445,6 +501,8 @@ export default function DayPlanTimeline({
             openingHours: openingHoursObj,
             address: editPlaceAddress.trim(),
             rating: Number(editPlaceRating) || 0,
+            linkedReservationIds: editLinkedReservationIds,
+            linkedMediaIds: editLinkedMediaIds,
             ...(Number.isFinite(editGoogleRating) ? { googleRating: editGoogleRating } : {}),
             ...(Number.isFinite(editGoogleRatingCount) ? { googleRatingCount: editGoogleRatingCount } : {}),
             ...(editGooglePlaceId ? { googlePlaceId: editGooglePlaceId } : {}),
@@ -1139,6 +1197,8 @@ export default function DayPlanTimeline({
             startTime: result.startTime || null,
             notes: result.notes || '',
             openingHours: result.openingHours || null,
+            ...(result.googlePlaceId ? { googlePlaceId: result.googlePlaceId } : {}),
+            ...(result.googleMapsUri ? { googleMapsUri: result.googleMapsUri } : {}),
             members: activeMemberFilter !== ALL_MEMBERS_VALUE ? [activeMemberFilter] : [],
             orderIndex: 0,
             isLocked: false,
@@ -1216,8 +1276,109 @@ export default function DayPlanTimeline({
 
     const activeDayMeta = getWeekdayMeta(activeDayInfo?.date, lang);
 
+    useEffect(() => {
+        if (!activeTrip?.id) {
+            setTripMediaFiles([]);
+            return undefined;
+        }
+        let cancelled = false;
+        (async () => {
+            const localList = (await fileRepo.getByTrip(activeTrip.id).catch(() => [])).filter((f) => !f.isTrash);
+            let merged = [...localList];
+            const channel = String(activeTrip?.syncChannel || '').trim();
+            if (channel && !isEffectivelyOffline()) {
+                const { endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext();
+                if (endpointUrl && hasAuth) {
+                    try {
+                        const r2Res = await listMediaFromR2({ endpointUrl, apiToken, channel });
+                        const seenR2 = new Set(localList.map((f) => f.r2MediaId).filter(Boolean));
+                        for (const rm of r2Res?.items || []) {
+                            if (!rm?.id || seenR2.has(rm.id)) continue;
+                            merged.push({
+                                id: rm.id,
+                                r2MediaId: rm.id,
+                                fileName: rm.fileName || rm.id,
+                                mimeType: rm.contentType || 'application/octet-stream',
+                                signedUrl: rm.signedUrl || null,
+                                r2SignedUrl: rm.signedUrl || null,
+                            });
+                        }
+                    } catch {
+                        // 離線或未授權時靜默降級回本地附件
+                    }
+                }
+            }
+            if (!cancelled) setTripMediaFiles(merged);
+        })();
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTrip?.id, activeTrip?.syncChannel, dataVersion]);
+
+    const tripIsOngoing = useMemo(() => isTripOngoing(activeTrip), [activeTrip]);
+
+    if (isCompanionMode && activeTrip) {
+        return (
+            <LiveTripCompanionView
+                activeTrip={activeTrip}
+                dayDate={activeDayInfo.date}
+                dayIndex={selectedDayIndex}
+                places={activeDayPlaces}
+                reservations={unifiedReservations || reservations}
+                mediaFiles={tripMediaFiles}
+                isOngoing={tripIsOngoing}
+                onExit={() => setIsCompanionMode(false)}
+                onPlacesMutated={() => {
+                    if (activeTrip?.id) {
+                        placeItemRepo.getByTrip(activeTrip.id).then((all) => {
+                            const grouped = {};
+                            (all || []).forEach((p) => {
+                                const d = Number(p.dayIndex ?? 0);
+                                if (!grouped[d]) grouped[d] = [];
+                                grouped[d].push(p);
+                            });
+                            Object.keys(grouped).forEach((k) => {
+                                grouped[k].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
+                            });
+                            setDayPlacesMap(grouped);
+                        }).catch(() => {});
+                    }
+                }}
+            />
+        );
+    }
+
     return (
         <div className="space-y-4">
+            {/* ⭐1 旅途進行中自動置頂「隨身模式」快捷條（規劃期亦提供隨身預演按鈕） */}
+            {!isSharedView && activeTrip && (
+                <div className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                    tripIsOngoing
+                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-indigo-500 shadow-sm'
+                        : 'bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-200 border-indigo-200/70 dark:border-indigo-800/60'
+                }`}>
+                    <div className="text-xs font-bold truncate">
+                        {tripIsOngoing ? `🧭 ${t('companion.ongoingBanner')}` : `🧭 ${t('companion.previewBanner')}`}
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (tripIsOngoing) {
+                                setSelectedDayIndex(resolveTodayDayIndex(tripDays));
+                            }
+                            setIsCompanionMode(true);
+                        }}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-extrabold shrink-0 transition ${
+                            tripIsOngoing
+                                ? 'bg-white text-indigo-700 hover:bg-indigo-50'
+                                : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                        }`}
+                    >
+                        {tripIsOngoing ? t('companion.enterLiveBtn') : t('companion.enterPreviewBtn')}
+                    </button>
+                </div>
+            )}
+
             {/* 1. 每日標籤橫向滑動列（U4 抽離為 DayTabsStrip） */}
             <DayTabsStrip
                 tripDays={tripDays}
@@ -1303,6 +1464,7 @@ export default function DayPlanTimeline({
                 googleProxyEnabled={googleProxyEnabled}
                 queryingGoogleLegIndex={queryingGoogleLegIndex}
                 onQueryGoogleLeg={handleQueryGoogleTransitLeg}
+                onLogFare={handleLogTransitFare}
             />
 
             {/* F2：雨天 Plan B 預覽勾選與批次切換橫幅（U4 抽離為獨立子元件） */}
@@ -1329,16 +1491,30 @@ export default function DayPlanTimeline({
                         <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />
                         <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{t('timeline.emptyTitle')}</p>
                         <p className="text-xs text-slate-400 mt-1">{t('timeline.emptySubtitle')}</p>
-                        {unmergedDayActivities.length > 0 && (
-                            <button
-                                type="button"
-                                onClick={handleSyncDayActivitiesToTimeline}
-                                className="mt-3 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer"
-                            >
-                                <Sparkles className="w-3.5 h-3.5 text-amber-200" />
-                                <span>{t('timeline.syncUnmergedBtn', { count: unmergedDayActivities.length })}</span>
-                            </button>
-                        )}
+                        <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                            {!isSharedView && (
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        setAddPlaceTargetDayIndex(selectedDayIndex);
+                                        setIsAddModalOpen(true);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                                >
+                                    <span>＋ {t('timeline.addPlaceBtn', '加入景點')}</span>
+                                </button>
+                            )}
+                            {unmergedDayActivities.length > 0 && (
+                                <button
+                                    type="button"
+                                    onClick={handleSyncDayActivitiesToTimeline}
+                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                                >
+                                    <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                                    <span>{t('timeline.syncUnmergedBtn', { count: unmergedDayActivities.length })}</span>
+                                </button>
+                            )}
+                        </div>
                     </div>
                 ) : (
                     activeDayPlaces.map((place, idx) => (
@@ -1368,6 +1544,7 @@ export default function DayPlanTimeline({
                             onToggleNavMenu={(id) => setOpenNavPlaceId((prev) => (prev === id ? null : id))}
                             onCloseNavMenu={() => setOpenNavPlaceId(null)}
                             onOpenTaxiCard={setTaxiCardTarget}
+                            onOpenTicketDrawer={setTicketDrawerPlace}
                             onToggleAltsExpand={(id) => setExpandedAltPlaceIds((prev) => ({ ...prev, [id]: !prev[id] }))}
                             onToggleAddAltForm={(id) => {
                                 setAddingAltPlaceId((prev) => (prev === id ? null : id));
@@ -1461,6 +1638,21 @@ export default function DayPlanTimeline({
                 availableMembers={availableMembers}
                 editPlaceMembers={editPlaceMembers}
                 setEditPlaceMembers={setEditPlaceMembers}
+                availableReservations={unifiedReservations || reservations}
+                availableMediaFiles={tripMediaFiles}
+                editLinkedReservationIds={editLinkedReservationIds}
+                setEditLinkedReservationIds={setEditLinkedReservationIds}
+                editLinkedMediaIds={editLinkedMediaIds}
+                setEditLinkedMediaIds={setEditLinkedMediaIds}
+            />
+
+            {/* ⭐2 原地全螢幕高亮驗票抽屜 */}
+            <PlaceTicketDrawer
+                isOpen={Boolean(ticketDrawerPlace)}
+                onClose={() => setTicketDrawerPlace(null)}
+                place={ticketDrawerPlace}
+                reservations={unifiedReservations || reservations}
+                mediaFiles={tripMediaFiles}
             />
             {/* 7. 給計程車司機看大字地址卡 */}
             <TaxiCardModal

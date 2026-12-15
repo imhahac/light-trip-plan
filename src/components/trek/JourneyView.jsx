@@ -8,10 +8,11 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     BookOpen, Plus, Trash2, Image as ImageIcon, Loader2, Calendar,
-    ArrowLeft, ChevronRight,
+    ArrowLeft, ChevronRight, Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { journalRepo, placeItemRepo } from '../../services/db';
+import RecapPublishModal from './recap/RecapPublishModal';
 import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus } from '../../services/trips/tripStatusService';
@@ -65,6 +66,8 @@ export default function JourneyView() {
     const [signedUrls, setSignedUrls] = useState({});
     const [showComposer, setShowComposer] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
+    const [isRecapModalOpen, setIsRecapModalOpen] = useState(false);
+    const [allPlacesList, setAllPlacesList] = useState([]);
 
     const studioTrip = useMemo(
         () => trips.find((t) => t.id === selectedTripId) || activeTrip || trips[0] || null,
@@ -93,6 +96,7 @@ export default function JourneyView() {
             if (p?.tripId) pCounts[p.tripId] = (pCounts[p.tripId] || 0) + 1;
         });
         setPlaceCountByTrip(pCounts);
+        setAllPlacesList(placesList || []);
 
         // 收集所有 r2Id 並透過 /api/v1/media/sign-batch 批次續簽 24h URL
         const r2Ids = [];
@@ -411,18 +415,38 @@ export default function JourneyView() {
                         </p>
                     </div>
                 </div>
-
-                {!isSharedView && (
-                    <button
-                        type="button"
-                        onClick={() => setShowComposer((v) => !v)}
-                        className="px-4 py-2 rounded-full bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
-                    >
-                        <Plus className="w-4 h-4" />
-                        <span>{showComposer ? t('journey.hideEditor') : t('journey.newEntry')}</span>
-                    </button>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                    {!isSharedView && studioTrip && (
+                        <button
+                            type="button"
+                            onClick={() => setIsRecapModalOpen(true)}
+                            className="px-3.5 py-2 rounded-full bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-extrabold inline-flex items-center gap-1.5 shadow-sm transition"
+                        >
+                            <Sparkles className="w-3.5 h-3.5 text-amber-200" />
+                            <span>{t('journey.openRecapBtn')}</span>
+                        </button>
+                    )}
+                    {!isSharedView && (
+                        <button
+                            type="button"
+                            onClick={() => setShowComposer((v) => !v)}
+                            className="px-4 py-2 rounded-full bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>{showComposer ? t('journey.hideEditor') : t('journey.newEntry')}</span>
+                        </button>
+                    )}
+                </div>
             </div>
+
+            <RecapPublishModal
+                isOpen={isRecapModalOpen}
+                onClose={() => setIsRecapModalOpen(false)}
+                trip={studioTrip}
+                entries={studioEntries}
+                places={allPlacesList.filter((p) => p?.tripId === studioTrip?.id)}
+                signedUrls={signedUrls}
+            />
 
             {showComposer && !isSharedView && (
                 <form onSubmit={handleSaveEntry} className="p-5 rounded-2xl bg-white border border-indigo-200 shadow-sm space-y-3 text-xs">

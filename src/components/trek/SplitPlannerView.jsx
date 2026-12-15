@@ -23,11 +23,16 @@ import {
     Mountain,
     MessageSquare,
     Users,
-    ShieldCheck
+    ShieldCheck,
+    MoreHorizontal,
+    ChevronDown,
+    ChevronUp,
+    Navigation,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
+import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import DayPlanTimeline from './DayPlanTimeline';
 const MapLibreView = lazy(() => import('./MapLibreView'));
 const ElevationProfileChart = lazy(() => import('./ElevationProfileChart'));
@@ -69,7 +74,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
-    const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter } = useUIContext();
+    const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
 
     // 智能雙欄的子視圖由 activeTab 同步驅動：'daily' | 'timeline' | 'reservations'
     const currentSubTab = useMemo(() => {
@@ -78,8 +83,31 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         if (activeTab === 'planner') return 'daily';
         return defaultSubTab;
     }, [activeTab, defaultSubTab]);
-    const [mobileActiveView, setMobileActiveView] = useLocalStorage(STORAGE_KEYS.SPLIT_MOBILE_VIEW, 'planner'); // 'planner' | 'map'
+    const mobileActiveView = mobilePlannerPane || 'planner';
+    const setMobileActiveView = setMobilePlannerPane;
+    const [hasMountedMap, setHasMountedMap] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
+    const [isHeroExpanded, setIsHeroExpanded] = useState(false);
+    const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
+    const [focusedMapPlaceId, setFocusedMapPlaceId] = useState(null);
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
+
+    useEffect(() => {
+        if (mobileActiveView === 'map') {
+            setHasMountedMap(true);
+            const t1 = setTimeout(() => window.dispatchEvent(new Event('resize')), 80);
+            const t2 = setTimeout(() => window.dispatchEvent(new Event('resize')), 260);
+            return () => { clearTimeout(t1); clearTimeout(t2); };
+        }
+        return undefined;
+    }, [mobileActiveView]);
+
+    useEffect(() => {
+        const onResize = () => {
+            if (window.innerWidth >= 1024) setHasMountedMap(true);
+        };
+        window.addEventListener('resize', onResize);
+        return () => window.removeEventListener('resize', onResize);
+    }, []);
     const [selectedPlaces, setSelectedPlaces] = useState([]);
     const [allTripPlaces, setAllTripPlaces] = useState([]);
     const [routeGeometry, setRouteGeometry] = useState(null);
@@ -89,6 +117,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const [showCollabPanel, setShowCollabPanel] = useState(false);
     const [showHealthCheck, setShowHealthCheck] = useState(false);
     const [showAllTripsInTimeline, setShowAllTripsInTimeline] = useState(false);
+    const [isForkModalOpen, setIsForkModalOpen] = useState(false);
+    const [forkTitle, setForkTitle] = useState('');
+    const [forkStartDate, setForkStartDate] = useState('');
+    const [isForking, setIsForking] = useState(false);
 
     const loadSavedTours = useCallback(async () => {
         const list = await savedTourRepo.getAll().catch(() => []);
@@ -569,7 +601,19 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             </p>
                         </div>
                     </div>
-                    <div className="flex items-center gap-2 w-full sm:w-auto justify-end">
+                    <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto justify-end">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setForkTitle(`${activeTrip.title || '旅程'}（我的範本）`);
+                                setForkStartDate(activeTrip.startDate || new Date().toISOString().slice(0, 10));
+                                setIsForkModalOpen(true);
+                            }}
+                            className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-lg shadow-sm transition active:scale-95"
+                        >
+                            <Calendar className="w-3.5 h-3.5" />
+                            <span>套用為我的範本</span>
+                        </button>
                         <button
                             onClick={importSharedTripToLocal}
                             className="flex items-center gap-1.5 px-3 py-1.5 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg shadow-sm transition active:scale-95"
@@ -588,8 +632,97 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                 </div>
             )}
 
-            {/* Mobile View Toggle Bar (僅在手機螢幕顯示) */}
-            <div className="lg:hidden flex mb-4 bg-slate-200/80 p-1 rounded-xl text-xs font-bold text-slate-600">
+            {/* ⭐5 套用為我的範本（自訂出發日）彈窗 */}
+            {isForkModalOpen && isSharedView && (
+                <div
+                    className="fixed inset-0 z-[80] bg-black/55 backdrop-blur-xs flex items-center justify-center p-4"
+                    onClick={() => setIsForkModalOpen(false)}
+                >
+                    <form
+                        onClick={(e) => e.stopPropagation()}
+                        onSubmit={async (e) => {
+                            e.preventDefault();
+                            if (!forkStartDate || isForking) return;
+                            setIsForking(true);
+                            try {
+                                const res = await forkSharedTripAsTemplate({
+                                    sourceBundle: {
+                                        trip: activeTrip,
+                                        dayPlans: sharedTripData?.dayPlans || [],
+                                        places: sharedTripData?.places || [],
+                                        packing: sharedTripData?.packing || [],
+                                        todos: sharedTripData?.todos || [],
+                                    },
+                                    newStartDate: forkStartDate,
+                                    newTitle: forkTitle,
+                                });
+                                setIsForkModalOpen(false);
+                                toast.success(`🎉 已套用範本「${res.trip.title}」（平移 ${res.dayDiff >= 0 ? `+${res.dayDiff}` : res.dayDiff} 天，已清空個人機票與確認號）`);
+                                if (res.closedDayIssues?.length > 0) {
+                                    toast.warning(`⚠️ 新出發日有 ${res.closedDayIssues.length} 個景點撞到公休日：${res.closedDayIssues.slice(0, 3).map((x) => x.title).join('、')}`, { duration: 7000 });
+                                }
+                                exitSharedView();
+                                await refreshTrips?.(res.trip.id);
+                            } catch (err) {
+                                toast.error(err?.message || '套用範本失敗');
+                            } finally {
+                                setIsForking(false);
+                            }
+                        }}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-5 shadow-2xl space-y-4"
+                    >
+                        <div className="flex items-center justify-between">
+                            <h3 className="text-base font-black text-slate-900 dark:text-white flex items-center gap-2">
+                                <Calendar className="w-5 h-5 text-emerald-600" />
+                                <span>套用為我的旅程範本</span>
+                            </h3>
+                            <button type="button" onClick={() => setIsForkModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-600">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+                            將保留所有景點、動線、Plan B 備案與通用行李清單，自動重編全新 ID 並<strong>清空個人確認號、機票、實際花費與成員名單</strong>，同時依新出發日自動檢查公休日衝突。
+                        </p>
+                        <div className="space-y-3">
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">新旅程名稱</label>
+                                <input
+                                    type="text"
+                                    required
+                                    value={forkTitle}
+                                    onChange={(e) => setForkTitle(e.target.value)}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1">新出發日期</label>
+                                <input
+                                    type="date"
+                                    required
+                                    value={forkStartDate}
+                                    onChange={(e) => setForkStartDate(e.target.value)}
+                                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-sm font-mono"
+                                />
+                            </div>
+                        </div>
+                        <div className="flex justify-end gap-2 pt-1">
+                            <button type="button" onClick={() => setIsForkModalOpen(false)} className="px-3.5 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl">
+                                取消
+                            </button>
+                            <button
+                                type="submit"
+                                disabled={isForking}
+                                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-extrabold rounded-xl"
+                            >
+                                {isForking ? '套用中...' : '確認套用並建立新旅程'}
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+
+            {/* Tablet View Toggle Bar (僅平板 md~lg 顯示；手機 < md 由底部導覽列單一控制，消除重複切換器) */}
+            <div className="hidden md:flex lg:hidden mb-3 bg-slate-200/80 p-1 rounded-xl text-xs font-bold text-slate-600">
                 <button
                     onClick={() => setMobileActiveView('planner')}
                     className={`flex-1 py-2 rounded-lg flex items-center justify-center gap-1.5 transition ${mobileActiveView === 'planner' ? 'bg-white text-indigo-700 shadow-sm' : ''}`}
@@ -607,16 +740,37 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             </div>
 
             {/* Desktop & Tablet Split View Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-                {/* ── Left Column: Master Timeline / Planner (佔 7 欄或 12 欄) ── */}
-                {showPlanner && (
-                    <div className={`space-y-4 min-w-0 w-full ${showMap ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12'} ${mobileActiveView !== 'planner' ? 'hidden lg:block' : 'block'}`}>
-                        {/* Trip Summary Card */}
-                        <div className="bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-950 rounded-2xl p-5 text-white shadow-md relative overflow-hidden">
-                            <div className="relative z-10">
-                                <div className="flex items-center justify-between gap-3 mb-1">
-                                    <h2 className="text-xl font-black tracking-wide truncate">{activeTrip.title}</h2>
-                                    <div className="flex items-center gap-1.5 shrink-0">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
+                {/* ── Left Column: Master Timeline / Planner (手機無視 viewMode 杜絕白屏死鎖) ── */}
+                <div className={`space-y-3 sm:space-y-4 min-w-0 w-full ${!showPlanner ? 'lg:hidden' : (showMap ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12')} ${mobileActiveView !== 'planner' ? 'hidden lg:block' : 'block'}`}>
+                    {/* Trip Summary Card（手機預設精簡單行省 160px 首屏空間，點擊展開詳情＋底部 Action Sheet） */}
+                    <div className="bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-950 rounded-2xl p-3 sm:p-5 text-white shadow-md relative overflow-hidden">
+                        <div className="relative z-10">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
+                                <div className="flex items-center justify-between gap-2 min-w-0">
+                                    <h2 className="text-base sm:text-xl font-black tracking-wide truncate">{activeTrip.title}</h2>
+                                    <div className="flex sm:hidden items-center gap-1 shrink-0">
+                                        {!isSharedView && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsMobileActionsOpen(true)}
+                                                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                                                title={t('splitPlanner.moreActions')}
+                                            >
+                                                <MoreHorizontal className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsHeroExpanded((v) => !v)}
+                                            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-200 border border-white/15"
+                                            aria-label={isHeroExpanded ? '收合旅程摘要' : '展開旅程摘要'}
+                                        >
+                                            {isHeroExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                                        </button>
+                                    </div>
+                                </div>
+                                <div className="hidden sm:flex items-center gap-1.5 shrink-0 flex-wrap">
                                         {!isSharedView && (
                                             <button
                                                 type="button"
@@ -732,7 +886,26 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         })()}
                                     </div>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-3 text-xs text-indigo-200 font-medium mt-2">
+                                {/* 手機精簡摘要副列（未展開時 1 行顯示日期＋倒數＋成員/分享快取鈕） */}
+                                <div className="sm:hidden flex items-center justify-between gap-2 mt-1.5 text-[11px] text-indigo-200">
+                                    <span className="truncate">
+                                        {formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang, true)}
+                                    </span>
+                                    <div className="flex items-center gap-1 shrink-0">
+                                        <ShareButton variant="header" />
+                                        {!isSharedView && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsMembersModalOpen(true)}
+                                                className="px-2 py-1 rounded-lg bg-white/10 text-white text-[11px] font-bold flex items-center gap-1 border border-white/20"
+                                            >
+                                                <Users className="w-3 h-3 text-indigo-300" />
+                                                <span>{availableMembers.length || 1}</span>
+                                            </button>
+                                        )}
+                                    </div>
+                                </div>
+                                <div className={`${isHeroExpanded ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-3 text-xs text-indigo-200 font-medium mt-2`}>
                                     <span className="flex items-center gap-1.5">
                                         <Calendar className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
                                         <span>{formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang)}</span>
@@ -755,7 +928,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
                                     </span>
                                 </div>
-                                {/* 預算水位進度條（僅於有設定預算時顯示） */}
+                                {/* 預算水位進度條（手機展開時或桌面顯示） */}
                                 {Number(activeTrip.budget) > 0 && (() => {
                                     const budget = Number(activeTrip.budget);
                                     const resTotal = (unifiedReservations || []).reduce((sum, r) => sum + (Number(r.priceTWD ?? r.baseAmount ?? 0) || 0), 0);
@@ -765,7 +938,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     const remaining = budget - spent;
                                     const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
                                     return (
-                                        <div className="mt-3 pt-2.5 border-t border-white/10">
+                                        <div className={`${isHeroExpanded ? 'block' : 'hidden sm:block'} mt-3 pt-2.5 border-t border-white/10`}>
                                             <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1">
                                                 <span>
                                                     {t('splitPlanner.budgetProgress', {
@@ -913,57 +1086,64 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             </Suspense>
                         )}
                     </div>
-                )}
 
-                {/* ── Right Column: Interactive Map Viewport (佔 5 欄或 12 欄) ── */}
-                {showMap && (
-                    <div className={`sticky top-20 min-w-0 w-full ${showPlanner ? 'lg:col-span-5 xl:col-span-6' : 'lg:col-span-12'} ${mobileActiveView !== 'map' ? 'hidden lg:block' : 'block'}`}>
-                        <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col h-[calc(100vh-6rem)]">
-                            <div className="p-3 border-b border-gray-100 flex items-center justify-between bg-slate-50/70 text-xs font-bold text-slate-700">
-                                <span className="flex items-center gap-1.5">
-                                    <MapPin className="w-4 h-4 text-indigo-600" />
-                                    <span>互動地圖視窗 (向量圖資 & 路線導航)</span>
-                                </span>
-                                <div className="flex items-center gap-1.5">
-                                    {savedTours.length > 0 && (
-                                        <select
-                                            value=""
-                                            onChange={(e) => {
-                                                const found = savedTours.find((t) => t.id === e.target.value);
-                                                if (found) setGpxTrack(found);
-                                            }}
-                                            className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-bold text-slate-700 max-w-[120px]"
-                                            title="載入已收藏的戶外軌跡"
-                                        >
-                                            <option value="">軌跡庫 ({savedTours.length})</option>
-                                            {savedTours.map((tour) => (
-                                                <option key={tour.id} value={tour.id}>
-                                                    {tour.name} ({tour.totalDistanceKm}km)
-                                                </option>
-                                            ))}
-                                        </select>
-                                    )}
-                                    <label
-                                        className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-pointer flex items-center gap-1 transition"
-                                        title="載入 GPX 戶外軌跡並檢視海拔高度剖面圖"
+                {/* ── Right Column: Interactive Map Viewport (Lazy-Once + Visibility 防手機 WebGL 0x0 白屏) ── */}
+                <div
+                    className={`min-w-0 w-full ${!showMap ? 'lg:hidden' : (showPlanner ? 'lg:col-span-5 xl:col-span-6 lg:sticky lg:top-20' : 'lg:col-span-12 lg:sticky lg:top-20')} ${
+                        mobileActiveView !== 'map'
+                            ? 'invisible pointer-events-none h-0 overflow-hidden lg:visible lg:pointer-events-auto lg:h-auto lg:overflow-visible'
+                            : 'block'
+                    }`}
+                >
+                    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-11.5rem)] lg:h-[calc(100vh-6rem)]">
+                        <div className="p-2.5 sm:p-3 border-b border-gray-100 flex items-center justify-between gap-2 bg-slate-50/70 text-xs font-bold text-slate-700 shrink-0">
+                            <span className="flex items-center gap-1.5 min-w-0">
+                                <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
+                                <span className="truncate">互動地圖視窗</span>
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                                {savedTours.length > 0 && (
+                                    <select
+                                        value=""
+                                        onChange={(e) => {
+                                            const found = savedTours.find((t) => t.id === e.target.value);
+                                            if (found) setGpxTrack(found);
+                                        }}
+                                        className="px-2 py-0.5 rounded bg-white border border-slate-200 text-[11px] font-bold text-slate-700 max-w-[110px]"
+                                        title="載入已收藏的戶外軌跡"
                                     >
-                                        <Mountain className="w-3 h-3" />
-                                        <span>GPX 剖面</span>
-                                        <input type="file" accept=".gpx" className="hidden" onChange={handleUploadGpxTrack} />
-                                    </label>
-                                    <button
-                                        onClick={() => setViewMode(viewMode === 'map-only' ? 'split' : 'map-only')}
-                                        className="p-1 rounded hover:bg-slate-200 text-slate-500 transition"
-                                        title={viewMode === 'map-only' ? '恢復雙欄' : '全螢幕地圖'}
-                                    >
-                                        {viewMode === 'map-only' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-                                    </button>
-                                </div>
+                                        <option value="">軌跡庫 ({savedTours.length})</option>
+                                        {savedTours.map((tour) => (
+                                            <option key={tour.id} value={tour.id}>
+                                                {tour.name} ({tour.totalDistanceKm}km)
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                                <label
+                                    className="px-2 py-0.5 rounded bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold cursor-pointer flex items-center gap-1 transition"
+                                    title="載入 GPX 戶外軌跡並檢視海拔高度剖面圖"
+                                >
+                                    <Mountain className="w-3 h-3" />
+                                    <span>GPX</span>
+                                    <input type="file" accept=".gpx" className="hidden" onChange={handleUploadGpxTrack} />
+                                </label>
+                                <button
+                                    onClick={() => setViewMode(viewMode === 'map-only' ? 'split' : 'map-only')}
+                                    className="hidden lg:inline-flex p-1 rounded hover:bg-slate-200 text-slate-500 transition"
+                                    title={viewMode === 'map-only' ? '恢復雙欄' : '全螢幕地圖'}
+                                >
+                                    {viewMode === 'map-only' ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
+                                </button>
                             </div>
-                            <div className="flex-1 w-full relative min-h-0 h-full">
+                        </div>
+                        <div className="flex-1 w-full relative min-h-0 h-full">
+                            {hasMountedMap && (
                                 <Suspense fallback={<div className="w-full h-full bg-slate-100 dark:bg-slate-800/70 animate-pulse flex items-center justify-center text-xs font-semibold text-slate-400">Map loading...</div>}>
                                     <MapLibreView
                                         places={selectedPlaces}
+                                        activePlaceId={focusedMapPlaceId}
+                                        onPlaceClick={(pl) => setFocusedMapPlaceId(pl?.id || null)}
                                         routeGeometry={routeGeometry}
                                         gpxTrackPoints={gpxTrack?.points || null}
                                         isFullTripMode={isFullTripMode}
@@ -972,23 +1152,129 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         targetDayLabel={`Day ${currentSelectedDayIndex + 1}`}
                                     />
                                 </Suspense>
-                            </div>
-                            {gpxTrack && (
-                                <div className="p-2.5 bg-slate-50 border-t border-slate-200 shrink-0">
-                                    <Suspense fallback={<div className="h-28 rounded-xl bg-slate-200/70 animate-pulse" />}>
-                                        <ElevationProfileChart
-                                            plannedTrack={gpxTrack}
-                                            onClearPlanned={() => setGpxTrack(null)}
-                                            onSaveTour={handleSaveTourToCollection}
-                                            onAddCorridorPoi={handleAddPoiToDay}
-                                        />
-                                    </Suspense>
+                            )}
+                            {/* 手機地圖模式底部可滑動景點預覽條（Horizontal Peek Cards） */}
+                            {mobileActiveView === 'map' && selectedPlaces.length > 0 && (
+                                <div className="lg:hidden absolute bottom-2 left-2 right-2 z-20 flex gap-2 overflow-x-auto snap-x snap-mandatory pb-1">
+                                    {selectedPlaces.map((pl, idx) => {
+                                        const isFocused = focusedMapPlaceId === pl.id;
+                                        const hasCoords = Number.isFinite(Number(pl.lat)) && Number.isFinite(Number(pl.lng)) && !(Number(pl.lat) === 0 && Number(pl.lng) === 0);
+                                        const navUrl = hasCoords
+                                            ? `https://www.google.com/maps/search/?api=1&query=${pl.lat},${pl.lng}`
+                                            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pl.name || '')}`;
+                                        return (
+                                            <div
+                                                key={pl.id || idx}
+                                                onClick={() => setFocusedMapPlaceId(pl.id)}
+                                                className={`snap-center shrink-0 w-56 rounded-xl p-2.5 bg-white/95 backdrop-blur-md shadow-lg border cursor-pointer transition ${
+                                                    isFocused ? 'border-indigo-500 ring-2 ring-indigo-300' : 'border-slate-200'
+                                                }`}
+                                            >
+                                                <div className="flex items-center justify-between gap-1.5">
+                                                    <div className="flex items-center gap-1.5 min-w-0">
+                                                        <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
+                                                            {idx + 1}
+                                                        </span>
+                                                        <span className="text-xs font-extrabold text-slate-800 truncate">{pl.name}</span>
+                                                    </div>
+                                                    <a
+                                                        href={navUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold flex items-center gap-0.5 shrink-0"
+                                                    >
+                                                        <Navigation className="w-2.5 h-2.5" />
+                                                        <span>導航</span>
+                                                    </a>
+                                                </div>
+                                                <div className="text-[10px] text-slate-500 truncate mt-1">
+                                                    {pl.time ? `${pl.time} · ` : ''}{pl.address || '點擊地圖查看位置'}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
                                 </div>
                             )}
                         </div>
+                        {gpxTrack && (
+                            <div className="p-2.5 bg-slate-50 border-t border-slate-200 shrink-0">
+                                <Suspense fallback={<div className="h-28 rounded-xl bg-slate-200/70 animate-pulse" />}>
+                                    <ElevationProfileChart
+                                        plannedTrack={gpxTrack}
+                                        onClearPlanned={() => setGpxTrack(null)}
+                                        onSaveTour={handleSaveTourToCollection}
+                                        onAddCorridorPoi={handleAddPoiToDay}
+                                    />
+                                </Suspense>
+                            </div>
+                        )}
                     </div>
-                )}
+                </div>
             </div>
+
+            {/* 手機版旅程更多動作底部 Action Sheet（取代橫幅 6 顆擁擠圖示，防誤刪） */}
+            {isMobileActionsOpen && !isSharedView && (
+                <div
+                    className="sm:hidden fixed inset-0 z-[75] bg-black/45 backdrop-blur-xs flex items-end"
+                    onClick={() => setIsMobileActionsOpen(false)}
+                >
+                    <div
+                        className="w-full bg-white rounded-t-2xl p-4 space-y-2 shadow-2xl animate-in slide-in-from-bottom-4 duration-150"
+                        style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                            <span className="text-sm font-extrabold text-slate-800 truncate">{activeTrip.title}</span>
+                            <button type="button" onClick={() => setIsMobileActionsOpen(false)} className="p-1 text-slate-400">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                onClick={() => { setIsMobileActionsOpen(false); setShowCollabPanel((v) => !v); }}
+                                className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 text-xs font-bold text-slate-800"
+                            >
+                                <MessageSquare className="w-4 h-4 text-emerald-600" />
+                                <span>{t('splitPlanner.collabBtn')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setIsMobileActionsOpen(false); setShowHealthCheck(true); }}
+                                className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 text-xs font-bold text-emerald-800"
+                            >
+                                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                                <span>{t('healthCheck.openBtn')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setIsMobileActionsOpen(false); handleOpenEditTrip(); }}
+                                className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 text-xs font-bold text-slate-800"
+                            >
+                                <Edit2 className="w-4 h-4 text-indigo-600" />
+                                <span>{t('splitPlanner.editTripBtn')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => { setIsMobileActionsOpen(false); toggleArchiveTrip(activeTrip.id); }}
+                                className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 text-xs font-bold text-amber-800"
+                            >
+                                {isTripArchivedOrEnded(activeTrip) ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
+                                <span>{isTripArchivedOrEnded(activeTrip) ? t('splitPlanner.unarchiveBtn') : t('splitPlanner.archiveBtn')}</span>
+                            </button>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => { setIsMobileActionsOpen(false); handleDeleteCurrentTrip(); }}
+                            className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
+                        >
+                            <Trash2 className="w-4 h-4" />
+                            <span>{t('splitPlanner.deleteTripHint')}</span>
+                        </button>
+                    </div>
+                </div>
+            )}
 
             {/* F6：本地 0 成本行程健檢 Modal */}
             {showHealthCheck && activeTrip && (

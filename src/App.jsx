@@ -58,6 +58,7 @@ import TripSwitcher from './components/trek/TripSwitcher';
 const SplitPlannerView = lazyWithRetry(() => import('./components/trek/SplitPlannerView'));
 const CostManager = lazyWithRetry(() => import('./components/trek/CostManager'));
 const PackingAndTodoManager = lazyWithRetry(() => import('./components/trek/PackingAndTodoManager'));
+const TripRecapView = lazyWithRetry(() => import('./components/trek/recap/TripRecapView'));
 import { useTrek, TrekProvider } from './contexts/TrekContext';
 import { useI18n } from './i18n';
 import { todoRepo } from './services/db';
@@ -756,16 +757,16 @@ function AppContent() {
 
                     {/* Secondary Sub-tab Navigation Bar (若當前工作區包含多個視圖) */}
                     {currentWorkspace.tabs.length > 1 && (
-                        <div className="flex items-center justify-between px-4 py-2 border-b border-slate-200/90 bg-slate-50/80 overflow-x-auto">
-                            <div className="flex items-center gap-1.5">
-                                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 hidden sm:inline">
+                        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-200/90 bg-slate-50/80">
+                            <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 sm:pb-0">
+                                <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 hidden sm:inline shrink-0">
                                     {t('app.viewSwitch')}
                                 </span>
                                 {currentWorkspace.tabs.map(subTab => (
                                     <button
                                         key={subTab.key}
                                         onClick={() => setActiveTab(subTab.key)}
-                                        className={`px-3 py-1.5 text-xs font-bold rounded-lg transition-all ${
+                                        className={`px-2.5 sm:px-3 py-1.5 text-xs font-bold rounded-lg transition-all whitespace-nowrap shrink-0 ${
                                             activeTab === subTab.key
                                                 ? 'bg-slate-900 text-white shadow-xs'
                                                 : 'text-slate-600 hover:text-slate-900 hover:bg-slate-200/60'
@@ -778,7 +779,7 @@ function AppContent() {
 
                             {/* 票券憑證專用 Scope Switcher */}
                             {currentWorkspace.id === 'tickets' && setTicketScope && (
-                                <div className="flex items-center p-1 bg-slate-200/70 rounded-xl border border-slate-300/50">
+                                <div className="flex items-center p-1 bg-slate-200/70 rounded-xl border border-slate-300/50 shrink-0">
                                     <button
                                         onClick={() => setTicketScope('trip')}
                                         className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-all flex items-center gap-1 ${
@@ -806,9 +807,9 @@ function AppContent() {
                                 </div>
                             )}
 
-                            {/* 行程工作台專用佈局切換器 (雙欄 / 日程 / 地圖) - 僅在行程工作平台且支援雙欄之視圖顯示 */}
+                            {/* 行程工作台專用佈局切換器 (雙欄 / 日程 / 地圖) - 僅桌面 ≥ lg 顯示，避免擠壓手機分頁列 */}
                             {currentWorkspace.id === 'planning' && ['planner', 'timeline', 'reservations'].includes(activeTab) && setViewMode && (
-                                <div className="flex items-center p-1 bg-slate-200/70 rounded-xl border border-slate-300/50 shrink-0">
+                                <div className="hidden lg:flex items-center p-1 bg-slate-200/70 rounded-xl border border-slate-300/50 shrink-0">
                                     <button
                                         onClick={() => setViewMode('split')}
                                         title={t('app.layoutSplitTitle')}
@@ -850,7 +851,7 @@ function AppContent() {
                         </div>
                     )}
 
-                    <div className="p-4 md:p-6 bg-white min-h-[400px]">
+                    <div className="p-2.5 sm:p-4 md:p-6 bg-white min-h-[400px]">
                         {!isModernTab && (
                             <Suspense fallback={<div className="mb-6 h-16 rounded-xl bg-slate-100 animate-pulse" />}>
                                 <div className="mb-6 space-y-4">
@@ -859,7 +860,15 @@ function AppContent() {
                                 </div>
                             </Suspense>
                         )}
-                        <Suspense fallback={<div className="py-12 text-center text-xs text-slate-400">{t('app.loadingView')}</div>}>
+                        <Suspense
+                            fallback={
+                                <div className="space-y-3 py-4" aria-label={t('app.loadingView')}>
+                                    <div className="h-24 rounded-2xl bg-slate-100 animate-pulse" />
+                                    <div className="h-36 rounded-2xl bg-slate-100 animate-pulse" />
+                                    <div className="h-28 rounded-2xl bg-slate-100 animate-pulse" />
+                                </div>
+                            }
+                        >
                             <ActiveContent />
                         </Suspense>
                     </div>
@@ -877,6 +886,30 @@ function AppContent() {
 }
 
 export default function App() {
+    const [recapToken, setRecapToken] = useState(() => {
+        if (typeof window === 'undefined') return '';
+        const params = new URLSearchParams(window.location.search);
+        return String(params.get('recap') || '').trim();
+    });
+
+    if (recapToken) {
+        return (
+            <Suspense fallback={<div className="min-h-screen bg-slate-950" />}>
+                <TripRecapView
+                    token={recapToken}
+                    onExit={() => {
+                        setRecapToken('');
+                        if (typeof window !== 'undefined') {
+                            const url = new URL(window.location.href);
+                            url.searchParams.delete('recap');
+                            window.history.replaceState({}, '', url.toString());
+                        }
+                    }}
+                />
+            </Suspense>
+        );
+    }
+
     return (
         <TrekProvider>
             <AppProvider>

@@ -11,7 +11,7 @@ import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 
 export default function MobileBottomNav() {
-    const { activeTab, setActiveTab } = useUIContext();
+    const { activeTab, setActiveTab, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
     const { isSharedView } = useTrek();
     const { t } = useI18n();
     const [moreOpen, setMoreOpen] = useState(false);
@@ -21,11 +21,50 @@ export default function MobileBottomNav() {
         setMoreOpen(false);
     };
 
+    const isPlannerWorkspaceTab = activeTab === 'planner' || activeTab === 'timeline' || activeTab === 'reservations';
+    const isMobileMapActive = (isPlannerWorkspaceTab && mobilePlannerPane === 'map') || activeTab === 'map';
+
     const items = [
-        { key: 'planner', label: t('mobileNav.planner'), icon: CalendarDays, isActive: activeTab === 'planner' || activeTab === 'timeline' },
-        { key: 'map', label: t('mobileNav.map'), icon: Map, isActive: activeTab === 'map' },
-        { key: 'reservations', label: t('mobileNav.bookings'), icon: Ticket, isActive: activeTab === 'reservations' || activeTab === 'list' || activeTab === 'hotels' || activeTab === 'activities' },
-        { key: 'costs', label: t('mobileNav.costs'), icon: Wallet, isActive: activeTab === 'costs' },
+        {
+            key: 'planner',
+            label: t('mobileNav.planner'),
+            icon: CalendarDays,
+            isActive: (activeTab === 'planner' || activeTab === 'timeline') && !isMobileMapActive,
+            onClick: () => {
+                setMobilePlannerPane('planner');
+                go('planner');
+            },
+        },
+        {
+            key: 'map',
+            label: t('mobileNav.map'),
+            icon: Map,
+            isActive: isMobileMapActive,
+            onClick: () => {
+                setMobilePlannerPane('map');
+                if (!isPlannerWorkspaceTab) {
+                    setActiveTab('planner');
+                }
+                setMoreOpen(false);
+            },
+        },
+        {
+            key: 'reservations',
+            label: t('mobileNav.bookings'),
+            icon: Ticket,
+            isActive: !isMobileMapActive && (activeTab === 'reservations' || activeTab === 'list' || activeTab === 'hotels' || activeTab === 'activities'),
+            onClick: () => {
+                setMobilePlannerPane('planner');
+                go('reservations');
+            },
+        },
+        {
+            key: 'costs',
+            label: t('mobileNav.costs'),
+            icon: Wallet,
+            isActive: activeTab === 'costs',
+            onClick: () => go('costs'),
+        },
     ];
 
     return (
@@ -107,6 +146,13 @@ export default function MobileBottomNav() {
                             >
                                 <span>{t('mobileNav.timeline')}</span>
                             </button>
+                            <button
+                                type="button"
+                                onClick={() => go('map')}
+                                className="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 hover:bg-indigo-50 text-xs font-bold text-slate-800"
+                            >
+                                <span>✈️ {t('mobileNav.flightMap')}</span>
+                            </button>
                         </div>
                     </div>
                 </div>
@@ -124,7 +170,7 @@ export default function MobileBottomNav() {
                             <button
                                 key={it.key}
                                 type="button"
-                                onClick={() => go(it.key)}
+                                onClick={it.onClick}
                                 className={`flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
                                     it.isActive ? 'text-indigo-600' : 'text-slate-500 active:text-slate-800'
                                 }`}

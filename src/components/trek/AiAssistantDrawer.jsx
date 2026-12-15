@@ -283,16 +283,17 @@ export default function AiAssistantDrawer() {
 
     return (
         <>
-            {/* 懸浮開啟按鈕（避開手機底部導覽列） */}
+            {/* 懸浮開啟按鈕（手機改精簡圓形 FAB 防遮擋卡片與大字卡，桌面維持膠囊展開） */}
             {!isOpen && (
                 <button
                     type="button"
                     onClick={() => setIsOpen(true)}
                     title={t('ai.openTitle')}
-                    className="fixed bottom-20 md:bottom-6 right-4 md:right-6 z-[60] flex items-center gap-1.5 px-3.5 py-2.5 rounded-full bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-xl shadow-indigo-600/30 transition active:scale-95"
+                    aria-label={t('ai.fabLabel')}
+                    className="fixed bottom-[4.5rem] md:bottom-6 right-3 md:right-6 z-[60] flex items-center justify-center md:gap-1.5 w-11 h-11 md:w-auto md:h-auto md:px-3.5 md:py-2.5 rounded-full bg-gradient-to-r from-violet-600/95 to-indigo-600/95 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-lg shadow-indigo-600/30 transition active:scale-95"
                 >
-                    <Sparkles className="w-4 h-4" />
-                    <span>{t('ai.fabLabel')}</span>
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span className="hidden md:inline">{t('ai.fabLabel')}</span>
                 </button>
             )}
 

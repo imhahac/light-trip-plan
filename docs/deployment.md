@@ -21,12 +21,13 @@ flowchart TD
     Viewer["唯讀即時觀看者 (?live=token)"] -->|"viewer-ticket WS + /live-ops (剝離費用)"| Worker
     MCP["MCP Clients (Claude / Cursor / Windsurf)"] -->|"POST /mcp JSON-RPC 2.0"| Worker
 
-    Worker --> D1[("Cloudflare D1 TRIPS_DB - 唯一主庫 SSOT: trips + trip_items / users / trip_members")]
+    Worker --> D1[("Cloudflare D1 TRIPS_DB - 唯一主庫 SSOT: trips + trip_items / users / trip_members / maps_quota_usage")]
     Worker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天快照")]
     Worker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 簽名憑證 + 週清孤兒檔")]
     Worker --> AIGW["AI Gateway (default) → Workers AI (每戶每日額度 + 直連回退)"]
     Worker --> DO["Durable Objects TripRoomDO - Hibernatable WS / op_applied 秒同步 / Presence / 軟鎖"]
     Worker --> AE["Analytics Engine (light_trip_metrics) + Traces (10%)"]
+    Worker -.->|"Edge Cache + D1 月/日 Fail-Closed 配額 (PAYG 防爆)"| GMaps["Google Places (New) Pro/Enterprise + Routes Transit"]
 
     EmailIn["Email Routing Subdomain (import@trip-in.domain)"] -->|"白名單 + DKIM/SPF"| Worker
     Worker -->|"雙 Cron 多工 (2 額度): 每日 08:15 推播 + 每小時登機前 24h/3h 提醒（週日 11:00 共用清理）"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
@@ -105,7 +106,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`56 Suites / 233 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0006`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`57 Suites / 243 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0006`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。

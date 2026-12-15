@@ -63,116 +63,40 @@ export function getDistanceFromLatLonInKm(lat1, lon1, lat2, lon2) {
     return R * c;
 }
 
-// Global state for Google Maps API loading
-let googleMapsApiLoaded = false;
-let googleMapsApiLoadPromise = null;
-
 /**
- * Dynamically loads the Google Maps JavaScript API.
- * Ensures the API is loaded only once and handles multiple concurrent requests.
- * @param {string} apiKey Your Google Maps API Key.
- * @returns {Promise<void>} A promise that resolves when the API is loaded.
+ * 免費地理編碼：優先使用 OpenStreetMap Nominatim（免 Key、零帳單風險），
+ * 若設定了 VITE_MAPBOX_API_KEY 則作為備援。
+ * 已徹底移除前端 Google Maps JavaScript / Geocoding API 呼叫。
  */
-export function loadGoogleMapsApi(apiKey) {
-    if (googleMapsApiLoaded) {
-        return Promise.resolve();
-    }
-
-    if (googleMapsApiLoadPromise) {
-        return googleMapsApiLoadPromise; // Return existing promise if already loading
-    }
-
-    googleMapsApiLoadPromise = new Promise((resolve, reject) => {
-        // Check if the script tag already exists to prevent duplicates
-        const existingScript = document.querySelector(`script[src*="maps.googleapis.com/maps/api/js"]`);
-        if (existingScript) {
-            // script 已存在，poll 等待 window.google.maps 可用
-            // 加 timeout guard 防止無限等待
-            const pollStart = Date.now();
-            const checkGoogleMapsInterval = setInterval(() => {
-                if (window.google && window.google.maps) {
-                    clearInterval(checkGoogleMapsInterval);
-                    googleMapsApiLoaded = true;
-                    resolve();
-                } else if (Date.now() - pollStart > MAP.GEOCODE_POLL_TIMEOUT_MS) {
-                    clearInterval(checkGoogleMapsInterval);
-                    googleMapsApiLoadPromise = null;
-                    reject(new Error('Google Maps API poll timeout: window.google.maps unavailable after 10s'));
-                }
-            }, MAP.GEOCODE_POLL_INTERVAL_MS);
-            return;
-        }
-
-        const script = document.createElement('script');
-        script.src = `https://maps.googleapis.com/maps/api/js?key=${apiKey}&libraries=places&callback=initGoogleMapsApi`;
-        script.async = true;
-        script.defer = true;
-        script.setAttribute('loading', 'async');
-        
-        // Define a global callback function that Google Maps API will call
-        window.initGoogleMapsApi = () => {
-            googleMapsApiLoaded = true;
-            resolve();
-            delete window.initGoogleMapsApi; // Clean up global callback
-        };
-
-        script.onerror = (e) => {
-            logger.error('Google Maps API script failed to load:', e);
-            googleMapsApiLoaded = false;
-            googleMapsApiLoadPromise = null;
-            reject(e);
-        };
-        document.head.appendChild(script);
-    });
-
-    return googleMapsApiLoadPromise;
-}
-
 export async function geocodeAddress(address) {
-    if (!address) return null;
-    const mapboxKey = import.meta.env.VITE_MAPBOX_API_KEY;
-    const googleKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+    if (!address || typeof address !== 'string' || !address.trim()) return null;
+    const query = address.trim();
 
-    // 1. 優先使用 Google Maps JavaScript API 的 Geocoder 服務
-    if (googleKey) {
-        try {
-            // 確保 Google Maps API 已經載入
-            await loadGoogleMapsApi(googleKey);
-
-            // 檢查 window.google.maps 是否存在
-            if (!window.google || !window.google.maps || !window.google.maps.Geocoder) {
-                throw new Error("Google Maps Geocoder not available after loading API.");
+    // 1. 免費 OpenStreetMap Nominatim 地理編碼
+    try {
+        const nomUrl = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
+        const res = await fetch(nomUrl, {
+            headers: { 'Accept-Language': 'zh-TW,ja,en' }
+        });
+        if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data) && data.length > 0) {
+                const lat = parseFloat(data[0].lat);
+                const lng = parseFloat(data[0].lon);
+                if (Number.isFinite(lat) && Number.isFinite(lng)) {
+                    return { lat, lng, source: 'nominatim' };
+                }
             }
-
-            const geocoder = new window.google.maps.Geocoder();
-            const response = await new Promise((resolve, reject) => {
-                geocoder.geocode({ address: address }, (results, status) => {
-                    if (status === window.google.maps.GeocoderStatus.OK && results && results.length > 0) {
-                        resolve(results[0]);
-                    } else if (status === window.google.maps.GeocoderStatus.ZERO_RESULTS) {
-                        resolve(null); // 沒有找到結果
-                    } else {
-                        // Reject with the status for better error handling
-                        reject(new Error(`Google Geocoding failed with status: ${status}`));
-                    }
-                });
-            });
-
-            if (response) {
-                const lat = response.geometry.location.lat();
-                const lng = response.geometry.location.lng();
-                return { lat, lng, source: 'google' };
-            }
-        } catch (e) {
-            logger.warn('Google Maps Geocoding (JavaScript API) failed:', e);
         }
+    } catch (e) {
+        logger.warn('Nominatim geocoding failed:', e);
     }
 
-    // 2. Google Maps 失敗或無結果時，退回使用 Mapbox
-    // 由於您目前沒有 Mapbox Key，這段會被跳過
+    // 2. 選用備援：Mapbox（僅在手動配置 VITE_MAPBOX_API_KEY 時啟用）
+    const mapboxKey = import.meta.env.VITE_MAPBOX_API_KEY;
     if (mapboxKey) {
         try {
-            const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(address)}.json?access_token=${mapboxKey}&limit=1`;
+            const mapboxUrl = `https://api.mapbox.com/geocoding/v5/mapbox.places/${encodeURIComponent(query)}.json?access_token=${mapboxKey}&limit=1`;
             const res = await fetch(mapboxUrl);
             const data = await res.json();
             if (data.features && data.features.length > 0) {
@@ -183,17 +107,16 @@ export async function geocodeAddress(address) {
             logger.warn('Mapbox geocoding failed:', e);
         }
     }
-    
+
     return null;
 }
 
 /**
- * 取得機場座標。優先從硬編碼列表讀取，其次從 localStorage 快取讀取，若無則透過 geocodeAddress 查詢並寫入快取。
+ * 取得機場座標。優先從硬編碼列表讀取，其次從 localStorage 快取讀取，若無則透過免費 Nominatim 查詢並寫入快取。
  * @param {string} code - 例如 "NRT" 或 "KUL"
- * @param {string} apiKey - Google Maps API Key
  * @returns {Promise<{lat: number, lng: number}|null>}
  */
-export async function getAirportCoordinates(code, apiKey) {
+export async function getAirportCoordinates(code) {
     if (!code) return null;
     const cleanCode = code.trim().toUpperCase();
     if (AIRPORT_COORDINATES[cleanCode]) {
@@ -210,17 +133,15 @@ export async function getAirportCoordinates(code, apiKey) {
         }
     }
 
-    if (apiKey) {
-        try {
-            const geo = await geocodeAddress(`${cleanCode} Airport`);
-            if (geo) {
-                const coords = { lat: geo.lat, lng: geo.lng };
-                localStorage.setItem(cacheKey, JSON.stringify(coords));
-                return coords;
-            }
-        } catch (e) {
-            logger.error(`[geoUtils] Failed to dynamically geocode airport ${cleanCode}:`, e);
+    try {
+        const geo = await geocodeAddress(`${cleanCode} Airport`);
+        if (geo) {
+            const coords = { lat: geo.lat, lng: geo.lng };
+            localStorage.setItem(cacheKey, JSON.stringify(coords));
+            return coords;
         }
+    } catch (e) {
+        logger.error(`[geoUtils] Failed to dynamically geocode airport ${cleanCode}:`, e);
     }
     return null;
 }

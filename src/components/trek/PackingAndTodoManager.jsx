@@ -32,6 +32,7 @@ import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { packingRepo, todoRepo, fileRepo } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
+import { calculateBaggageAllowance } from '../../services/packing/baggageAllowanceService';
 import { uploadLargeFileToDrive } from '../../services/files/gdriveUploadService';
 import {
     uploadMediaToR2,
@@ -47,7 +48,7 @@ import { useLocalStorage } from '../../hooks/useLocalStorage';
 
 export default function PackingAndTodoManager() {
     const { lang } = useI18n();
-    const { activeTrip, trips = [], dataVersion = 0 } = useTrek();
+    const { activeTrip, trips = [], dataVersion = 0, updateTrip } = useTrek();
     const { accessToken } = useSyncContext();
 
     // 範圍模式：'trip' (預設：僅當前選定行程) | 'all' (全域：所有行程整合總匯)
@@ -611,23 +612,92 @@ export default function PackingAndTodoManager() {
                         ))}
                     </div>
 
-                    {/* 分袋重量統計列 (當啟用重量統計時顯示) */}
+                    {/* 分袋重量統計列 ＋ ⭐6.3 行李限重配額分配器 */}
                     {showWeightRollup && packingItems.length > 0 && (() => {
                         const bagTotals = packingItems.reduce((acc, item) => {
                             const bag = item.bagName || '未分袋';
                             acc[bag] = (acc[bag] || 0) + (Number(item.weightGrams) || 0);
                             return acc;
                         }, {});
+                        const allowance = calculateBaggageAllowance(packingItems, activeTrip?.baggageAllowance);
+                        const handleUpdateAllowance = (field, rawVal) => {
+                            if (!activeTrip || typeof updateTrip !== 'function') return;
+                            const num = Math.max(1, Math.min(60, Number(rawVal) || (field === 'checkedKg' ? 23 : 7)));
+                            updateTrip({
+                                ...activeTrip,
+                                baggageAllowance: {
+                                    checkedKg: allowance.checkedLimitKg,
+                                    carryOnKg: allowance.carryOnLimitKg,
+                                    [field]: num,
+                                },
+                            }, { silent: true });
+                        };
                         return (
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] bg-indigo-50/60 border border-indigo-100 rounded-xl px-3 py-2">
-                                <span className="font-extrabold text-indigo-800 flex items-center gap-1">
-                                    <Scale className="w-3.5 h-3.5" /> 行李袋配重：
-                                </span>
-                                {Object.entries(bagTotals).map(([bag, grams]) => (
-                                    <span key={bag} className="bg-white border border-indigo-200/80 text-slate-700 font-bold px-2 py-0.5 rounded-lg">
-                                        {bag}: {(grams / 1000).toFixed(2)} kg
+                            <div className="space-y-2">
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] bg-indigo-50/60 border border-indigo-100 rounded-xl px-3 py-2">
+                                    <span className="font-extrabold text-indigo-800 flex items-center gap-1">
+                                        <Scale className="w-3.5 h-3.5" /> 行李袋配重：
                                     </span>
-                                ))}
+                                    {Object.entries(bagTotals).map(([bag, grams]) => (
+                                        <span key={bag} className="bg-white border border-indigo-200/80 text-slate-700 font-bold px-2 py-0.5 rounded-lg">
+                                            {bag}: {(grams / 1000).toFixed(2)} kg
+                                        </span>
+                                    ))}
+                                </div>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.checkedOverweight ? 'bg-rose-50 border-rose-300' : 'bg-white border-slate-200'}`}>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-extrabold text-slate-700">🧳 託運行李配額</span>
+                                            <span className="inline-flex items-center gap-1 font-mono font-bold">
+                                                <span>{allowance.checkedKg} /</span>
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    max="60"
+                                                    value={allowance.checkedLimitKg}
+                                                    onChange={(e) => handleUpdateAllowance('checkedKg', e.target.value)}
+                                                    className="w-11 px-1 py-0.2 border border-slate-300 rounded text-center bg-slate-50"
+                                                    title="託運上限公斤"
+                                                />
+                                                <span>kg</span>
+                                            </span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                            <div className={`h-full rounded-full ${allowance.checkedOverweight ? 'bg-rose-500' : 'bg-indigo-500'}`} style={{ width: `${allowance.checkedPct}%` }} />
+                                        </div>
+                                        <div className={`text-[10px] font-bold ${allowance.checkedOverweight ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                            {allowance.checkedOverweight
+                                                ? `⚠️ 已超重 ${Math.abs(allowance.checkedRemainingKg)} kg`
+                                                : `🎁 剩餘可買伴手禮額度：${allowance.checkedRemainingKg} kg`}
+                                        </div>
+                                    </div>
+                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.carryOnOverweight ? 'bg-rose-50 border-rose-300' : 'bg-white border-slate-200'}`}>
+                                        <div className="flex items-center justify-between gap-2">
+                                            <span className="font-extrabold text-slate-700">🎒 手提／隨身配額</span>
+                                            <span className="inline-flex items-center gap-1 font-mono font-bold">
+                                                <span>{allowance.carryOnKg} /</span>
+                                                <input
+                                                    type="number"
+                                                    min="1"
+                                                    max="30"
+                                                    value={allowance.carryOnLimitKg}
+                                                    onChange={(e) => handleUpdateAllowance('carryOnKg', e.target.value)}
+                                                    className="w-11 px-1 py-0.2 border border-slate-300 rounded text-center bg-slate-50"
+                                                    title="手提上限公斤"
+                                                />
+                                                <span>kg</span>
+                                            </span>
+                                        </div>
+                                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                            <div className={`h-full rounded-full ${allowance.carryOnOverweight ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${allowance.carryOnPct}%` }} />
+                                        </div>
+                                        <div className={`text-[10px] font-bold ${allowance.carryOnOverweight ? 'text-rose-700' : 'text-slate-600'}`}>
+                                            {allowance.carryOnOverweight
+                                                ? `⚠️ 手提已超重 ${Math.abs(allowance.carryOnRemainingKg)} kg`
+                                                : `剩餘手提空間：${allowance.carryOnRemainingKg} kg`}
+                                        </div>
+                                    </div>
+                                </div>
                             </div>
                         );
                     })()}
@@ -686,13 +756,6 @@ export default function PackingAndTodoManager() {
                             onChange={(e) => setNewPackingAssignee(e.target.value)}
                             className="w-28 border border-gray-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none"
                         />
-                        <datalist id="trip-member-assignee-options">
-                            <option value="全體" />
-                            <option value="我" />
-                            {(Array.isArray(activeTrip?.members) ? activeTrip.members : []).map((m) => (
-                                <option key={m} value={m} />
-                            ))}
-                        </datalist>
                         <input
                             type="number"
                             placeholder="重量 (克)"
@@ -772,6 +835,15 @@ export default function PackingAndTodoManager() {
                     </div>
                 </div>
             )}
+
+            {/* 共用成員指派候選清單（行李與待辦分頁皆可用） */}
+            <datalist id="trip-member-assignee-options">
+                <option value="全體" />
+                <option value="我" />
+                {(Array.isArray(activeTrip?.members) ? activeTrip.members : []).map((m) => (
+                    <option key={m} value={m} />
+                ))}
+            </datalist>
 
             {/* ── SubTab 2: 行前待辦 ─────────────────────────────────────── */}
             {activeSubTab === 'todos' && (

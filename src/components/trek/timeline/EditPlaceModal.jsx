@@ -15,6 +15,7 @@ import {
     Search,
     Sparkles,
     Users,
+    Ticket,
 } from 'lucide-react';
 import { normalizeMembers } from '../../../utils/memberFilter';
 
@@ -63,8 +64,15 @@ export default function EditPlaceModal({
     availableMembers = [],
     editPlaceMembers = [],
     setEditPlaceMembers,
+    availableReservations = [],
+    availableMediaFiles = [],
+    editLinkedReservationIds = [],
+    setEditLinkedReservationIds = null,
+    editLinkedMediaIds = [],
+    setEditLinkedMediaIds = null,
 }) {
     const [newMemberInput, setNewMemberInput] = useState('');
+    const [showTicketLinkSection, setShowTicketLinkSection] = useState(false);
     if (!editingPlace) return null;
 
     const mergedMemberOptions = normalizeMembers([...availableMembers, ...editPlaceMembers]);
@@ -382,6 +390,81 @@ export default function EditPlaceModal({
                                         + 加入
                                     </button>
                                 </div>
+                            </div>
+                        )}
+
+                        {/* ⭐2：景點 ↔ 預訂憑證與票券附件關聯 */}
+                        {(availableReservations.length > 0 || availableMediaFiles.length > 0) && (setEditLinkedReservationIds || setEditLinkedMediaIds) && (
+                            <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">
+                                <button
+                                    type="button"
+                                    onClick={() => setShowTicketLinkSection((v) => !v)}
+                                    className="w-full px-3 py-2 bg-slate-50 dark:bg-slate-800/70 flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200"
+                                >
+                                    <span className="flex items-center gap-1.5">
+                                        <Ticket className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                                        <span>關聯預訂憑證與票券附件</span>
+                                        {(editLinkedReservationIds.length + editLinkedMediaIds.length) > 0 && (
+                                            <span className="px-1.5 py-0.2 rounded-full bg-emerald-100 dark:bg-emerald-900/60 text-emerald-800 dark:text-emerald-200 text-[10px]">
+                                                {editLinkedReservationIds.length + editLinkedMediaIds.length}
+                                            </span>
+                                        )}
+                                    </span>
+                                    {showTicketLinkSection ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                                </button>
+                                {showTicketLinkSection && (
+                                    <div className="p-3 space-y-2.5 bg-white dark:bg-slate-900 max-h-48 overflow-y-auto">
+                                        {availableReservations.length > 0 && setEditLinkedReservationIds && (
+                                            <div className="space-y-1">
+                                                <div className="text-[10px] font-bold text-slate-400 uppercase">預訂項目</div>
+                                                {availableReservations.slice(0, 15).map((r) => {
+                                                    const idStr = String(r.id);
+                                                    const checked = editLinkedReservationIds.includes(idStr);
+                                                    return (
+                                                        <label key={idStr} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={() => setEditLinkedReservationIds((prev) =>
+                                                                    prev.includes(idStr) ? prev.filter((x) => x !== idStr) : [...prev, idStr]
+                                                                )}
+                                                                className="rounded border-slate-300 text-indigo-600"
+                                                            />
+                                                            <span className="truncate font-semibold">{r.title || r.name || r.hotelName || r.airline || idStr}</span>
+                                                            {(r.confirmationCode || r.confirmationNo) && (
+                                                                <span className="font-mono text-[10px] text-slate-400 shrink-0">
+                                                                    #{r.confirmationCode || r.confirmationNo}
+                                                                </span>
+                                                            )}
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                        {availableMediaFiles.length > 0 && setEditLinkedMediaIds && (
+                                            <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800">
+                                                <div className="text-[10px] font-bold text-slate-400 uppercase">票券圖片 / PDF 附件</div>
+                                                {availableMediaFiles.slice(0, 15).map((m) => {
+                                                    const idStr = String(m.r2MediaId || m.id);
+                                                    const checked = editLinkedMediaIds.includes(idStr);
+                                                    return (
+                                                        <label key={idStr} className="flex items-center gap-2 text-xs cursor-pointer py-0.5">
+                                                            <input
+                                                                type="checkbox"
+                                                                checked={checked}
+                                                                onChange={() => setEditLinkedMediaIds((prev) =>
+                                                                    prev.includes(idStr) ? prev.filter((x) => x !== idStr) : [...prev, idStr]
+                                                                )}
+                                                                className="rounded border-slate-300 text-emerald-600"
+                                                            />
+                                                            <span className="truncate">{m.fileName || m.filename || idStr}</span>
+                                                        </label>
+                                                    );
+                                                })}
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
                             </div>
                         )}
 

@@ -1,0 +1,438 @@
+/**
+ * LiveTripCompanionView.jsx
+ * ⭐1「旅途進行中 · 今日隨身卡片模式」（Live Trip Day Companion Mode）：
+ * - 三張超大單手拇指友善卡片：
+ *   1. NOW / NEXT 倒數與行動卡（導航 / 指指通大字卡 / 一鍵亮出綁定憑證）
+ *   2. 即時天氣＋穿衣建議＋營業狀態燈號（公休或降雨時一鍵切換 Plan B）
+ *   3. 3 秒快記花費（自動帶入站名、當地幣別、分類，直接落盤 expenseRepo 並刷新）
+ */
+
+import React, { useState, useEffect, useMemo } from 'react';
+import {
+    Compass,
+    Navigation,
+    Ticket,
+    Car,
+    ChevronLeft,
+    ChevronRight,
+    Clock,
+    Wallet,
+    CloudSun,
+    X,
+    Check,
+    Shuffle,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { expenseRepo, placeItemRepo } from '../../../services/db';
+import { getDayWeather } from '../../../services/weather/weatherService';
+import { evaluateOpeningHours } from '../../../services/places/openingHoursService';
+import { swapPlaceWithAlternative } from '../../../utils/placeAlternatives';
+import {
+    resolveCompanionStops,
+    inferQuickExpenseDefaults,
+} from '../../../services/trips/companionModeService';
+import { TaxiCardModal } from '../TaxiCardModal';
+import PlaceTicketDrawer from '../timeline/PlaceTicketDrawer';
+import { useI18n } from '../../../i18n';
+
+export default function LiveTripCompanionView({
+    activeTrip,
+    dayDate = '',
+    dayIndex = 0,
+    places = [],
+    reservations = [],
+    mediaFiles = [],
+    isOngoing = false,
+    onExit,
+    onPlacesMutated = null,
+}) {
+    const { t } = useI18n();
+    const initial = useMemo(() => resolveCompanionStops(places), [places]);
+    const [activeIdx, setActiveIdx] = useState(initial.currentIndex);
+    const [weather, setWeather] = useState(null);
+    const [showTaxiModal, setShowTaxiModal] = useState(false);
+    const [showTicketDrawer, setShowTicketDrawer] = useState(false);
+
+    // 3 秒快記花費表單狀態
+    const currentPlace = places[activeIdx] || places[0] || null;
+    const nextPlace = places[activeIdx + 1] || null;
+
+    const expenseDefaults = useMemo(
+        () => inferQuickExpenseDefaults(currentPlace, activeTrip),
+        [currentPlace, activeTrip]
+    );
+    const [expTitle, setExpTitle] = useState(expenseDefaults.title);
+    const [expAmount, setExpAmount] = useState('');
+    const [expCurrency, setExpCurrency] = useState(expenseDefaults.currency);
+    const [expCategory, setExpCategory] = useState(expenseDefaults.category);
+    const [isSavingExp, setIsSavingExp] = useState(false);
+
+    useEffect(() => {
+        setExpTitle(expenseDefaults.title);
+        setExpCurrency(expenseDefaults.currency);
+        setExpCategory(expenseDefaults.category);
+    }, [expenseDefaults.title, expenseDefaults.currency, expenseDefaults.category]);
+
+    useEffect(() => {
+        if (activeIdx >= places.length && places.length > 0) {
+            setActiveIdx(0);
+        }
+    }, [places.length, activeIdx]);
+
+    useEffect(() => {
+        const lat = Number(currentPlace?.lat);
+        const lng = Number(currentPlace?.lng);
+        if (!dayDate || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+            return undefined;
+        }
+        let cancelled = false;
+        getDayWeather(lat, lng, dayDate)
+            .then((w) => {
+                if (!cancelled) setWeather(w || null);
+            })
+            .catch(() => {});
+        return () => {
+            cancelled = true;
+        };
+    }, [currentPlace?.lat, currentPlace?.lng, dayDate]);
+
+    const openingStatus = useMemo(() => {
+        if (!currentPlace?.openingHours || !dayDate) return null;
+        try {
+            return evaluateOpeningHours(currentPlace, dayDate);
+        } catch {
+            return null;
+        }
+    }, [currentPlace, dayDate]);
+
+    const linkedCount =
+        (Array.isArray(currentPlace?.linkedReservationIds) ? currentPlace.linkedReservationIds.length : 0) +
+        (Array.isArray(currentPlace?.linkedMediaIds) ? currentPlace.linkedMediaIds.length : 0);
+
+    const navUrl = currentPlace
+        ? (Number.isFinite(Number(currentPlace.lat)) && Number.isFinite(Number(currentPlace.lng))
+            ? `https://www.google.com/maps/dir/?api=1&destination=${currentPlace.lat},${currentPlace.lng}`
+            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(currentPlace.name || '')}`)
+        : '';
+
+    const handleQuickExpenseSubmit = async (e) => {
+        e.preventDefault();
+        const amt = Number(expAmount);
+        if (!activeTrip?.id || !Number.isFinite(amt) || amt <= 0) {
+            toast.error(t('companion.invalidAmount'));
+            return;
+        }
+        setIsSavingExp(true);
+        try {
+            await expenseRepo.save({
+                id: `exp_quick_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+                tripId: activeTrip.id,
+                title: expTitle.trim() || currentPlace?.name || '旅途快記',
+                amount: amt,
+                currency: expCurrency,
+                category: expCategory,
+                date: dayDate || activeTrip.startDate || new Date().toISOString().slice(0, 10),
+                payer: '我',
+                splitAmong: ['我'],
+                notes: '隨身模式快記',
+                createdAt: Date.now(),
+            });
+            setExpAmount('');
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('treklite:expense-updated', { detail: { tripId: activeTrip.id } }));
+            }
+            toast.success(t('companion.expenseSaved', { amount: `${expCurrency} ${amt}` }));
+        } catch (err) {
+            toast.error(err?.message || '記帳失敗');
+        } finally {
+            setIsSavingExp(false);
+        }
+    };
+
+    const handleSwapPlanB = async (altId) => {
+        if (!currentPlace) return;
+        const swapped = swapPlaceWithAlternative(currentPlace, altId);
+        await placeItemRepo.save(swapped);
+        onPlacesMutated?.();
+        toast.success(t('companion.swappedPlanB', { name: swapped.name }));
+    };
+
+    return (
+        <div className="space-y-3.5 pb-24 md:pb-6 animate-in fade-in duration-150">
+            {/* 頂部隨身模式橫幅 */}
+            <div className="bg-gradient-to-r from-indigo-600 via-violet-600 to-indigo-700 text-white rounded-2xl p-3.5 shadow-md flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2.5 min-w-0">
+                    <Compass className="w-5 h-5 text-amber-300 shrink-0" />
+                    <div className="min-w-0">
+                        <div className="text-sm font-black truncate flex items-center gap-1.5">
+                            <span>{t('companion.title')}</span>
+                            <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-white/20">
+                                {isOngoing ? t('companion.liveBadge') : t('companion.previewBadge')}
+                            </span>
+                        </div>
+                        <div className="text-[11px] text-indigo-100 truncate">
+                            Day {dayIndex + 1} · {dayDate} · {places.length} {t('companion.stopsUnit')}
+                        </div>
+                    </div>
+                </div>
+                <button
+                    type="button"
+                    onClick={onExit}
+                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 transition"
+                >
+                    <X className="w-3.5 h-3.5" />
+                    <span>{t('companion.exitBtn')}</span>
+                </button>
+            </div>
+
+            {!currentPlace ? (
+                <div className="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-300 dark:border-slate-700 p-8 text-center text-sm text-slate-500">
+                    {t('companion.noStopsToday')}
+                </div>
+            ) : (
+                <>
+                    {/* Card 1: NOW / NEXT 倒數與三大行動按鈕 */}
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-4 space-y-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
+                                NOW · #{activeIdx + 1} / {places.length}
+                            </span>
+                            <div className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    disabled={activeIdx <= 0}
+                                    onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    aria-label="Previous stop"
+                                >
+                                    <ChevronLeft className="w-4 h-4" />
+                                </button>
+                                <button
+                                    type="button"
+                                    disabled={activeIdx >= places.length - 1}
+                                    onClick={() => setActiveIdx((i) => Math.min(places.length - 1, i + 1))}
+                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    aria-label="Next stop"
+                                >
+                                    <ChevronRight className="w-4 h-4" />
+                                </button>
+                            </div>
+                        </div>
+
+                        <div>
+                            <h2 className="text-xl font-black text-slate-900 dark:text-white leading-snug">
+                                {currentPlace.name}
+                            </h2>
+                            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
+                                {(currentPlace.time || currentPlace.startTime) && (
+                                    <span className="inline-flex items-center gap-1 font-mono font-bold text-indigo-600 dark:text-indigo-400">
+                                        <Clock className="w-3.5 h-3.5" />
+                                        {currentPlace.time || currentPlace.startTime}
+                                    </span>
+                                )}
+                                {currentPlace.legTransitSummary?.durationMin > 0 && (
+                                    <span className="px-2 py-0.5 rounded-full bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-bold">
+                                        🚆 {currentPlace.legTransitSummary.durationMin}m
+                                        {currentPlace.legTransitSummary.fareText ? ` · ${currentPlace.legTransitSummary.fareText}` : ''}
+                                    </span>
+                                )}
+                            </div>
+                            {currentPlace.address && (
+                                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
+                                    {currentPlace.address}
+                                </p>
+                            )}
+                        </div>
+
+                        {/* 三大拇指行動鈕 */}
+                        <div className="grid grid-cols-3 gap-2">
+                            <a
+                                href={navUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="py-3 px-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold flex flex-col items-center justify-center gap-1 shadow-xs transition"
+                            >
+                                <Navigation className="w-5 h-5" />
+                                <span>{t('companion.navBtn')}</span>
+                            </a>
+                            <button
+                                type="button"
+                                onClick={() => setShowTaxiModal(true)}
+                                className="py-3 px-2 rounded-xl bg-amber-400 hover:bg-amber-500 text-slate-950 text-xs font-extrabold flex flex-col items-center justify-center gap-1 shadow-xs transition"
+                            >
+                                <Car className="w-5 h-5" />
+                                <span>{t('companion.taxiBtn')}</span>
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setShowTicketDrawer(true)}
+                                className={`py-3 px-2 rounded-xl text-xs font-extrabold flex flex-col items-center justify-center gap-1 border transition ${
+                                    linkedCount > 0
+                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
+                                }`}
+                            >
+                                <Ticket className="w-5 h-5" />
+                                <span>{linkedCount > 0 ? t('companion.ticketCountBtn', { count: linkedCount }) : t('companion.ticketBtn')}</span>
+                            </button>
+                        </div>
+
+                        {/* NEXT 下一站預告 */}
+                        {nextPlace && (
+                            <button
+                                type="button"
+                                onClick={() => setActiveIdx((i) => Math.min(places.length - 1, i + 1))}
+                                className="w-full p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-left hover:border-indigo-300 transition"
+                            >
+                                <div className="min-w-0">
+                                    <div className="text-[10px] font-extrabold text-slate-400 uppercase">NEXT</div>
+                                    <div className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                                        {nextPlace.time || nextPlace.startTime ? `${nextPlace.time || nextPlace.startTime} · ` : ''}
+                                        {nextPlace.name}
+                                    </div>
+                                </div>
+                                <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                            </button>
+                        )}
+                    </div>
+
+                    {/* Card 2: 即時天氣＋營業狀態燈號＋Plan B 快切 */}
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-4 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                <CloudSun className="w-4 h-4 text-sky-500" />
+                                <span>{t('companion.statusCardTitle')}</span>
+                            </span>
+                            {openingStatus && (
+                                <span
+                                    className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
+                                        openingStatus.status === 'closed'
+                                            ? 'bg-rose-100 text-rose-800'
+                                            : openingStatus.status === 'closing_soon'
+                                                ? 'bg-amber-100 text-amber-800'
+                                                : 'bg-emerald-100 text-emerald-800'
+                                    }`}
+                                >
+                                    {openingStatus.label || openingStatus.status}
+                                </span>
+                            )}
+                        </div>
+
+                        {weather ? (
+                            <div className="flex items-center justify-between text-xs bg-sky-50/70 dark:bg-sky-950/30 rounded-xl px-3 py-2 text-slate-700 dark:text-slate-200">
+                                <span className="font-bold">
+                                    {weather.icon || '🌤️'} {weather.tempMin}°C ~ {weather.tempMax}°C
+                                </span>
+                                <span>
+                                    {t('companion.rainChance', { pct: weather.precipProb ?? 0 })}
+                                </span>
+                            </div>
+                        ) : (
+                            <p className="text-xs text-slate-400">{t('companion.weatherHint')}</p>
+                        )}
+
+                        {Array.isArray(currentPlace.alternatives) && currentPlace.alternatives.length > 0 && (
+                            <div className="pt-1 space-y-1.5">
+                                <div className="text-[11px] font-bold text-slate-500 flex items-center gap-1">
+                                    <Shuffle className="w-3.5 h-3.5 text-violet-500" />
+                                    <span>{t('companion.planBTitle')}</span>
+                                </div>
+                                <div className="flex flex-wrap gap-1.5">
+                                    {currentPlace.alternatives.map((alt) => (
+                                        <button
+                                            key={alt.id}
+                                            type="button"
+                                            onClick={() => handleSwapPlanB(alt.id)}
+                                            className="px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 dark:bg-violet-950/50 text-violet-800 dark:text-violet-200 border border-violet-200 dark:border-violet-800 text-xs font-bold transition"
+                                        >
+                                            ↪ {alt.name}
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+                    </div>
+
+                    {/* Card 3: 3 秒快記花費 */}
+                    <form
+                        onSubmit={handleQuickExpenseSubmit}
+                        className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-sm p-4 space-y-3"
+                    >
+                        <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                            <Wallet className="w-4 h-4 text-emerald-500" />
+                            <span>{t('companion.quickExpenseTitle')}</span>
+                        </div>
+                        <div className="grid grid-cols-12 gap-2">
+                            <input
+                                type="text"
+                                value={expTitle}
+                                onChange={(e) => setExpTitle(e.target.value)}
+                                placeholder={t('companion.expenseItemPlaceholder')}
+                                className="col-span-12 sm:col-span-6 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm"
+                            />
+                            <select
+                                value={expCurrency}
+                                onChange={(e) => setExpCurrency(e.target.value)}
+                                className="col-span-4 sm:col-span-2 px-2 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-bold"
+                            >
+                                {['JPY', 'TWD', 'USD', 'KRW', 'THB', 'EUR', 'HKD', 'SGD'].map((c) => (
+                                    <option key={c} value={c}>{c}</option>
+                                ))}
+                            </select>
+                            <input
+                                type="number"
+                                inputMode="decimal"
+                                min="0"
+                                step="any"
+                                value={expAmount}
+                                onChange={(e) => setExpAmount(e.target.value)}
+                                placeholder={t('companion.amountPlaceholder')}
+                                className="col-span-8 sm:col-span-4 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono font-bold"
+                            />
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                            <select
+                                value={expCategory}
+                                onChange={(e) => setExpCategory(e.target.value)}
+                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
+                            >
+                                <option value="food">🍜 餐飲</option>
+                                <option value="transport">🚆 交通</option>
+                                <option value="shopping">🛍️ 購物</option>
+                                <option value="tickets">🎟️ 門票</option>
+                                <option value="accommodation">🏨 住宿</option>
+                                <option value="other">📌 其他</option>
+                            </select>
+                            <button
+                                type="submit"
+                                disabled={isSavingExp || !expAmount}
+                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition"
+                            >
+                                <Check className="w-4 h-4" />
+                                <span>{t('companion.saveExpenseBtn')}</span>
+                            </button>
+                        </div>
+                    </form>
+                </>
+            )}
+
+            {showTaxiModal && currentPlace && (
+                <TaxiCardModal
+                    isOpen={showTaxiModal}
+                    onClose={() => setShowTaxiModal(false)}
+                    hotelName={currentPlace.name}
+                    address={currentPlace.address || currentPlace.name}
+                    confirmationNo=""
+                />
+            )}
+
+            <PlaceTicketDrawer
+                isOpen={showTicketDrawer}
+                onClose={() => setShowTicketDrawer(false)}
+                place={currentPlace}
+                reservations={reservations}
+                mediaFiles={mediaFiles}
+            />
+        </div>
+    );
+}

@@ -14,6 +14,7 @@ import {
     expenseRepo,
     packingRepo,
     todoRepo,
+    journalRepo,
     backupRepo,
     exportAllIndexedDBData,
 } from '../db';
@@ -739,6 +740,7 @@ export async function executeUnifiedJsonImport({
         expenseRepo,
         packingRepo,
         todoRepo,
+        journalRepo,
     },
 }) {
     const { normalized, summary } = parsed;
@@ -843,6 +845,17 @@ export async function executeUnifiedJsonImport({
                     Array.isArray(incoming.alternatives) && incoming.alternatives.length > 0
                         ? incoming.alternatives
                         : (existing.alternatives || []),
+                linkedReservationIds:
+                    Array.isArray(incoming.linkedReservationIds) && incoming.linkedReservationIds.length > 0
+                        ? incoming.linkedReservationIds
+                        : (existing.linkedReservationIds || []),
+                linkedMediaIds:
+                    Array.isArray(incoming.linkedMediaIds) && incoming.linkedMediaIds.length > 0
+                        ? incoming.linkedMediaIds
+                        : (existing.linkedMediaIds || []),
+                legTransitSummary: incoming.legTransitSummary || existing.legTransitSummary || null,
+                googlePlaceId: incoming.googlePlaceId || existing.googlePlaceId || undefined,
+                googleMapsUri: incoming.googleMapsUri || existing.googleMapsUri || undefined,
                 enrichment: incoming.enrichment || existing.enrichment || null,
                 customPhotoUrl: incoming.customPhotoUrl || existing.customPhotoUrl || null,
                 rating: incoming.rating || existing.rating || 0,
@@ -1033,6 +1046,19 @@ export async function executeUnifiedJsonImport({
             prefix: 'todo',
             getKey: (t) => `${String(t.title || '').trim().toLowerCase()}|${String(t.dueDate || '').slice(0, 10)}`,
         });
+
+        // 7.5 寫入 JournalEntries（A-02 補鏈：讓雲端同步與公開回顧皆可讀取最新遊記）
+        const incomingJournals = Array.isArray(parsed?.raw?.journalEntries)
+            ? parsed.raw.journalEntries
+            : (Array.isArray(parsed?.raw?.journals) ? parsed.raw.journals : []);
+        if (incomingJournals.length > 0 && repos.journalRepo) {
+            await saveWithContentDedup({
+                repo: repos.journalRepo,
+                incoming: incomingJournals.map((j) => ({ ...j, tripId: targetTripId })),
+                prefix: 'journal',
+                getKey: (j) => `${String(j.date || '').slice(0, 10)}|${String(j.title || '').trim().toLowerCase()}`,
+            });
+        }
     }
 
     // 8. 寫入全域票券／住宿／活動（DataContext / LocalStorage）
@@ -1089,6 +1115,7 @@ export function buildFullJsonExport({
     expenses = [],
     packingItems = [],
     todos = [],
+    journalEntries = [],
     tickets = [],
     hotels = [],
     activities = [],
@@ -1115,6 +1142,13 @@ export function buildFullJsonExport({
                 ...(p.openingHours ? { openingHours: p.openingHours } : {}),
                 ...(Array.isArray(p.alternatives) && p.alternatives.length > 0 ? { alternatives: p.alternatives } : {}),
                 ...(Array.isArray(p.members) && p.members.length > 0 ? { members: p.members } : {}),
+                ...(Array.isArray(p.linkedReservationIds) && p.linkedReservationIds.length > 0 ? { linkedReservationIds: p.linkedReservationIds } : {}),
+                ...(Array.isArray(p.linkedMediaIds) && p.linkedMediaIds.length > 0 ? { linkedMediaIds: p.linkedMediaIds } : {}),
+                ...(p.legTransitSummary ? { legTransitSummary: p.legTransitSummary } : {}),
+                ...(p.googlePlaceId ? { googlePlaceId: p.googlePlaceId } : {}),
+                ...(p.googleMapsUri ? { googleMapsUri: p.googleMapsUri } : {}),
+                ...(Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
+                ...(Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
                 category: p.category || '',
                 isLocked: Boolean(p.isLocked),
                 orderIndex: p.orderIndex ?? 0,
@@ -1163,12 +1197,14 @@ export function buildFullJsonExport({
                     ...(Array.isArray(trip.members) && trip.members.length > 0 ? { members: trip.members } : {}),
                     ...(Array.isArray(trip.memberProfiles) && trip.memberProfiles.length > 0 ? { memberProfiles: trip.memberProfiles } : {}),
                     ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
+                    ...(trip.baggageAllowance ? { baggageAllowance: trip.baggageAllowance } : {}),
                 },
                 days: assembledDays,
                 reservations: reservations.filter((r) => !r.source),
                 expenses,
                 packingItems,
                 todos,
+                ...(Array.isArray(journalEntries) && journalEntries.length > 0 ? { journalEntries } : {}),
             }
             : {}),
         tickets,

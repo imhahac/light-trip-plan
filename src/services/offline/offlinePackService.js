@@ -115,7 +115,22 @@ export async function downloadOfflinePack({
     let totalBytes = 0;
     let skippedCount = 0;
 
-    const validMedia = (mediaItems || []).filter((m) => m?.id && m?.signedUrl);
+    const linkedMediaIdSet = new Set();
+    (places || []).forEach((p) => {
+        if (Array.isArray(p?.linkedMediaIds)) {
+            p.linkedMediaIds.forEach((mid) => {
+                if (mid) linkedMediaIdSet.add(String(mid));
+            });
+        }
+    });
+
+    const validMedia = (mediaItems || [])
+        .filter((m) => m?.id && m?.signedUrl)
+        .sort((a, b) => {
+            const aLinked = linkedMediaIdSet.has(String(a.id)) ? 1 : 0;
+            const bLinked = linkedMediaIdSet.has(String(b.id)) ? 1 : 0;
+            return bLinked - aLinked;
+        });
     const cache = cacheStorage ? await cacheStorage.open(OFFLINE_PACK_CACHE_NAME) : null;
 
     for (let i = 0; i < validMedia.length; i += 1) {
@@ -189,6 +204,28 @@ export async function matchCachedOfflineMedia(
     try {
         const cache = await cacheStorage.open(OFFLINE_PACK_CACHE_NAME);
         return (await cache.match(stableKey)) || null;
+    } catch {
+        return null;
+    }
+}
+
+/**
+ * 將快取中的離線憑證轉為可用的 blob: ObjectURL（呼叫端關閉視窗時務必 URL.revokeObjectURL）
+ */
+export async function readOfflineCachedMediaUrl(
+    mediaId,
+    cacheStorage = typeof caches !== 'undefined' ? caches : null
+) {
+    const res = await matchCachedOfflineMedia(mediaId, cacheStorage);
+    if (!res) return null;
+    try {
+        const blob = await res.blob();
+        if (!blob || blob.size === 0) return null;
+        return {
+            url: URL.createObjectURL(blob),
+            mimeType: blob.type || res.headers.get('Content-Type') || 'application/octet-stream',
+            size: blob.size,
+        };
     } catch {
         return null;
     }

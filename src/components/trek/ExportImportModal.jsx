@@ -54,7 +54,8 @@ import {
 import { generateTripIcs, downloadIcsFile } from '../../services/export/icsExportService';
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
-import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, collectionRepo } from '../../services/db';
+import { runTripHealthCheck } from '../../services/trips/tripHealthCheckService';
+import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collectionRepo } from '../../services/db';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 import { downloadDiagnosticDump } from '../../utils/diagnosticDump';
 import {
@@ -296,14 +297,15 @@ export default function ExportImportModal({ isOpen, onClose }) {
     // ── 完整 JSON 備份匯出 ─────────────────────────────────────────────────
     const handleExportFullJson = async () => {
         try {
-            const [places, pItems, expItems, todos] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                    journalRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], []];
+                : [[], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -313,6 +315,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 expenses: expItems,
                 packingItems: pItems,
                 todos,
+                journalEntries,
                 tickets,
                 hotels: rawHotels,
                 activities,
@@ -478,6 +481,40 @@ export default function ExportImportModal({ isOpen, onClose }) {
             });
             const extraCount = (res.shiftedTicketsCount || 0) + (res.shiftedHotelsCount || 0) + (res.shiftedActivitiesCount || 0);
             toast.success(`🎉 旅程日期已成功平移 ${res.dayDiff > 0 ? `+${res.dayDiff}` : res.dayDiff} 天！已更新 ${res.shiftedPlansCount} 個日程、${res.shiftedReservationsCount} 筆預訂與 ${extraCount} 筆機酒活動。`);
+
+            // 自動重跑本地 0 成本行程健檢，立即提醒平移後撞到公休日／休館日的景點
+            try {
+                const [updatedTrip, updatedPlans, updatedPlaces, updatedReservations, updatedTodos] = await Promise.all([
+                    tripRepo.getById(activeTrip.id).catch(() => null),
+                    dayPlanRepo.getByTrip(activeTrip.id).catch(() => []),
+                    placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    reservationRepo.getByTrip(activeTrip.id).catch(() => []),
+                    todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                ]);
+                if (updatedTrip) {
+                    const report = runTripHealthCheck({
+                        trip: updatedTrip,
+                        dayPlans: updatedPlans,
+                        places: updatedPlaces,
+                        hotels: rawHotels,
+                        reservations: updatedReservations,
+                        todos: updatedTodos,
+                    });
+                    const closedIssues = (report?.issues || []).filter(
+                        (it) => it.category === 'closed_day' || /公休|休館|closed/i.test(`${it.title || ''} ${it.detail || ''}`)
+                    );
+                    if (closedIssues.length > 0) {
+                        const preview = closedIssues.slice(0, 3).map((it) => it.title).join('、');
+                        toast.warning(`⚠️ 平移後偵測到 ${closedIssues.length} 個公休日衝突：${preview}`, {
+                            duration: 7000,
+                            description: '建議開啟「行程健檢」確認並調整景點日期。',
+                        });
+                    }
+                }
+            } catch {
+                // 健檢為輔助提醒，不影響平移成功主流程
+            }
+
             await refreshTrips(activeTrip.id);
             onClose();
         } catch (err) {
@@ -579,14 +616,15 @@ export default function ExportImportModal({ isOpen, onClose }) {
         }
         setIsSyncingApi(true);
         try {
-            const [places, pItems, expItems, todos] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
+                    journalRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], []];
+                : [[], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -596,6 +634,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 expenses: expItems,
                 packingItems: pItems,
                 todos,
+                journalEntries,
                 tickets,
                 hotels: rawHotels,
                 activities,

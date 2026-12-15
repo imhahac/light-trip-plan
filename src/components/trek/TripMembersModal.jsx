@@ -102,8 +102,14 @@ export default function TripMembersModal({
             (myEmail && String(m.email || '').trim().toLowerCase() === myEmail)
             || (myId && String(m.user_id || m.userId || '') === myId)
         ));
-        return found?.role || null;
-    }, [syncChannel, authCtx.storedApiToken, authCtx.teamUser, rbacMembers]);
+        if (found?.role) return found.role;
+        // 離線或雲端清單尚未回傳時，回退檢查本地 memberProfiles 避免 viewer 越權編輯
+        const localProfile = memberProfiles.find((p) => (
+            (myEmail && String(p.email || '').trim().toLowerCase() === myEmail)
+            || (myId && String(p.userId || '') === myId)
+        ));
+        return localProfile?.role || null;
+    }, [syncChannel, authCtx.storedApiToken, authCtx.teamUser, rbacMembers, memberProfiles]);
 
     const isReadOnlyViewer = Boolean(syncChannel && !authCtx.storedApiToken && myRbacRole === 'viewer');
     const canManageCloudRbac = Boolean(
@@ -164,11 +170,21 @@ export default function TripMembersModal({
     useEffect(() => {
         if (!isOpen) return undefined;
         const onKeyDown = (e) => {
-            if (e.key === 'Escape') onClose?.();
+            if (e.key === 'Escape') {
+                if (editingOldName) {
+                    setEditingOldName('');
+                    return;
+                }
+                if (confirmRemoveMember) {
+                    setConfirmRemoveMember(null);
+                    return;
+                }
+                onClose?.();
+            }
         };
         document.addEventListener('keydown', onKeyDown);
         return () => document.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen, onClose, editingOldName, confirmRemoveMember]);
 
     const rbacReconcile = useMemo(
         () => reconcileCloudRbacMembers(activeTrip, rbacMembers),
@@ -252,18 +268,24 @@ export default function TripMembersModal({
         const { profile, effectiveRole } = confirmRemoveMember;
         setIsRemoving(true);
         try {
-            const next = removeMemberFromTrip(activeTrip, profile.name);
-            await updateTrip({ ...activeTrip, members: next.members, memberProfiles: next.memberProfiles }, { silent: true });
-            if (activeMemberFilter && activeMemberFilter.toLowerCase() === profile.name.toLowerCase()) {
-                setActiveMemberFilter?.('all');
-            }
-            if (alsoRevokeCloud && canManageCloudRbac && profile.email && effectiveRole !== 'owner') {
+            const shouldRevokeCloud = Boolean(
+                alsoRevokeCloud && canManageCloudRbac && profile.email && effectiveRole !== 'owner'
+            );
+            // 先撤銷雲端權限，成功後再移除本地名單，防止雲端失敗造成狀態分裂
+            if (shouldRevokeCloud) {
                 await removeTripMember({
                     channel: syncChannel,
                     email: profile.email,
                     endpointUrl: authCtx.endpointUrl,
                     adminToken: authCtx.storedApiToken,
                 });
+            }
+            const next = removeMemberFromTrip(activeTrip, profile.name);
+            await updateTrip({ ...activeTrip, members: next.members, memberProfiles: next.memberProfiles }, { silent: true });
+            if (activeMemberFilter && activeMemberFilter.toLowerCase() === profile.name.toLowerCase()) {
+                setActiveMemberFilter?.('all');
+            }
+            if (shouldRevokeCloud) {
                 toast.success(t('tripMembers.removedWithRbac', { name: profile.name }));
             } else {
                 toast.success(t('tripMembers.removedRosterOnly', { name: profile.name }));
@@ -478,7 +500,10 @@ export default function TripMembersModal({
                                                                 onChange={(e) => setEditingNewName(e.target.value)}
                                                                 onKeyDown={(e) => {
                                                                     if (e.key === 'Enter') handleConfirmRename(profile.name);
-                                                                    if (e.key === 'Escape') setEditingOldName('');
+                                                                    if (e.key === 'Escape') {
+                                                                        e.stopPropagation();
+                                                                        setEditingOldName('');
+                                                                    }
                                                                 }}
                                                                 autoFocus
                                                                 className="w-36 sm:w-44 px-2 py-1 text-xs rounded-lg border border-indigo-400 bg-white dark:bg-slate-900 focus:outline-none"

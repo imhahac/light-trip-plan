@@ -13,13 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**56 Suites / 233 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**406 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 19 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**57 Suites / 243 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**416 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`）。
 
 ---
 
 ## 🚀 v0.5.1 (Beta) — Gemma 4 AI 記憶與多模態 OCR、首屏瘦身、4 大智慧功能、MCP 17 工具與多租戶協作加固
 
-- **更新日期**：2026-12-07 ～ 2026-12-09
+- **更新日期**：2026-12-07 ～ 2026-12-15
 - **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
@@ -44,6 +44,10 @@
      - **同步去重、日期自癒與超界 `dayIndex` 自動歸位**：首次匯入保留雲端原 ID、合併依內容鍵自癒既有重複待辦／行李／預訂／花費；`resolveDayIndex` 改以日曆日期優先重算、`DayPlanTimeline` 自動自癒超界 `dayIndex` 景點並補寫 `sourceDate`；行程健檢修復空座標 `(0,0)` Null Island、交通項目與跨午夜誤報。
      - **統一旅程成員中心 (`TripMembersModal` / `tripMemberService.js`)**：於旅程橫幅獨立「👥 成員」入口整合同行旅伴（含無帳號家人）與雲端 RBAC（`owner`/`editor`/`viewer` ＋ 一鍵邀請連結）；採用向下相容雙軌模型（`members` ＋ `memberProfiles`），支援改名全旅程級聯更新（含 `expenses.shares`、`settlementLogs`、`reservations.travellers`）、軟移除保留歷史帳務、財務／景點新增自動回寫、整備中心負責人連動，以及公開分享／直播強制剝離 `memberProfiles` 防 Email 外洩。
      - **MCP 寫入規則全面統一 (`mcpHandler.js` / `d1Storage.js` / `sharedUtils.js`)**：`initialize` 下發標準 `instructions`；`add_place` 支援 `date (YYYY-MM-DD)`、同日同名去重與 `HH:mm` 時間順序自動插入；修復 `patch_item(type: "trips")` 寫入旅程元資料與 `lat/lng: null` 防 `(0,0)`；消除 D1 `days[].places` 舊快照遮蔽並讓所有外部活動異動自動連動 `places` 與 WebSocket 秒級廣播。
+  6. **擁有者頻道命名空間、前端零 Google Key 與 Pay-as-you-go 混合強化（2026-12-10 ～ 2026-12-15）**：
+     - **擁有者命名空間 (`<ownerSlug>-<tripSlug>`)**：`channelSlug.js` 新增 `deriveOwnerSlug` / `composeOwnerChannel` / `stripOwnerPrefix`；新建與首次綁定頻道自動帶入 Email `@` 前綴（Master Token 可解鎖自訂），既有歷史頻道 100% 原名保留；`auth.js` 支援 Master Token 同時攜帶 `ltp_session` Cookie 安全解析 `sessionUserId` 自動歸屬 `trips.owner_id` ＋ `trip_members(owner)`；`/api/v1/channels?meta=true` 回傳 `ownerId` / `ownerName` / `myRole`（Admin 檢視他人頻道不誤標為「我的」），`TripSwitcher`、`TrekHeader`（60 秒快取）與 MCP `list_channels`（RBAC 過濾 `items`）全面支援歸屬辨識。
+     - **航線地圖 `TripMap.jsx` 免 Key MapLibre GL 升級 ＋ `deploy.yml` 全面移除前端 Google Key**：`TripMap.jsx` 改用內嵌 `MAP_STYLES[0]`（Esri 街圖）搭配 `style.load` / `load` / `ResizeObserver` 防卡死，GitHub Pages 與 `trip.imcloud.dev` 前端皆清空 `VITE_GOOGLE_MAPS_API_KEY`，零前端地圖金鑰暴露。
+     - **Cloudflare Worker Pay-as-you-go 零帳單防爆代理 (`mapsProxyRoutes.js`)**：新增 `GET /api/v1/maps/quota`、`POST /api/v1/maps/places/search`（Pro 4,000/月）、`POST /api/v1/maps/places/enrich`（Enterprise 850/月，補齊多時段營業時間與獨立 `googleRating`／`googleRatingCount`，絕不覆寫自評 `place.rating`，`googleMapsUri` 嚴格白名單防 XSS）、`POST /api/v1/maps/routes/transit`（Routes Transit 8,000/月，含路線色票／起迄站／車資與過去時間防呆）；採 Edge Cache 命中不扣次 ＋ D1 `WeakSet` 隔離建表 ＋ 月／日雙層 **Fail-Closed** 配額護欄（新增 `mapsProxy.test.mjs`，全倉達 **57 Suites / 243 Tests**）。
 
 ---
 

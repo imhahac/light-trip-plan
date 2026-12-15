@@ -107,10 +107,14 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 綁定狀態） |
+| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 與 `googleMapsProxyConfigured` 綁定狀態） |
 | `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
-| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳旅程標題／日期／版本摘要與 `authRole`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
+| `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳標題／日期／版本／`ownerId`／`ownerName`／`myRole` 與 `authRole`，絕不回傳 `ownerEmail`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
+| `GET` | `/api/v1/maps/quota` | 任一有效憑證 (`read`) | 查詢 Google Maps 代理本月與今日 3 個 SKU 桶（`places_pro` / `places_enterprise` / `routes_transit`）之已用次數與硬上限 |
+| `POST` | `/api/v1/maps/places/search` | 任一有效憑證 (`read`) | 按需呼叫 **Google Places API (New) · Pro**（月上限 `4,000` / 日 `150`，嚴格最小 Pro FieldMask ＋ Edge Cache 24h ＋ Fail-Closed 配額） |
+| `POST` | `/api/v1/maps/places/enrich` | 任一有效憑證 (`read`) | 按需呼叫 **Google Places API (New) · Enterprise**（月上限 `850` / 日 `30`，補齊結構化多時段營業時間與獨立 `googleRating`／`googleRatingCount`，絕不請求 `reviews`/`photos`） |
+| `POST` | `/api/v1/maps/routes/transit` | 任一有效憑證 (`read`) | 按需呼叫 **Google Routes API · Transit**（月上限 `8,000` / 日 `300`，單段日本／全球大眾運輸轉乘、色票、起迄站與預估車資，自動省略過去時間防 400） |
 | `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
 | `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
 | `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
@@ -325,7 +329,9 @@ print(resp.status_code, resp.json())
 ```
 
 ### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-Worker 內建零依賴 MCP Server（**17 組旅遊工具**：`list_channels`、`get_global_data`、`get_trip_summary`、`get_day_plan`、`list_bookings`、`get_budget_summary`、`get_packing_and_todos`、`add_activity`、`add_hotel`、`add_todo`、`add_place`、`reorder_day_places`、`add_expense`、`patch_item`、`delete_item`、`search_trip_docs` 等），其中 `reorder_day_places` 完整無損保留未列成員景點與 `members`/`alternatives` 欄位，並全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
+> 🤖 **完整步驟教學、各 AI 客戶端設定法、17 工具參數對照表與排錯指南**，請參閱專篇手冊：**[MCP Server 詳細設定與使用手冊 (docs/mcp-guide.md)](./mcp-guide.md)**。
+
+Worker 內建零依賴 MCP Server（**17 組旅遊工具**：`list_channels`、`get_global_collections`、`get_trip_summary`、`get_day_plan`、`list_bookings`、`get_budget_summary`、`get_packing_and_todos`、`get_weather_forecast`、`add_activity`、`add_hotel`、`add_todo`、`add_place`、`reorder_day_places`、`add_expense`、`patch_item`、`delete_item`、`search_trip_docs`），其中 `reorder_day_places` 完整無損保留未列成員景點與 `members`/`alternatives` 欄位，並全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
 
 **Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
 ```json

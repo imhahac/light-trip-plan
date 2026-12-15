@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-56%20Suites%20%C2%B7%20233%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-57%20Suites%20%C2%B7%20243%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.1%20(Beta)-blue)](./docs/release-notes.md)
@@ -33,7 +33,8 @@
 ```
 
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
-* **MapLibre GL JS + OpenFreeMap 3D 向量圖資 + 全地圖通用搜尋**：免商業 Token、支援 **3D DEM 地形起伏**、地標聚類、實拍照片標記（Photo Markers）與點擊地圖 POI 一鍵加入指定日程；4 大地圖視圖（行程 3D 地圖、經典地圖、口袋景點庫、世界足跡 Atlas）全面內建 `MapPlaceSearchBox`（OSM Nominatim 即時搜尋飛躍定位）。
+* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞）、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
+* **行程／頻道擁有者命名空間（`<ownerSlug>-<tripSlug>`）**：已登入帳號新建或首次綁定雲端頻道自動帶入 Email `@` 前綴（例：`imhahac-osaka-2027`），既有歷史頻道（如 `tokyo-2026`）100% 原名保留；`TripSwitcher` 與 `TrekHeader` 即時顯示「我的」／「共享 · {{owner}} · 編輯／檢視」徽章；Master Token 攜帶有效 `ltp_session` Cookie 建立新頻道自動寫入 `trips.owner_id` 與 `trip_members(owner)`。
 * **原生拖曳排序、時間順序防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**（點擊警示膠囊或工具列「依時間排序」一鍵排順；跨日移動、編輯時間、JSON 合併匯入與 AI 加入皆自動依 `HH:mm` 插入正確順位），並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
 * **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
 * **口袋景點庫 (Collections) & 周邊景點探索 (Explore Nearby)**：地圖支援 7 大類周邊 POI 探索（景點、咖啡、餐飲、觀景、超市、飯店、購物），一鍵「📌 存入口袋景點庫」跨旅程收藏、搜尋篩選並排入任意日程（支援 Worker `_global` 頻道跨裝置同步）。
@@ -80,16 +81,17 @@ flowchart TD
     Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard + tripId 對齊")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
-    UI --> MapEngine["MapLibre 3D + MapPlaceSearchBox + OSRM + Transitous + 2-opt TSP + 依時間排序"]
+    UI --> MapEngine["免 Key MapLibre (內嵌 Esri/OSM) + TripMap 航線地圖 + MapPlaceSearchBox + OSRM + Transitous + 2-opt TSP"]
     UI --> Ingestion["PKPass / PDF / GPX / KML / BYOK or Workers AI"]
 
-    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS (op_applied 秒同步)"| CFWorker["Cloudflare Worker v0.5.1 (18 ESM 模組 · trip-api.domain)"]
-    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 唯一主庫 SSOT: trips + trip_items 單批原子 CAS / users / trip_members RBAC")]
+    Context -.->|"First-Party Cookie JWT / 列級 /ops / 一次性 Ticket WS / 按需 Google Maps 代理"| CFWorker["Cloudflare Worker v0.5.1 (19 ESM 模組 · trip-api.domain)"]
+    CFWorker --> D1[("Cloudflare D1 TRIPS_DB - 唯一主庫 SSOT: trips + trip_items / users / trip_members / maps_quota_usage")]
     CFWorker --> KV[("Cloudflare KV SHARED_TRIPS - 30 天唯讀快照 / 唯讀歷史遷移")]
     CFWorker --> R2[("Cloudflare R2 TRIP_MEDIA - 50MB/頻道配額 + 24h HMAC 批次續簽 + 週清孤兒檔")]
     CFWorker --> AIGW["AI Gateway (default) → Workers AI (每戶每日額度 + 自動直連回退)"]
     CFWorker --> DO["Durable Objects TripRoomDO - Hibernatable WS / op_applied 即時廣播 / Presence / 軟鎖 / 唯讀直播"]
     CFWorker --> AE["Analytics Engine (light_trip_metrics) + Workers Traces (10% 取樣)"]
+    CFWorker -.->|"Edge Cache + D1 月/日 Fail-Closed 配額 (PAYG 防爆)"| GMaps["Google Places (New) Pro/Enterprise + Routes Transit"]
 
     MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (17 Tools · 無損成員保留 + op_applied 秒同步)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 (Fail-Closed) / Magic Link (白名單導向)"| CFWorker
@@ -130,16 +132,16 @@ npm run build
 ### 2. 品質門禁與自動化測試 (CI Gate)
 本專案透過 `.github/workflows/deploy.yml` 執行嚴格發布門禁（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）：
 ```bash
-# 靜態代碼檢查 (含前端 ESLint ＋ Worker 18 支 ESM 模組 lint:worker，強制 0 錯誤、0 警告)
+# 靜態代碼檢查 (含前端 ESLint ＋ Worker 19 支 ESM 模組 lint:worker，強制 0 錯誤、0 警告)
 npm run lint
 
-# 單元與整合測試 (56 個測試套件 · 233 項測試，含 D1 node:sqlite 整合測試)
+# 單元與整合測試 (57 個測試套件 · 243 項測試，含 D1 node:sqlite 與 Google Maps 代理測試)
 npm test -- --run
 
 # 正式依賴弱點掃描 (0 vulnerabilities)
 npm audit --omit=dev --audit-level=moderate
 
-# Worker 模組化腳本語法檢查 (worker.js 入口 + lib/ 12 模組 + routes/ 5 模組 = 18 檔)
+# Worker 模組化腳本語法檢查 (worker.js 入口 + lib/ 12 模組 + routes/ 6 模組 = 19 檔)
 node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js cloudflare-worker/routes/*.js; do node --check "$f"; done
 ```
 
@@ -164,6 +166,7 @@ node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js 
 * 👉 **[版本發布說明 / Release Notes (docs/release-notes.md)](./docs/release-notes.md)** — SemVer 發布政策、`v0.5.1 (Beta)` 更新摘要、相容性矩陣、升級檢查清單與回滾 Runbook
 * 👉 **[完整生產環境部署指南 (docs/deployment.md)](./docs/deployment.md)**
 * 👉 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
+* 👉 **[MCP Server 詳細設定與 17 工具操作手冊 (docs/mcp-guide.md)](./docs/mcp-guide.md)** — Claude / Cursor / Antigravity / MCP Portal 串接教學、子金鑰權限配置與排錯指南
 * 👉 **[Cloudflare Worker 全棧部署與驗證手冊 (docs/cloudflare-deploy.md)](./docs/cloudflare-deploy.md)**
 * 👉 **[完整開發演進紀錄 (docs/history.md)](./docs/history.md)**
 

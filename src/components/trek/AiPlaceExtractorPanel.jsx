@@ -6,9 +6,10 @@
  */
 
 import React, { useState, useRef } from 'react';
-import { Sparkles, Link2, FileText, Loader2, MapPin, Bookmark, Calendar, X, Check } from 'lucide-react';
+import { Sparkles, Link2, FileText, Loader2, MapPin, Bookmark, Calendar, X, Check, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { extractPlacesWithAI, geocodeExtractedPlaces } from '../../services/import/aiPlaceExtractService';
+import { compressPlacePhoto } from '../../utils/imageSafety';
 import { useI18n } from '../../i18n';
 
 export default function AiPlaceExtractorPanel({
@@ -19,9 +20,11 @@ export default function AiPlaceExtractorPanel({
     defaultListName = 'AI 文章口袋名單',
 }) {
     const { t } = useI18n();
-    const [inputMode, setInputMode] = useState('text'); // 'text' | 'url'
+    const [inputMode, setInputMode] = useState('text'); // 'text' | 'url' | 'images'
     const [articleText, setArticleText] = useState('');
     const [articleUrl, setArticleUrl] = useState('');
+    const [screenshotImages, setScreenshotImages] = useState([]); // Array<string> compressed Data URLs (max 3)
+    const [isCompressingImg, setIsCompressingImg] = useState(false);
     const [isExtracting, setIsExtracting] = useState(false);
     const [geocodeProgress, setGeocodeProgress] = useState(null); // { done, total }
     const [extractedPlaces, setExtractedPlaces] = useState([]);
@@ -40,11 +43,41 @@ export default function AiPlaceExtractorPanel({
         toast.info('已取消 AI 景點萃取／定位');
     };
 
+    const handleAddImageFiles = async (fileList) => {
+        const files = Array.from(fileList || []).filter((f) => f && f.type && f.type.startsWith('image/'));
+        if (files.length === 0) return;
+        const remain = 3 - screenshotImages.length;
+        if (remain <= 0) {
+            toast.warning('單次最多 3 張截圖，請先辨識或移除現有圖片');
+            return;
+        }
+        setIsCompressingImg(true);
+        try {
+            const compressed = [];
+            for (const f of files.slice(0, remain)) {
+                const dataUrl = await compressPlacePhoto(f, 1024, 0.72);
+                compressed.push(dataUrl);
+            }
+            setScreenshotImages((prev) => [...prev, ...compressed].slice(0, 3));
+        } catch (err) {
+            toast.error(err?.message || '壓縮截圖失敗');
+        } finally {
+            setIsCompressingImg(false);
+        }
+    };
+
     const handleExtract = async () => {
         const textVal = inputMode === 'text' ? articleText.trim() : '';
         const urlVal = inputMode === 'url' ? articleUrl.trim() : '';
-        if (!textVal && !urlVal) {
-            toast.error(inputMode === 'text' ? '請先貼上旅遊文章或筆記文字' : '請輸入公開網頁網址 (https://...)');
+        const imgVals = inputMode === 'images' ? screenshotImages : [];
+        if (!textVal && !urlVal && imgVals.length === 0) {
+            toast.error(
+                inputMode === 'images'
+                    ? '請先上傳或貼上至少 1 張截圖（最多 3 張）'
+                    : inputMode === 'text'
+                        ? '請先貼上旅遊文章或筆記文字'
+                        : '請輸入公開網頁網址 (https://...)'
+            );
             return;
         }
 
@@ -58,6 +91,7 @@ export default function AiPlaceExtractorPanel({
             const { places, fetchedTitle } = await extractPlacesWithAI({
                 text: textVal,
                 url: urlVal,
+                images: imgVals,
                 channel,
                 signal: controller.signal,
             });
@@ -156,6 +190,16 @@ export default function AiPlaceExtractorPanel({
                         <Link2 className="w-3 h-3" />
                         <span>{t('aiExtract.modeUrl')}</span>
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => setInputMode('images')}
+                        className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition ${
+                            inputMode === 'images' ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                    >
+                        <ImageIcon className="w-3 h-3" />
+                        <span>{t('aiExtract.modeImages')}</span>
+                    </button>
                 </div>
             </div>
 
@@ -167,7 +211,7 @@ export default function AiPlaceExtractorPanel({
                     placeholder={t('aiExtract.textPlaceholder')}
                     className="w-full border border-violet-200 dark:border-slate-700 rounded-xl p-2.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500 resize-y"
                 />
-            ) : (
+            ) : inputMode === 'url' ? (
                 <div className="space-y-1.5">
                     <input
                         type="url"
@@ -180,13 +224,64 @@ export default function AiPlaceExtractorPanel({
                         {t('aiExtract.urlHint')}
                     </p>
                 </div>
+            ) : (
+                <div
+                    onPaste={(e) => {
+                        const items = Array.from(e.clipboardData?.items || []);
+                        const imgFiles = items.filter((it) => it.type.startsWith('image/')).map((it) => it.getAsFile()).filter(Boolean);
+                        if (imgFiles.length > 0) {
+                            e.preventDefault();
+                            handleAddImageFiles(imgFiles);
+                        }
+                    }}
+                    className="space-y-2 border-2 border-dashed border-violet-200 dark:border-slate-700 rounded-xl p-3 bg-white/80 dark:bg-slate-800/60"
+                >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600 dark:text-slate-300">
+                        <span>{t('aiExtract.imagesHint')}</span>
+                        <label className="px-2.5 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white font-bold cursor-pointer inline-flex items-center gap-1 shrink-0">
+                            {isCompressingImg ? <Loader2 className="w-3 h-3 animate-spin" /> : <ImageIcon className="w-3 h-3" />}
+                            <span>{t('aiExtract.selectImagesBtn')} ({screenshotImages.length}/3)</span>
+                            <input
+                                type="file"
+                                accept="image/*"
+                                multiple
+                                className="hidden"
+                                onChange={(e) => {
+                                    handleAddImageFiles(e.target.files);
+                                    e.target.value = '';
+                                }}
+                            />
+                        </label>
+                    </div>
+                    {screenshotImages.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                            {screenshotImages.map((src, idx) => (
+                                <div key={idx} className="relative w-20 h-20 rounded-lg overflow-hidden border border-violet-200 dark:border-slate-700">
+                                    <img src={src} alt={`screenshot-${idx + 1}`} className="w-full h-full object-cover" />
+                                    <button
+                                        type="button"
+                                        onClick={() => setScreenshotImages((prev) => prev.filter((_, i) => i !== idx))}
+                                        className="absolute top-0.5 right-0.5 p-0.5 rounded-full bg-black/70 text-white hover:bg-rose-600"
+                                        aria-label="Remove screenshot"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
             )}
 
             <div className="flex items-center gap-2">
                 <button
                     type="button"
                     onClick={handleExtract}
-                    disabled={isExtracting || (inputMode === 'text' ? !articleText.trim() : !articleUrl.trim())}
+                    disabled={
+                        isExtracting
+                        || isCompressingImg
+                        || (inputMode === 'text' ? !articleText.trim() : inputMode === 'url' ? !articleUrl.trim() : screenshotImages.length === 0)
+                    }
                     className="flex-1 py-2 px-3 bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 disabled:opacity-50 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 shadow-sm transition"
                 >
                     {isExtracting ? (

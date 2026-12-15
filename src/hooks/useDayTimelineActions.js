@@ -10,6 +10,7 @@ import { toast } from 'sonner';
 import { placeItemRepo, packingRepo } from '../services/db';
 import { optimizeRouteWith2Opt } from '../services/map/tspService';
 import { getOSRMRoute, getMultiLegRoute } from '../services/map/routeService';
+import { loadTransitCache } from '../services/map/googleMapsProxyService';
 import { queryPublicTransitRoute } from '../services/map/transitousService';
 import { isPackingItemDuplicate } from '../services/weather/outfitAdvisorService';
 import { hasTimeInversion, sortPlacesByTime } from '../utils/placeTimeSort';
@@ -390,10 +391,17 @@ export function useDayTimelineActions({
                     };
                 })
             );
+            const hydratedLegs = results.map((leg) => {
+                const cachedItins = loadTransitCache(leg?.fromPlace?.id, leg?.toPlace?.id);
+                if (cachedItins && cachedItins.length > 0) {
+                    return { ...leg, ok: true, source: 'google', itineraries: cachedItins };
+                }
+                return leg;
+            });
             setTransitResult({
-                totalLegs: results.length,
+                totalLegs: hydratedLegs.length,
                 truncated: activeDayPlaces.length - 1 > maxLegs,
-                legs: results,
+                legs: hydratedLegs,
             });
         } finally {
             setIsQueryingTransit(false);

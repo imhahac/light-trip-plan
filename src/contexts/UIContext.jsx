@@ -48,6 +48,8 @@ export function UIProvider({ children }) {
     const [filterStatus, setFilterStatus] = useLocalStorage(STORAGE_KEYS.UI_FILTER_STATUS, 'all');
     const [ticketScope, setTicketScope] = useLocalStorage(STORAGE_KEYS.UI_TICKET_SCOPE, 'trip'); // 'trip' | 'all'
     const [activeMemberFilter, setActiveMemberFilter] = useState('all'); // 'all' | memberName
+    const [mobilePlannerPane, setMobilePlannerPane] = useState('planner'); // 'planner' | 'map'
+    const [isCompanionMode, setIsCompanionMode] = useState(false); // 旅途進行中隨身模式（不持久化）
     const [configWarnings, setConfigWarnings] = useState([]);
     
     // Map selection states
@@ -101,6 +103,8 @@ export function UIProvider({ children }) {
         filterStatus, setFilterStatus,
         ticketScope, setTicketScope,
         activeMemberFilter, setActiveMemberFilter,
+        mobilePlannerPane, setMobilePlannerPane,
+        isCompanionMode, setIsCompanionMode,
         configWarnings, setConfigWarnings,
         selectedHotelIdForMap, setSelectedHotelIdForMap,
         selectedTripIdForMap, setSelectedTripIdForMap,
