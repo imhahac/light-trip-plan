@@ -2,11 +2,12 @@ import React from 'react';
 import { logger } from './utils/logger';
 import { downloadDiagnosticDump } from './utils/diagnosticDump';
 import { closeAndDeleteDB } from './services/db';
+import { isChunkLoadError, recoverFromStaleChunkError } from './utils/lazyWithRetry';
 
 export class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null, errorInfo: null };
+    this.state = { hasError: false, error: null, errorInfo: null, isRecovering: false };
   }
 
   static getDerivedStateFromError(error) {
@@ -17,6 +18,11 @@ export class ErrorBoundary extends React.Component {
     logger.error("ErrorBoundary caught an error:", error, errorInfo);
     this.setState({ errorInfo });
   }
+
+  handleChunkRecover = async () => {
+    this.setState({ isRecovering: true });
+    await recoverFromStaleChunkError({ force: true });
+  };
 
   handleReset = async () => {
     if (confirm('確定要徹底清除所有本地資料嗎？這將刪除 IndexedDB 資料庫、清除快取並重設設定（無法復原，除非有雲端備份）。\n\n建議先點擊上方按鈕下載「除錯診斷包」以保全證據。')) {
@@ -33,6 +39,42 @@ export class ErrorBoundary extends React.Component {
 
   render() {
     if (this.state.hasError) {
+      if (isChunkLoadError(this.state.error)) {
+        return (
+          <div className="min-h-screen p-8 flex items-center justify-center bg-slate-50" style={{ fontFamily: 'sans-serif' }}>
+            <div className="max-w-md w-full bg-white p-6 rounded-2xl shadow-xl border border-indigo-100 text-center" style={{ boxSizing: 'border-box' }}>
+              <div className="text-5xl mb-4">🔄</div>
+              <h1 className="text-xl font-bold text-slate-800 mb-2" style={{ color: '#1e293b' }}>偵測到新版本已上線</h1>
+              <p className="text-sm text-slate-500 mb-5 leading-relaxed" style={{ color: '#64748b' }}>
+                網站剛完成更新，瀏覽器仍暫存著舊版程式片段，導致模組無法載入。點擊下方按鈕即可清除舊版快取並載入最新版（您的行程與離線票券資料會完整保留）。
+              </p>
+              <div className="bg-slate-50 p-3 rounded-lg mb-6 text-left max-h-28 overflow-y-auto border border-slate-100">
+                <p className="text-xs font-mono text-slate-500 break-all leading-tight">
+                  {this.state.error && this.state.error.toString()}
+                </p>
+              </div>
+              <div className="flex flex-col gap-3" style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                <button
+                  onClick={this.handleChunkRecover}
+                  disabled={this.state.isRecovering}
+                  className="w-full py-3 bg-indigo-600 text-white font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-60 transition"
+                  style={{ padding: '12px', backgroundColor: '#4f46e5', color: 'white', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                >
+                  {this.state.isRecovering ? '正在清除舊版快取並重新載入...' : '🔄 清除舊版快取並載入最新版'}
+                </button>
+                <button
+                  onClick={() => downloadDiagnosticDump()}
+                  className="w-full py-2.5 bg-white border border-slate-200 text-slate-600 text-sm font-medium rounded-lg hover:bg-slate-50 transition"
+                  style={{ padding: '10px', backgroundColor: 'white', color: '#475569', border: '1px solid #e2e8f0', borderRadius: '8px', cursor: 'pointer' }}
+                >
+                  📥 下載除錯診斷包 (Diagnostic Dump)
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      }
+
       return (
         <div className="min-h-screen p-8 flex items-center justify-center bg-slate-50" style={{ fontFamily: 'sans-serif' }}>
             <div className="max-w-md w-full bg-white p-6 rounded-2xl shadow-xl border border-red-100 text-center" style={{ boxSizing: 'border-box' }}>

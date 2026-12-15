@@ -8,6 +8,26 @@ import { ErrorBoundary } from './ErrorBoundary.jsx'
 import { I18nProvider } from './i18n/index.jsx'
 import { ThemeProvider } from './contexts/ThemeContext.jsx'
 import { registerSW } from 'virtual:pwa-register'
+import { recoverFromStaleChunkError } from './utils/lazyWithRetry.js'
+
+// 若是從過期 chunk 復原重導回來的頁面，啟動後清除網址列上的 _refresh 參數保持網址整潔
+if (typeof window !== 'undefined') {
+    try {
+        const currentUrl = new URL(window.location.href);
+        if (currentUrl.searchParams.has('_refresh')) {
+            currentUrl.searchParams.delete('_refresh');
+            window.history.replaceState(null, '', currentUrl.toString());
+        }
+    } catch {
+        // ignore URL cleanup errors
+    }
+
+    // 攔截 Vite 動態模組 / CSS preload 失敗（常見於新版本部署後舊版 PWA 分頁）
+    window.addEventListener('vite:preloadError', (event) => {
+        event.preventDefault();
+        recoverFromStaleChunkError();
+    });
+}
 
 const updateSW = registerSW({
     onNeedRefresh() {
