@@ -9,13 +9,47 @@ import { DB_NAME, DB_VERSION, STORES, setupIndexedDBSchema } from './schema';
 export { STORES, DB_NAME, DB_VERSION };
 
 let dbPromise = null;
+let dbBroadcastChannel = null;
+
+function getDbBroadcastChannel() {
+    if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null;
+    if (!dbBroadcastChannel) {
+        try {
+            dbBroadcastChannel = new BroadcastChannel('treklite-db-sync');
+        } catch {
+            return null;
+        }
+    }
+    return dbBroadcastChannel;
+}
+
+function handleStorageQuotaError(err, storeName) {
+    if (err && (err.name === 'QuotaExceededError' || err.code === 22)) {
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('treklite:storage-quota-exceeded', {
+                detail: { storeName, message: err.message || 'IndexedDB storage quota exceeded' },
+            }));
+        }
+    }
+    throw err;
+}
 
 export async function getDB() {
     if (!dbPromise) {
         dbPromise = openDB(DB_NAME, DB_VERSION, {
             upgrade(db) {
                 setupIndexedDBSchema(db);
-            }
+            },
+            blocking() {
+                // M2：當其他分頁升級或刪除資料庫時主動釋放連線，避免 onblocked 永久卡死
+                if (dbPromise) {
+                    dbPromise.then((db) => { try { db.close(); } catch { /* ignore */ } }).catch(() => {});
+                    dbPromise = null;
+                }
+            },
+            terminated() {
+                dbPromise = null;
+            },
         });
     }
     return dbPromise;
@@ -128,6 +162,21 @@ export function emitLocalMutation(storeName, op, id, data = null) {
     } catch {
         // ignore in non-browser environments
     }
+    // M2：多分頁唯讀同步廣播（接收端僅重載 UI 狀態，絕不回寫 IndexedDB 或觸發 autoPush）
+    try {
+        const bc = getDbBroadcastChannel();
+        if (bc) {
+            bc.postMessage({
+                storeName,
+                op,
+                id: String(id),
+                tripId: data?.tripId ? String(data.tripId) : null,
+                ts: Date.now(),
+            });
+        }
+    } catch {
+        // ignore BroadcastChannel failures
+    }
 }
 
 // ── Generic Store Operations ──────────────────────────────────────────
@@ -148,7 +197,11 @@ async function putItem(storeName, item) {
         ...item,
         updatedAt: item.updatedAt || Date.now()
     };
-    await db.put(storeName, itemWithTimestamp);
+    try {
+        await db.put(storeName, itemWithTimestamp);
+    } catch (err) {
+        handleStorageQuotaError(err, storeName);
+    }
     emitLocalMutation(storeName, 'upsert', itemWithTimestamp.id || itemWithTimestamp.countryCode, itemWithTimestamp);
     return itemWithTimestamp;
 }
@@ -171,16 +224,20 @@ async function putItemsBatch(storeName, items = [], { requireId = false, preserv
     const tx = db.transaction(storeName, 'readwrite');
     const now = Date.now();
     const saved = [];
-    for (const item of items) {
-        if (!item || (requireId && !item.id)) continue;
-        const itemWithTimestamp = {
-            ...item,
-            updatedAt: preserveUpdatedAt ? (item.updatedAt || now) : now,
-        };
-        await tx.store.put(itemWithTimestamp);
-        saved.push(itemWithTimestamp);
+    try {
+        for (const item of items) {
+            if (!item || (requireId && !item.id)) continue;
+            const itemWithTimestamp = {
+                ...item,
+                updatedAt: preserveUpdatedAt ? (item.updatedAt || now) : now,
+            };
+            await tx.store.put(itemWithTimestamp);
+            saved.push(itemWithTimestamp);
+        }
+        await tx.done;
+    } catch (err) {
+        handleStorageQuotaError(err, storeName);
     }
-    await tx.done;
     for (const savedItem of saved) {
         emitLocalMutation(storeName, 'upsert', savedItem.id || savedItem.countryCode, savedItem);
     }

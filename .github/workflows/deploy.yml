@@ -43,6 +43,9 @@ jobs:
       - name: Run Linter
         run: npm run lint
 
+      - name: Check D1 Migration Sequence Governance
+        run: npm run check:migrations
+
       - name: Run Unit & Integration Tests (Deterministic CI Gate)
         run: npm test
 
@@ -50,6 +53,7 @@ jobs:
         env:
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
           # 前端全面免 Google Maps Key（所有 Google Places/Routes 皆由 Worker 加密 Secret GOOGLE_MAPS_SERVER_KEY 統一控管，杜絕 Pay-as-you-go 未控管扣款）
           VITE_GOOGLE_MAPS_API_KEY: ""
@@ -239,6 +243,7 @@ jobs:
           VITE_BASE_PATH: /
           VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_FLIGHT_PROXY_URL: ${{ vars.VITE_FLIGHT_PROXY_URL }}
+          VITE_TURNSTILE_SITE_KEY: ${{ vars.VITE_TURNSTILE_SITE_KEY }}
           VITE_MAPBOX_API_KEY: ${{ secrets.VITE_MAPBOX_API_KEY }}
           # 前端全面免 Google Maps Key（所有 Google Places/Routes 皆由 Worker 加密 Secret GOOGLE_MAPS_SERVER_KEY 統一控管，杜絕 Pay-as-you-go 未控管扣款）
           VITE_GOOGLE_MAPS_API_KEY: ""

@@ -33,9 +33,12 @@ function nextMonotonicInboxKey(channel, eventId) {
 const MAX_PAYLOAD_BYTES = 900 * 1024; // 900 KB 上限防護（安全低於 D1 單列 1MB 上限，兼顧長途多週行程）
 const API_KV_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 天有效期
 const SUBKEYS_REGISTRY_KV_KEY = "api_keys:registry";
-const DEFAULT_ALLOWED_ORIGINS = [
+const DEFAULT_PROD_ORIGINS = [
   "https://trip.imcloud.dev",
   "https://imhahac.github.io",
+];
+const DEFAULT_ALLOWED_ORIGINS = [
+  ...DEFAULT_PROD_ORIGINS,
   "http://localhost:5173",
   "http://127.0.0.1:5173",
 ];
@@ -64,12 +67,13 @@ function auditLog(event, meta = {}) {
 export function resolveAllowedCorsOrigin(requestOrigin, env = {}) {
   if (!requestOrigin) return "null";
   const normalizedReq = String(requestOrigin).trim().replace(/\/+$/, "").toLowerCase();
+  const fallbackOrigins = env?.ENVIRONMENT === "production" ? DEFAULT_PROD_ORIGINS : DEFAULT_ALLOWED_ORIGINS;
   const configured = env.ALLOWED_ORIGINS
     ? String(env.ALLOWED_ORIGINS)
         .split(",")
         .map((o) => o.trim().replace(/\/+$/, "").toLowerCase())
         .filter(Boolean)
-    : DEFAULT_ALLOWED_ORIGINS;
+    : fallbackOrigins;
 
   if (configured.includes("*")) return "*";
   if (configured.includes(normalizedReq)) return requestOrigin;

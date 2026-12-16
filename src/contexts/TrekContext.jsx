@@ -44,10 +44,14 @@ export function TrekProvider({ children }) {
 
     const sharedTripDataRef = useRef(sharedTripData);
     sharedTripDataRef.current = sharedTripData;
+    // M2：單調遞增序號防護，快速切換旅程時捨棄過期亂序回傳
+    const refreshSeqRef = useRef(0);
 
     const refreshTrips = useCallback(async (preferredTripId = null) => {
+        const mySeq = ++refreshSeqRef.current;
         try {
             const allTrips = await tripRepo.getAll();
+            if (mySeq !== refreshSeqRef.current) return;
             const { activeTrips, sortedTrips } = sortTripsByTime(allTrips);
             setTrips(sortedTrips);
 
@@ -103,25 +107,50 @@ export function TrekProvider({ children }) {
 
             if (selected) {
                 const resList = await reservationRepo.getByTrip(selected.id);
+                if (mySeq !== refreshSeqRef.current) return;
                 setReservations(resList);
 
                 const plans = await dayPlanRepo.getByTrip(selected.id);
+                if (mySeq !== refreshSeqRef.current) return;
                 plans.sort((a, b) => (a.dayIndex || 0) - (b.dayIndex || 0));
                 setDayPlans(plans);
             } else {
                 setReservations([]);
                 setDayPlans([]);
             }
+            if (mySeq !== refreshSeqRef.current) return;
             setDataVersion((v) => v + 1);
         } catch (err) {
             logger.error('Failed to load trips from IndexedDB:', err);
         } finally {
-            setIsLoading(false);
+            if (mySeq === refreshSeqRef.current) setIsLoading(false);
         }
     }, []);
 
     const refreshTripsRef = useRef(refreshTrips);
     refreshTripsRef.current = refreshTrips;
+
+    // M2：監聽其他分頁透過 BroadcastChannel 發送之 IndexedDB 異動，僅執行唯讀狀態重載（嚴禁回寫）
+    useEffect(() => {
+        if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return undefined;
+        let bc = null;
+        let timer = null;
+        try {
+            bc = new BroadcastChannel('treklite-db-sync');
+            bc.onmessage = () => {
+                if (timer) clearTimeout(timer);
+                timer = setTimeout(() => {
+                    refreshTripsRef.current?.();
+                }, 250);
+            };
+        } catch {
+            return undefined;
+        }
+        return () => {
+            if (timer) clearTimeout(timer);
+            try { bc?.close(); } catch { /* ignore */ }
+        };
+    }, []);
 
     // 啟動時檢查是否含有 ?view= 分享連結，或執行平滑遷移並載入旅程 (僅在掛載時執行一次)
     useEffect(() => {

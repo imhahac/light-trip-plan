@@ -96,6 +96,10 @@ function getMediaSigningSecrets(env) {
   const out = [];
   const dedicated = env?.MEDIA_SIGNING_SECRET ? String(env.MEDIA_SIGNING_SECRET).trim() : "";
   if (dedicated) out.push(dedicated);
+  // M1：正式環境強制隔離 MEDIA_SIGNING_SECRET，禁止回退至 API_SECRET_TOKEN
+  if (env?.ENVIRONMENT === "production") {
+    return out;
+  }
   for (const m of getMasterTokens(env)) {
     if (m && !out.includes(m)) out.push(m);
   }

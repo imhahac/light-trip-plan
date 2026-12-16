@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, Suspense } from 'react';
 import { 
     Calendar, 
     MapPin, 
@@ -34,15 +34,16 @@ import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import DayPlanTimeline from './DayPlanTimeline';
-const MapLibreView = lazy(() => import('./MapLibreView'));
-const ElevationProfileChart = lazy(() => import('./ElevationProfileChart'));
-const CollabPanel = lazy(() => import('./CollabPanel'));
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+const MapLibreView = lazyWithRetry(() => import('./MapLibreView'));
+const ElevationProfileChart = lazyWithRetry(() => import('./ElevationProfileChart'));
+const CollabPanel = lazyWithRetry(() => import('./CollabPanel'));
 import { parseGpxTrack } from '../../services/import/geoImportService';
 import { createStableId } from '../../utils/id';
-const ReservationManager = lazy(() => import('./ReservationManager'));
-const TripTimeline = lazy(() => import('../TripTimeline'));
-const TripHealthCheckModal = lazy(() => import('./TripHealthCheckModal'));
-const TripMembersModal = lazy(() => import('./TripMembersModal'));
+const ReservationManager = lazyWithRetry(() => import('./ReservationManager'));
+const TripTimeline = lazyWithRetry(() => import('../TripTimeline'));
+const TripHealthCheckModal = lazyWithRetry(() => import('./TripHealthCheckModal'));
+const TripMembersModal = lazyWithRetry(() => import('./TripMembersModal'));
 import ShareButton from '../ShareButton';
 import { useFilterContext } from '../../contexts/FilterContext';
 import { useUIContext } from '../../contexts/UIContext';

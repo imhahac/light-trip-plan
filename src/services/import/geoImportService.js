@@ -125,6 +125,14 @@ export function parseKml(kmlText) {
 const MAX_KMZ_COMPRESSED_BYTES = 10 * 1024 * 1024;
 const MAX_KML_DECOMPRESSED_BYTES = 20 * 1024 * 1024;
 
+function safeDecodeURIComponent(str) {
+    try {
+        return decodeURIComponent(str);
+    } catch {
+        return String(str || '');
+    }
+}
+
 export async function parseKmz(file) {
     // P1-16：防範 KMZ Zip Bomb 記憶體耗盡 DoS
     if (file && Number(file.size) > MAX_KMZ_COMPRESSED_BYTES) {
@@ -185,7 +193,7 @@ export function parseMapLinksSync(text) {
             const appleCoordMatch = line.match(/[?&]ll=(-?\d+\.\d+),(-?\d+\.\d+)/);
             if (appleCoordMatch) {
                 const qMatch = line.match(/[?&]q=([^&#]+)/);
-                const name = qMatch ? decodeURIComponent(qMatch[1].replace(/\+/g, ' ')) : 'Apple Maps 地標';
+                const name = qMatch ? safeDecodeURIComponent(qMatch[1].replace(/\+/g, ' ')) : 'Apple Maps 地標';
                 results.push({
                     name,
                     lat: parseFloat(appleCoordMatch[1]),
@@ -222,7 +230,7 @@ export function parseMapLinksSync(text) {
             const lat = parseFloat(gPlaceCoordMatch[2]);
             const lng = parseFloat(gPlaceCoordMatch[3]);
             results.push({
-                name: decodeURIComponent(rawName),
+                name: safeDecodeURIComponent(rawName),
                 lat,
                 lng,
                 source: 'google_maps',
@@ -237,7 +245,7 @@ export function parseMapLinksSync(text) {
             const placeMatch = line.match(/\/place\/([^/@?]+)/);
             const rawName = placeMatch ? placeMatch[1].replace(/\+/g, ' ') : 'Google Maps 地標';
             results.push({
-                name: decodeURIComponent(rawName),
+                name: safeDecodeURIComponent(rawName),
                 lat: parseFloat(gProtoMatch[1]),
                 lng: parseFloat(gProtoMatch[2]),
                 source: 'google_maps',
@@ -251,7 +259,7 @@ export function parseMapLinksSync(text) {
         if (gQueryMatch && (line.includes('google.com') || line.includes('goo.gl') || !line.startsWith('http'))) {
             const placeMatch = line.match(/\/place\/([^/@?]+)/);
             const rawName = placeMatch 
-                ? decodeURIComponent(placeMatch[1].replace(/\+/g, ' '))
+                ? safeDecodeURIComponent(placeMatch[1].replace(/\+/g, ' '))
                 : `Google Maps 地標 (${gQueryMatch[1]}, ${gQueryMatch[2]})`;
             results.push({
                 name: rawName,
@@ -268,7 +276,7 @@ export function parseMapLinksSync(text) {
         if (gAtCoordMatch && (line.includes('google.com') || line.includes('goo.gl'))) {
             const placeMatch = line.match(/\/place\/([^/@?]+)/);
             const rawName = placeMatch 
-                ? decodeURIComponent(placeMatch[1].replace(/\+/g, ' '))
+                ? safeDecodeURIComponent(placeMatch[1].replace(/\+/g, ' '))
                 : `Google Maps 視角坐標`;
             results.push({
                 name: rawName,
@@ -327,7 +335,7 @@ export async function resolveGoogleMapsShortUrl(shortUrl) {
                     let cleaned = data.resolvedUrl;
                     if (cleaned.includes('continue=')) {
                         const m = cleaned.match(/continue=([^&]+)/);
-                        if (m) cleaned = decodeURIComponent(m[1]);
+                        if (m) cleaned = safeDecodeURIComponent(m[1]);
                     }
                     return cleaned;
                 }
@@ -347,7 +355,7 @@ export async function resolveGoogleMapsShortUrl(shortUrl) {
                 let cleaned = data.resolved_url;
                 if (cleaned.includes('continue=')) {
                     const m = cleaned.match(/continue=([^&]+)/);
-                    if (m) cleaned = decodeURIComponent(m[1]);
+                    if (m) cleaned = safeDecodeURIComponent(m[1]);
                 }
                 return cleaned;
             }
@@ -411,11 +419,11 @@ export async function parseMapLinks(text) {
             const searchParamMatch = line.match(/[?&]query=([^&#]+)/) ||
                                      line.match(/\/maps\/search\/([^/?&#]+)/);
             if (searchParamMatch) {
-                placeName = decodeURIComponent(searchParamMatch[1].replace(/\+/g, ' ')).trim();
+                placeName = safeDecodeURIComponent(searchParamMatch[1].replace(/\+/g, ' ')).trim();
             } else {
                 const placePathMatch = line.match(/\/maps\/place\/([^/@?&#]+)/);
                 if (placePathMatch) {
-                    placeName = decodeURIComponent(placePathMatch[1].replace(/\+/g, ' ')).trim();
+                    placeName = safeDecodeURIComponent(placePathMatch[1].replace(/\+/g, ' ')).trim();
                 }
             }
         }
@@ -424,7 +432,7 @@ export async function parseMapLinks(text) {
         if (!placeName && line.includes('maps.apple.com')) {
             const appleQMatch = line.match(/[?&]q=([^&#]+)/);
             if (appleQMatch) {
-                placeName = decodeURIComponent(appleQMatch[1].replace(/\+/g, ' ')).trim();
+                placeName = safeDecodeURIComponent(appleQMatch[1].replace(/\+/g, ' ')).trim();
             }
         }
 
@@ -458,7 +466,7 @@ export async function parseMapLinks(text) {
                 // 若只拿到 place 路徑中的地名但無經緯度
                 const placeMatch = expandedUrl.match(/\/place\/([^/@?&#]+)/);
                 if (placeMatch) {
-                    const fallbackName = decodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
+                    const fallbackName = safeDecodeURIComponent(placeMatch[1].replace(/\+/g, ' ')).trim();
                     if (fallbackName) {
                         return [{ fallbackSearch: fallbackName, originalUrl: task.originalLine }];
                     }

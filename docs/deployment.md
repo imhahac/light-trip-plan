@@ -1,6 +1,6 @@
 # 🛠️ Light Trip Plan 生產環境部署與 API 安全設定指南
 
-> 🚀 版本升級檢查清單與回滾 Runbook 請見 **[Release Notes (docs/release-notes.md)](./release-notes.md)**；最終使用者操作手冊請見 **[使用者手冊 (docs/user-guide.md)](./user-guide.md)**。
+> 🚀 版本升級檢查清單與回滾 Runbook 請見 **[Release Notes (docs/release-notes.md)](./release-notes.md)**；災難復原與每週 D1 備份演練手冊請見 **[DR Runbook (docs/disaster-recovery-runbook.md)](./disaster-recovery-runbook.md)**；最終使用者操作手冊請見 **[使用者手冊 (docs/user-guide.md)](./user-guide.md)**。
 
 **Light Trip Plan (v0.5.1 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.1)** 架構：
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
@@ -106,7 +106,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`62 Suites / 257 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0005`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`npm run check:migrations`、`75 Suites / 316 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0008`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；PR 另由 `.github/workflows/pr-ci.yml` 執行阻斷式 Playwright 桌面＋390px 手機 E2E；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。
@@ -163,8 +163,9 @@ flowchart TD
 | Variable 名稱 | 必填 | 說明 | 範例值 |
 | :--- | :---: | :--- | :--- |
 | `VITE_FLIGHT_PROXY_URL` | 🟢 推薦 | 部署完成的 Cloudflare Worker 網址（**建議使用 `https://trip-api.<domain>`** 與前端同 eTLD+1，原生啟用 Safari iOS First-Party Cookie） | `https://trip-api.<domain>` |
+| `VITE_TURNSTILE_SITE_KEY` | ⚪ 選配 | Cloudflare Turnstile 前端 Site Key（啟用後 `TeamAuthModal` Magic Link 登入表單自動載入人機驗證 Widget） | `0x4AAAAAAA...` |
 | `SHARED_TRIPS_KV_ID` | 🟢 推薦 | Cloudflare KV 命名空間 ID (唯讀分享快照與回退用) | `a1b2c3d4e5f6...` |
-| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致、列級 `trip_items` 與自動 Migrations `0001` ～ `0005`) | `xxxxxxxx-xxxx-...` |
+| `TRIPS_D1_DATABASE_ID` | 🟢 推薦 | Cloudflare D1 資料庫 ID (`light-trip-plan-db`，啟用 Hybrid 強一致、列級 `trip_items` 與自動 Migrations `0001` ～ `0008`) | `xxxxxxxx-xxxx-...` |
 | `TRIPS_R2_BUCKET_NAME` | ⚪ 選配 | Cloudflare R2 Bucket 名稱（啟用 HMAC 簽名媒體與 50MB/頻道配額） | `light-trip-media` |
 | `ENABLE_WORKERS_AI` | ⚪ 選配 | 設為 `true` 動態注入 `[ai]` 綁定（經 AI Gateway `default` 路由 + 自動直連回退） | `true` |
 | `CF_PAGES_PROJECT_NAME` | ⚪ 選配 | Cloudflare Pages 專案名稱（啟用 CI 自動以 `VITE_BASE_PATH=/` 雙軌部署至 `trip.<domain>`） | `light-trip-plan` |
@@ -179,13 +180,13 @@ flowchart TD
 
 當代碼推送到 `main` 分支時，`.github/workflows/deploy.yml` 將自動執行嚴格防線：
 
-1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查。
-2. **語法與代碼風格門禁**：`npm run lint`（涵蓋前端 ESLint ＋ Worker 18 支模組 `lint:worker`，強制 **0 錯誤、0 警告**）。
-3. **單元測試全數門禁**：`npm test`（強制 **45 個測試套件 / 178 項測試** 100% 通過，涵蓋 IndexedDB v5 / 23 Stores、SSOT `trips / trip_items` 唯一主庫、MCP `op_applied` WebSocket 秒同步、離線 Outbox 刪除補送、清帳不平衡與外幣精度、雙引擎地點搜尋、骨牌時間軸重算、Plan B 投票、營業時間預警、天氣穿搭與 Worker 全棧資安整合測試）。
-4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、生成 PWA Service Worker 與 `version.json`）。
+1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查（0 漏洞）。
+2. **語法與 Migration 治理門禁**：`npm run lint`（涵蓋前端 ESLint ＋ Worker ESM 模組 `lint:worker`，強制 **0 錯誤、0 警告**）與 `npm run check:migrations`。
+3. **單元測試與 PR 阻斷式 E2E 門禁**：`npm test`（強制 **75 個測試套件 / 316 項測試** 100% 通過，涵蓋 IndexedDB v5、SSOT `trips / trip_items`、GA 零信任認證與 Refresh Token 輪替、CSRF、FinOps 配額、SRE/GDPR 與 Worker 全棧資安整合測試）；PR 流程（`.github/workflows/pr-ci.yml`）另執行阻斷式 Playwright 桌面＋390px 手機 E2E。
+4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、PWA Service Worker 瘦身至 **2.1 MB precache** 與 `version.json`）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
-6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0005`）。
-7. **(選用) Cloudflare Worker 乾跑防線與發布**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v0.5.1（保留既有 Vars/Secrets）。
+6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0008`），另支援 `wrangler.toml` `[env.staging]` 預發環境。
+7. **(選用) Cloudflare Worker 乾跑防線、發布與每週備份**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v0.5.1（保留既有 Vars/Secrets）；每週由 `.github/workflows/d1-weekly-backup.yml` 自動匯出 D1 並驗證歸檔至 R2（詳見 [`docs/disaster-recovery-runbook.md`](./disaster-recovery-runbook.md)）。
 
 ---
 

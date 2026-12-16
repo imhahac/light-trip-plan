@@ -64,3 +64,13 @@ id = "__KV_ID__"
 # database_name = "light-trip-plan-db"
 # database_id = "__D1_DATABASE_ID__"
 # migrations_dir = "migrations"
+
+# ── M5：獨立 Staging 環境（隔離預發測試 Worker / 變數 / 速率限制） ──────────────────
+[env.staging]
+name = "flight-api-proxy-staging"
+
+[env.staging.vars]
+ENVIRONMENT = "staging"
+ALLOW_DEBUG_MAGIC_TOKEN = "false"
+REQUIRE_PROXY_AUTH = "true"
+

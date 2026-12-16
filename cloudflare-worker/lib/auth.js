@@ -8,13 +8,16 @@ import {
   timingSafeEqualStr,
   sha256Hex,
   hasApiStorage,
+  resolveAllowedCorsOrigin,
 } from "./sharedUtils.js";
 import {
   d1FindSubKeyByHash,
   loadSubKeysRegistry,
 } from "./d1Storage.js";
 
-const USER_SESSION_TTL_SEC = 30 * 24 * 60 * 60; // 30 天
+const USER_SESSION_TTL_SEC = 30 * 60;           // M1：短期 Access JWT（30 分鐘）
+const USER_REFRESH_TTL_SEC = 30 * 24 * 60 * 60; // M1：可撤銷輪換 Refresh Token（30 天）
+const REFRESH_GRACE_WINDOW_MS = 15 * 1000;      // M1：多分頁並發 401 刷新寬限視窗（15 秒）
 const MAGIC_LINK_TTL_MS = 15 * 60 * 1000;       // 15 分鐘單次有效
 const MAGIC_LINK_MAX_PER_15M = 2;               // R-03：防 Resend 100 封/天配額被刷爆
 const MAX_CRON_CHANNELS_PER_RUN = 20;           // R-04：安全低於 Workers Free 50 subrequests 上限
@@ -51,6 +54,10 @@ function extractCookie(request, name) {
 }
 
 function getJwtSecret(env) {
+  // M1：正式環境強制獨立 JWT_SECRET，禁止回退至 API_SECRET_TOKEN
+  if (env?.ENVIRONMENT === "production") {
+    return String(env?.JWT_SECRET || "").trim();
+  }
   return String(env?.JWT_SECRET || env?.MEDIA_SIGNING_SECRET || getMasterTokens(env)[0] || "").trim();
 }
 
@@ -102,11 +109,162 @@ async function verifyUserJwt(env, token) {
   }
 }
 
-function buildSessionCookieHeader(jwt, clear = false) {
-  if (clear) {
-    return "ltp_session=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0";
+function resolveCookieSameSite(request) {
+  const origin = request?.headers?.get("Origin") || "";
+  if (!origin) return "Lax";
+  try {
+    const reqUrl = new URL(request.url);
+    const originUrl = new URL(origin);
+    // 跨站部署（如 imhahac.github.io → workers.dev）使用 SameSite=None; Secure；同站使用 SameSite=Lax
+    const sameHost = reqUrl.hostname === originUrl.hostname
+      || reqUrl.hostname.endsWith(`.${originUrl.hostname}`)
+      || originUrl.hostname.endsWith(`.${reqUrl.hostname}`);
+    return sameHost ? "Lax" : "None";
+  } catch {
+    return "Lax";
   }
-  return `ltp_session=${encodeURIComponent(jwt)}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${USER_SESSION_TTL_SEC}`;
+}
+
+function buildSessionCookieHeader(jwt, clear = false, request = null) {
+  const sameSite = resolveCookieSameSite(request);
+  if (clear) {
+    return `ltp_session=; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=0`;
+  }
+  return `ltp_session=${encodeURIComponent(jwt)}; Path=/; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${USER_SESSION_TTL_SEC}`;
+}
+
+function buildRefreshCookieHeader(rawRefresh, clear = false, request = null) {
+  const sameSite = resolveCookieSameSite(request);
+  if (clear) {
+    return `ltp_refresh=; Path=/api/v1/auth; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=0`;
+  }
+  return `ltp_refresh=${encodeURIComponent(rawRefresh)}; Path=/api/v1/auth; HttpOnly; Secure; SameSite=${sameSite}; Max-Age=${USER_REFRESH_TTL_SEC}`;
+}
+
+/**
+ * M1：Cookie 認證狀態變更請求 CSRF Origin 白名單驗證
+ */
+function verifyCookieCsrfOrigin(request, env) {
+  const method = String(request?.method || "GET").toUpperCase();
+  if (method === "GET" || method === "HEAD" || method === "OPTIONS") {
+    return { ok: true };
+  }
+  const origin = request.headers.get("Origin") || "";
+  const referer = request.headers.get("Referer") || "";
+  let candidateOrigin = origin;
+  if (!candidateOrigin && referer) {
+    try {
+      candidateOrigin = new URL(referer).origin;
+    } catch {
+      candidateOrigin = "";
+    }
+  }
+  if (!candidateOrigin) {
+    if (env?.ENVIRONMENT === "production") {
+      return { ok: false, status: 403, error: "CSRF 防護：缺少受信任的 Origin 標頭 (403)" };
+    }
+    return { ok: true };
+  }
+  const allowed = resolveAllowedCorsOrigin(candidateOrigin, env);
+  if (!allowed || allowed === "null") {
+    return { ok: false, status: 403, error: "CSRF 防護：來源 Origin 不在允許白名單中 (403)" };
+  }
+  return { ok: true };
+}
+
+/**
+ * M1：簽發可撤銷 D1 Refresh Token（256-bit 隨機碼，僅存 SHA-256 雜湊）
+ */
+async function issueRefreshToken(env, userId, familyId = null) {
+  if (!env?.TRIPS_DB || !userId) return null;
+  const rawToken = `rtk_${uuid().replace(/-/g, "")}${uuid().replace(/-/g, "")}`;
+  const tokenHash = await sha256Hex(rawToken);
+  const fam = familyId || `fam_${uuid().replace(/-/g, "").slice(0, 16)}`;
+  const nowMs = Date.now();
+  const expiresAt = nowMs + USER_REFRESH_TTL_SEC * 1000;
+  try {
+    await env.TRIPS_DB.prepare(
+      `INSERT INTO refresh_tokens (token_hash, user_id, family_id, expires_at, revoked, created_at)
+       VALUES (?, ?, ?, ?, 0, ?)`
+    ).bind(tokenHash, String(userId), fam, expiresAt, nowMs).run();
+    return { rawToken, tokenHash, familyId: fam, expiresAt };
+  } catch {
+    // 尚未套用 0008 migration 時優雅降級
+    return null;
+  }
+}
+
+/**
+ * M1：Refresh Token 單次輪換（支援 15 秒多分頁寬限視窗，逾時重用立即撤銷整條 family_id）
+ */
+async function rotateRefreshToken(env, rawToken) {
+  if (!env?.TRIPS_DB || !rawToken || !String(rawToken).startsWith("rtk_")) {
+    return { ok: false, status: 401, error: "無效的 Refresh Token (401)" };
+  }
+  const tokenHash = await sha256Hex(String(rawToken));
+  const row = await env.TRIPS_DB.prepare(
+    "SELECT token_hash, user_id, family_id, replaced_by_hash, rotated_at, expires_at, revoked FROM refresh_tokens WHERE token_hash = ?"
+  ).bind(tokenHash).first();
+
+  const nowMs = Date.now();
+  if (!row || Number(row.expires_at) < nowMs) {
+    return { ok: false, status: 401, error: "Refresh Token 無效或已過期，請重新登入 (401)" };
+  }
+  if (Number(row.revoked) === 1) {
+    // 已撤銷 token 被重用 -> 撤銷整個家族並遞增 token_version
+    await env.TRIPS_DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE family_id = ?").bind(row.family_id).run();
+    await env.TRIPS_DB.prepare("UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?").bind(row.user_id).run().catch(() => {});
+    return { ok: false, status: 401, replayDetected: true, error: "偵測到憑證異常重用，已強制登出所有工作階段 (401)" };
+  }
+
+  if (row.replaced_by_hash) {
+    const rotatedAt = Number(row.rotated_at || 0);
+    if (rotatedAt > 0 && nowMs - rotatedAt <= REFRESH_GRACE_WINDOW_MS) {
+      // 多分頁並發寬限視窗（15 秒內）：允許核發新 Access JWT 且不撤銷家族
+      return { ok: true, graceReuse: true, userId: row.user_id, familyId: row.family_id, newRawToken: null };
+    }
+    // 超過寬限視窗重用已輪換舊 Token -> 判定重放攻擊，立即撤銷整條 family_id
+    await env.TRIPS_DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE family_id = ?").bind(row.family_id).run();
+    await env.TRIPS_DB.prepare("UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?").bind(row.user_id).run().catch(() => {});
+    return { ok: false, status: 401, replayDetected: true, error: "偵測到 Refresh Token 重放攻擊，已撤銷全部工作階段 (401)" };
+  }
+
+  const next = await issueRefreshToken(env, row.user_id, row.family_id);
+  if (!next) {
+    return { ok: false, status: 503, error: "無法輪換 Refresh Token" };
+  }
+  const updateRes = await env.TRIPS_DB.prepare(
+    "UPDATE refresh_tokens SET replaced_by_hash = ?, rotated_at = ? WHERE token_hash = ? AND replaced_by_hash IS NULL AND revoked = 0"
+  ).bind(next.tokenHash, nowMs, tokenHash).run();
+  if (Number(updateRes?.meta?.changes ?? 1) === 0) {
+    // 並發競態：另一請求剛完成輪換，清理本次多餘新 Token 並轉入寬限視窗處理
+    await env.TRIPS_DB.prepare("DELETE FROM refresh_tokens WHERE token_hash = ?").bind(next.tokenHash).run().catch(() => {});
+    return { ok: true, graceReuse: true, userId: row.user_id, familyId: row.family_id, newRawToken: null };
+  }
+  return { ok: true, graceReuse: false, userId: row.user_id, familyId: row.family_id, newRawToken: next.rawToken };
+}
+
+/**
+ * M1：登出即時撤銷（撤銷 Refresh Token 家族 + 遞增 users.token_version 立即失效既有 JWT）
+ */
+async function revokeUserSessions(env, userId, rawRefreshToken = "") {
+  if (!env?.TRIPS_DB) return;
+  try {
+    if (rawRefreshToken && String(rawRefreshToken).startsWith("rtk_")) {
+      const hash = await sha256Hex(String(rawRefreshToken));
+      const row = await env.TRIPS_DB.prepare("SELECT family_id, user_id FROM refresh_tokens WHERE token_hash = ?").bind(hash).first();
+      if (row?.family_id) {
+        await env.TRIPS_DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE family_id = ?").bind(row.family_id).run();
+      }
+      if (!userId && row?.user_id) userId = row.user_id;
+    }
+    if (userId) {
+      await env.TRIPS_DB.prepare("UPDATE refresh_tokens SET revoked = 1 WHERE user_id = ?").bind(String(userId)).run();
+      await env.TRIPS_DB.prepare("UPDATE users SET token_version = COALESCE(token_version, 1) + 1 WHERE id = ?").bind(String(userId)).run();
+    }
+  } catch {
+    // 忽略尚未套用 0008 migration 時之錯誤
+  }
 }
 
 /**
@@ -397,13 +555,22 @@ async function authenticateApiRequest(request, env) {
     };
   }
 
-  const providedToken = extractAuthToken(request) || extractCookie(request, "ltp_session");
+  const headerToken = extractAuthToken(request);
+  const cookieToken = extractCookie(request, "ltp_session");
+  const providedToken = headerToken || cookieToken;
+  const authViaCookieOnly = !headerToken && Boolean(cookieToken);
   if (!providedToken) {
     return {
       ok: false,
       status: 401,
       error: "未授權存取 (401 Unauthorized)：請於 Authorization: Bearer <TOKEN>、X-API-Key 或登入 Session 提供有效憑證",
     };
+  }
+  if (authViaCookieOnly) {
+    const csrfCheck = verifyCookieCsrfOrigin(request, env);
+    if (!csrfCheck.ok) {
+      return { ok: false, status: csrfCheck.status, error: csrfCheck.error };
+    }
   }
 
   // 1. 先比對是否為 Master Token (支援多組逗號分隔之管理員金鑰)
@@ -467,19 +634,37 @@ async function authenticateApiRequest(request, env) {
     }
   }
 
-  // 3. Phase 4 多租戶 User Session JWT（支援 Authorization: Bearer 或 First-Party Cookie ltp_session）
+  // 3. Phase 4 + M1 多租戶 User Session JWT（支援即時 token_version 撤銷與即時角色校驗）
   if (providedToken.split(".").length === 3) {
     const jwtPayload = await verifyUserJwt(env, providedToken);
     if (jwtPayload?.sub) {
+      let effectiveRole = jwtPayload.role === "admin" ? "admin" : "user";
+      if (env?.TRIPS_DB) {
+        try {
+          const userRow = await env.TRIPS_DB.prepare(
+            "SELECT role, token_version FROM users WHERE id = ?"
+          ).bind(String(jwtPayload.sub)).first();
+          if (userRow) {
+            const currentVer = Number(userRow.token_version || 1);
+            const tokenVer = Number(jwtPayload.ver || 1);
+            if (tokenVer < currentVer) {
+              return { ok: false, status: 401, error: "登入工作階段已登出或撤銷，請重新登入 (401)" };
+            }
+            effectiveRole = userRow.role === "admin" ? "admin" : "user";
+          }
+        } catch {
+          // 尚未套用 0008 migration 時略過 token_version 檢查
+        }
+      }
       return {
         ok: true,
-        role: jwtPayload.role === "admin" ? "admin" : "user",
+        role: effectiveRole,
         keyId: jwtPayload.sub,
         userId: jwtPayload.sub,
         email: jwtPayload.email || "",
         label: jwtPayload.name || jwtPayload.email || jwtPayload.sub,
-        permissions: jwtPayload.role === "admin" ? ["read", "write", "delete", "admin"] : [],
-        allowedChannels: jwtPayload.role === "admin" ? ["*"] : [],
+        permissions: effectiveRole === "admin" ? ["read", "write", "delete", "admin"] : [],
+        allowedChannels: effectiveRole === "admin" ? ["*"] : [],
       };
     }
   }
@@ -512,6 +697,8 @@ function extractAuthToken(request) {
 
 export {
   USER_SESSION_TTL_SEC,
+  USER_REFRESH_TTL_SEC,
+  REFRESH_GRACE_WINDOW_MS,
   MAGIC_LINK_TTL_MS,
   MAGIC_LINK_MAX_PER_15M,
   MAX_CRON_CHANNELS_PER_RUN,
@@ -523,6 +710,11 @@ export {
   signUserJwt,
   verifyUserJwt,
   buildSessionCookieHeader,
+  buildRefreshCookieHeader,
+  verifyCookieCsrfOrigin,
+  issueRefreshToken,
+  rotateRefreshToken,
+  revokeUserSessions,
   verifyGoogleIdToken,
   applyInviteTripMembership,
   upsertAuthUser,

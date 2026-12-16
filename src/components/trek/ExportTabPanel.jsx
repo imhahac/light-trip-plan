@@ -3,7 +3,7 @@
  * U4 模組化拆分：自 ExportImportModal.jsx 抽離的「資料匯出」分頁（JSON 備份、離線包、個人 ICS、GPX/複製、診斷包）
  */
 
-import React, { lazy, Suspense } from 'react';
+import React, { Suspense } from 'react';
 import { FileJson, Download, Calendar, Compass, Copy, Bug } from 'lucide-react';
 import { toast } from 'sonner';
 import { tripRepo, dayPlanRepo, reservationRepo, todoRepo } from '../../services/db';
@@ -11,8 +11,9 @@ import { generateAllTripsIcs, downloadIcsFile } from '../../services/export/icsE
 import { duplicateTrip } from '../../services/trips/tripDuplicateService';
 import { ALL_MEMBERS_VALUE } from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 
-const OfflinePackCard = lazy(() => import('./OfflinePackCard'));
+const OfflinePackCard = lazyWithRetry(() => import('./OfflinePackCard'));
 
 export default function ExportTabPanel({
     activeTrip,

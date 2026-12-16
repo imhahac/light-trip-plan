@@ -1,12 +1,14 @@
 name: E2E Smoke (Playwright)
 
 on:
-  pull_request:
-    branches: [main]
+  # PR 阻斷式 E2E 已整合至 pr-ci.yml；此工作流保留手動按需觸發，避免每次 PR 重複跑兩次 Playwright
   workflow_dispatch:
 
 permissions:
   contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   e2e-smoke:
@@ -14,8 +16,8 @@ jobs:
     # R8: Non-blocking smoke check with Chromium-only + cached browser binary
     continue-on-error: true
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
@@ -25,7 +27,7 @@ jobs:
 
       - name: Cache Playwright Chromium
         id: pw-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}

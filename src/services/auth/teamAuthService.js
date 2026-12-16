@@ -108,6 +108,48 @@ async function parseJsonSafe(res) {
     }
 }
 
+let activeRefreshPromise = null;
+
+/**
+ * M1：單飛鎖靜默刷新 Access JWT（跨分頁 navigator.locks + 同分頁 Promise 複用，避免多分頁同時 401 觸發重放撤銷）
+ */
+export async function refreshTeamSession({ endpointUrl = '' } = {}) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) return { ok: false };
+    if (activeRefreshPromise) return activeRefreshPromise;
+
+    const runRefresh = async () => {
+        try {
+            const res = await fetch(`${base}/api/v1/auth/refresh`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: { 'Content-Type': 'application/json' },
+                body: '{}',
+            });
+            const data = await parseJsonSafe(res);
+            if (!res.ok || !data?.success) {
+                if (res.status === 401) clearStoredTeamSession();
+                return { ok: false, status: res.status, replayDetected: Boolean(data?.replayDetected) };
+            }
+            setStoredTeamSession({ accessToken: data.accessToken || '', user: data.user || getStoredTeamUser() });
+            return { ok: true, user: data.user || null, accessToken: data.accessToken || '' };
+        } catch {
+            return { ok: false };
+        }
+    };
+
+    activeRefreshPromise = (async () => {
+        if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
+            return navigator.locks.request('ltp-auth-refresh', runRefresh);
+        }
+        return runRefresh();
+    })().finally(() => {
+        activeRefreshPromise = null;
+    });
+
+    return activeRefreshPromise;
+}
+
 /**
  * 查詢目前團隊登入狀態 (`GET /api/v1/auth/me`)
  */
@@ -125,10 +167,25 @@ export async function fetchTeamAuthMe({ endpointUrl = '', adminToken = '' } = {}
     }
     if (data.authenticated && data.user) {
         setStoredTeamSession({ accessToken: getStoredTeamJwt(), user: data.user });
+        return {
+            authenticated: true,
+            user: data.user,
+        };
+    }
+    // M1：30 分鐘 Access JWT 過期時，若仍有有效 30 天 Refresh Cookie，自動靜默續簽並維持登入狀態
+    if (!adminToken) {
+        const refreshed = await refreshTeamSession({ endpointUrl: base });
+        if (refreshed?.ok && refreshed.user) {
+            return {
+                authenticated: true,
+                user: refreshed.user,
+                refreshed: true,
+            };
+        }
     }
     return {
-        authenticated: Boolean(data.authenticated),
-        user: data.user || null,
+        authenticated: false,
+        user: null,
     };
 }
 

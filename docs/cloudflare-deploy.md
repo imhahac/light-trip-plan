@@ -3,7 +3,7 @@
 > 📖 若您已完成部署，欲查詢 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/api/v1/auth/*`、`/api/v1/invites`、`/api/v1/trips/:channel/members`、`/api/v1/user/global`、`/api/v1/media/sign-batch`、`/api/v1/ai/*`、`/mcp`、`/api/v1/realtime/*` 與子金鑰管理之完整規格，請參閱 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./api-guide.md)**。
 
 ### 架構分工（v0.5.1 全棧 11 Bindings 條件式架構）
-- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證、行程邀請綁定與 RBAC（`users`, `invite_codes`, `auth_sessions`, `trip_members`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`media_files` 與 `ws_tickets`（6 份 Migrations：`0001` ～ `0006`）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
+- **Cloudflare D1 (`TRIPS_DB` · 推薦啟用)**：全系統唯一真相來源（**Single Source of Truth**），所有 `/api/v1/ingest`、`/api/v1/trips/:channel/ops`、`/mcp` 與 Email Workers 全面直連正規化主庫（`trips`, `trip_items`, `user_global_items`），徹底淘汰 `channels.payload_json` 雙寫與 1 MB 單列上限；並涵蓋多租戶認證、輪替 Refresh Token、行程邀請綁定、旅途回顧白名單與 RBAC（`users`, `invite_codes`, `auth_sessions`, `refresh_tokens`, `trip_members`, `trip_recap_links`）、冪等鍵、子金鑰、`cron_runs`、`ai_daily_usage`、`ai_user_daily_usage`、`maps_quota_usage`、`media_files` 與 `ws_tickets`（**9 份 Migrations：`0001` ～ `0008`**，並由 `npm run check:migrations` 強制治理檢查）。舊 `channels` 與 KV 僅作一次性唯讀懶遷移來源。
 - **Cloudflare KV (`SHARED_TRIPS` · 必備)**：專責 `/share/:uuid` 公開唯讀快照（原生 30 天自動過期 TTL、全球邊緣快取）。
 - **Cloudflare R2 (`TRIP_MEDIA` · 選配)**：儲存憑證與旅途日誌照片並核發 24h HMAC-SHA256 簽名 URL；內建**每頻道 `50 MB` 配額保護 (`413`)**、D1 寫入失敗自動刪除 R2 防孤兒檔、每週 Cron 自動清理超過 1 小時之無索引孤兒檔、`/api/v1/media/sign-batch` 單次 SQL `IN (...)` ＋ HMAC Key 複用與 `ETag` / `304 Not Modified`。
 - **AI Gateway (`default`) + Workers AI (`AI` · 選配)**：優先透過 Cloudflare AI Gateway 路由（異常自動回退直連 Workers AI），主力模型升級為 `@cf/google/gemma-4-26b-a4b-it`（文字 6 輪對話記憶 ＋ 多模態收據 OCR ＋ 舊視覺模型降級，含全站與每戶每日額度保護 `ai_user_daily_usage`）。
@@ -16,13 +16,13 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main"] --> Gate["CI 門禁: npm ci + audit (0 vuln) + lint (+lint:worker) + vitest (62 Suites / 257 Tests) + build"]
+    Push["git push main / PR"] --> Gate["CI 門禁 (pr-ci + deploy): npm ci + audit (0 vuln) + lint + check:migrations + vitest (75 Suites / 316 Tests) + build + Playwright E2E"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/ · 零前端 Google Key)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/ · 零前端 Google Key)"]
-    Gate --> Inject["條件式注入 wrangler.toml: KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
-    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0006)"]
+    Gate --> Inject["條件式注入 wrangler.toml (含 [env.staging]): KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
+    Inject --> Migrate["D1 Remote Migrations (0001 ~ 0008)"]
     Migrate --> DryRun["wrangler deploy --dry-run 驗證"]
-    DryRun --> Deploy["部署模組化 Worker v0.5.1 (19 檔 · --keep-vars) + /api/v1/health 冒煙檢查"]
+    DryRun --> Deploy["部署模組化 Worker v0.5.1 (--keep-vars) + /api/v1/health 冒煙檢查 + 每週 D1→R2 備份"]
 ```
 
 本手冊提供兩條部署路徑：
@@ -56,8 +56,12 @@ flowchart LR
 
 | 變數名稱 | 類型 | 必填 | 說明 |
 | :--- | :--- | :---: | :--- |
+| `ENVIRONMENT` | Variable | 🟢 正式環境建議 | 設為 `"production"` 時強制啟用零信任密鑰隔離（拒絕 `JWT_SECRET`/`MEDIA_SIGNING_SECRET` 回退 `API_SECRET_TOKEN`）並自動移除預設 `localhost` CORS。 |
 | `API_SECRET_TOKEN` | **Secret** | 🟢 啟用 `/api/v1/*` 必備 | Master API Key，供外部 cURL / AI Agent / 自動化腳本存取 `/api/v1/*`。支援**逗號分隔多把金鑰**（如 `key_new,key_old`）以實現零停機輪替。 |
-| `JWT_SECRET` | **Secret** | 🟢 啟用多租戶強烈建議 | 獨立 HS256 Session JWT 簽章密鑰（避免與 `API_SECRET_TOKEN` 耦合，輪替主金鑰不登出用戶；可於 `/api/v1/health` 檢核 `jwtSecretIsolated: true`）。 |
+| `JWT_SECRET` | **Secret** | 🟢 啟用多租戶必備 | 獨立 HS256 Session JWT 簽章密鑰（`ENVIRONMENT="production"` 強制要求獨立設定，避免與 `API_SECRET_TOKEN` 耦合；可於 `/api/v1/health` 檢核 `jwtSecretIsolated: true`）。 |
+| `MEDIA_SIGNING_SECRET` | **Secret** | 🟢 啟用 R2 必備 | 獨立 R2 HMAC 簽章密鑰（正式環境強制與 `API_SECRET_TOKEN` 隔離）。 |
+| `ALLOW_DEBUG_MAGIC_TOKEN` | Variable | ⚪ 僅限本機測試 | 預設關閉（未設 `RESEND_API_KEY` 時回傳 `503` 絕不洩漏 `debugToken`）；僅本機開發顯式設為 `"true"` 時才回傳測試 Token。 |
+| `MAPS_PER_USER_DAILY_LIMIT` | Variable | ⚪ 選填 | Google Maps 代理單一使用者每日呼叫上限（預設防單一帳號刷爆免費額度，並於總配額達 80% 時觸發成本警示）。 |
 | `GOOGLE_CLIENT_ID` | Variable / Secret | 🟢 啟用 Google 登入必備 | Google OAuth Web Client ID（Fail-Closed 驗證 `aud`，未設定時 `/api/v1/auth/google` 一律拒絕）。 |
 | `ALLOWED_ORIGINS` | Variable | ⚪ 選填 (強烈建議自訂網域時設定) | CORS 與 Magic Link `redirectOrigin` 白名單（逗號分隔，防釣魚轉址）。未設定時預設為 `https://trip.imcloud.dev,https://imhahac.github.io,http://localhost:5173,http://127.0.0.1:5173`。 |
 | `SHARE_SECRET_TOKEN` | **Secret** | ⚪ 選填 | 若設定，則 `POST /share` 必須攜帶 `Authorization: Bearer` 或 `X-API-Key` 才允許建立公開快照；若 `API_SECRET_TOKEN` 未設定，亦會回退使用此值。 |
@@ -104,12 +108,12 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm test -- --run`（62 Suites / 257 Tests）→ `npm run build`。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm run check:migrations` → `npm test -- --run`（75 Suites / 316 Tests）→ `npm run build`（PR 另跑 `.github/workflows/pr-ci.yml` 阻斷式 Playwright 桌面＋390px 手機 E2E）。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
-     - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定。
-     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0006`）。
-     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數），並自動向 `/api/v1/health` 執行部署後冒煙驗證。
+     - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定（支援 `wrangler.toml` `[env.staging]` 預發環境）。
+     - 若有設定 D1，自動執行 `wrangler d1 migrations apply light-trip-plan-db --remote`（依序套用 `0001` ～ `0008`）。
+     - 執行 `wrangler deploy --dry-run` 驗證語法與設定檔，通過後執行正式 `wrangler deploy --keep-vars` 上線（保留 Dashboard 手動設定之純文字環境變數），並自動向 `/api/v1/health` 執行部署後冒煙驗證。每週排程備份與還原演練請參閱 [`docs/disaster-recovery-runbook.md`](./disaster-recovery-runbook.md)。
 
 ---
 

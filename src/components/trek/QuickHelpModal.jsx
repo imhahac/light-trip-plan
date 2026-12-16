@@ -6,6 +6,7 @@ import React, { useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { HelpCircle, Search, X, Keyboard } from 'lucide-react';
 import { useI18n } from '../../i18n';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 
 const HELP_GUIDES = [
     {
@@ -48,6 +49,7 @@ const HELP_GUIDES = [
 
 export default function QuickHelpModal({ isOpen, onClose }) {
     const { t } = useI18n();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const [query, setQuery] = useState('');
 
     const filtered = useMemo(() => {
@@ -63,6 +65,8 @@ export default function QuickHelpModal({ isOpen, onClose }) {
     const content = (
         <div className="fixed inset-0 z-[85] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
             <div
+                {...dialogProps}
+                aria-label={t('help.title', '離線快捷說明中心')}
                 className="bg-white rounded-2xl max-w-lg w-full max-h-[85vh] flex flex-col shadow-2xl border border-slate-200 text-slate-800 overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
             >

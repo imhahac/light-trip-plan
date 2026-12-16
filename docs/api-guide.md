@@ -74,7 +74,7 @@ npx wrangler secret put API_SECRET_TOKEN
 ### 3.1 權限層級與安全防護
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
 - **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
-- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`)**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入核發 First-Party `HttpOnly; Secure; SameSite=Lax` Cookie；針對單一行程受 `authGuard.js` **Fail-Closed RBAC**（預設 `allowedChannels: []`、`checkTripMemberAccess` 強制校驗 `trip_members.trip_id` 與既有歷史頻道擁有權，防併發雙 `owner` 競態與 KV 搶佔，套用於 `/trips/:channel/ops`、`/ingest`、`/export`、`/media`、`/realtime` 與 `/mcp`），個人全域資料則強制隔離於 `/api/v1/user/global`。
+- **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`) ＋ 輪替 Refresh Token**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（發信前預檢帳號／邀請碼、`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入，核發 **30 分鐘 Access JWT** 與可撤銷輪替 **Refresh Token**（`ltp_refresh` Cookie / `POST /api/v1/auth/refresh`，支援 15 秒多分頁寬限期與重放偵測撤銷整族；`/auth/logout` 即時遞增 `users.token_version` 令既有 JWT 失效）；所有 Cookie 變更請求強制檢核 CSRF `Origin` 白名單；正式環境（`ENVIRONMENT="production"`）強制獨立 `JWT_SECRET` / `MEDIA_SIGNING_SECRET` 隔離並禁止 `localhost` CORS。針對單一行程受 `authGuard.js` **Fail-Closed RBAC** 管控，個人全域資料強制隔離於 `/api/v1/user/global`（含子金鑰 `read/write` 與 64KB 大小上限）。
 - **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
 - **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
@@ -122,13 +122,17 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/ingest/compact` | `write` | 手動觸發指定通道 Inbox 壓縮合併回單一快照鍵 |
 | `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision`，首次自動 `db.batch()` 懶遷移） |
 | `PATCH` | `/api/v1/trips/:channel/ops` | `write` + RBAC (`owner`/`editor`) | 項目列級 CAS 併發寫入（突破 900KB 上限、支援 20 人並發零 409 互蓋並廣播 `TripRoomDO`） |
-| `POST` | `/api/v1/trips/:channel/live-share` | `write` + RBAC | 產生或撤銷唯讀即時觀看 `liveToken`（不需帳號即可即時觀看行程更新） |
+| `POST` | `/api/v1/trips/:channel/live-share` | `admin` (`owner` / Master) | 產生或撤銷唯讀即時觀看 `liveToken`（撤銷時通知 `TripRoomDO` `/kick-viewers` 強制中斷既有觀看者 WS） |
 | `GET` | `/api/v1/trips/:channel/live-ops` | `liveToken` | 唯讀即時觀看增量讀取（後端強制剝離 `expenses`、`price`、`budget` 與 `trip.memberProfiles` Email 隱私欄位） |
 | `GET` | `/api/v1/realtime/viewer-ticket` | `liveToken` | 唯讀觀看者換取 60 秒一次性 WebSocket 票券（加入 `TripRoomDO` 唯讀監聽） |
-| `POST` | `/api/v1/auth/google` | 公開 (+ 邀請碼) | 驗證 Google ID Token（Web Crypto RS256 JWKS）並簽發 `ltp_session` First-Party Cookie |
-| `POST` | `/api/v1/auth/magic-link` | 公開 (+ Turnstile) | 透過 Resend 寄出 15 分鐘單次登入連結（每信箱 15 分鐘最多 2 封限流） |
-| `POST` | `/api/v1/auth/magic-link/verify` | 公開 (+ 邀請碼) | 原子單次核銷 Magic Link Token（重放回 `401`）並簽發 `ltp_session` Cookie |
-| `GET` / `POST` | `/api/v1/auth/me` · `/auth/logout` | 公開 / Cookie | 查詢目前多租戶登入狀態與使用者資訊；登出並清除 `ltp_session` Cookie |
+| `POST` | `/api/v1/auth/google` | 公開 (+ 邀請碼) | 驗證 Google ID Token（Web Crypto RS256 JWKS）並簽發 30m `ltp_session` ＋ 輪替 `ltp_refresh` First-Party Cookie |
+| `POST` | `/api/v1/auth/magic-link` | 公開 (+ Turnstile) | 發信前檢核帳號／邀請碼，透過 Resend 寄出 15 分鐘單次登入連結（每信箱 15 分鐘最多 2 封限流；正式環境絕不回傳 `debugToken`） |
+| `POST` | `/api/v1/auth/magic-link/verify` | 公開 (+ 邀請碼) | 原子單次核銷 Magic Link Token（重放回 `401`）並簽發 `ltp_session` ＋ `ltp_refresh` Cookie |
+| `POST` | `/api/v1/auth/refresh` | `ltp_refresh` Cookie | 輪替 Refresh Token 並續簽 30 分鐘 Access JWT（15 秒多分頁寬限期；偵測舊 Token 重放時立即撤銷整族 `family_id`） |
+| `GET` / `POST` | `/api/v1/auth/me` · `/auth/logout` | 公開 / Cookie | 查詢目前多租戶登入狀態；登出時遞增 `users.token_version`、撤銷 Refresh Token 並清除 Cookies |
+| `DELETE` | `/api/v1/auth/account` | User Session | **GDPR 自助刪除帳號**：自動將共同擁有行程移交其他 `owner`，單人行程級聯清空 D1 與 R2 檔案，並刪除帳號與全部工作階段 |
+| `GET` | `/api/v1/admin/quotas` | Master Admin | 查詢全站 Google Maps / AI 每日與每月配額水位與 80% 成本預警儀表板 |
+| `POST` | `/api/v1/telemetry/client-error` | 公開 (限流) | 接收前端 PII 遮罩後之錯誤堆疊與環境遙測（寫入 Analytics Engine / Logs，防敏感欄位外洩） |
 | `GET / POST / DELETE` | `/api/v1/invites` | Master Admin / Owner | 管理多租戶註冊邀請碼（配額、期限、撤銷；Owner 可管理自己建立的邀請碼） |
 | `POST` | `/api/v1/trips/:channel/invite-link` | `owner` / Admin | 產生綁定行程頻道與角色（`editor`/`viewer`）之一鍵邀請碼連結 (`?invite=&ch=`) |
 | `POST` | `/api/v1/invites/accept` | User Session | 已登入成員兌換行程邀請碼並自動加入 `trip_members`（受 `AUTH_RATE_LIMITER` 保護） |
@@ -144,7 +148,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
 | `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
 | `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，**17 核心 Tools** ＋ `initialize.instructions` 統一規範：`add_place` 支援 `date` 與時間序自動插入、`patch_item(trips/places/activities)` 統一連動與秒級廣播、`reorder_day_places` 無損保留、`add_expense`、`get_packing_and_todos`、`search_trip_docs`） |
+| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，限流＋解析前 512KB 上限，**19 核心 Tools** ＋ `initialize.instructions` 統一規範：`add_place` 憑證綁定與時間序插入、`patch_item(trips/places/activities)` 統一連動與秒級廣播、`reorder_day_places` 無損保留、`add_expense` 免稅標記、`list_journals` / `add_journal`、`get_packing_and_todos`、`search_trip_docs`） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
 

@@ -264,6 +264,22 @@ async function d1ClearChannel(env, channel) {
   }
 }
 
+/**
+ * M2：單次 SQL 查詢取得特定租戶有權存取之頻道清單（取代全表掃描＋N+1 子請求，支援 >500 頻道零超限）
+ */
+async function d1ListChannelsForUser(env, userId) {
+  if (!env?.TRIPS_DB || !userId) return [];
+  const res = await env.TRIPS_DB.prepare(
+    `SELECT DISTINCT ch FROM (
+       SELECT COALESCE(legacy_channel, id) AS ch FROM trips WHERE owner_id = ?
+       UNION
+       SELECT trip_id AS ch FROM trip_members WHERE user_id = ?
+     ) WHERE ch IS NOT NULL AND ch != '' AND ch NOT LIKE '\\_%' ESCAPE '\\'
+     ORDER BY ch ASC`
+  ).bind(String(userId), String(userId)).all();
+  return (res?.results || []).map((r) => String(r.ch));
+}
+
 async function d1ListChannels(env) {
   const channels = new Set();
   const res = await env.TRIPS_DB.prepare("SELECT channel FROM channels ORDER BY channel ASC").all();
@@ -1147,6 +1163,7 @@ export {
   d1DeleteItem,
   d1ClearChannel,
   d1ListChannels,
+  d1ListChannelsForUser,
   d1ListChannelsWithMeta,
   d1CompactCleanup,
   ALLOWED_TRIP_ITEM_TYPES,

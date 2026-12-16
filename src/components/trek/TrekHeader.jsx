@@ -4,7 +4,7 @@
  * 雙欄佈局視角切換器、以及 Google Drive 雲端同步狀態
  */
 
-import React, { useState, useEffect, useRef, lazy, Suspense } from 'react';
+import React, { useState, useEffect, useRef, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { 
     Compass, 
@@ -60,11 +60,12 @@ import {
     useOverrideDataContext,
 } from '../../contexts/DataContext';
 import { CONFIG } from '../../constants/config';
-const ExportImportModal = lazy(() => import('./ExportImportModal'));
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+const ExportImportModal = lazyWithRetry(() => import('./ExportImportModal'));
 import ConflictResolutionModal from './ConflictResolutionModal';
 import AppearanceSettingsModal from './AppearanceSettingsModal';
 import QuickHelpModal from './QuickHelpModal';
-const TeamAuthModal = lazy(() => import('./TeamAuthModal'));
+const TeamAuthModal = lazyWithRetry(() => import('./TeamAuthModal'));
 import { useI18n } from '../../i18n';
 import { createAutoPushController } from '../../services/sync/autoPushSyncService';
 import { fetchTeamAuthMe, getStoredTeamJwt, getStoredTeamUser, logoutTeamSession, resolveSyncAuthContext, resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';

@@ -4,6 +4,7 @@
  */
 
 import { parseRawEmail, resolveEmailTargetChannel } from "../lib/mimeParser.js";
+import { checkTripMemberAccess } from "../lib/authGuard.js";
 import {
   IDEM_TTL_MS,
   auditLog,
@@ -170,8 +171,9 @@ export async function handleEmail(message, env, ctx) {
       .split(",")
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean);
+    const senderDomain = sender.includes("@") ? sender.split("@")[1] : "";
     if (allowedSenders.length === 0 || !allowedSenders.includes(sender)) {
-      auditLog("email_rejected_sender", { sender, recipient });
+      auditLog("email_rejected_sender", { senderDomain });
       if (typeof message?.setReject === "function") {
         message.setReject("Sender not authorized for trip email ingestion");
       }
@@ -185,7 +187,7 @@ export async function handleEmail(message, env, ctx) {
         ? message.raw
         : await new Response(message.raw).text();
     } catch (err) {
-      auditLog("email_read_error", { sender, error: err?.message || String(err) });
+      auditLog("email_read_error", { senderDomain, error: err?.message || String(err) });
       return;
     }
 
@@ -198,7 +200,7 @@ export async function handleEmail(message, env, ctx) {
     const combinedAuth = `${headerAuthResults} ${parsedEmail.authResults}`;
     const passedDkimOrSpf = /\b(dkim=pass|spf=pass)\b/i.test(combinedAuth);
     if (!passedDkimOrSpf) {
-      auditLog("email_rejected_auth", { sender, subject: parsedEmail.subject });
+      auditLog("email_rejected_auth", { senderDomain, subjectLen: parsedEmail.subject.length });
       if (typeof message?.setReject === "function") {
         message.setReject("Email failed DKIM/SPF verification");
       }
@@ -209,7 +211,7 @@ export async function handleEmail(message, env, ctx) {
     if (env.EMAIL_INGEST_PIN) {
       const pin = String(env.EMAIL_INGEST_PIN).trim();
       if (pin && !parsedEmail.subject.includes(pin) && !parsedEmail.text.includes(pin)) {
-        auditLog("email_rejected_pin", { sender, subject: parsedEmail.subject });
+        auditLog("email_rejected_pin", { senderDomain, subjectLen: parsedEmail.subject.length });
         if (typeof message?.setReject === "function") {
           message.setReject("Missing required ingestion PIN");
         }
@@ -219,6 +221,32 @@ export async function handleEmail(message, env, ctx) {
 
     const defaultChannel = sanitizeChannel(env.CRON_DEFAULT_CHANNEL || "default");
     const targetChannel = sanitizeChannel(resolveEmailTargetChannel(recipient, parsedEmail.subject, defaultChannel));
+
+    // M1：多租戶 Email 所有權驗證 — 若 D1 已啟用多租戶 users 表，驗證寄件人對目標頻道具有寫入權限，杜絕跨租戶注入
+    if (env.TRIPS_DB) {
+      try {
+        const senderUser = await env.TRIPS_DB.prepare(
+          "SELECT id, role FROM users WHERE LOWER(email) = ?"
+        ).bind(sender).first();
+        if (senderUser?.id) {
+          const emailAccess = await checkTripMemberAccess(
+            env,
+            { ok: true, role: senderUser.role === "admin" ? "admin" : "user", userId: senderUser.id },
+            targetChannel,
+            "write"
+          );
+          if (!emailAccess.allowed) {
+            auditLog("email_rejected_rbac", { targetChannel, userId: senderUser.id });
+            if (typeof message?.setReject === "function") {
+              message.setReject("Sender does not have write permission for target channel");
+            }
+            return;
+          }
+        }
+      } catch {
+        // 忽略尚未套用多租戶 migration 的舊資料庫
+      }
+    }
 
     const processEmail = async () => {
       if (!env.AI || !hasApiStorage(env)) {
@@ -264,7 +292,7 @@ export async function handleEmail(message, env, ctx) {
       );
 
       if (!hasAnyItems) {
-        auditLog("email_ingest_unparseable", { sender, targetChannel, subject: parsedEmail.subject });
+        auditLog("email_ingest_unparseable", { senderDomain, targetChannel, subjectLen: parsedEmail.subject.length });
         await sendResendEmail(env, {
           to: sender,
           subject: `⚠️ [Light Trip Plan] 無法解析轉寄信件：${parsedEmail.subject}`,

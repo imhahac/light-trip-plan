@@ -52,6 +52,7 @@ import { copyToClipboard } from '../../utils/clipboard';
 import { useI18n } from '../../i18n';
 import { useTrek } from '../../contexts/TrekContext';
 import { useAccessibleDialog } from '../common/AccessibleModal';
+import TurnstileWidget from '../common/TurnstileWidget';
 import LegalComplianceModal from './LegalComplianceModal';
 
 export default function TeamAuthModal({
@@ -68,6 +69,7 @@ export default function TeamAuthModal({
     const [showLegalModal, setShowLegalModal] = useState(false);
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
     const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
+    const [turnstileToken, setTurnstileToken] = useState('');
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
     const [apiUrl, setApiUrl] = useState(() => resolveTeamApiBaseUrl());
     const [inviteCode, setInviteCode] = useState('');
@@ -181,6 +183,7 @@ export default function TeamAuthModal({
             const res = await loginWithGoogleIdToken({
                 idToken,
                 inviteCode,
+                turnstileToken,
                 endpointUrl: apiUrl,
             });
             onTeamUserChange?.(res.user);
@@ -208,6 +211,7 @@ export default function TeamAuthModal({
             const res = await requestEmailMagicLink({
                 email,
                 inviteCode,
+                turnstileToken,
                 endpointUrl: apiUrl,
             });
             setMagicLinkSentMsg(res.message || '登入連結已寄出，請於 15 分鐘內點擊信中連結登入');
@@ -227,6 +231,7 @@ export default function TeamAuthModal({
             const res = await verifyEmailMagicLink({
                 token: debugMagicToken,
                 inviteCode,
+                turnstileToken,
                 endpointUrl: apiUrl,
             });
             onTeamUserChange?.(res.user);
@@ -650,6 +655,7 @@ export default function TeamAuthModal({
                                             <span>{t('teamAuth.sendMagicLink')}</span>
                                         </button>
                                     </div>
+                                    <TurnstileWidget onToken={setTurnstileToken} />
                                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
                                         {t('teamAuth.magicLinkHint')}
                                     </p>
@@ -673,6 +679,16 @@ export default function TeamAuthModal({
                                         </div>
                                     )}
                                 </form>
+                                <div className="pt-1 text-center">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowLegalModal(true)}
+                                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
+                                    >
+                                        {t('legal.openLink')}
+                                    </button>
+                                    <LegalComplianceModal isOpen={showLegalModal} onClose={() => setShowLegalModal(false)} />
+                                </div>
                             </div>
                         )
                     )}

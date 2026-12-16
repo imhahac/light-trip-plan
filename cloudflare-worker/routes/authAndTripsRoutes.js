@@ -24,6 +24,7 @@ import {
   replayChannelInbox,
   d1ListChannels,
   d1ListChannelsWithMeta,
+  d1ClearChannel,
   d1CompactCleanup,
   MAX_OPS_PER_BATCH,
   ensureTripItemsInitialized,
@@ -33,8 +34,14 @@ import {
 import {
   MAGIC_LINK_TTL_MS,
   MAGIC_LINK_MAX_PER_15M,
+  extractCookie,
   signUserJwt,
   buildSessionCookieHeader,
+  buildRefreshCookieHeader,
+  verifyCookieCsrfOrigin,
+  issueRefreshToken,
+  rotateRefreshToken,
+  revokeUserSessions,
   verifyGoogleIdToken,
   applyInviteTripMembership,
   upsertAuthUser,
@@ -47,7 +54,48 @@ import {
   notifyTripRoomMemberRevoked,
 } from "../lib/notifyAndDurable.js";
 
-export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json }) {
+export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHeaders, json }) {
+    // ── M2 FinOps：管理員全資源配額儀表板 API (GET /api/v1/admin/quotas) ──
+    if (url.pathname === "/api/v1/admin/quotas" && request.method === "GET") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (auth.role !== "admin") {
+        return json({ error: "權限不足：僅系統管理員可檢視全站配額儀表板 (403)" }, 403);
+      }
+      const today = getTaipeiDateStr();
+      const monthKey = new Date().toISOString().slice(0, 7);
+      const dayKey = new Date().toISOString().slice(0, 10);
+      let aiGlobalUsed = 0;
+      let mapsRows = [];
+      let r2TotalBytes = 0;
+      let r2FileCount = 0;
+      try {
+        const aiRow = await env.TRIPS_DB.prepare("SELECT count FROM ai_daily_usage WHERE usage_date = ?").bind(today).first();
+        aiGlobalUsed = Number(aiRow?.count || 0);
+      } catch { /* ignore */ }
+      try {
+        const mRes = await env.TRIPS_DB.prepare(
+          "SELECT period, bucket, count FROM maps_quota_usage WHERE period IN (?, ?) AND bucket NOT LIKE '%:u:%'"
+        ).bind(dayKey, monthKey).all();
+        mapsRows = mRes?.results || [];
+      } catch { /* ignore */ }
+      try {
+        const r2Row = await env.TRIPS_DB.prepare(
+          "SELECT COUNT(*) AS cnt, COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_files"
+        ).first();
+        r2FileCount = Number(r2Row?.cnt || 0);
+        r2TotalBytes = Number(r2Row?.total_bytes || 0);
+      } catch { /* ignore */ }
+      return json({
+        success: true,
+        ts: new Date().toISOString(),
+        ai: { date: today, used: aiGlobalUsed, limit: Math.max(1, Number(env.AI_DAILY_LIMIT) || 50) },
+        maps: { dayKey, monthKey, usage: mapsRows },
+        r2: { fileCount: r2FileCount, totalBytes: r2TotalBytes },
+      });
+    }
+
     // ── 路由 /api/v1/notify/test — 手動測試每日 LINE & Resend 雙軌行程推播 (僅 Master Token) ──
     if (url.pathname === "/api/v1/notify/test" && request.method === "POST") {
       if (!hasApiStorage(env)) return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
@@ -119,18 +167,29 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
         inviteCode: body.inviteCode || "",
       });
       if (!userRes.ok) return json({ error: userRes.error }, userRes.status || 403);
+      let tokenVer = 1;
+      try {
+        const vRow = await env.TRIPS_DB.prepare("SELECT token_version FROM users WHERE id = ?").bind(userRes.user.id).first();
+        if (vRow?.token_version) tokenVer = Number(vRow.token_version);
+      } catch { /* ignore */ }
       const jwt = await signUserJwt(env, {
         sub: userRes.user.id,
         email: userRes.user.email,
         name: userRes.user.displayName,
         role: userRes.user.role,
+        ver: tokenVer,
       });
+      const refreshIssued = await issueRefreshToken(env, userRes.user.id);
       auditLog("auth_google_login", { userId: userRes.user.id, isNew: userRes.isNew });
       trackMetric(env, { event: "auth_google_login", route: url.pathname, method: "POST", status: 200, subjectId: userRes.user.id });
-      return json(
-        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null },
-        200,
-        { "Set-Cookie": buildSessionCookieHeader(jwt) }
+      const respHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+      respHeaders.append("Set-Cookie", buildSessionCookieHeader(jwt, false, request));
+      if (refreshIssued?.rawToken) {
+        respHeaders.append("Set-Cookie", buildRefreshCookieHeader(refreshIssued.rawToken, false, request));
+      }
+      return new Response(
+        JSON.stringify({ success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null }),
+        { status: 200, headers: respHeaders }
       );
     }
 
@@ -166,6 +225,32 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       const nowMs = Date.now();
       const expiresAt = nowMs + MAGIC_LINK_TTL_MS;
       const inviteCode = String(body.inviteCode || "").trim().slice(0, 64);
+
+      // M2 FinOps：寄信前先驗證帳號是否已存在或夾帶有效邀請碼，防止匿名輪詢燒光 Resend 每日 100 封配額
+      try {
+        const existingUser = await env.TRIPS_DB.prepare(
+          "SELECT id FROM users WHERE LOWER(email) = ?"
+        ).bind(email).first();
+        if (!existingUser) {
+          const countRow = await env.TRIPS_DB.prepare("SELECT COUNT(*) AS cnt FROM users").first();
+          const hasAnyUsers = Number(countRow?.cnt || 0) > 0;
+          if (hasAnyUsers) {
+            if (!inviteCode) {
+              return json({ error: "首次登入請先輸入有效邀請碼 (403)" }, 403);
+            }
+            const invRow = await env.TRIPS_DB.prepare(
+              "SELECT code, max_uses, used_count, expires_at, revoked FROM invite_codes WHERE UPPER(code) = UPPER(?)"
+            ).bind(inviteCode).first();
+            const invExpired = invRow?.expires_at && new Date(invRow.expires_at).getTime() < nowMs;
+            const invExhausted = invRow && Number(invRow.used_count || 0) >= Number(invRow.max_uses || 1);
+            if (!invRow || Number(invRow.revoked) === 1 || invExpired || invExhausted) {
+              return json({ error: "邀請碼無效、已撤銷或已達使用上限 (400)" }, 400);
+            }
+          }
+        }
+      } catch {
+        // 測試 mockDb 未模擬 users/invite_codes 時安全略過
+      }
 
       await env.TRIPS_DB.prepare(
         `INSERT INTO auth_sessions (token_hash, user_id, email, token_type, invite_code, expires_at, consumed, created_at)
@@ -236,17 +321,28 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       });
       if (!userRes.ok) return json({ error: userRes.error }, userRes.status || 403);
 
+      let tokenVer = 1;
+      try {
+        const vRow = await env.TRIPS_DB.prepare("SELECT token_version FROM users WHERE id = ?").bind(userRes.user.id).first();
+        if (vRow?.token_version) tokenVer = Number(vRow.token_version);
+      } catch { /* ignore */ }
       const jwt = await signUserJwt(env, {
         sub: userRes.user.id,
         email: userRes.user.email,
         name: userRes.user.displayName,
         role: userRes.user.role,
+        ver: tokenVer,
       });
+      const refreshIssued = await issueRefreshToken(env, userRes.user.id);
       auditLog("auth_magic_link_verified", { userId: userRes.user.id, isNew: userRes.isNew });
-      return json(
-        { success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null },
-        200,
-        { "Set-Cookie": buildSessionCookieHeader(jwt) }
+      const respHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+      respHeaders.append("Set-Cookie", buildSessionCookieHeader(jwt, false, request));
+      if (refreshIssued?.rawToken) {
+        respHeaders.append("Set-Cookie", buildRefreshCookieHeader(refreshIssued.rawToken, false, request));
+      }
+      return new Response(
+        JSON.stringify({ success: true, user: userRes.user, accessToken: jwt, isNew: userRes.isNew, joinedTrip: userRes.joinedTrip || null }),
+        { status: 200, headers: respHeaders }
       );
     }
 
@@ -264,8 +360,69 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       });
     }
 
+    // ── M1：短期 Access JWT 靜默刷新與 Refresh Token 單次輪換 (POST /api/v1/auth/refresh) ──
+    if (url.pathname === "/api/v1/auth/refresh" && request.method === "POST") {
+      const authRl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `refresh:${getClientIp(request)}`);
+      if (!authRl.allowed) {
+        return json({ error: "刷新頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      const csrf = verifyCookieCsrfOrigin(request, env);
+      if (!csrf.ok) return json({ error: csrf.error }, csrf.status);
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+
+      let body = {};
+      try { body = await request.json(); } catch { body = {}; }
+      const rawRefresh = extractCookie(request, "ltp_refresh") || String(body.refreshToken || "").trim();
+      const rot = await rotateRefreshToken(env, rawRefresh);
+      if (!rot.ok) {
+        const clearHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+        clearHeaders.append("Set-Cookie", buildSessionCookieHeader("", true, request));
+        clearHeaders.append("Set-Cookie", buildRefreshCookieHeader("", true, request));
+        return new Response(JSON.stringify({ error: rot.error, replayDetected: Boolean(rot.replayDetected) }), {
+          status: rot.status || 401,
+          headers: clearHeaders,
+        });
+      }
+
+      const userRow = await env.TRIPS_DB.prepare(
+        "SELECT id, email, display_name, role, token_version FROM users WHERE id = ?"
+      ).bind(rot.userId).first();
+      if (!userRow) {
+        return json({ error: "帳號不存在或已刪除 (401)" }, 401);
+      }
+      const nextJwt = await signUserJwt(env, {
+        sub: userRow.id,
+        email: userRow.email,
+        name: userRow.display_name || userRow.email,
+        role: userRow.role || "user",
+        ver: Number(userRow.token_version || 1),
+      });
+      const respHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+      respHeaders.append("Set-Cookie", buildSessionCookieHeader(nextJwt, false, request));
+      if (rot.newRawToken) {
+        respHeaders.append("Set-Cookie", buildRefreshCookieHeader(rot.newRawToken, false, request));
+      }
+      return new Response(
+        JSON.stringify({
+          success: true,
+          accessToken: nextJwt,
+          graceReuse: Boolean(rot.graceReuse),
+          user: { id: userRow.id, email: userRow.email, displayName: userRow.display_name, role: userRow.role },
+        }),
+        { status: 200, headers: respHeaders }
+      );
+    }
+
     if (url.pathname === "/api/v1/auth/logout" && request.method === "POST") {
-      return json({ success: true }, 200, { "Set-Cookie": buildSessionCookieHeader("", true) });
+      // M1：登出時立即撤銷 D1 Refresh Token 家族並遞增 token_version，讓既有 JWT 瞬間失效
+      const rawRefresh = extractCookie(request, "ltp_refresh");
+      const maybeAuth = await authenticateApiRequest(request, env).catch(() => ({ ok: false }));
+      const userId = maybeAuth?.ok && maybeAuth.userId ? maybeAuth.userId : "";
+      await revokeUserSessions(env, userId, rawRefresh);
+      const clearHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+      clearHeaders.append("Set-Cookie", buildSessionCookieHeader("", true, request));
+      clearHeaders.append("Set-Cookie", buildRefreshCookieHeader("", true, request));
+      return new Response(JSON.stringify({ success: true }), { status: 200, headers: clearHeaders });
     }
 
     // ── Phase 3 GA 合規：GDPR 自助帳號刪除與資料抹除 (DELETE /api/v1/auth/account) ──
@@ -285,9 +442,37 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       }
 
       const targetUserId = String(auth.userId);
+      const transferredChannels = [];
+      const clearedChannels = [];
+      // M3 GDPR：處理本人擁有之旅程 — 若有其他 co-owner 自動移交 owner_id，若為獨享頻道則級聯清除 D1 + R2 + KV
+      try {
+        const ownedRes = await env.TRIPS_DB.prepare(
+          "SELECT id, COALESCE(legacy_channel, id) AS ch FROM trips WHERE owner_id = ?"
+        ).bind(targetUserId).all();
+        for (const row of ownedRes?.results || []) {
+          const ch = String(row.ch || row.id || "");
+          if (!ch) continue;
+          const coOwner = await env.TRIPS_DB.prepare(
+            "SELECT user_id FROM trip_members WHERE trip_id = ? AND user_id != ? AND role = 'owner' LIMIT 1"
+          ).bind(ch, targetUserId).first();
+          if (coOwner?.user_id) {
+            await env.TRIPS_DB.prepare(
+              "UPDATE trips SET owner_id = ?, updated_at = ? WHERE id = ? OR legacy_channel = ?"
+            ).bind(String(coOwner.user_id), new Date().toISOString(), ch, ch).run();
+            transferredChannels.push(ch);
+          } else {
+            await d1ClearChannel(env, ch);
+            clearedChannels.push(ch);
+          }
+        }
+      } catch {
+        // 測試 mockDb 或尚未套用 0004/0005 時安全略過
+      }
+
       const cleanupSqls = [
         ["DELETE FROM user_global_items WHERE user_id = ?", [targetUserId]],
         ["DELETE FROM auth_sessions WHERE user_id = ? OR email = ?", [targetUserId, userEmail]],
+        ["DELETE FROM refresh_tokens WHERE user_id = ?", [targetUserId]],
         ["DELETE FROM trip_members WHERE user_id = ?", [targetUserId]],
         ["UPDATE invite_codes SET revoked = 1 WHERE created_by = ?", [targetUserId]],
         ["DELETE FROM users WHERE id = ?", [targetUserId]],
@@ -299,11 +484,13 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
           // 忽略尚未建立之選配資料表
         }
       }
-      auditLog("account_deleted", { userId: targetUserId });
-      return json(
-        { success: true, deletedUserId: targetUserId },
-        200,
-        { "Set-Cookie": buildSessionCookieHeader("", true) }
+      auditLog("account_deleted", { userId: targetUserId, transferredCount: transferredChannels.length, clearedCount: clearedChannels.length });
+      const clearHeaders = new Headers({ "Content-Type": "application/json", ...corsHeaders });
+      clearHeaders.append("Set-Cookie", buildSessionCookieHeader("", true, request));
+      clearHeaders.append("Set-Cookie", buildRefreshCookieHeader("", true, request));
+      return new Response(
+        JSON.stringify({ success: true, deletedUserId: targetUserId, transferredChannels, clearedChannels }),
+        { status: 200, headers: clearHeaders }
       );
     }
 

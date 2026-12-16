@@ -125,3 +125,49 @@ export class ErrorBoundary extends React.Component {
     return this.props.children;
   }
 }
+
+/**
+ * M4 區段級錯誤邊界：單一模組（地圖／AI 抽屜／統計圖表）發生異常時僅降級該區段並提供重試，絕不拖垮整頁。
+ */
+export class SectionErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false, error: null };
+  }
+
+  static getDerivedStateFromError(error) {
+    return { hasError: true, error };
+  }
+
+  componentDidCatch(error, errorInfo) {
+    logger.error(`SectionErrorBoundary(${this.props.label || 'section'}) caught:`, error, errorInfo);
+    reportClientError(error, { source: `Section:${this.props.label || 'unknown'}`, componentStack: errorInfo?.componentStack || '' });
+  }
+
+  handleRetry = () => {
+    this.setState({ hasError: false, error: null });
+  };
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div className="p-6 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-center space-y-2.5">
+          <div className="text-sm font-black text-rose-800 dark:text-rose-200">
+            {this.props.label ? `「${this.props.label}」載入異常` : '此區塊發生非預期錯誤'}
+          </div>
+          <p className="text-xs text-rose-700/80 dark:text-rose-300/80 break-all max-w-md mx-auto">
+            {this.state.error?.message || '請點擊下方按鈕重試'}
+          </p>
+          <button
+            type="button"
+            onClick={this.handleRetry}
+            className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold transition"
+          >
+            重試此區塊
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}

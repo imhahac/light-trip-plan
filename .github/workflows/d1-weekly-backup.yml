@@ -1,0 +1,65 @@
+name: Weekly D1 Backup to R2
+
+on:
+  schedule:
+    # Every Sunday at 03:00 UTC (11:00 Asia/Taipei)
+    - cron: '0 3 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+
+jobs:
+  d1-backup:
+    runs-on: ubuntu-latest
+    if: ${{ vars.TRIPS_D1_DATABASE_ID != '' && vars.SHARED_TRIPS_KV_ID != '' }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: 'npm'
+
+      - name: Inject D1 & R2 Config into wrangler.toml
+        shell: bash
+        env:
+          KV_ID: ${{ vars.SHARED_TRIPS_KV_ID }}
+          D1_ID: ${{ vars.TRIPS_D1_DATABASE_ID }}
+          R2_BUCKET: ${{ vars.TRIPS_R2_BUCKET_NAME }}
+        run: |
+          sed -i "s/__KV_ID__/${KV_ID}/g" cloudflare-worker/wrangler.toml
+          printf '\n[[d1_databases]]\nbinding = "TRIPS_DB"\ndatabase_name = "light-trip-plan-db"\ndatabase_id = "%s"\nmigrations_dir = "migrations"\n' "$D1_ID" >> cloudflare-worker/wrangler.toml
+          if [ -n "$R2_BUCKET" ]; then
+            printf '\n[[r2_buckets]]\nbinding = "TRIP_MEDIA"\nbucket_name = "%s"\n' "$R2_BUCKET" >> cloudflare-worker/wrangler.toml
+          fi
+
+      - name: Export D1 SQLite Snapshot (Remote)
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare-worker'
+          command: d1 export light-trip-plan-db --remote --output=d1-backup.sql
+
+      - name: Verify SQLite Integrity & Compress Backup
+        shell: bash
+        run: |
+          DATE_TAG=$(date -u +"%Y-%m-%d")
+          mv cloudflare-worker/d1-backup.sql "d1-backup-${DATE_TAG}.sql"
+          node scripts/verify-d1-backup.mjs "d1-backup-${DATE_TAG}.sql"
+          gzip -9 "d1-backup-${DATE_TAG}.sql"
+          echo "BACKUP_FILE=d1-backup-${DATE_TAG}.sql.gz" >> "$GITHUB_ENV"
+          echo "BACKUP_KEY=backups/d1/${DATE_TAG}.sql.gz" >> "$GITHUB_ENV"
+
+      - name: Upload Compressed Backup to Cloudflare R2
+        if: ${{ vars.TRIPS_R2_BUCKET_NAME != '' }}
+        uses: cloudflare/wrangler-action@v4
+        with:
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          workingDirectory: 'cloudflare-worker'
+          command: r2 object put "${{ vars.TRIPS_R2_BUCKET_NAME }}/${{ env.BACKUP_KEY }}" --file="../${{ env.BACKUP_FILE }}" --content-type="application/gzip" --remote

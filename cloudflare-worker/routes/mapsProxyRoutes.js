@@ -164,27 +164,44 @@ async function readQuotaSnapshot(env) {
 }
 
 /**
- * Fail-Closed 雙層（月＋日）原子配額預檢與扣次
+ * Fail-Closed 三層（月＋日＋單一用戶日上限）原子配額預檢與扣次 + 80% 成本預警
  */
-async function consumeQuotaFailClosed(env, bucket) {
+async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = true) {
   const caps = getQuotaCaps(env);
   const lim = caps[bucket];
   if (!lim) {
     return { ok: false, status: 500, error: `未知的配額桶：${bucket}` };
   }
   const { dayKey, monthKey } = getPeriodKeys();
+  const perUserDayLimit = Math.max(1, Math.min(lim.dayLimit, Number(env?.MAPS_PER_USER_DAILY_LIMIT) || 15));
+  const checkUserCap = !isAdmin && Boolean(subjectId);
+  const userBucket = checkUserCap ? `${bucket}:u:${String(subjectId).slice(0, 60)}` : "";
 
   if (env?.TRIPS_DB) {
     try {
       await ensureQuotaTable(env);
-      const cur = await env.TRIPS_DB.prepare(
-        "SELECT period, count FROM maps_quota_usage WHERE bucket = ? AND period IN (?, ?)"
-      ).bind(bucket, dayKey, monthKey).all();
+      const cur = checkUserCap
+        ? await env.TRIPS_DB.prepare(
+            "SELECT period, bucket, count FROM maps_quota_usage WHERE (bucket = ? AND period IN (?, ?)) OR (bucket = ? AND period = ?)"
+          ).bind(bucket, dayKey, monthKey, userBucket, dayKey).all()
+        : await env.TRIPS_DB.prepare(
+            "SELECT period, bucket, count FROM maps_quota_usage WHERE bucket = ? AND period IN (?, ?)"
+          ).bind(bucket, dayKey, monthKey).all();
       let dayUsed = 0;
       let monthUsed = 0;
+      let userDayUsed = 0;
       for (const r of cur?.results || []) {
-        if (r.period === dayKey) dayUsed = Number(r.count) || 0;
-        if (r.period === monthKey) monthUsed = Number(r.count) || 0;
+        if (r.bucket === userBucket && r.period === dayKey) userDayUsed = Number(r.count) || 0;
+        else if (r.period === dayKey) dayUsed = Number(r.count) || 0;
+        else if (r.period === monthKey) monthUsed = Number(r.count) || 0;
+      }
+      if (checkUserCap && userDayUsed >= perUserDayLimit) {
+        return {
+          ok: false,
+          status: 429,
+          error: `您今日的 Google Maps 個人配額已達上限 (${userDayUsed}/${perUserDayLimit})，明日 UTC 00:00 自動重設`,
+          quota: { bucket, userDayUsed, userDayLimit: perUserDayLimit, dayUsed, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
+        };
       }
       if (monthUsed >= lim.monthLimit) {
         return {
@@ -203,7 +220,7 @@ async function consumeQuotaFailClosed(env, bucket) {
         };
       }
 
-      const [dayRes, monthRes] = await env.TRIPS_DB.batch([
+      const stmts = [
         env.TRIPS_DB.prepare(
           `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
            ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
@@ -214,9 +231,28 @@ async function consumeQuotaFailClosed(env, bucket) {
            ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
            WHERE count < ?`
         ).bind(monthKey, bucket, lim.monthLimit),
-      ]);
-      const dayChanged = Number(dayRes?.meta?.changes ?? 1);
-      const monthChanged = Number(monthRes?.meta?.changes ?? 1);
+      ];
+      if (checkUserCap) {
+        stmts.push(
+          env.TRIPS_DB.prepare(
+            `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
+             ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
+             WHERE count < ?`
+          ).bind(dayKey, userBucket, perUserDayLimit)
+        );
+      }
+      const batchRes = await env.TRIPS_DB.batch(stmts);
+      const dayChanged = Number(batchRes?.[0]?.meta?.changes ?? 1);
+      const monthChanged = Number(batchRes?.[1]?.meta?.changes ?? 1);
+      const userChanged = checkUserCap ? Number(batchRes?.[2]?.meta?.changes ?? 1) : 1;
+      if (userChanged === 0) {
+        return {
+          ok: false,
+          status: 429,
+          error: `您今日的 Google Maps 個人配額已達上限 (${perUserDayLimit}/${perUserDayLimit})，明日 UTC 00:00 自動重設`,
+          quota: { bucket, userDayLimit: perUserDayLimit, dayUsed, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
+        };
+      }
       if (monthChanged === 0) {
         return {
           ok: false,
@@ -233,13 +269,18 @@ async function consumeQuotaFailClosed(env, bucket) {
           quota: { bucket, dayUsed: lim.dayLimit, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
         };
       }
+      const nextMonthUsed = monthUsed + 1;
+      const nextDayUsed = dayUsed + 1;
+      if (nextMonthUsed === Math.ceil(lim.monthLimit * 0.8) || nextDayUsed === Math.ceil(lim.dayLimit * 0.8)) {
+        auditLog("finops_quota_80pct_alert", { bucket, dayUsed: nextDayUsed, dayLimit: lim.dayLimit, monthUsed: nextMonthUsed, monthLimit: lim.monthLimit });
+      }
       return {
         ok: true,
         quota: {
           bucket,
-          dayUsed: dayUsed + 1,
+          dayUsed: nextDayUsed,
           dayLimit: lim.dayLimit,
-          monthUsed: monthUsed + 1,
+          monthUsed: nextMonthUsed,
           monthLimit: lim.monthLimit,
         },
       };
@@ -590,7 +631,7 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
       return json({ ...cached, cached: true }, 200, { "X-Edge-Cache": "HIT" });
     }
 
-    const quotaRes = await consumeQuotaFailClosed(env, "places_pro");
+    const quotaRes = await consumeQuotaFailClosed(env, "places_pro", auth.userId || auth.keyId || "", auth.role === "admin");
     if (!quotaRes.ok) {
       return json({ error: quotaRes.error, ...(quotaRes.quota ? { quota: quotaRes.quota } : {}) }, quotaRes.status);
     }
@@ -663,7 +704,7 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
       return json({ ...cached, cached: true }, 200, { "X-Edge-Cache": "HIT" });
     }
 
-    const quotaRes = await consumeQuotaFailClosed(env, "places_enterprise");
+    const quotaRes = await consumeQuotaFailClosed(env, "places_enterprise", auth.userId || auth.keyId || "", auth.role === "admin");
     if (!quotaRes.ok) {
       return json({ error: quotaRes.error, ...(quotaRes.quota ? { quota: quotaRes.quota } : {}) }, quotaRes.status);
     }
@@ -780,7 +821,7 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
       return json({ ...cached, cached: true }, 200, { "X-Edge-Cache": "HIT" });
     }
 
-    const quotaRes = await consumeQuotaFailClosed(env, "routes_transit");
+    const quotaRes = await consumeQuotaFailClosed(env, "routes_transit", auth.userId || auth.keyId || "", auth.role === "admin");
     if (!quotaRes.ok) {
       return json({ error: quotaRes.error, ...(quotaRes.quota ? { quota: quotaRes.quota } : {}) }, quotaRes.status);
     }

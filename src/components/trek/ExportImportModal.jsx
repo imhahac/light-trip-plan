@@ -8,7 +8,7 @@
  * 5. 專業旅遊手冊：A4 向量列印與 PDF 匯出
  */
 
-import React, { useState, useEffect, lazy, Suspense } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import {
     X,
@@ -66,8 +66,9 @@ import {
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
 import { assembleTripDays } from '../../services/trips/tripExportAssembler';
-const TripBrochureModal = lazy(() => import('./TripBrochureModal'));
-const ExportTabPanel = lazy(() => import('./ExportTabPanel'));
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+const TripBrochureModal = lazyWithRetry(() => import('./TripBrochureModal'));
+const ExportTabPanel = lazyWithRetry(() => import('./ExportTabPanel'));
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
 

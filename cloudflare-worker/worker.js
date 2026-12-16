@@ -32,6 +32,7 @@ import {
   d1WriteChannel,
   d1DeleteItem,
   d1ListChannels,
+  d1ListChannelsForUser,
   d1ListChannelsWithMeta,
 } from "./lib/d1Storage.js";
 import { authenticateApiRequest } from "./lib/auth.js";
@@ -187,7 +188,14 @@ export default {
         checkKeyAuthorization: (authObj, perm, ch) => checkTripMemberAccess(env, authObj, ch, perm),
         allowedItemTypes: ALLOWED_ITEM_TYPES,
         summarizePayload: summarizeIngestPayload,
-        listChannels: async () => (env.TRIPS_DB ? d1ListChannels(env) : []),
+        listChannels: async () => {
+          if (!env.TRIPS_DB) return [];
+          // M2：非管理員一般用戶直接走單次租戶 SQL JOIN，避免全表掃描撞 Workers 50 子請求上限
+          if (auth.role === "user" && auth.userId) {
+            return d1ListChannelsForUser(env, auth.userId);
+          }
+          return d1ListChannels(env);
+        },
         listChannelsWithMeta: async () => (env.TRIPS_DB ? d1ListChannelsWithMeta(env) : []),
         readChannel: async (ch) => {
           if (env.TRIPS_DB) return d1ReadChannel(env, ch);

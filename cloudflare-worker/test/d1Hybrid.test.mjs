@@ -17,7 +17,10 @@ const migrationSql = [
   fs.readFileSync(path.resolve(__dirname, "../migrations/0003_phase1_quotas.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0004_item_rows_v4.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0005_multi_tenant_auth.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0005_recap_links.sql"), "utf8"),
   fs.readFileSync(path.resolve(__dirname, "../migrations/0006_invite_trip_binding.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0007_maps_quota_usage.sql"), "utf8"),
+  fs.readFileSync(path.resolve(__dirname, "../migrations/0008_refresh_tokens.sql"), "utf8"),
 ].join("\n");
 
 function createRealSqliteD1() {
@@ -1395,9 +1398,13 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(bob.verRes.status).toBe(200);
     const bobJwt = (await bob.verRes.json()).accessToken;
 
-    // 4. Charlie tries exhausted FRIENDS-2026 (3rd user) -> 403
-    const charlie = await loginViaMagicLink("charlie@example.com", "FRIENDS-2026");
-    expect(charlie.verRes.status).toBe(403);
+    // 4. Charlie tries exhausted FRIENDS-2026 (3rd user) -> blocked immediately at /magic-link (400) before burning Resend quota
+    const charlieReq = await req("/api/v1/auth/magic-link", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: { email: "charlie@example.com", inviteCode: "FRIENDS-2026" },
+    });
+    expect(charlieReq.status).toBe(400);
 
     // 5. Cookie-based auth (/api/v1/auth/me) works & tampered JWT is rejected
     const meRes = await req("/api/v1/auth/me", {
