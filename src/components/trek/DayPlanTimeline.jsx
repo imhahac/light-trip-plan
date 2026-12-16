@@ -1683,6 +1683,7 @@ export default function DayPlanTimeline({
                 address={taxiCardTarget?.address}
                 confirmationNo={taxiCardTarget?.confirmationNo}
                 subtitle={taxiCardTarget?.subtitle}
+                trip={activeTrip}
             />
         </div>
     );

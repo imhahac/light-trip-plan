@@ -430,6 +430,7 @@ export default function LiveTripCompanionView({
                     hotelName={currentPlace.name}
                     address={currentPlace.address || currentPlace.name}
                     confirmationNo=""
+                    trip={activeTrip}
                 />
             )}
 

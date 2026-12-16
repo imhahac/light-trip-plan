@@ -111,21 +111,30 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         revokeSpy.mockRestore();
     });
 
-    it('⭐6.2 TaxiCardModal switches to 日韓泰指指通 tab, navigates categories, and dynamically updates language & headcount', () => {
-        wrap(
+    it('⭐6.2 TaxiCardModal switches to 旅遊指指通, supports English/romaji/favorites/Thai gender, and syncs destination & UI locale', () => {
+        window.localStorage.clear();
+        const { rerender } = wrap(
             <TaxiCardModal
                 isOpen
                 onClose={() => {}}
                 title="東橫INN 東京日本橋"
                 address="東京都中央区日本橋富沢町"
+                trip={{ id: 't-seoul', title: '2026 首爾賞楓', syncChannel: 'seoul-2026' }}
             />
         );
 
         expect(screen.getByText('東橫INN 東京日本橋')).toBeTruthy();
-        fireEvent.click(screen.getByText('日韓泰指指通'));
-        expect(screen.getByText(/こんにちは/)).toBeTruthy();
+        fireEvent.click(screen.getByText('旅遊指指通'));
+        // Auto-detected Korean from trip title '2026 首爾賞楓' + romaji visible by default
+        expect(screen.getByText(/안녕하세요/)).toBeTruthy();
+        expect(screen.getByText(/Annyeonghaseyo/)).toBeTruthy();
 
-        // Switch to 餐廳 category to verify dynamic headcount across ja / ko / th
+        // Switch to 🇯🇵 日本語 and verify Japanese + romaji
+        fireEvent.click(screen.getByText('🇯🇵 日本語'));
+        expect(screen.getByText(/こんにちは/)).toBeTruthy();
+        expect(screen.getByText(/Konnichiwa/)).toBeTruthy();
+
+        // Switch to 餐廳 category and check ja / ko / th (female) / en
         fireEvent.click(screen.getByText('餐廳'));
         expect(screen.getByText(/2名です/)).toBeTruthy();
 
@@ -133,6 +142,30 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         expect(screen.getByText(/2명입니다/)).toBeTruthy();
 
         fireEvent.click(screen.getByText('🇹🇭 ภาษาไทย'));
-        expect(screen.getByText(/2 คนครับ\/ค่ะ/)).toBeTruthy();
+        expect(screen.getByText(/2 คนครับ/)).toBeTruthy();
+        fireEvent.click(screen.getByText('♀ ค่ะ'));
+        expect(screen.getByText(/2 คนค่ะ/)).toBeTruthy();
+
+        fireEvent.click(screen.getByText('🇺🇸 English'));
+        expect(screen.getByText(/Table for 2, please/)).toBeTruthy();
+
+        // Background trip re-render while modal stays open must NOT overwrite manual language selection
+        rerender(
+            <I18nProvider>
+                <TaxiCardModal
+                    isOpen
+                    onClose={() => {}}
+                    title="東橫INN 東京日本橋"
+                    address="東京都中央区日本橋富沢町"
+                    trip={{ id: 't-tokyo', title: '2026 Tokyo', syncChannel: 'tokyo-2026' }}
+                />
+            </I18nProvider>
+        );
+        expect(screen.getByText(/Table for 2, please/)).toBeTruthy();
+
+        // Pin to favorites and verify Favorites tab
+        fireEvent.click(screen.getByLabelText('加入常用收藏'));
+        fireEvent.click(screen.getByText('常用'));
+        expect(screen.getByText(/Table for 2, please/)).toBeTruthy();
     });
 });
