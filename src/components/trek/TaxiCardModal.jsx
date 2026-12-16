@@ -5,22 +5,55 @@
  */
 import React, { useEffect, useState, useMemo } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Copy, MapPin, Hash, Car, MessageSquare, Plus, Minus } from 'lucide-react';
+import { X, Copy, MapPin, Hash, Car, MessageSquare, Plus, Minus, Search } from 'lucide-react';
 import { copyToClipboard } from '../../utils/clipboard';
-import { PHRASE_LANGUAGES, buildTravelPhraseCards } from '../../constants/travelPhraseCards';
+import { PHRASE_LANGUAGES, PHRASE_CATEGORIES, buildTravelPhraseCards } from '../../constants/travelPhraseCards';
 
 export function TaxiCardModal({ isOpen, onClose, title, hotelName, address, confirmationNo, subtitle }) {
     const [activeTab, setActiveTab] = useState('address'); // 'address' | 'phrases'
     const [phraseLang, setPhraseLang] = useState('ja');
+    const [phraseCategory, setPhraseCategory] = useState('greeting');
+    const [phraseSearch, setPhraseSearch] = useState('');
     const [adults, setAdults] = useState(2);
     const [childrenCount, setChildrenCount] = useState(0);
-    const [selectedPhraseId, setSelectedPhraseId] = useState('dining_wait');
+    const [selectedPhraseId, setSelectedPhraseId] = useState('greet_hello');
 
     const phraseCards = useMemo(
         () => buildTravelPhraseCards({ adults, children: childrenCount }),
         [adults, childrenCount]
     );
-    const activePhrase = phraseCards.find((p) => p.id === selectedPhraseId) || phraseCards[0];
+
+    const categoryCounts = useMemo(() => {
+        const counts = {};
+        for (const card of phraseCards) {
+            counts[card.category] = (counts[card.category] || 0) + 1;
+        }
+        return counts;
+    }, [phraseCards]);
+
+    const visiblePhraseCards = useMemo(() => {
+        const q = phraseSearch.trim().toLowerCase();
+        if (q) {
+            return phraseCards.filter((card) =>
+                card.zhTitle.toLowerCase().includes(q)
+                || card.ja.toLowerCase().includes(q)
+                || card.ko.toLowerCase().includes(q)
+                || card.th.toLowerCase().includes(q)
+            );
+        }
+        return phraseCards.filter((card) => card.category === phraseCategory);
+    }, [phraseCards, phraseCategory, phraseSearch]);
+
+    const activePhrase = visiblePhraseCards.find((p) => p.id === selectedPhraseId)
+        || visiblePhraseCards[0]
+        || phraseCards[0];
+
+    const handleSelectCategory = (catId) => {
+        setPhraseCategory(catId);
+        setPhraseSearch('');
+        const firstInCat = phraseCards.find((p) => p.category === catId);
+        if (firstInCat) setSelectedPhraseId(firstInCat.id);
+    };
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -178,42 +211,97 @@ export function TaxiCardModal({ isOpen, onClose, title, hotelName, address, conf
 
                         {/* 超大高對比當地語句出示區 */}
                         {activePhrase && (
-                            <div className="bg-amber-50/70 rounded-2xl p-5 sm:p-7 border-2 border-amber-300 space-y-3">
+                            <div className="bg-amber-50/70 rounded-2xl p-5 sm:p-6 border-2 border-amber-300 space-y-2.5">
                                 <div className="text-xs font-bold text-amber-800 flex items-center justify-between gap-2">
                                     <span>{activePhrase.icon} {activePhrase.zhTitle}</span>
                                     <button
                                         type="button"
                                         onClick={() => copyToClipboard(activePhrase[phraseLang], '指指通語句')}
-                                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1"
+                                        className="px-2.5 py-1 rounded-lg bg-white border border-amber-200 text-amber-900 hover:bg-amber-100 inline-flex items-center gap-1 shrink-0"
                                     >
                                         <Copy className="w-3 h-3" />
                                         複製
                                     </button>
                                 </div>
-                                <p className="text-2xl sm:text-4xl font-black text-slate-950 leading-snug whitespace-pre-line select-all">
+                                <p className="text-2xl sm:text-3xl font-black text-slate-950 leading-snug whitespace-pre-line select-all">
                                     {activePhrase[phraseLang]}
                                 </p>
                             </div>
                         )}
 
-                        {/* 常用場景快選 */}
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                            {phraseCards.map((card) => (
-                                <button
-                                    key={card.id}
-                                    type="button"
-                                    onClick={() => setSelectedPhraseId(card.id)}
-                                    className={`p-2.5 rounded-xl border text-left text-xs font-bold transition ${
-                                        selectedPhraseId === card.id
-                                            ? 'bg-indigo-50 border-indigo-400 text-indigo-900'
-                                            : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
-                                    }`}
-                                >
-                                    <span className="mr-1">{card.icon}</span>
-                                    <span>{card.zhTitle}</span>
-                                </button>
-                            ))}
+                        {/* 分類標籤列 + 快速關鍵字搜尋 */}
+                        <div className="space-y-2">
+                            <div className="flex items-center gap-1.5 overflow-x-auto pb-1">
+                                {PHRASE_CATEGORIES.map((cat) => {
+                                    const isActive = !phraseSearch.trim() && phraseCategory === cat.id;
+                                    return (
+                                        <button
+                                            key={cat.id}
+                                            type="button"
+                                            onClick={() => handleSelectCategory(cat.id)}
+                                            className={`px-2.5 py-1.5 rounded-xl text-xs font-extrabold border whitespace-nowrap shrink-0 flex items-center gap-1 transition ${
+                                                isActive
+                                                    ? 'bg-indigo-600 text-white border-indigo-600 shadow-xs'
+                                                    : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                                            }`}
+                                        >
+                                            <span>{cat.icon}</span>
+                                            <span>{cat.label}</span>
+                                            <span className={`text-[10px] px-1 rounded font-mono ${
+                                                isActive ? 'bg-white/20 text-white' : 'bg-slate-200/80 text-slate-500'
+                                            }`}>
+                                                {categoryCounts[cat.id] || 0}
+                                            </span>
+                                        </button>
+                                    );
+                                })}
+                            </div>
+                            <div className="relative">
+                                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                    type="text"
+                                    value={phraseSearch}
+                                    onChange={(e) => setPhraseSearch(e.target.value)}
+                                    placeholder="全分類快搜（如：Wi-Fi、免稅、不辣、廁所、計程車…）"
+                                    className="w-full pl-8 pr-8 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:bg-white focus:border-indigo-400 focus:outline-none transition"
+                                />
+                                {phraseSearch && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setPhraseSearch('')}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                                        aria-label="清除搜尋"
+                                    >
+                                        <X className="w-3.5 h-3.5" />
+                                    </button>
+                                )}
+                            </div>
                         </div>
+
+                        {/* 常用場景快選 */}
+                        {visiblePhraseCards.length === 0 ? (
+                            <div className="text-center py-6 text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                                找不到符合「{phraseSearch}」的指指通語句
+                            </div>
+                        ) : (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-[34vh] overflow-y-auto pr-0.5">
+                                {visiblePhraseCards.map((card) => (
+                                    <button
+                                        key={card.id}
+                                        type="button"
+                                        onClick={() => setSelectedPhraseId(card.id)}
+                                        className={`p-2.5 rounded-xl border text-left text-xs font-bold transition ${
+                                            activePhrase?.id === card.id
+                                                ? 'bg-indigo-50 border-indigo-400 text-indigo-900'
+                                                : 'bg-white border-slate-200 text-slate-700 hover:border-slate-300'
+                                        }`}
+                                    >
+                                        <span className="mr-1">{card.icon}</span>
+                                        <span>{card.zhTitle}</span>
+                                    </button>
+                                ))}
+                            </div>
+                        )}
                     </div>
                 )}
             </div>

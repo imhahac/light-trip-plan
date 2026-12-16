@@ -111,7 +111,7 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         revokeSpy.mockRestore();
     });
 
-    it('⭐6.2 TaxiCardModal switches to 日韓泰指指通 tab and dynamically updates language & headcount', () => {
+    it('⭐6.2 TaxiCardModal switches to 日韓泰指指通 tab, navigates categories, and dynamically updates language & headcount', () => {
         wrap(
             <TaxiCardModal
                 isOpen
@@ -123,6 +123,10 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
 
         expect(screen.getByText('東橫INN 東京日本橋')).toBeTruthy();
         fireEvent.click(screen.getByText('日韓泰指指通'));
+        expect(screen.getByText(/こんにちは/)).toBeTruthy();
+
+        // Switch to 餐廳 category to verify dynamic headcount across ja / ko / th
+        fireEvent.click(screen.getByText('餐廳'));
         expect(screen.getByText(/2名です/)).toBeTruthy();
 
         fireEvent.click(screen.getByText('🇰🇷 한국어'));
