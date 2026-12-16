@@ -49,6 +49,8 @@ export async function duplicateTrip(sourceTripId) {
         id: createStableId('place_'),
         tripId: newTripId,
         dayPlanId: pl.dayPlanId ? (dayPlanIdMap.get(pl.dayPlanId) || null) : null,
+        linkedReservationIds: [],
+        linkedMediaIds: [],
         updatedAt: now,
     }));
 

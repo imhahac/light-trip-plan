@@ -16,6 +16,7 @@ import RecapPublishModal from './recap/RecapPublishModal';
 import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus } from '../../services/trips/tripStatusService';
+import { sanitizeSafeHref } from '../../utils/imageSafety';
 import { useI18n } from '../../i18n';
 
 const MOODS = [
@@ -56,7 +57,7 @@ function compressImageToDataUrl(file, maxWidth = 1024, quality = 0.78) {
 }
 
 export default function JourneyView() {
-    const { trips = [], activeTrip, selectTrip, isSharedView } = useTrek();
+    const { trips = [], activeTrip, selectTrip, isSharedView, dataVersion = 0 } = useTrek();
     const { t } = useI18n();
 
     const [mode, setMode] = useState('gallery'); // gallery | studio
@@ -126,7 +127,7 @@ export default function JourneyView() {
 
     useEffect(() => {
         loadAllData();
-    }, [loadAllData]);
+    }, [loadAllData, dataVersion]);
 
     useEffect(() => {
         setDraft((prev) => ({ ...prev, date: studioTrip?.startDate || new Date().toISOString().slice(0, 10) }));
@@ -572,14 +573,14 @@ export default function JourneyView() {
                                 {Array.isArray(entry.photos) && entry.photos.length > 0 && (
                                     <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 pt-1">
                                         {entry.photos.map((ph) => {
-                                            const src = resolvePhotoSrc(ph);
+                                            const src = sanitizeSafeHref(resolvePhotoSrc(ph));
                                             if (!src) return null;
                                             return (
                                                 <a
                                                     key={ph.id}
                                                     href={src}
                                                     target="_blank"
-                                                    rel="noreferrer"
+                                                    rel="noopener noreferrer"
                                                     className="block rounded-xl overflow-hidden border border-slate-200 aspect-video bg-slate-100 hover:opacity-95 transition"
                                                 >
                                                     <img src={src} alt={ph.caption || 'journal'} className="w-full h-full object-cover" loading="lazy" />

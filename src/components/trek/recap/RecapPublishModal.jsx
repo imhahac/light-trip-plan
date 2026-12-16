@@ -173,7 +173,7 @@ export default function RecapPublishModal({
                         <Sparkles className="w-5 h-5 text-indigo-600" />
                         <span>互動式旅途回顧與 9:16 限動海報</span>
                     </h3>
-                    <button type="button" onClick={onClose} className="p-1 text-slate-400 hover:text-slate-600">
+                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                         <X className="w-5 h-5" />
                     </button>
                 </div>

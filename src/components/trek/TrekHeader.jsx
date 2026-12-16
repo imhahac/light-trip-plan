@@ -51,7 +51,7 @@ import {
     executeUnifiedJsonImport,
     buildFullJsonExport,
 } from '../../services/import/jsonTripImportService';
-import { placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, syncOutboxRepo, withRemoteSyncGuard } from '../../services/db';
+import { placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collabItemRepo, settlementLogRepo, syncOutboxRepo, withRemoteSyncGuard } from '../../services/db';
 import { isValidSyncChannel, suggestSyncChannel, deriveOwnerSlug } from '../../utils/channelSlug';
 import {
     useTicketDataContext,
@@ -629,15 +629,17 @@ export default function TrekHeader() {
         }
         setIsKvSyncing(true);
         try {
-            const [places, pItems, expItems, todos, journalEntries] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries, collabItems, settlementLogs] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
                     journalRepo.getByTrip(activeTrip.id).catch(() => []),
+                    collabItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    settlementLogRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], [], []];
+                : [[], [], [], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -648,6 +650,8 @@ export default function TrekHeader() {
                 packingItems: pItems,
                 todos,
                 journalEntries,
+                collabItems,
+                settlementLogs,
                 tickets: ticketContext.tickets,
                 hotels: hotelContext.rawHotels,
                 activities: activityContext.activities,

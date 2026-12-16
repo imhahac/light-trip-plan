@@ -56,7 +56,7 @@ export default function DayTimelineToolbar({
                         type="button"
                         onClick={onUndo}
                         disabled={!undoState.canUndo}
-                        className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-40"
+                        className="px-2 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed"
                         title={undoState.undoLabel ? `${t('undo.undo', '復原')}: ${undoState.undoLabel} (Ctrl+Z)` : `${t('undo.undo', '復原')} (Ctrl+Z)`}
                     >
                         <Undo2 className="w-3.5 h-3.5" />
@@ -65,7 +65,7 @@ export default function DayTimelineToolbar({
                         type="button"
                         onClick={onRedo}
                         disabled={!undoState.canRedo}
-                        className="px-2 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-40"
+                        className="px-2 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed"
                         title={undoState.redoLabel ? `${t('undo.redo', '重做')}: ${undoState.redoLabel} (Ctrl+Shift+Z)` : `${t('undo.redo', '重做')} (Ctrl+Shift+Z)`}
                     >
                         <Redo2 className="w-3.5 h-3.5" />

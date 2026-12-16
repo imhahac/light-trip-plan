@@ -13,13 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 20 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**64 Suites / 267 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**436 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`，含 390px 手機地圖與無水平溢位回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次發布皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker` 全 Worker 20 模組，**0 errors / 0 warnings**）、`npm test -- --run`（**66 Suites / 276 Tests 100% 通過**）、`npm run build`（主入口 `index-*.js` ~**439 KB**）與非阻斷 Playwright E2E 煙霧測試（`e2e-smoke.yml`，含 390px 手機地圖與無水平溢位回歸鎖）。
 
 ---
 
 ## 🚀 v0.5.1 (Beta) — Gemma 4 AI 記憶與多模態 OCR、首屏瘦身、4 大智慧功能、MCP 17 工具與多租戶協作加固
 
-- **更新日期**：2026-12-07 ～ 2026-12-15
+- **更新日期**：2026-12-07 ～ 2026-12-16
 - **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
@@ -57,7 +57,11 @@
        - **智慧最佳化／路線時間演算法修復**：修復 `tspService.js` 無座標防呆與起點鎖定、`routeService.js` 逐段 `legs` 回傳、`placeDurationCascade.js` 優先採用實測轉乘／路網耗時並即時同步至時間軸路網統計；補齊 `placeItemRepo.getAll()`。
        - **PWA 發版過期 Chunk 與全白畫面 4 層自癒**：升級 `lazyWithRetry.js`（解除舊 SW、清除非票券快取並保留 `ltp-offline-pack-v1`、`?_refresh` 重載）、`main.jsx` 監聽 `vite:preloadError`、`ErrorBoundary.jsx` 新版本更新降級卡；補上 `index.html` 零依賴啟動守衛、`public/_headers` 防快取標頭與 `vite.config.js` `navigateFallbackDenylist`。
        - **批次寫入 `saveBatch` Auto-Push 閉環**：`db/index.js` 統一 `putItemsBatch()` 於交易提交後派發 `treklite:local-mutation`（遵守 `withRemoteSyncGuard` 防 Echo-Loop），一鍵套用行李範本、一鍵結清債務、景點拖曳排序／2-opt／停留重算皆即時自動同步至雲端。
-       - **旅程成員範圍隔離與孤兒舊標籤清理**：`filterItemsForTrip()` 隔離跨旅程票券／活動標籤、Banner 成員數對齊正式 `activeTrip.members`、`TripMembersModal` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員／清除標籤」。全倉自動化驗證達 **64 Suites / 267 Tests** 全綠。
+       - **旅程成員範圍隔離與孤兒舊標籤清理**：`filterItemsForTrip()` 隔離跨旅程票券／活動標籤、Banner 成員數對齊正式 `activeTrip.members`、`TripMembersModal` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員／清除標籤」。
+     - **旅遊指指通全面升級（4 語 × 68 句、三語 i18n 連動與原生離線語音發音 · 2026-12-16）**：
+       - **語料擴充與英文版**：`travelPhraseCards.js` 擴充至 **6 大實用分類、共 68 句**（打招呼 12、餐廳 12、住宿 12、交通 12、購物免稅 10、緊急求助 10），新增 **🇺🇸 English** 與全 68 句繁中／英／日三語標題、日／韓／泰羅馬拼音發音提示、泰文男／女敬語同步轉換與 4 層目的地自動選語推導。
+       - **原生離線語音朗讀 (`speechService.js`)**：支援日／韓／泰／英 4 語零成本 Web Speech 發音、1.0x / 0.75x 慢速切換、泰文男／女敬語朗讀、iOS Safari 15 秒保底計時器與缺語音包提醒。
+       - **互動體驗與三語同步 (`TaxiCardModal.jsx`)**：地址大字卡與旅遊指指通全面接入 `useI18n()` 即時跟隨 App 語系切換，新增 **⭐ 常用收藏分頁**（`STORAGE_KEYS.PHRASEBOOK_PREFS`）、全分類多語快搜、羅馬拼音開關與泰文 `♂ ครับ / ♀ ค่ะ` 切換器。全倉自動化驗證達 **66 Suites / 276 Tests** 全綠。
 
 ---
 

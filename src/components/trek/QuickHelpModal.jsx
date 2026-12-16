@@ -71,7 +71,7 @@ export default function QuickHelpModal({ isOpen, onClose }) {
                         <HelpCircle className="w-4 h-4 text-indigo-600" />
                         <span>{t('help.title', 'Light Trip Plan 快速上手指南 (離線可用)')}</span>
                     </h3>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700">
+                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                         <X className="w-4 h-4" />
                     </button>
                 </div>

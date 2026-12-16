@@ -23,6 +23,7 @@ import { toast } from 'sonner';
 import { fileRepo } from '../../../services/db';
 import { readOfflineCachedMediaUrl } from '../../../services/offline/offlinePackService';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { sanitizeSafeHref } from '../../../utils/imageSafety';
 import { useI18n } from '../../../i18n';
 
 export default function PlaceTicketDrawer({
@@ -300,16 +301,18 @@ export default function PlaceTicketDrawer({
                                         <FileText className="w-6 h-6 text-rose-500 shrink-0" />
                                         <span className="font-semibold break-all">{m.fileName}</span>
                                     </div>
-                                    <a
-                                        href={m.url}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        download={m.isPdf ? m.fileName : undefined}
-                                        className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
-                                    >
-                                        <ExternalLink className="w-4 h-4" />
-                                        <span>{t('ticketDrawer.openPdfBtn')}</span>
-                                    </a>
+                                    {sanitizeSafeHref(m.url) && (
+                                        <a
+                                            href={sanitizeSafeHref(m.url)}
+                                            target="_blank"
+                                            rel="noopener noreferrer"
+                                            download={m.isPdf ? m.fileName : undefined}
+                                            className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
+                                        >
+                                            <ExternalLink className="w-4 h-4" />
+                                            <span>{t('ticketDrawer.openPdfBtn')}</span>
+                                        </a>
+                                    )}
                                 </div>
                             )}
                         </div>

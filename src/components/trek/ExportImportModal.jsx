@@ -55,7 +55,7 @@ import { generateTripIcs, downloadIcsFile } from '../../services/export/icsExpor
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
 import { runTripHealthCheck } from '../../services/trips/tripHealthCheckService';
-import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collectionRepo } from '../../services/db';
+import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collabItemRepo, settlementLogRepo, collectionRepo } from '../../services/db';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 import { downloadDiagnosticDump } from '../../utils/diagnosticDump';
 import {
@@ -297,15 +297,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
     // ── 完整 JSON 備份匯出 ─────────────────────────────────────────────────
     const handleExportFullJson = async () => {
         try {
-            const [places, pItems, expItems, todos, journalEntries] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries, collabItems, settlementLogs] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
                     journalRepo.getByTrip(activeTrip.id).catch(() => []),
+                    collabItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    settlementLogRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], [], []];
+                : [[], [], [], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -316,6 +318,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 packingItems: pItems,
                 todos,
                 journalEntries,
+                collabItems,
+                settlementLogs,
                 tickets,
                 hotels: rawHotels,
                 activities,
@@ -616,15 +620,17 @@ export default function ExportImportModal({ isOpen, onClose }) {
         }
         setIsSyncingApi(true);
         try {
-            const [places, pItems, expItems, todos, journalEntries] = activeTrip
+            const [places, pItems, expItems, todos, journalEntries, collabItems, settlementLogs] = activeTrip
                 ? await Promise.all([
                     placeItemRepo.getByTrip(activeTrip.id).catch(() => []),
                     packingRepo.getByTrip(activeTrip.id).catch(() => []),
                     expenseRepo.getByTrip(activeTrip.id).catch(() => []),
                     todoRepo.getByTrip(activeTrip.id).catch(() => []),
                     journalRepo.getByTrip(activeTrip.id).catch(() => []),
+                    collabItemRepo.getByTrip(activeTrip.id).catch(() => []),
+                    settlementLogRepo.getByTrip(activeTrip.id).catch(() => []),
                 ])
-                : [[], [], [], [], []];
+                : [[], [], [], [], [], [], []];
 
             const payload = buildFullJsonExport({
                 trip: activeTrip,
@@ -635,6 +641,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 packingItems: pItems,
                 todos,
                 journalEntries,
+                collabItems,
+                settlementLogs,
                 tickets,
                 hotels: rawHotels,
                 activities,

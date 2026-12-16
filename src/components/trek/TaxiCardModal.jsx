@@ -415,42 +415,42 @@ export function TaxiCardModal({
                                 )}
                             </div>
                             {activePhrase?.dynamicPeople && (
-                                <div className="flex items-center gap-2 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl px-2.5 py-1">
+                                <div className="flex items-center gap-2 text-xs font-bold bg-slate-50 border border-slate-300 rounded-xl px-2.5 py-1 text-slate-800">
                                     <span>{t('taxiCard.adults')}</span>
                                     <button
                                         type="button"
                                         onClick={() => setAdults((n) => Math.max(1, n - 1))}
-                                        className="p-0.5 rounded bg-white border"
+                                        className="p-1 rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 transition"
                                         aria-label={t('taxiCard.decreaseAdults')}
                                     >
-                                        <Minus className="w-3 h-3" />
+                                        <Minus className="w-3 h-3" strokeWidth={2.5} />
                                     </button>
                                     <span className="font-mono w-4 text-center">{adults}</span>
                                     <button
                                         type="button"
                                         onClick={() => setAdults((n) => Math.min(20, n + 1))}
-                                        className="p-0.5 rounded bg-white border"
+                                        className="p-1 rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 transition"
                                         aria-label={t('taxiCard.increaseAdults')}
                                     >
-                                        <Plus className="w-3 h-3" />
+                                        <Plus className="w-3 h-3" strokeWidth={2.5} />
                                     </button>
                                     <span className="ml-1">{t('taxiCard.children')}</span>
                                     <button
                                         type="button"
                                         onClick={() => setChildrenCount((n) => Math.max(0, n - 1))}
-                                        className="p-0.5 rounded bg-white border"
+                                        className="p-1 rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 transition"
                                         aria-label={t('taxiCard.decreaseChildren')}
                                     >
-                                        <Minus className="w-3 h-3" />
+                                        <Minus className="w-3 h-3" strokeWidth={2.5} />
                                     </button>
                                     <span className="font-mono w-4 text-center">{childrenCount}</span>
                                     <button
                                         type="button"
                                         onClick={() => setChildrenCount((n) => Math.min(20, n + 1))}
-                                        className="p-0.5 rounded bg-white border"
+                                        className="p-1 rounded-md bg-white border border-slate-300 text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 transition"
                                         aria-label={t('taxiCard.increaseChildren')}
                                     >
-                                        <Plus className="w-3 h-3" />
+                                        <Plus className="w-3 h-3" strokeWidth={2.5} />
                                     </button>
                                 </div>
                             )}

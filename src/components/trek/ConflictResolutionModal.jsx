@@ -25,7 +25,7 @@ export default function ConflictResolutionModal({ conflict, onResolve, onClose, 
                         <AlertTriangle className="w-5 h-5 text-amber-500" />
                         <span>偵測到離線同步版本衝突</span>
                     </h3>
-                    <button type="button" onClick={onClose} className="text-slate-400 hover:text-slate-700">
+                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                         <X className="w-4 h-4" />
                     </button>
                 </div>

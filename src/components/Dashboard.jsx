@@ -158,11 +158,11 @@ export default function Dashboard() {
                                 className="rounded text-indigo-600"
                             />
                             <span className="font-bold text-slate-700">{w.label}</span>
-                            <button type="button" disabled={idx === 0} onClick={() => handleMoveWidget(idx, -1)} className="p-0.5 text-slate-400 hover:text-slate-800 disabled:opacity-30">
-                                <ArrowLeft className="w-3 h-3" />
+                            <button type="button" disabled={idx === 0} onClick={() => handleMoveWidget(idx, -1)} className="p-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed transition">
+                                <ArrowLeft className="w-3 h-3" strokeWidth={2.5} />
                             </button>
-                            <button type="button" disabled={idx === safeWidgets.length - 1} onClick={() => handleMoveWidget(idx, 1)} className="p-0.5 text-slate-400 hover:text-slate-800 disabled:opacity-30">
-                                <ArrowRight className="w-3 h-3" />
+                            <button type="button" disabled={idx === safeWidgets.length - 1} onClick={() => handleMoveWidget(idx, 1)} className="p-1 rounded border border-slate-300 bg-white text-slate-700 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed transition">
+                                <ArrowRight className="w-3 h-3" strokeWidth={2.5} />
                             </button>
                         </div>
                     ))}

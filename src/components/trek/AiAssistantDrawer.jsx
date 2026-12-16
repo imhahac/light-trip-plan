@@ -21,6 +21,7 @@ import { placeItemRepo, todoRepo } from '../../services/db';
 import { resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 
 /**
  * 輕量安全文字格式化（支援 **粗體**、`行內程式碼`、編號清單與項目符號，零 XSS 風險）
@@ -77,10 +78,10 @@ export default function AiAssistantDrawer() {
     const [isOpen, setIsOpen] = useState(false);
     const [provider, setProvider] = useState('workers-ai');
     const [byokKey, setByokKey] = useState(() => {
-        try { return window.localStorage.getItem('ltp_ai_assistant_byok') || ''; } catch { return ''; }
+        try { return window.localStorage.getItem(STORAGE_KEYS.AI_ASSISTANT_BYOK) || ''; } catch { return ''; }
     });
     const [privacyAccepted, setPrivacyAccepted] = useState(() => {
-        try { return window.localStorage.getItem('ltp_ai_privacy_ok') === '1'; } catch { return false; }
+        try { return window.localStorage.getItem(STORAGE_KEYS.AI_PRIVACY_OK) === '1'; } catch { return false; }
     });
     const [input, setInput] = useState('');
     const [isSending, setIsSending] = useState(false);
@@ -152,12 +153,12 @@ export default function AiAssistantDrawer() {
 
     const handleSaveByokKey = (val) => {
         setByokKey(val);
-        try { window.localStorage.setItem('ltp_ai_assistant_byok', val); } catch { /* ignore */ }
+        try { window.localStorage.setItem(STORAGE_KEYS.AI_ASSISTANT_BYOK, val); } catch { /* ignore */ }
     };
 
     const handleAcceptPrivacy = () => {
         setPrivacyAccepted(true);
-        try { window.localStorage.setItem('ltp_ai_privacy_ok', '1'); } catch { /* ignore */ }
+        try { window.localStorage.setItem(STORAGE_KEYS.AI_PRIVACY_OK, '1'); } catch { /* ignore */ }
     };
 
     const handleClearChat = () => {

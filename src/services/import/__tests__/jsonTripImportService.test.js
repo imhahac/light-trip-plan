@@ -10,6 +10,7 @@ import {
     expenseRepo,
     packingRepo,
     todoRepo,
+    collabItemRepo,
 } from '../../db';
 import {
     parseUnifiedJsonInput,
@@ -572,5 +573,39 @@ describe('jsonTripImportService - 一次性 JSON 匯入／匯出', () => {
         expect(mcpPlace).toBeDefined();
         expect(mcpPlace?.dayIndex).toBe(5);
         expect(mcpPlace?.name).toBe('越後湯澤清酒館');
+    });
+
+    it('imports and exports collabItems across devices, rebinding tripId and deduplicating on re-import', async () => {
+        const exported = buildFullJsonExport({
+            trip: { id: 'trip_device_a', title: '2026 Tokyo', startDate: '2026-12-23', endDate: '2026-12-25' },
+            collabItems: [
+                { id: 'collab_1', tripId: 'trip_device_a', kind: 'note', title: '必買伴手禮清單', content: '東京香蕉', votes: 2 },
+                { id: 'collab_2', tripId: 'trip_device_a', kind: 'link', title: '拉麵店名單', url: 'https://example.com/ramen', votes: 1 },
+            ],
+        });
+        expect(exported.collabItems).toHaveLength(2);
+
+        const parsed = parseUnifiedJsonInput(JSON.stringify(exported));
+        expect(parsed.summary.collabCount).toBe(2);
+
+        // New device creates its own local tripId when pulling from cloud
+        const { targetTripId } = await executeUnifiedJsonImport({
+            parsed,
+            activeTrip: null,
+            mode: 'merge',
+            tripTarget: 'new',
+        });
+        const saved = await collabItemRepo.getByTrip(targetTripId);
+        expect(saved).toHaveLength(2);
+        expect(saved.every((c) => c.tripId === targetTripId)).toBe(true);
+
+        // Re-importing the same payload merges cleanly without duplicates
+        await executeUnifiedJsonImport({
+            parsed,
+            activeTrip: { id: targetTripId, startDate: '2026-12-23' },
+            mode: 'merge',
+            tripTarget: 'current',
+        });
+        expect(await collabItemRepo.getByTrip(targetTripId)).toHaveLength(2);
     });
 });

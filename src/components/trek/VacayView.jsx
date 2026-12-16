@@ -24,6 +24,7 @@ import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/a
 import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useI18n } from '../../i18n';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 
 const BRUSHES = [
     { id: 'annual', labelKey: 'vacay.brushAnnual', dot: 'bg-indigo-500', activeBg: 'bg-slate-900 text-white' },
@@ -86,10 +87,10 @@ export default function VacayView() {
     const [showQuotaEdit, setShowQuotaEdit] = useState(false);
 
     const [annualQuota, setAnnualQuota] = useState(() => {
-        try { return Number(window.localStorage.getItem('ltp_vacay_quota') || 14); } catch { return 14; }
+        try { return Number(window.localStorage.getItem(STORAGE_KEYS.VACAY_QUOTA) || 14); } catch { return 14; }
     });
     const [carryOver, setCarryOver] = useState(() => {
-        try { return Number(window.localStorage.getItem('ltp_vacay_carry') || 0); } catch { return 0; }
+        try { return Number(window.localStorage.getItem(STORAGE_KEYS.VACAY_CARRY) || 0); } catch { return 0; }
     });
 
     const loadLeaves = useCallback(async () => {
@@ -150,12 +151,12 @@ export default function VacayView() {
     const updateQuota = (val) => {
         const n = Math.max(0, Number(val) || 0);
         setAnnualQuota(n);
-        try { window.localStorage.setItem('ltp_vacay_quota', String(n)); } catch { /* ignore */ }
+        try { window.localStorage.setItem(STORAGE_KEYS.VACAY_QUOTA, String(n)); } catch { /* ignore */ }
     };
     const updateCarry = (val) => {
         const n = Math.max(0, Number(val) || 0);
         setCarryOver(n);
-        try { window.localStorage.setItem('ltp_vacay_carry', String(n)); } catch { /* ignore */ }
+        try { window.localStorage.setItem(STORAGE_KEYS.VACAY_CARRY, String(n)); } catch { /* ignore */ }
     };
 
     const handleDayClick = async (dateStr) => {
@@ -252,20 +253,22 @@ export default function VacayView() {
                         <div className="flex items-center justify-between">
                             <button
                                 type="button"
+                                disabled={year <= minYear}
                                 onClick={() => setYear((y) => Math.max(minYear, y - 1))}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
+                                className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed transition"
                                 aria-label={t('vacay.prevYear')}
                             >
-                                <ChevronLeft className="w-4 h-4" />
+                                <ChevronLeft className="w-4 h-4" strokeWidth={2.5} />
                             </button>
                             <span className="text-xl font-black tracking-tight text-slate-900">{year}</span>
                             <button
                                 type="button"
+                                disabled={year >= maxYear}
                                 onClick={() => setYear((y) => Math.min(maxYear, y + 1))}
-                                className="p-1.5 rounded-lg hover:bg-slate-100 text-slate-500 transition"
+                                className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 disabled:cursor-not-allowed transition"
                                 aria-label={t('vacay.nextYear')}
                             >
-                                <ChevronRight className="w-4 h-4" />
+                                <ChevronRight className="w-4 h-4" strokeWidth={2.5} />
                             </button>
                         </div>
                         <div className="flex items-center gap-1.5">

@@ -137,7 +137,7 @@ async function fetchWithTimeout(targetUrl, init = {}, timeoutMs = UPSTREAM_TIMEO
 const ALLOWED_ITEM_TYPES = new Set([
   "tickets", "hotels", "activities", "places", "days",
   "reservations", "expenses", "packingItems", "todos", "collabItems",
-  "collections", "journalEntries", "vacayLeaves", "atlasBucket",
+  "collections", "journalEntries", "vacayLeaves", "atlasBucket", "settlementLogs",
 ]);
 
 // 有界記憶體級認證失敗頻率限制器（零 KV 寫入；僅針對帶有真實 Client IP 的請求，不汙染本機單元測試）
@@ -230,6 +230,7 @@ function summarizeIngestPayload(payload = {}) {
     journalEntries: payload?.journalEntries?.length || 0,
     vacayLeaves: payload?.vacayLeaves?.length || 0,
     atlasBucket: payload?.atlasBucket?.length || 0,
+    settlementLogs: payload?.settlementLogs?.length || 0,
   };
 }
 
@@ -494,6 +495,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     ["journalEntry", "journalEntries"],
     ["vacayLeave", "vacayLeaves"],
     ["atlasEntry", "atlasBucket"],
+    ["settlementLog", "settlementLogs"],
   ];
 
   for (const [singular, plural] of singularMappings) {
@@ -525,6 +527,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     ["journalEntries", "jrn"],
     ["vacayLeaves", "vac"],
     ["atlasBucket", "atl"],
+    ["settlementLogs", "settle"],
   ];
 
   const merged = {

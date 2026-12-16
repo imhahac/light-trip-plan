@@ -4,7 +4,7 @@
 
 ---
 
-## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、擁有者命名空間與 Pay-as-you-go 混合地圖強化 · 2026-12-07 ～ 2026-12-15
+## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、擁有者命名空間與 Pay-as-you-go 混合地圖強化 · 2026-12-07 ～ 2026-12-16
 
 - **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。
 - **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測、不同成員分組豁免、嚴格經緯度防 `(0,0)` Null Island 誤報、交通轉乘豁免與跨午夜修正）與按需 AI 修正建議。
@@ -26,7 +26,11 @@
     - **智慧最佳化與路網時間算法修復**：`tspService.js` 強化無座標防呆與起點鎖定、`routeService.js` 回傳逐段 `legs`、`placeDurationCascade.js` 優先採用實測轉乘／路網耗時（18 km/h 市區保底）並於 `useDayTimelineActions` / `DayPlanTimeline` 即時同步路網卡片；補齊 `placeItemRepo.getAll()`。
     - **PWA 發版過期 Chunk 與全白畫面 4 層自癒**：升級 `lazyWithRetry.js`（解除舊 SW ＋ 清除非票券快取並保留 `ltp-offline-pack-v1` ＋ `?_refresh` 強制重載）、`main.jsx` 攔截 `vite:preloadError`、`ErrorBoundary.jsx` 改顯友善新版本更新卡；新增 `index.html` 零依賴內建啟動守衛、`public/_headers` 防快取標頭與 `vite.config.js` `navigateFallbackDenylist`，根治 Cloudflare Pages SPA fallback 回傳 `text/html` 導致入口腳本被阻擋的全白問題。
     - **批次寫入 `saveBatch` Auto-Push 全面閉環**：`db/index.js` 抽出共用 `putItemsBatch()` 於 `tx.done` 後逐筆派發 `treklite:local-mutation`（遵守 `withRemoteSyncGuard` 零 Echo-Loop），補齊一鍵套用行李範本、一鍵結清債務、景點拖曳排序／2-opt／停留重算等 7 個 Repository 的自動雲端同步。
-    - **旅程成員範圍隔離、內外計數統一與孤兒舊標籤清理**：`memberFilter.js` 新增 `filterItemsForTrip()` 防止其他歷史旅程票券／活動汙染成員清單；`SplitPlannerView.jsx` Banner 成員數統一對齊正式 `activeTrip.members`；`TripMembersModal.jsx` ＋ `tripMemberService.js` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員（`allowMerge`）／清除標籤」。全倉自動化測試擴充至 **64 Suites / 267 Tests** 全綠。
+    - **旅程成員範圍隔離、內外計數統一與孤兒舊標籤清理**：`memberFilter.js` 新增 `filterItemsForTrip()` 防止其他歷史旅程票券／活動汙染成員清單；`SplitPlannerView.jsx` Banner 成員數統一對齊正式 `activeTrip.members`；`TripMembersModal.jsx` ＋ `tripMemberService.js` 新增未列管舊標籤偵測與一鍵「納入名單／合併至現有成員（`allowMerge`）／清除標籤」。
+- **2026-12-16（旅遊指指通 4 語 × 68 句、全站三語 i18n 連動與原生離線語音發音）**：
+  - **語料庫與分類全面擴充 (`travelPhraseCards.js`)**：由 6 句大幅擴充至 **6 大實用分類、共 68 句**（打招呼 12、餐廳 12、住宿 12、交通 12、購物免稅 10、緊急求助 10），新增 **🇺🇸 English** 成為第 4 目標語言，補齊全 68 句繁中／英／日三語母語標題、日／韓／泰羅馬拼音發音提示、泰文男／女敬語同步轉換（`formatThaiPoliteText` / `formatThaiRomaji`）與 4 層目的地自動選語推導（`detectPhraseLangFromContext`）。
+  - **原生離線語音引擎 (`speechService.js`)**：串接瀏覽器 Web Speech API（`ja-JP` / `ko-KR` / `th-TH` / `en-US`）提供零成本朗讀、正常／慢速（0.75x）語速切換、泰文男／女敬語發音、iOS Safari `onend` 15 秒保底計時器、語音清單預熱與缺語音包提醒。
+  - **大字卡視窗全面升級 (`TaxiCardModal.jsx`)**：完整接入三語 `useI18n()`（地址大字卡＋旅遊指指通隨 App 語系即時切換）、`wasOpenRef` 單次目的地自動預選（免疫背景同步重渲染）、新增 **⭐ 常用收藏分頁**（集中持久化於 `STORAGE_KEYS.PHRASEBOOK_PREFS`）、全分類多語關鍵字快搜、羅馬拼音開關與泰文 `♂ ครับ / ♀ ค่ะ` 切換器；全倉自動化測試擴充至 **66 Suites / 276 Tests** 全綠。
 
 ---
 

@@ -4,6 +4,32 @@
  */
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(jpeg|jpg|png|webp);base64,[A-Za-z0-9+/=\s]+$/i;
+const SAFE_DATA_PDF_RE = /^data:application\/pdf;base64,[A-Za-z0-9+/=\s]+$/i;
+
+/**
+ * Validate a clickable href for attachments / photos / external links.
+ * Permits only https:, http:, blob:, safe raster data URIs, and PDF data URIs.
+ * Blocks javascript:, vbscript:, data:text/html, etc.
+ * @param {string} rawUrl
+ * @returns {string}
+ */
+export function sanitizeSafeHref(rawUrl) {
+    if (!rawUrl || typeof rawUrl !== 'string') return '';
+    const trimmed = rawUrl.trim();
+    if (!trimmed) return '';
+    if (SAFE_DATA_IMAGE_RE.test(trimmed) || SAFE_DATA_PDF_RE.test(trimmed)) {
+        return trimmed;
+    }
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:' || parsed.protocol === 'blob:') {
+            return parsed.toString();
+        }
+    } catch {
+        return '';
+    }
+    return '';
+}
 
 /**
  * Validate an image URL or base64 data URI.

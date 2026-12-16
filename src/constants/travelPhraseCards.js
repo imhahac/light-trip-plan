@@ -302,7 +302,7 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             th: 'ช่วยเขียนให้หน่อยได้ไหมครับ/คะ?\n(หรือชี้ให้ดูก็ได้ครับ/ค่ะ)',
             en: 'Could you please write it down here?\n(Or point to it for me?)',
             romaji: {
-                ja: 'Koko ni kaite itadakemasu ka? (Matawa yubisasite itadakemasu ka?)',
+                ja: 'Koko ni kaite itadakemasu ka? (Matawa yubisashite itadakemasu ka?)',
                 ko: 'Yeogie jeogeo jusil su innayo? (Ttoneun garikyeo jusigesseoyo?)',
                 th: 'Chuai khian hai noi dai mai khrap/kha? (Rue chi hai du ko dai khrap/kha.)',
             },
@@ -385,7 +385,7 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             ja: '英語か中国語、または写真付きの\nメニューはありますか？',
             ko: '영어, 중국어 또는 사진이 있는\n메뉴판이 있나요?',
             th: 'มีเมนูภาษาอังกฤษ ภาษาจีน\nหรือแบบมีรูปภาพไหมครับ/คะ?',
-            en: 'Do you have an English menu,\nor a menu with photos?',
+            en: 'Do you have an English, Chinese,\nor picture menu?',
             romaji: {
                 ja: 'Eigo ka Chuugokugo, matawa shashin-tsuki no menyuu wa arimasu ka?',
                 ko: 'Yeongeo, Junggugeo ttoneun sajini inneun menyupani innayo?',
@@ -642,7 +642,7 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             titles: { 'zh-TW': '房卡不小心鎖在房間裡了', en: 'Locked my key inside the room', ja: 'ルームキーを部屋に忘れました' },
             ja: 'ルームキーを部屋の中に\n置いたまま閉めてしまいました。',
             ko: '방 안에 카드키를 두고\n문을 잠가 버렸어요.',
-            th: 'ลืมคีย์การ์ดไว้ในห้อง\nแล้วประตูล็อคครับ/ค่ะ',
+            th: 'ลืมคีย์การ์ดไว้ในห้อง\nแล้วประตูล็อกครับ/ค่ะ',
             en: 'I accidentally left my room key\ninside and got locked out.',
             romaji: {
                 ja: 'Ruumu kii wo heya no naka ni oita mama shimete shimaimashita.',
@@ -658,12 +658,12 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             titles: { 'zh-TW': '請幫我多給一條毛巾／枕頭', en: 'Extra towel / pillow please', ja: 'タオル・枕を追加できますか？' },
             ja: 'タオル（または枕）をもう1つ\nいただけますか？',
             ko: '수건(또는 베개) 하나만\n더 주실 수 있나요?',
-            th: 'ขอผ้าเช็ดตัว (หรือหมอน) เพิ่ม\nอีกหนึ่งชิ้นได้ไหมครับ/คะ?',
+            th: 'ขอผ้าเช็ดตัวเพิ่มอีก 1 ผืน (หรือหมอน 1 ใบ)\nได้ไหมครับ/คะ?',
             en: 'Could I have one extra towel\n(or pillow), please?',
             romaji: {
                 ja: 'Taoru (matawa makura) wo mou hitotsu itadakemasu ka?',
                 ko: 'Sugeon (ttoneun begae) hanaman deo jusil su innayo?',
-                th: 'Kho pha chet tua (rue mon) phoem ik nueng chin dai mai khrap/kha?',
+                th: 'Kho pha chet tua phoem ik nueng phuen (rue mon nueng bai) dai mai khrap/kha?',
             },
         },
         {
@@ -772,12 +772,12 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             titles: { 'zh-TW': '請問這班車有停靠這站嗎？', en: 'Does this train/bus stop here?', ja: 'この電車はここに止まりますか？' },
             ja: 'この電車（バス）は\nこの駅に止まりますか？',
             ko: '이 열차(버스)는\n이 역에 정차하나요?',
-            th: 'รถไฟ (รถบัส) ขบวนนี้\nจอดที่สถานีนี้ไหมครับ/คะ?',
+            th: 'รถไฟขบวนนี้ (หรือรถบัสคันนี้)\nจอดที่สถานีนี้ไหมครับ/คะ?',
             en: 'Does this train (or bus)\nstop at this station?',
             romaji: {
                 ja: 'Kono densha (basu) wa kono eki ni tomarimasu ka?',
                 ko: 'I yeolcha (beoseu)-neun i yeoge jeongchahanayo?',
-                th: 'Rotfai (rotbat) khabuan ni chot thi sathani ni mai khrap/kha?',
+                th: 'Rotfai khabuan ni (rue rotbat khan ni) chot thi sathani ni mai khrap/kha?',
             },
         },
         {
@@ -887,12 +887,12 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             titles: { 'zh-TW': '請問可以刷信用卡／交通卡嗎？', en: 'Can I pay by credit / IC card?', ja: 'カード・IC決済は使えますか？' },
             ja: 'クレジットカードやICカードは\n使えますか？',
             ko: '신용카드나 교통카드\n결제 가능한가요?',
-            th: 'จ่ายด้วยบัตรเครดิตหรือสแกนจ่าย\nได้ไหมครับ/คะ?',
+            th: 'จ่ายด้วยบัตรเครดิต บัตรโดยสาร\nหรือสแกนจ่ายได้ไหมครับ/คะ?',
             en: 'Can I pay by credit card\nor contactless / transit card?',
             romaji: {
                 ja: 'Kurejitto kaado ya IC kaado wa tsukaemasu ka?',
                 ko: 'Sinyongkadeuna gyotongkadeu gyeolje ganeunghangayo?',
-                th: 'Chai duai bat khredit rue sakaen chai dai mai khrap/kha?',
+                th: 'Chai duai bat khredit, bat doi san, rue sakaen chai dai mai khrap/kha?',
             },
         },
         {
@@ -1033,12 +1033,12 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             titles: { 'zh-TW': '請給我一個購物袋（免稅封裝）', en: 'Shopping bag / Tax-Free seal', ja: '袋をお願いします（免税包装）' },
             ja: '袋を1枚お願いします。\n（免税用の袋に分けていただけますか？）',
             ko: '쇼핑백 하나 주세요.\n(면세 포장 부탁드립니다)',
-            th: 'ขอถุงใส่ของหนึ่งใบครับ/ค่ะ',
+            th: 'ขอถุงใส่ของหนึ่งใบครับ/ค่ะ\n(ช่วยแยกใส่ถุงสำหรับสินค้า Tax-Free ด้วยนะครับ/คะ)',
             en: 'Could I have a shopping bag, please?\n(And seal the tax-free items separately?)',
             romaji: {
                 ja: 'Fukuro wo ichi-mai onegaishimasu. (Menzei-you no fukuro ni wakete itadakemasu ka?)',
                 ko: 'Syopingbaek hana juseyo. (Myeonse pojang butakdeurimnida.)',
-                th: 'Kho thung sai khong nueng bai khrap/kha.',
+                th: 'Kho thung sai khong nueng bai khrap/kha. (Chuai yaek sai thung samrap sinkha Tax-Free duai na khrap/kha.)',
             },
         },
         {
@@ -1070,7 +1070,7 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             romaji: {
                 ja: 'Menzei kauntaa wa doko ni arimasu ka?',
                 ko: 'Taekseu ripeon kaunteoga eodie innayo?',
-                th: 'Khaotoe tham Tax Refund yu thi nai khrap/kha?',
+                th: 'Khaontoe tham Tax Refund yu thi nai khrap/kha?',
             },
         },
         {
@@ -1194,13 +1194,13 @@ export function buildTravelPhraseCards({ adults = 2, children = 0 } = {}) {
             zhTitle: '我想買感冒藥／腸胃藥／止痛藥',
             titles: { 'zh-TW': '我想買感冒藥／腸胃藥／止痛藥', en: 'Need cold / stomach / pain medicine', ja: '風邪薬・胃薬・痛み止め' },
             ja: '風邪薬／胃薬／痛み止めを\n買いたいです。',
-            ko: '감기약 / 소화제 / 진통제를\n사고 싶습니다.',
-            th: 'ต้องการซื้อยาแก้หวัด / ยาแก้ท้องเสีย / ยาแก้ปวดครับ/ค่ะ',
+            ko: '감기약 / 위장약 / 진통제를\n사고 싶습니다.',
+            th: 'ต้องการซื้อยาแก้หวัด / ยาแก้ปวดท้อง / ยาแก้ปวดครับ/ค่ะ',
             en: 'I need to buy cold medicine,\nstomach medicine, or painkillers.',
             romaji: {
                 ja: 'Kazegusuri / igusuri / itamidome wo kaitai desu.',
-                ko: 'Gamgiyak / sohwaje / jintongjereul sago sipseumnida.',
-                th: 'Tongkan sue ya kae wat / ya kae thong sia / ya kae puat khrap/kha.',
+                ko: 'Gamgiyak / wijangyak / jintongjereul sago sipseumnida.',
+                th: 'Tongkan sue ya kae wat / ya kae puat thong / ya kae puat khrap/kha.',
             },
         },
         {

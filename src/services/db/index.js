@@ -118,7 +118,7 @@ export async function withRemoteSyncGuard(fn) {
     }
 }
 
-function emitLocalMutation(storeName, op, id, data = null) {
+export function emitLocalMutation(storeName, op, id, data = null) {
     if (remoteSyncDepth > 0) return;
     if (typeof window === 'undefined' || !id) return;
     try {
@@ -207,6 +207,8 @@ export const tripRepo = {
             STORES.PACKING_ITEMS,
             STORES.TODOS,
             STORES.ATTACHED_FILES,
+            STORES.FILE_TRASH,
+            STORES.SAVED_TOURS,
             STORES.JOURNAL_ENTRIES,
             STORES.VACAY_LEAVES,
         ], 'readwrite');
@@ -235,7 +237,7 @@ export const tripRepo = {
             }
         }
 
-        // 3. 級聯刪除具備 tripId 索引的其餘 9 個 Store（含結算日誌、共筆與 v5 旅途日誌）
+        // 3. 級聯刪除具備 tripId 索引的其餘 11 個 Store（含結算日誌、共筆、回收桶、GPX 軌跡與 v5 旅途日誌）
         const storesWithTripIdIndex = [
             STORES.PLACE_ITEMS,
             STORES.RESERVATIONS,
@@ -245,6 +247,8 @@ export const tripRepo = {
             STORES.PACKING_ITEMS,
             STORES.TODOS,
             STORES.ATTACHED_FILES,
+            STORES.FILE_TRASH,
+            STORES.SAVED_TOURS,
             STORES.JOURNAL_ENTRIES,
         ];
 
@@ -390,6 +394,7 @@ export const settlementLogRepo = {
     getByTrip: (tripId) => getByIndex(STORES.SETTLEMENT_LOGS, 'tripId', tripId),
     save: (entry) => putItem(STORES.SETTLEMENT_LOGS, entry),
     delete: (id) => deleteItem(STORES.SETTLEMENT_LOGS, id),
+    saveBatch: (entries) => putItemsBatch(STORES.SETTLEMENT_LOGS, entries),
 };
 
 export const fileTrashRepo = {
@@ -414,6 +419,7 @@ export const collabItemRepo = {
     getByTrip: (tripId) => getByIndex(STORES.COLLAB_ITEMS, 'tripId', tripId),
     save: (item) => putItem(STORES.COLLAB_ITEMS, item),
     delete: (id) => deleteItem(STORES.COLLAB_ITEMS, id),
+    saveBatch: (items) => putItemsBatch(STORES.COLLAB_ITEMS, items),
 };
 
 export const savedTourRepo = {
@@ -456,6 +462,7 @@ export const journalRepo = {
         createdAt: entry.createdAt || Date.now(),
         updatedAt: Date.now(),
     }),
+    saveBatch: (entries) => putItemsBatch(STORES.JOURNAL_ENTRIES, entries),
     delete: (id) => deleteItem(STORES.JOURNAL_ENTRIES, id),
 };
 

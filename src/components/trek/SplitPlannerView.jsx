@@ -53,7 +53,7 @@ import {
     useOverrideDataContext,
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
-import { placeItemRepo, collabItemRepo, savedTourRepo } from '../../services/db';
+import { placeItemRepo, collabItemRepo, savedTourRepo, withRemoteSyncGuard } from '../../services/db';
 import { pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
@@ -73,7 +73,7 @@ import { useI18n } from '../../i18n';
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const { t, lang } = useI18n();
     const { 
-        activeTrip, reservations, expenses = [], dayPlans, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
+        activeTrip, reservations, expenses = [], dayPlans, dataVersion = 0, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
     } = useTrek();
     const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
@@ -282,11 +282,13 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                 channel,
                 sinceRevision: 0,
             });
-            const remoteItems = pullRes?.data?.collabItems || [];
-            for (const item of remoteItems) {
-                if (item?.id && (!item.tripId || item.tripId === activeTrip.id)) {
-                    await collabItemRepo.save({ ...item, tripId: activeTrip.id });
-                }
+            const remoteItems = (pullRes?.data?.collabItems || [])
+                .filter((item) => item?.id)
+                .map((item) => ({ ...item, tripId: activeTrip.id }));
+            if (remoteItems.length > 0) {
+                await withRemoteSyncGuard(async () => {
+                    await collabItemRepo.saveBatch(remoteItems);
+                });
             }
             toast.success(`旅伴共筆已與雲端通道「${channel}」完成同步`);
         } catch (err) {
@@ -314,10 +316,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     };
 
     useEffect(() => {
-        if (currentSubTab === 'timeline') {
+        if (currentSubTab === 'timeline' || currentSubTab === 'reservations') {
             loadAllTripPlaces();
         }
-    }, [currentSubTab, loadAllTripPlaces]);
+    }, [currentSubTab, loadAllTripPlaces, dataVersion]);
 
     // 僅取屬於當前旅程的票券與活動，避免其他歷史旅程的成員標籤跨旅程污染可用成員清單
     const tripScopedTickets = useMemo(
@@ -694,7 +696,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 <Calendar className="w-5 h-5 text-emerald-600" />
                                 <span>套用為我的旅程範本</span>
                             </h3>
-                            <button type="button" onClick={() => setIsForkModalOpen(false)} className="p-1 text-slate-400 hover:text-slate-600">
+                            <button type="button" onClick={() => setIsForkModalOpen(false)} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
@@ -1244,7 +1246,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                     >
                         <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                             <span className="text-sm font-extrabold text-slate-800 truncate">{activeTrip.title}</span>
-                            <button type="button" onClick={() => setIsMobileActionsOpen(false)} className="p-1 text-slate-400">
+                            <button type="button" onClick={() => setIsMobileActionsOpen(false)} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>

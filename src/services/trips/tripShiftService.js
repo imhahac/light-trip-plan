@@ -6,7 +6,7 @@
  * 避免旅客重新逐筆修改數十個項目的繁瑣工作。
  */
 
-import { getDB, STORES, tripRepo, dayPlanRepo, reservationRepo, todoRepo } from '../db';
+import { getDB, STORES, tripRepo, dayPlanRepo, reservationRepo, todoRepo, emitLocalMutation } from '../db';
 import { isDateOverlap } from '../reservations/unifiedReservationService';
 
 /**
@@ -146,6 +146,18 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
 
     // 等待交易全數確認 (若任一操作失敗，IndexedDB 自動回滾全體)
     await tx.done;
+
+    // 交易提交後派發本機異動通知，讓 Auto-Push（800ms 防抖批次）自動將平移後日期同步至雲端 D1
+    emitLocalMutation(STORES.TRIPS, 'upsert', shiftedTrip.id, shiftedTrip);
+    for (const plan of shiftedPlans) {
+        emitLocalMutation(STORES.DAY_PLANS, 'upsert', plan.id, plan);
+    }
+    for (const res of shiftedReservations) {
+        emitLocalMutation(STORES.RESERVATIONS, 'upsert', res.id, res);
+    }
+    for (const todo of shiftedTodos) {
+        emitLocalMutation(STORES.TODOS, 'upsert', todo.id, todo);
+    }
 
     // ── 階段四：同步平移關聯之全域機票、住宿與活動（解決雙軌日期平移斷鏈問題）──
     let shiftedTicketsCount = 0;

@@ -204,24 +204,24 @@ export default function LiveTripCompanionView({
                             <span className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-950 text-indigo-700 dark:text-indigo-300">
                                 NOW · #{activeIdx + 1} / {places.length}
                             </span>
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                                 <button
                                     type="button"
                                     disabled={activeIdx <= 0}
                                     onClick={() => setActiveIdx((i) => Math.max(0, i - 1))}
-                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 active:scale-95 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200 dark:hover:bg-indigo-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed shadow-2xs transition"
                                     aria-label="Previous stop"
                                 >
-                                    <ChevronLeft className="w-4 h-4" />
+                                    <ChevronLeft className="w-4 h-4" strokeWidth={2.5} />
                                 </button>
                                 <button
                                     type="button"
                                     disabled={activeIdx >= places.length - 1}
                                     onClick={() => setActiveIdx((i) => Math.min(places.length - 1, i + 1))}
-                                    className="p-1.5 rounded-lg border border-slate-200 dark:border-slate-700 disabled:opacity-35 hover:bg-slate-100 dark:hover:bg-slate-800"
+                                    className="p-1.5 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 active:scale-95 dark:border-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-200 dark:hover:bg-indigo-900 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-300 dark:disabled:bg-slate-800 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed shadow-2xs transition"
                                     aria-label="Next stop"
                                 >
-                                    <ChevronRight className="w-4 h-4" />
+                                    <ChevronRight className="w-4 h-4" strokeWidth={2.5} />
                                 </button>
                             </div>
                         </div>

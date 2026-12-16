@@ -368,7 +368,9 @@ export default function DayPlaceCard({
                         onClick={() => onToggleLock(place)}
                         title={place.isLocked ? '解鎖排序' : '鎖定此位置 (最佳化時不調動)'}
                         className={`p-1.5 rounded-lg border transition ${
-                            place.isLocked ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-700' : 'text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 border-gray-200 dark:border-slate-700'
+                            place.isLocked
+                                ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-800 dark:text-amber-200 border-amber-400 dark:border-amber-600'
+                                : 'bg-slate-50/90 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 border-slate-300 dark:border-slate-600'
                         }`}
                     >
                         {place.isLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
@@ -376,27 +378,27 @@ export default function DayPlaceCard({
                     <button
                         onClick={() => onMoveOrder(idx, -1)}
                         disabled={idx === 0}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
+                        className="p-1.5 bg-slate-50/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-slate-300 dark:border-slate-600 rounded-lg disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/40 dark:disabled:text-slate-600 dark:disabled:border-slate-700 disabled:cursor-not-allowed transition"
                     >
                         <ArrowUp className="w-3.5 h-3.5" />
                     </button>
                     <button
                         onClick={() => onMoveOrder(idx, 1)}
                         disabled={idx === totalPlaces - 1}
-                        className="p-1.5 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700 rounded-lg disabled:opacity-30"
+                        className="p-1.5 bg-slate-50/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-slate-300 dark:border-slate-600 rounded-lg disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/40 dark:disabled:text-slate-600 dark:disabled:border-slate-700 disabled:cursor-not-allowed transition"
                     >
                         <ArrowDown className="w-3.5 h-3.5" />
                     </button>
                     <button
                         onClick={() => onOpenEditPlace(place)}
                         title="修改景點資訊與更換日程"
-                        className="p-1.5 text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-gray-200 dark:border-slate-700 rounded-lg transition"
+                        className="p-1.5 bg-slate-50/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:text-indigo-700 dark:hover:text-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border border-slate-300 dark:border-slate-600 rounded-lg transition"
                     >
                         <Edit2 className="w-3.5 h-3.5" />
                     </button>
                     <button
                         onClick={() => onDeletePlace(place.id)}
-                        className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 border border-gray-200 dark:border-slate-700 rounded-lg"
+                        className="p-1.5 bg-slate-50/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/40 border border-slate-300 dark:border-slate-600 rounded-lg transition"
                     >
                         <Trash2 className="w-3.5 h-3.5" />
                     </button>

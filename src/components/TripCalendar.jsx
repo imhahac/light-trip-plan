@@ -93,12 +93,12 @@ export default function TripCalendar({ trips = [], tripLabels = {} }) {
         <div className="bg-white rounded-xl shadow-sm border border-slate-100 overflow-hidden">
             <div className="flex items-center justify-between p-4 bg-slate-50 border-b border-slate-100">
                 <button onClick={prevMonth}
-                    className="px-4 py-2 hover:bg-slate-200 rounded text-slate-600 font-bold transition">
+                    className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:text-indigo-700 hover:border-indigo-300 font-bold shadow-2xs transition">
                     {t('calendar.prevMonth')}
                 </button>
                 <h3 className="text-xl font-black text-slate-800">{t('calendar.monthTitle', { year, month: monthNames[month] })}</h3>
                 <button onClick={nextMonth}
-                    className="px-4 py-2 hover:bg-slate-200 rounded text-slate-600 font-bold transition">
+                    className="px-3.5 py-2 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 rounded-lg text-slate-700 dark:text-slate-200 hover:text-indigo-700 hover:border-indigo-300 font-bold shadow-2xs transition">
                     {t('calendar.nextMonth')}
                 </button>
             </div>

@@ -35,6 +35,10 @@ export const STORAGE_KEYS = {
     PACKING_WEIGHT_ROLLUP: 'ui-packing-weight-rollup',
     PACKING_SHOW_TRASH: 'ui-packing-show-trash',
     PHRASEBOOK_PREFS: 'ltp-phrasebook-prefs',
+    VACAY_QUOTA: 'ltp_vacay_quota',
+    VACAY_CARRY: 'ltp_vacay_carry',
+    AI_ASSISTANT_BYOK: 'ltp_ai_assistant_byok',
+    AI_PRIVACY_OK: 'ltp_ai_privacy_ok',
     // ── 外部寫入 API 同步配置 ──
     API_SYNC_CONFIG: 'api-sync-config',
     API_SYNC_LAST_REVISION: 'api-sync-last-revision',

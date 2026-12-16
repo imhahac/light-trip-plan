@@ -627,14 +627,14 @@ export default function TripMembersModal({
                                             </div>
 
                                             {!isReadOnlyViewer && !isEditing && (
-                                                <div className="flex items-center gap-1 shrink-0">
+                                                <div className="flex items-center gap-1.5 shrink-0">
                                                     <button
                                                         type="button"
                                                         onClick={() => {
                                                             setEditingOldName(profile.name);
                                                             setEditingNewName(profile.name);
                                                         }}
-                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 transition"
+                                                        className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-indigo-600 hover:border-indigo-300 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 transition"
                                                         title={t('tripMembers.renameHint')}
                                                     >
                                                         <Edit2 className="w-3.5 h-3.5" />
@@ -642,7 +642,7 @@ export default function TripMembersModal({
                                                     <button
                                                         type="button"
                                                         onClick={() => handleRequestRemove(profile)}
-                                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-900/40 transition"
+                                                        className="p-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:text-rose-600 hover:border-rose-300 hover:bg-rose-50 dark:hover:bg-rose-900/40 transition"
                                                         title={t('tripMembers.removeHint')}
                                                     >
                                                         <Trash2 className="w-3.5 h-3.5" />
