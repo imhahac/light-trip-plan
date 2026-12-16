@@ -90,6 +90,9 @@ export function validateSafePublicUrl(rawUrl) {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return { safe: false, status: 400, error: "不支援的協議，僅允許 HTTP/HTTPS" };
   }
+  if (parsed.username || parsed.password) {
+    return { safe: false, status: 400, error: "禁止於網址中夾帶帳號密碼憑證" };
+  }
 
   const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   if (
@@ -110,7 +113,7 @@ export function validateSafePublicUrl(rawUrl) {
     /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname) ||
     /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(hostname) ||
     /^::ffff:/i.test(hostname) ||
-    /^(fc|fd|fe[89ab])[0-9a-f]{2}:/i.test(hostname) ||
+    /^(fc|fd|fe[89ab])[0-9a-f]{0,2}:/i.test(hostname) ||
     /^\d+$/.test(hostname) ||
     /^0x[0-9a-f]+$/i.test(hostname) ||
     /^0\d+\./.test(hostname)

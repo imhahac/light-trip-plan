@@ -92,11 +92,21 @@ async function hmacSha256Hex(secret, message) {
   return hmacSha256HexWithKey(key, message);
 }
 
+function getMediaSigningSecrets(env) {
+  const out = [];
+  const dedicated = env?.MEDIA_SIGNING_SECRET ? String(env.MEDIA_SIGNING_SECRET).trim() : "";
+  if (dedicated) out.push(dedicated);
+  for (const m of getMasterTokens(env)) {
+    if (m && !out.includes(m)) out.push(m);
+  }
+  return out;
+}
+
 async function signMediaUrl(origin, mediaId, env, ttlSeconds = MEDIA_SIGN_TTL_SECONDS) {
-  const masters = getMasterTokens(env);
-  if (!masters.length) return null;
+  const secrets = getMediaSigningSecrets(env);
+  if (!secrets.length) return null;
   const exp = Math.floor(Date.now() / 1000) + ttlSeconds;
-  const sig = await hmacSha256Hex(masters[0], `${mediaId}:${exp}`);
+  const sig = await hmacSha256Hex(secrets[0], `${mediaId}:${exp}`);
   return {
     signedUrl: `${origin}/api/v1/media/${encodeURIComponent(mediaId)}?exp=${exp}&sig=${sig}`,
     expiresAt: new Date(exp * 1000).toISOString(),
@@ -108,8 +118,8 @@ async function verifyMediaSignature(mediaId, expStr, sig, env) {
   if (!sig || !Number.isFinite(exp) || exp < Math.floor(Date.now() / 1000)) {
     return false;
   }
-  const masters = getMasterTokens(env);
-  for (const secret of masters) {
+  const secrets = getMediaSigningSecrets(env);
+  for (const secret of secrets) {
     const expected = await hmacSha256Hex(secret, `${mediaId}:${exp}`);
     if (timingSafeEqualStr(expected, String(sig))) {
       return true;
@@ -241,18 +251,28 @@ async function consumeAiDailyQuota(env, subjectId = "master", isAdmin = true) {
     const stmts = [
       env.TRIPS_DB.prepare(
         `INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, 1)
-         ON CONFLICT(usage_date) DO UPDATE SET count = count + 1`
-      ).bind(today),
+         ON CONFLICT(usage_date) DO UPDATE SET count = count + 1
+         WHERE count < ?`
+      ).bind(today, globalLimit),
     ];
     if (hasPerUserTable) {
       stmts.push(
         env.TRIPS_DB.prepare(
           `INSERT INTO ai_user_daily_usage (usage_date, subject_id, count) VALUES (?, ?, 1)
-           ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1`
-        ).bind(today, safeSubject)
+           ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1
+           WHERE count < ?`
+        ).bind(today, safeSubject, perUserLimit)
       );
     }
-    await env.TRIPS_DB.batch(stmts);
+    const batchRes = await env.TRIPS_DB.batch(stmts);
+    const globalChanged = Number(batchRes?.[0]?.meta?.changes ?? 1);
+    const userChanged = hasPerUserTable ? Number(batchRes?.[1]?.meta?.changes ?? 1) : 1;
+    if (globalChanged === 0) {
+      return { allowed: false, used: globalLimit, limit: globalLimit, remaining: 0, scope: "global" };
+    }
+    if (userChanged === 0) {
+      return { allowed: false, used: perUserLimit, limit: perUserLimit, remaining: 0, scope: "user" };
+    }
 
     const nextUser = userCur + 1;
     const nextGlobal = globalCur + 1;
@@ -265,8 +285,10 @@ async function consumeAiDailyQuota(env, subjectId = "master", isAdmin = true) {
       remaining: Math.max(0, Math.min(globalLimit - nextGlobal, perUserLimit - nextUser)),
       scope: hasPerUserTable && !isAdmin ? "user" : "global",
     };
-  } catch {
-    return { allowed: true, used: 0, limit: perUserLimit, remaining: perUserLimit, scope: "fallback" };
+  } catch (err) {
+    // P1-3：AI 配額改為 fail-closed，避免 D1 異常時無限放行付費／免費額度
+    auditLog("ai_quota_db_error", { error: err?.message || String(err) });
+    return { allowed: false, used: perUserLimit, limit: perUserLimit, remaining: 0, scope: "error" };
   }
 }
 

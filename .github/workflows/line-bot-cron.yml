@@ -11,6 +11,9 @@ on:
         required: false
         default: ''
 
+permissions:
+  contents: read
+
 jobs:
   notify:
     runs-on: ubuntu-latest
@@ -50,7 +53,7 @@ jobs:
         REPO_NAME="${{ github.repository }}"
         RUN_ID="${{ github.run_id }}"
         RUN_NUM="${{ github.run_number }}"
-        curl -v -X POST https://api.line.me/v2/bot/message/push \
+        curl -fsS -X POST https://api.line.me/v2/bot/message/push \
         -H 'Content-Type: application/json' \
         -H "Authorization: Bearer $LINE_TOKEN" \
         -d "{

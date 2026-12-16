@@ -73,11 +73,15 @@ export function splitByWeights(totalCents, weightsMap) {
  * @returns {Record<string, number>} { [userId]: netBalanceCents }
  */
 export function calculateNetBalances(expenses) {
-    const balances = {};
+    // FE-P0-7：以分（scale = 100）整數累計，同時相容整數幣別（TWD/JPY）與小數幣別（USD/EUR/GBP/THB），徹底消除逐筆 Math.round 漂移
+    const SCALE = 100;
+    const balancesScaled = {};
 
     const addBalance = (user, amount) => {
         if (!user) return;
-        balances[user] = (balances[user] || 0) + Math.round(amount);
+        const num = Number(amount);
+        if (!Number.isFinite(num)) return;
+        balancesScaled[user] = (balancesScaled[user] || 0) + Math.round(num * SCALE);
     };
 
     for (const exp of expenses) {
@@ -90,7 +94,7 @@ export function calculateNetBalances(expenses) {
             }
         } else if (exp.paidBy) {
             // 單一付款人相容
-            addBalance(exp.paidBy, exp.baseAmount || exp.amount);
+            addBalance(exp.paidBy, exp.baseAmount ?? exp.amount);
         }
 
         // 2. 分攤人 (扣份額)
@@ -101,10 +105,11 @@ export function calculateNetBalances(expenses) {
         }
     }
 
-    // 清除微小浮動零頭
-    for (const user of Object.keys(balances)) {
-        if (Math.abs(balances[user]) < 0.001) {
-            delete balances[user];
+    const balances = {};
+    for (const user of Object.keys(balancesScaled)) {
+        const val = balancesScaled[user] / SCALE;
+        if (Math.abs(val) >= 0.001) {
+            balances[user] = val;
         }
     }
 
@@ -118,10 +123,11 @@ export function calculateNetBalances(expenses) {
  * @returns {Array<{ user: string, totalPaid: number, totalShare: number, netBalance: number }>}
  */
 export function calculatePerPersonSummary(expenses = []) {
+    const SCALE = 100;
     const map = {};
     const ensure = (u) => {
         if (!u) return null;
-        if (!map[u]) map[u] = { user: u, totalPaid: 0, totalShare: 0, netBalance: 0 };
+        if (!map[u]) map[u] = { user: u, totalPaidScaled: 0, totalShareScaled: 0 };
         return map[u];
     };
 
@@ -130,25 +136,30 @@ export function calculatePerPersonSummary(expenses = []) {
         if (Array.isArray(exp.payers) && exp.payers.length > 0) {
             for (const p of exp.payers) {
                 const row = ensure(p.userId);
-                if (row) row.totalPaid += Math.round(Number(p.amount) || 0);
+                const num = Number(p.amount) || 0;
+                if (row && Number.isFinite(num)) row.totalPaidScaled += Math.round(num * SCALE);
             }
         } else if (exp.paidBy) {
             const row = ensure(exp.paidBy);
-            if (row) row.totalPaid += Math.round(Number(exp.baseAmount ?? exp.amount) || 0);
+            const num = Number(exp.baseAmount ?? exp.amount) || 0;
+            if (row && Number.isFinite(num)) row.totalPaidScaled += Math.round(num * SCALE);
         }
 
         if (exp.shares && typeof exp.shares === 'object') {
             for (const [u, shareAmt] of Object.entries(exp.shares)) {
                 const row = ensure(u);
-                if (row) row.totalShare += Math.round(Number(shareAmt) || 0);
+                const num = Number(shareAmt) || 0;
+                if (row && Number.isFinite(num)) row.totalShareScaled += Math.round(num * SCALE);
             }
         }
     }
 
     return Object.values(map)
         .map((row) => ({
-            ...row,
-            netBalance: row.totalPaid - row.totalShare,
+            user: row.user,
+            totalPaid: row.totalPaidScaled / SCALE,
+            totalShare: row.totalShareScaled / SCALE,
+            netBalance: (row.totalPaidScaled - row.totalShareScaled) / SCALE,
         }))
         .sort((a, b) => b.totalPaid - a.totalPaid);
 }

@@ -180,7 +180,23 @@ export function createAutoPushController({
                     };
                     onOutboxQueued?.(ops.length, outboxEntry);
                     onConflict?.(conflictPayload);
-                } else if (err?.status !== 401 && err?.status !== 403) {
+                } else if (err?.status === 401 || err?.status === 403) {
+                    // FE-P0-3：認證失效時保留變更於 syncOutbox 並廣播通知 UI 提示重新登入，絕不靜默丟棄
+                    const outboxEntry = await enqueueOfflineWrite({
+                        channel: syncAuth.channel,
+                        mode: 'merge',
+                        payload: opsToOutboxPayload(ops),
+                        deleteOps: extractDeleteOps(ops),
+                        baseRevision: 0,
+                        label: `認證失效待重試 (${ops.length} 筆)`,
+                    });
+                    onOutboxQueued?.(ops.length, outboxEntry);
+                    if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('treklite:sync-auth-error', {
+                            detail: { status: err.status, channel: syncAuth.channel, count: ops.length },
+                        }));
+                    }
+                } else {
                     // F-04：網路異常或 5xx → 不再靜默吞錯，自動退回 syncOutbox 待恢復連線補送
                     const outboxEntry = await enqueueOfflineWrite({
                         channel: syncAuth.channel,
@@ -406,7 +422,21 @@ export function createAutoPushController({
             if (typeof window !== 'undefined') {
                 window.removeEventListener('treklite:local-mutation', onLocalMutation);
             }
-            pendingOps.clear();
+            // FE-P0-3：若在 800ms debounce 期間切換旅程或卸載，先將未送出變更寫入 syncOutbox，防止靜默遺失
+            if (pendingOps.size > 0 && boundChannel) {
+                const leftover = Array.from(pendingOps.values());
+                pendingOps.clear();
+                enqueueOfflineWrite({
+                    channel: boundChannel,
+                    mode: 'merge',
+                    payload: opsToOutboxPayload(leftover),
+                    deleteOps: extractDeleteOps(leftover),
+                    baseRevision: 0,
+                    label: `切換前自動暫存 (${leftover.length} 筆)`,
+                }).catch(() => {});
+            } else {
+                pendingOps.clear();
+            }
         },
         applyRemoteOps,
         flushNow: flush,

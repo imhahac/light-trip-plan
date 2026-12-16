@@ -38,6 +38,7 @@ import {
     requestEmailMagicLink,
     verifyEmailMagicLink,
     logoutTeamSession,
+    deleteTeamAccount,
     listInviteCodes,
     createInviteCode,
     revokeInviteCode,
@@ -50,6 +51,8 @@ import {
 import { copyToClipboard } from '../../utils/clipboard';
 import { useI18n } from '../../i18n';
 import { useTrek } from '../../contexts/TrekContext';
+import { useAccessibleDialog } from '../common/AccessibleModal';
+import LegalComplianceModal from './LegalComplianceModal';
 
 export default function TeamAuthModal({
     isOpen,
@@ -61,6 +64,10 @@ export default function TeamAuthModal({
 }) {
     const { t } = useI18n();
     const { activeTrip, trips = [] } = useTrek();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
+    const [showLegalModal, setShowLegalModal] = useState(false);
+    const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+    const [deleteConfirmEmail, setDeleteConfirmEmail] = useState('');
     const [activeTab, setActiveTab] = useState('login'); // 'login' | 'invites' | 'members'
     const [apiUrl, setApiUrl] = useState(() => resolveTeamApiBaseUrl());
     const [inviteCode, setInviteCode] = useState('');
@@ -363,9 +370,25 @@ export default function TeamAuthModal({
         }
     };
 
+    const handleDeleteAccount = async () => {
+        if (!teamUser?.email) return;
+        setIsSubmitting(true);
+        try {
+            await deleteTeamAccount({ confirmEmail: deleteConfirmEmail, endpointUrl: apiUrl });
+            setShowDeleteConfirm(false);
+            setDeleteConfirmEmail('');
+            onTeamUserChange?.(null);
+            toast.success(t('legal.deleteAccountSuccess'));
+        } catch (err) {
+            toast.error(err.message);
+        } finally {
+            setIsSubmitting(false);
+        }
+    };
+
     return createPortal(
         <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs z-[70] flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-slate-800 dark:text-slate-100">
+            <div {...dialogProps} aria-label={t('teamAuth.title')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-xl w-full max-h-[90vh] flex flex-col shadow-2xl overflow-hidden text-slate-800 dark:text-slate-100">
                 {/* 標題列 */}
                 <div className="flex items-center justify-between px-5 py-4 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900">
                     <div className="flex items-center gap-2.5">
@@ -494,16 +517,60 @@ export default function TeamAuthModal({
                                     </span>
                                 </label>
 
-                                <div className="flex justify-end">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
                                     <button
                                         type="button"
-                                        onClick={handleLogout}
-                                        className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold flex items-center gap-1.5 transition"
+                                        onClick={() => setShowLegalModal(true)}
+                                        className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                                     >
-                                        <LogOut className="w-3.5 h-3.5" />
-                                        <span>{t('teamAuth.logout')}</span>
+                                        {t('legal.openLink')}
                                     </button>
+                                    <div className="flex items-center gap-2">
+                                        {teamUser.email && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setShowDeleteConfirm((prev) => !prev)}
+                                                className="px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-400 hover:border-rose-300 text-[11px] font-bold transition"
+                                            >
+                                                {t('legal.deleteAccountBtn')}
+                                            </button>
+                                        )}
+                                        <button
+                                            type="button"
+                                            onClick={handleLogout}
+                                            className="px-4 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold flex items-center gap-1.5 transition"
+                                        >
+                                            <LogOut className="w-3.5 h-3.5" />
+                                            <span>{t('teamAuth.logout')}</span>
+                                        </button>
+                                    </div>
                                 </div>
+
+                                {showDeleteConfirm && teamUser.email && (
+                                    <div className="rounded-xl border border-rose-300 dark:border-rose-700 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 space-y-2.5">
+                                        <p className="text-[11px] text-rose-800 dark:text-rose-200 leading-relaxed">
+                                            {t('legal.deleteAccountWarn', { email: teamUser.email })}
+                                        </p>
+                                        <div className="flex gap-2">
+                                            <input
+                                                type="email"
+                                                value={deleteConfirmEmail}
+                                                onChange={(e) => setDeleteConfirmEmail(e.target.value)}
+                                                placeholder={teamUser.email}
+                                                className="flex-1 bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-700 rounded-lg px-2.5 py-1.5 text-xs"
+                                            />
+                                            <button
+                                                type="button"
+                                                disabled={isSubmitting || deleteConfirmEmail.trim().toLowerCase() !== teamUser.email.toLowerCase()}
+                                                onClick={handleDeleteAccount}
+                                                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold disabled:opacity-50"
+                                            >
+                                                {t('legal.deleteAccountConfirmBtn')}
+                                            </button>
+                                        </div>
+                                    </div>
+                                )}
+                                <LegalComplianceModal isOpen={showLegalModal} onClose={() => setShowLegalModal(false)} />
                             </div>
                         ) : (
                             <div className="space-y-4">

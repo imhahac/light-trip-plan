@@ -216,6 +216,36 @@ async function d1ClearChannel(env, channel) {
   } catch {
     // 尚未套用 0004 migration 時安全略過
   }
+  // P1-5：多租戶完整級聯清除，防範頻道名稱重用時殘留舊成員權限、邀請碼、公開回顧與 R2 媒體
+  const cascadeDeletes = [
+    ["DELETE FROM trip_members WHERE trip_id = ?", [channel]],
+    ["DELETE FROM trip_recap_links WHERE channel = ?", [channel]],
+    ["DELETE FROM invite_codes WHERE trip_channel = ?", [channel]],
+    ["DELETE FROM ws_tickets WHERE channel = ?", [channel]],
+    ["DELETE FROM media_files WHERE channel = ?", [channel]],
+  ];
+  for (const [sql, params] of cascadeDeletes) {
+    try {
+      await env.TRIPS_DB.prepare(sql).bind(...params).run();
+    } catch {
+      // 尚未套用對應 migration 時安全略過
+    }
+  }
+  if (env.TRIP_MEDIA && typeof env.TRIP_MEDIA.list === "function" && typeof env.TRIP_MEDIA.delete === "function") {
+    try {
+      let cursor;
+      do {
+        const listed = await env.TRIP_MEDIA.list({ prefix: `media/${channel}/`, cursor });
+        const keys = (listed?.objects || []).map((o) => o.key).filter(Boolean);
+        if (keys.length > 0) {
+          await env.TRIP_MEDIA.delete(keys);
+        }
+        cursor = listed?.truncated ? listed.cursor : undefined;
+      } while (cursor);
+    } catch {
+      // 忽略 R2 清理異常，不中斷主清除流程
+    }
+  }
   // 若 KV 仍有同頻道舊鍵一併清除，避免後續懶遷移復活已刪除頻道
   if (env.SHARED_TRIPS) {
     const keysToDelete = [`api_sync:${channel}`];

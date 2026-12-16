@@ -9,6 +9,7 @@ import { X, ShieldCheck, AlertTriangle, AlertCircle, ArrowRight, Sparkles, Loade
 import { placeItemRepo, todoRepo } from '../../services/db';
 import { runTripHealthCheck, buildHealthCheckAiPrompt } from '../../services/trips/tripHealthCheckService';
 import { useI18n } from '../../i18n';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 
 export default function TripHealthCheckModal({
     isOpen,
@@ -20,6 +21,7 @@ export default function TripHealthCheckModal({
     onJumpToFix,
 }) {
     const { t } = useI18n();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const [loading, setLoading] = useState(false);
     const [report, setReport] = useState(null);
 
@@ -64,6 +66,8 @@ export default function TripHealthCheckModal({
             onClick={onClose}
         >
             <div
+                {...dialogProps}
+                aria-label={t('healthCheck.title')}
                 className="bg-white rounded-2xl shadow-2xl max-w-lg w-full max-h-[85vh] flex flex-col overflow-hidden border border-slate-200"
                 onClick={(e) => e.stopPropagation()}
             >

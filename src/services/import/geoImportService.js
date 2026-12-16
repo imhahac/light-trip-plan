@@ -122,7 +122,14 @@ export function parseKml(kmlText) {
  * @param {File | Blob} file
  * @returns {Promise<Array<{ name: string, lat: number, lng: number, desc?: string }>>}
  */
+const MAX_KMZ_COMPRESSED_BYTES = 10 * 1024 * 1024;
+const MAX_KML_DECOMPRESSED_BYTES = 20 * 1024 * 1024;
+
 export async function parseKmz(file) {
+    // P1-16：防範 KMZ Zip Bomb 記憶體耗盡 DoS
+    if (file && Number(file.size) > MAX_KMZ_COMPRESSED_BYTES) {
+        throw new Error('KMZ 檔案大小超過 10MB 上限，請先精簡地圖圖層後再匯入');
+    }
     const JSZipModule = await import('jszip');
     const JSZip = JSZipModule.default || JSZipModule;
     const zip = await JSZip.loadAsync(file);
@@ -137,7 +144,16 @@ export async function parseKmz(file) {
         throw new Error('KMZ 封裝檔案中未找到有效的 .kml 地圖資料');
     }
 
-    const kmlContent = await zip.files[kmlFileName].async('text');
+    const entry = zip.files[kmlFileName];
+    const uncompressedSize = Number(entry?._data?.uncompressedSize || 0);
+    if (uncompressedSize > MAX_KML_DECOMPRESSED_BYTES) {
+        throw new Error('KMZ 內含之 KML 解壓後超過 20MB 上限，已中止匯入');
+    }
+
+    const kmlContent = await entry.async('text');
+    if (kmlContent.length > MAX_KML_DECOMPRESSED_BYTES) {
+        throw new Error('KML 內容超過 20MB 上限，已中止匯入');
+    }
     return parseKml(kmlContent);
 }
 

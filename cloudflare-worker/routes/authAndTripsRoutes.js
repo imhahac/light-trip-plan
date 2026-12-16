@@ -143,7 +143,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
-      const turnstileCheck = await verifyTurnstileToken(request, body, env);
+      // BE-P0-2：正確傳遞 (token, remoteIp, env) 給 verifyTurnstileToken
+      const turnstileToken = request.headers.get("CF-Turnstile-Response") || body.turnstileToken || "";
+      const turnstileCheck = await verifyTurnstileToken(turnstileToken, getClientIp(request) || "", env);
       if (!turnstileCheck.ok) return json({ error: turnstileCheck.error }, turnstileCheck.status || 403);
 
       const email = String(body.email || "").trim().toLowerCase();
@@ -178,19 +180,23 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
           : "https://trip.imcloud.dev"
       ).replace(/\/+$/, "");
       const verifyUrl = `${appBase}/?magicToken=${encodeURIComponent(rawToken)}`;
+      const allowDebugToken = env.ALLOW_DEBUG_MAGIC_TOKEN === "true";
       if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
         await sendResendEmail(env, {
           to: email,
           subject: "🔐 [Light Trip Plan] 您的免密碼登入連結（15 分鐘內有效）",
           html: `<p>您好！請點擊下方連結登入 Light Trip Plan（單次有效，15 分鐘後自動失效）：</p><p><a href="${verifyUrl}">立即登入 Light Trip Plan</a></p>`,
         });
+      } else if (!allowDebugToken) {
+        // BE-P0-3：正式環境未設定 RESEND_API_KEY 時絕不可輸出 debugToken（防帳號接管）
+        return json({ error: "信件服務尚未設定，目前無法寄送免密碼登入連結 (503)" }, 503);
       }
-      auditLog("auth_magic_link_sent", { email });
+      auditLog("auth_magic_link_sent", { emailDomain: email.split("@")[1] || "" });
       return json({
         success: true,
         message: "登入連結已寄出，請檢查您的信箱（15 分鐘內有效）",
-        // 僅於未設定 RESEND_API_KEY 的測試/本地開發模式回傳 debugToken
-        ...(!env.RESEND_API_KEY ? { debugToken: rawToken } : {}),
+        // 僅於明確啟用 ALLOW_DEBUG_MAGIC_TOKEN="true" 的開發／測試環境回傳 debugToken
+        ...(allowDebugToken && !env.RESEND_API_KEY ? { debugToken: rawToken } : {}),
       });
     }
 
@@ -260,6 +266,45 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
 
     if (url.pathname === "/api/v1/auth/logout" && request.method === "POST") {
       return json({ success: true }, 200, { "Set-Cookie": buildSessionCookieHeader("", true) });
+    }
+
+    // ── Phase 3 GA 合規：GDPR 自助帳號刪除與資料抹除 (DELETE /api/v1/auth/account) ──
+    if (url.pathname === "/api/v1/auth/account" && request.method === "DELETE") {
+      if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (auth.role === "subkey" || !auth.userId) {
+        return json({ error: "僅支援登入帳號本人執行刪除帳號操作 (403)" }, 403);
+      }
+      let body = {};
+      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const confirmEmail = String(body.confirmEmail || "").trim().toLowerCase();
+      const userEmail = String(auth.email || "").trim().toLowerCase();
+      if (!confirmEmail || !userEmail || confirmEmail !== userEmail) {
+        return json({ error: "請輸入與登入帳號完全一致的 Email 以確認永久刪除帳號" }, 400);
+      }
+
+      const targetUserId = String(auth.userId);
+      const cleanupSqls = [
+        ["DELETE FROM user_global_items WHERE user_id = ?", [targetUserId]],
+        ["DELETE FROM auth_sessions WHERE user_id = ? OR email = ?", [targetUserId, userEmail]],
+        ["DELETE FROM trip_members WHERE user_id = ?", [targetUserId]],
+        ["UPDATE invite_codes SET revoked = 1 WHERE created_by = ?", [targetUserId]],
+        ["DELETE FROM users WHERE id = ?", [targetUserId]],
+      ];
+      for (const [sql, params] of cleanupSqls) {
+        try {
+          await env.TRIPS_DB.prepare(sql).bind(...params).run();
+        } catch {
+          // 忽略尚未建立之選配資料表
+        }
+      }
+      auditLog("account_deleted", { userId: targetUserId });
+      return json(
+        { success: true, deletedUserId: targetUserId },
+        200,
+        { "Set-Cookie": buildSessionCookieHeader("", true) }
+      );
     }
 
     // ── 邀請碼管理（Admin 可管理全部；已登入用戶 GET 可檢視自己建立的協作邀請碼） ──
@@ -378,7 +423,8 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       const maxUses = Math.max(1, Math.min(100, Number(body.maxUses) || 10));
       const expiresInDays = Math.max(1, Math.min(90, Number(body.expiresInDays) || 7));
       const expiresAt = new Date(Date.now() + expiresInDays * 86400000).toISOString();
-      const code = `LTP-${uuid().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+      // P1-7：升級至 128-bit 隨機邀請碼且稽核日誌僅記前綴不落明文
+      const code = `LTP-${uuid().replace(/-/g, "").toUpperCase()}`;
       const nowIso = new Date().toISOString();
       const createdBy = auth.userId || auth.keyId || "master";
 
@@ -387,7 +433,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
          VALUES (?, ?, ?, 0, ?, 0, ?, ?, ?)`
       ).bind(code, createdBy, maxUses, expiresAt, nowIso, channel, role).run();
 
-      auditLog("trip_invite_link_created", { createdBy, channel, role, code });
+      auditLog("trip_invite_link_created", { createdBy, channel, role, codePrefix: code.slice(0, 8) });
       return json(
         { success: true, invite: { code, channel, role, maxUses, usedCount: 0, expiresAt } },
         201
@@ -481,6 +527,14 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) return json({ error: auth.error }, auth.status);
+      // BE-P0-8：子金鑰存取個人全域資料必須嚴格驗證 read / write 權限
+      if (auth.role === "subkey") {
+        const requiredPerm = request.method === "GET" ? "read" : "write";
+        const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+        if (!perms.includes(requiredPerm)) {
+          return json({ error: `權限不足：子金鑰缺少 ${requiredPerm} 權限 (403)` }, 403);
+        }
+      }
       const userId = auth.userId || auth.keyId || "master";
 
       if (request.method === "GET") {
@@ -521,12 +575,16 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
             ).bind(userId, type, id, nowIso)
           );
         } else if (op.data && typeof op.data === "object") {
+          const serialized = JSON.stringify({ ...op.data, id });
+          if (new TextEncoder().encode(serialized).byteLength > 65536) {
+            return json({ error: "單筆全域項目資料超過 64KB 上限 (413)" }, 413);
+          }
           stmts.push(
             env.TRIPS_DB.prepare(
               `INSERT INTO user_global_items (user_id, item_type, item_id, version, data_json, deleted, updated_at)
                VALUES (?, ?, ?, 1, ?, 0, ?)
                ON CONFLICT(user_id, item_type, item_id) DO UPDATE SET version = version + 1, data_json = excluded.data_json, deleted = 0, updated_at = excluded.updated_at`
-            ).bind(userId, type, id, JSON.stringify({ ...op.data, id }), nowIso)
+            ).bind(userId, type, id, serialized, nowIso)
           );
         }
       }
@@ -605,7 +663,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
         return json({ error: auth.error }, auth.status);
       }
       const channel = sanitizeChannel(decodeURIComponent(liveShareMatch[1]));
-      const access = await checkTripMemberAccess(env, auth, channel, "write");
+      const access = await checkTripMemberAccess(env, auth, channel, "admin");
       if (!access.allowed) return json({ error: access.error }, access.status);
 
       let body = {};
@@ -627,6 +685,15 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, json })
       await env.TRIPS_DB.prepare(
         "UPDATE trips SET live_share_token = ?, live_share_include_costs = ?, updated_at = ? WHERE id = ?"
       ).bind(nextToken, includeCosts, new Date().toISOString(), channel).run();
+      // P1-4：停用或輪換 live_share_token 時，立即通知 TripRoomDO 斷開所有在線 viewer WebSocket
+      if ((!enabled || rotate) && env.TRIP_ROOMS) {
+        try {
+          const stub = env.TRIP_ROOMS.get(env.TRIP_ROOMS.idFromName(channel));
+          await stub.fetch("https://trip-room.internal/kick-viewers", { method: "POST" });
+        } catch {
+          // 忽略 DO 連線異常
+        }
+      }
       auditLog("live_share_updated", { channel, enabled, rotate, includeCosts: Boolean(includeCosts), keyId: auth.keyId });
       return json({ success: true, channel, enabled, includeCosts: Boolean(includeCosts), liveShareToken: nextToken });
     }

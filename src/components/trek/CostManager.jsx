@@ -56,6 +56,7 @@ import { expenseRepo, settlementLogRepo } from '../../services/db';
 import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../services/ai/byokVisionService';
 import { isDateOverlap } from '../../services/reservations/unifiedReservationService';
 import { SUPPORTED_CURRENCIES, getExchangeRate, freezeExchangeRate } from '../../services/costs/currencyService';
+import { appendSystemLinkedExpenses } from '../../services/costs/unifiedExpenseAggregator';
 import { splitEqual, splitByWeights, calculateNetBalances, calculatePerPersonSummary } from '../../services/costs/splitCalculator';
 import { calculateSettleUpReport } from '../../services/costs/settleUpService';
 import { exportExpensesToCSV } from '../../services/costs/csvExportService';
@@ -318,144 +319,16 @@ export default function CostManager() {
                 dateRange
             };
         });
-        const existingIds = new Set(list.map(e => e.id));
 
-        // 整合機票
-        scopedTickets.forEach(ticket => {
-            const id = `ticket_${ticket.id}`;
-            if (existingIds.has(id)) return;
-            const amtTWD = ticket.priceTWD || ticket.price || 0;
-            if (amtTWD <= 0) return;
-            const outboundDate = ticket.outboundDate ? ticket.outboundDate.slice(0, 10) : '';
-            const returnDate = ticket.returnDate ? ticket.returnDate.slice(0, 10) : '';
-            const dateRange = outboundDate && returnDate && outboundDate !== returnDate ? `${outboundDate} ~ ${returnDate}` : outboundDate;
-            list.push({
-                id,
-                tripId: ticket.tripId || activeTrip?.id,
-                title: `✈️ 機票: ${ticket.airline || ''} (${ticket.departRegion?.split(' ')[0] || ''} ⇄ ${ticket.returnRegion?.split(' ')[0] || ''})`,
-                category: 'ticket',
-                amount: ticket.price || amtTWD,
-                currency: ticket.currency || 'TWD',
-                rateToTripBase: ticket.exchangeRate || 1,
-                baseCurrency: 'TWD',
-                baseAmount: amtTWD,
-                paidBy: '我',
-                participants: ['我'],
-                shares: { '我': amtTWD },
-                settled: ticket.isPaid ?? true,
-                sourceLabel: '機票管理',
-                isSystemLinked: true,
-                date: outboundDate,
-                dateRange: dateRange,
-                createdAt: outboundDate ? new Date(outboundDate).getTime() : Date.now()
-            });
+        return appendSystemLinkedExpenses({
+            baseList: list,
+            scopedTickets,
+            scopedHotels,
+            scopedActivities,
+            reservations,
+            activeTripId: activeTrip?.id,
+            scope,
         });
-
-        // 整合住宿
-        scopedHotels.forEach(hotel => {
-            const id = `hotel_${hotel.id}`;
-            if (existingIds.has(id)) return;
-            const amtTWD = hotel.priceTWD || hotel.priceTotal || 0;
-            if (amtTWD <= 0) return;
-            const checkIn = hotel.checkIn ? hotel.checkIn.slice(0, 10) : '';
-            const checkOut = hotel.checkOut ? hotel.checkOut.slice(0, 10) : '';
-            const dateRange = checkIn && checkOut ? `${checkIn} ~ ${checkOut}` : checkIn;
-
-            // 精確計算實際晚數 (若原始 safeHotels 無 totalNights 屬性，以 checkOut - checkIn 計算，避免誤 fallback 為 1 晚)
-            let nights = Number(hotel.totalNights) || 0;
-            if (nights <= 0 && checkIn && checkOut) {
-                const diff = new Date(checkOut) - new Date(checkIn);
-                nights = Math.max(1, Math.round(diff / (1000 * 60 * 60 * 24)));
-            }
-            nights = nights || 1;
-
-            list.push({
-                id,
-                tripId: hotel.tripId || activeTrip?.id,
-                title: `🏨 住宿: ${hotel.name || '飯店'} (${nights}晚)`,
-                category: 'lodging',
-                amount: hotel.priceTotal || amtTWD,
-                currency: hotel.currency || 'TWD',
-                rateToTripBase: 1,
-                baseCurrency: 'TWD',
-                baseAmount: amtTWD,
-                paidBy: '我',
-                participants: ['我'],
-                shares: { '我': amtTWD },
-                settled: true,
-                sourceLabel: '飯店管理',
-                isSystemLinked: true,
-                date: checkIn,
-                dateRange: dateRange,
-                createdAt: checkIn ? new Date(checkIn).getTime() : Date.now()
-            });
-        });
-
-        // 整合活動
-        scopedActivities.forEach(act => {
-            const id = `act_${act.id}`;
-            if (existingIds.has(id)) return;
-            const amtTWD = act.priceTWD || act.cost || 0;
-            if (amtTWD <= 0) return;
-            const actStart = act.startDate ? act.startDate.slice(0, 10) : '';
-            const actEnd = act.endDate ? act.endDate.slice(0, 10) : '';
-            const dateRange = actStart && actEnd && actStart !== actEnd ? `${actStart} ~ ${actEnd}` : actStart;
-            list.push({
-                id,
-                tripId: act.tripId || activeTrip?.id,
-                title: `🎫 活動: ${act.title || '票券'}`,
-                category: 'ticket',
-                amount: act.price || amtTWD,
-                currency: act.currency || 'TWD',
-                rateToTripBase: 1,
-                baseCurrency: 'TWD',
-                baseAmount: amtTWD,
-                paidBy: '我',
-                participants: ['我'],
-                shares: { '我': amtTWD },
-                settled: true,
-                sourceLabel: '票券憑證',
-                isSystemLinked: true,
-                date: actStart,
-                dateRange: dateRange,
-                createdAt: actStart ? new Date(actStart).getTime() : Date.now()
-            });
-        });
-
-        // 整合其他通用預訂 (例如直接於預訂中心新增或匯入之憑證)
-        (reservations || []).forEach(res => {
-            if (res.source) return; // 來源已為 ticket / hotel / activity 者不重複
-            if (scope === 'trip' && res.tripId && activeTrip?.id && res.tripId !== activeTrip.id) return;
-            const id = `res_${res.id}`;
-            if (existingIds.has(id)) return;
-            const cost = Number(res.cost) || 0;
-            if (cost <= 0) return;
-            const resDate = res.startDate?.slice(0, 10) || res.flightDetails?.departureTime?.slice(0, 10) || res.accommodationDetails?.checkInDate?.slice(0, 10) || res.activityDetails?.date?.slice(0, 10) || '';
-            const resEndDate = res.endDate?.slice(0, 10) || res.accommodationDetails?.checkOutDate?.slice(0, 10) || '';
-            const dateRange = resDate && resEndDate && resDate !== resEndDate ? `${resDate} ~ ${resEndDate}` : resDate;
-            list.push({
-                id,
-                tripId: res.tripId || activeTrip?.id,
-                title: `📑 預訂: ${res.title || '項目'}`,
-                category: res.type === 'flight' ? 'ticket' : res.type === 'accommodation' ? 'lodging' : 'other',
-                amount: cost,
-                currency: res.currency || 'TWD',
-                rateToTripBase: 1,
-                baseCurrency: 'TWD',
-                baseAmount: cost,
-                paidBy: '我',
-                participants: ['我'],
-                shares: { '我': cost },
-                settled: true,
-                sourceLabel: '預訂憑證',
-                isSystemLinked: true,
-                date: resDate,
-                dateRange: dateRange,
-                createdAt: resDate ? new Date(resDate).getTime() : (res.createdAt || Date.now())
-            });
-        });
-
-        return list;
     }, [customExpenses, scopedTickets, scopedHotels, scopedActivities, reservations, activeTrip?.id, scope]);
 
     // 4.1 依使用者設定之排序規則（日期升冪/降冪、金額大到小/小到大、類別）產出明細
@@ -712,20 +585,33 @@ export default function CostManager() {
             });
         } else if (splitMode === 'ratio') {
             const weights = {};
-            participants.forEach(p => { weights[p] = Number(memberWeights[p]) || 1; });
+            for (const p of participants) {
+                const rawW = memberWeights[p];
+                const parsedW = rawW === '' || rawW === undefined ? 1 : Number(rawW);
+                if (!Number.isFinite(parsedW) || parsedW < 0) {
+                    toast.error(`成員「${p}」的分攤權重不可為負數或無效數值`);
+                    return;
+                }
+                weights[p] = parsedW;
+            }
             const rawShares = splitByWeights(scaledTotal, weights);
             Object.entries(rawShares).forEach(([p, val]) => {
                 calculatedShares[p] = scale === 1 ? val : val / scale;
             });
         } else if (splitMode === 'exact') {
             let exactSum = 0;
-            participants.forEach(p => {
+            for (const p of participants) {
+                const rawVal = Number(memberExactAmounts[p]) || 0;
+                if (!Number.isFinite(rawVal) || rawVal < 0) {
+                    toast.error(`成員「${p}」的自訂分攤金額不可為負數`);
+                    return;
+                }
                 const val = scale === 1
-                    ? Math.round(Number(memberExactAmounts[p]) || 0)
-                    : Math.round((Number(memberExactAmounts[p]) || 0) * scale) / scale;
+                    ? Math.round(rawVal)
+                    : Math.round(rawVal * scale) / scale;
                 calculatedShares[p] = val;
                 exactSum += val;
-            });
+            }
             if (Math.abs(exactSum - (scaledTotal / scale)) > (scale === 1 ? 1 : 0.02)) {
                 toast.error(`自訂分攤金額總和 ($${exactSum}) 與支出總額 ($${scaledTotal / scale}) 不符，請確認！`);
                 return;
@@ -743,10 +629,16 @@ export default function CostManager() {
                 .map(([userId, v]) => ({ userId, rawAmt: parseFloat(v) || 0 }))
                 .filter((p) => p.rawAmt > 0);
             if (rawPayers.length > 0) {
+                // P1-15：檢核多人墊付總和須與消費總額一致，並保留小數幣別精度
+                const rawPayerSum = rawPayers.reduce((s, p) => s + p.rawAmt, 0);
+                if (Math.abs(rawPayerSum - amt) > 0.02) {
+                    toast.error(`多人墊付總和 (${rawPayerSum}) 與消費總額 (${amt}) 不符，請確認！`);
+                    return;
+                }
                 const rate = frozen.rateToTripBase || 1;
                 payersList = rawPayers.map((p) => ({
                     userId: p.userId,
-                    amount: Math.round(p.rawAmt * rate),
+                    amount: scale === 1 ? Math.round(p.rawAmt * rate) : Math.round(p.rawAmt * rate * scale) / scale,
                 }));
             }
         }

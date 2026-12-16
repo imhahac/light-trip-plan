@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { placeItemRepo, dayPlanRepo, journalRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
 import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
+import { sanitizeImageUrl } from '../../utils/imageSafety';
 import {
     ALL_MEMBERS_VALUE,
     collectAvailableMembers,
@@ -485,10 +486,10 @@ export default function TripBrochureModal({
                                                             </span>
                                                         )}
                                                     </div>
-                                                    {includePhotos && (place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl) && (
+                                                    {includePhotos && sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl) && (
                                                         <div className="pl-7 pt-1">
                                                             <img
-                                                                src={place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl}
+                                                                src={sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl)}
                                                                 alt={place.name}
                                                                 className="w-28 h-20 object-cover rounded-lg border border-slate-200"
                                                             />
@@ -574,8 +575,8 @@ export default function TripBrochureModal({
                                         )}
                                         {includePhotos && Array.isArray(entry.photos) && entry.photos.length > 0 && (
                                             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 pt-1">
-                                                {entry.photos.filter((p) => p?.url).map((ph) => (
-                                                    <img key={ph.id} src={ph.url} alt={ph.caption || 'journal'} className="w-full h-28 object-cover rounded-lg border border-slate-200" />
+                                                {entry.photos.filter((p) => sanitizeImageUrl(p?.url)).map((ph) => (
+                                                    <img key={ph.id} src={sanitizeImageUrl(ph.url)} alt={ph.caption || 'journal'} className="w-full h-28 object-cover rounded-lg border border-slate-200" />
                                                 ))}
                                             </div>
                                         )}

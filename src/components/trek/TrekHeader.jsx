@@ -320,6 +320,13 @@ export default function TrekHeader() {
         if (!endpointUrl || !hasAuth || !targetChannel || !targetTripId) return;
         const localRev = getLastSyncedRevision(targetChannel);
         if (targetRev && targetRev <= localRev) return;
+        // P1-12：若本頻道尚有未送出的離線 Outbox 待同步項目，略過自動拉取以免無條件覆寫本機尚未送出的修改
+        try {
+            const pendingOutbox = await syncOutboxRepo.getPending();
+            if (Array.isArray(pendingOutbox) && pendingOutbox.some((it) => (it?.channel || '') === targetChannel)) {
+                return;
+            }
+        } catch { /* ignore */ }
         try {
             const res = await pullFromIngestApi({
                 endpointUrl,
@@ -707,14 +714,35 @@ export default function TrekHeader() {
         if (!activeConflict) return;
         setIsResolvingConflict(true);
         try {
-            const cfg = getStoredApiSyncConfig();
-            await resolveOutboxConflict({
+            // FE-P0-6 + P1-11：統一使用 resolveSyncAuthContext() 支援團隊登入與 API 金鑰，並在 keep-theirs 時確實匯入遠端版本與刷新
+            const { endpointUrl, apiToken } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
+            const resolved = await resolveOutboxConflict({
                 choice,
                 conflict: activeConflict,
-                endpointUrl: cfg.endpointUrl,
-                apiToken: cfg.apiToken,
+                endpointUrl,
+                apiToken,
             });
-            toast.success(choice === 'keep-mine' ? '已強制推送您的離線版本' : '已採用雲端最新版本');
+            if (choice === 'keep-theirs' && resolved?.remoteData && Object.keys(resolved.remoteData).length > 0) {
+                const parsed = parseUnifiedJsonInput(JSON.stringify(resolved.remoteData), { activeTrip });
+                const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
+                    parsed,
+                    activeTrip,
+                    mode: 'merge',
+                    tripTarget: activeTrip ? 'current' : 'new',
+                    dataSetters: {
+                        setTickets: ticketContext.setTickets,
+                        setTripLabels: ticketContext.setTripLabels,
+                        setTripBudgets: ticketContext.setTripBudgets,
+                        setHotels: hotelContext.setHotels,
+                        setActivities: activityContext.setActivities,
+                        setOverrides: overrideContext.setOverrides,
+                    },
+                }));
+                await refreshTrips?.(importRes.targetTripId || activeTrip?.id);
+            }
+            await refreshOutboxCount();
+            refreshKvMeta();
+            toast.success(choice === 'keep-mine' ? '已強制推送您的離線版本' : '已採用並同步雲端最新版本');
             setActiveConflict(null);
         } catch (err) {
             toast.error(`衝突解決失敗：${err.message}`);

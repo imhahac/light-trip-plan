@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { Suspense } from 'react';
 import TripTimeline from './TripTimeline';
 import TicketList from './TicketList';
 import HotelList from '../features/hotels/components/HotelList';
 import ActivityList from './ActivityList';
 import TripCalendar from './TripCalendar';
-import TripMap from './TripMap';
+import { lazyWithRetry } from '../utils/lazyWithRetry';
+
+const TripMap = lazyWithRetry(() => import('./TripMap'));
 
 import {
     useActivityDataContext,
@@ -127,13 +129,15 @@ export default function TabContent() {
 
     if (activeTab === 'map') {
         return (
-            <TripMap
-                itinerary={itineraryForMap}
-                hotels={hotelsForMap}
-                onClearSelectedTrip={handleClearSelectedTripForMap}
-                selectedHotelId={selectedHotelIdForMap}
-                selectedTripId={selectedTripIdForMap}
-            />
+            <Suspense fallback={<div className="p-8 text-center text-sm text-slate-500">載入航線地圖中...</div>}>
+                <TripMap
+                    itinerary={itineraryForMap}
+                    hotels={hotelsForMap}
+                    onClearSelectedTrip={handleClearSelectedTripForMap}
+                    selectedHotelId={selectedHotelIdForMap}
+                    selectedTripId={selectedTripIdForMap}
+                />
+            </Suspense>
         );
     }
 

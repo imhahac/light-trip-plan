@@ -542,10 +542,32 @@ export class TripRoomDO {
       });
     }
 
+    if (url.pathname === "/kick-viewers" && request.method === "POST") {
+      const sockets = this.ctx.getWebSockets();
+      let kicked = 0;
+      for (const ws of sockets) {
+        const meta = this._getSocketMeta(ws);
+        if (meta?.role === "viewer") {
+          try {
+            ws.close(4003, "Live share revoked or rotated");
+            kicked += 1;
+          } catch { /* ignore */ }
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, kicked }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
     if (url.pathname === "/connect") {
       const upgradeHeader = (request.headers.get("Upgrade") || "").toLowerCase();
       if (upgradeHeader !== "websocket") {
         return new Response("Expected Upgrade: websocket", { status: 426 });
+      }
+      // P1-14：單房最大同時連線數保護（50 連線），防範大量匿名 WebSocket 連線耗盡 DO 記憶體
+      if (this.ctx.getWebSockets().length >= 50) {
+        return new Response("Room connection limit reached", { status: 429 });
       }
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const label = (url.searchParams.get("label") || "member").slice(0, 60);
@@ -581,6 +603,8 @@ export class TripRoomDO {
   webSocketMessage(ws, message) {
     try {
       const text = typeof message === "string" ? message : "";
+      // P1-14：限制單筆 WebSocket 訊息 ≤ 4KB，防範大封包 JSON.parse CPU/記憶體 DoS
+      if (!text || text.length > 4096) return;
       if (text === "ping") {
         ws.send(JSON.stringify({ type: "pong", ts: Date.now() }));
         return;
@@ -592,11 +616,15 @@ export class TripRoomDO {
       }
       if (parsed?.type === "focus") {
         const meta = this._getSocketMeta(ws) || { channel: "default", label: "member", role: "editor" };
-        // 唯讀觀看者僅可回報 activeDay，不可宣告 editingKey 軟鎖定
+        // P1-14：唯讀觀看者不可觸發全房 _broadcastPresence 廣播放大，且編輯者每 250ms 節流
+        if (meta.role === "viewer") return;
+        const now = Date.now();
+        if (meta.lastFocusAt && now - Number(meta.lastFocusAt) < 250) return;
         const nextMeta = {
           ...meta,
           activeDay: Number.isInteger(Number(parsed.activeDay)) ? Number(parsed.activeDay) : null,
-          editingKey: meta.role === "viewer" ? null : (parsed.editingKey ? String(parsed.editingKey).slice(0, 140) : null),
+          editingKey: parsed.editingKey ? String(parsed.editingKey).slice(0, 140) : null,
+          lastFocusAt: now,
         };
         if (typeof ws.serializeAttachment === "function") {
           ws.serializeAttachment(nextMeta);
@@ -654,10 +682,7 @@ export class DailyDigestWorkflow extends WorkflowEntrypoint {
           .filter(Boolean)
           .slice(0, WORKFLOW_MAX_CHANNELS);
       }
-      if (this.env?.TRIPS_DB) {
-        const all = await d1ListChannels(this.env);
-        return all.slice(0, WORKFLOW_MAX_CHANNELS);
-      }
+      // BE-P0-4：未明確指定頻道白名單時絕不掃描全租戶頻道廣播至全域管理員信箱／LINE
       return [];
     });
 

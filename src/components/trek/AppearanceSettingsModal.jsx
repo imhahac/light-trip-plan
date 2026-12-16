@@ -7,16 +7,20 @@ import { createPortal } from 'react-dom';
 import { Sun, Moon, Monitor, Palette, Globe, X, RotateCcw } from 'lucide-react';
 import { useTheme, ACCENT_SCHEMES } from '../../contexts/ThemeContext';
 import { useI18n, SUPPORTED_LOCALES } from '../../i18n';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 
 export default function AppearanceSettingsModal({ isOpen, onClose }) {
     const { prefs, updatePrefs, resetPrefs } = useTheme();
     const { locale, setLocale, t } = useI18n();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
 
     if (!isOpen) return null;
 
     const content = (
         <div className="fixed inset-0 z-[85] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4" onClick={onClose}>
             <div
+                {...dialogProps}
+                aria-label={t('appearance.title', '外觀主題與語系設定')}
                 className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 text-slate-800 space-y-4"
                 onClick={(e) => e.stopPropagation()}
             >

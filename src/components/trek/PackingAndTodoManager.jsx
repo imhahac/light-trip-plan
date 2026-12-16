@@ -33,6 +33,7 @@ import { useTrek } from '../../contexts/TrekContext';
 import { packingRepo, todoRepo, fileRepo } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
 import { calculateBaggageAllowance } from '../../services/packing/baggageAllowanceService';
+import { sanitizeSafeHref } from '../../utils/imageSafety';
 import { uploadLargeFileToDrive } from '../../services/files/gdriveUploadService';
 import {
     uploadMediaToR2,
@@ -1021,11 +1022,11 @@ export default function PackingAndTodoManager() {
                                         </div>
 
                                         <div className="flex items-center gap-1.5 shrink-0">
-                                            {file.r2SignedUrl && (
+                                            {sanitizeSafeHref(file.r2SignedUrl) && (
                                                 <a
-                                                    href={file.r2SignedUrl}
+                                                    href={sanitizeSafeHref(file.r2SignedUrl)}
                                                     target="_blank"
-                                                    rel="noreferrer"
+                                                    rel="noopener noreferrer"
                                                     title="開啟／下載 R2 雲端檔案"
                                                     className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg transition"
                                                 >
@@ -1034,9 +1035,9 @@ export default function PackingAndTodoManager() {
                                             )}
                                             {file.gdriveFileId && (
                                                 <a
-                                                    href={`https://drive.google.com/file/d/${file.gdriveFileId}/view`}
+                                                    href={`https://drive.google.com/file/d/${encodeURIComponent(file.gdriveFileId)}/view`}
                                                     target="_blank"
-                                                    rel="noreferrer"
+                                                    rel="noopener noreferrer"
                                                     title="在 Google 雲端硬碟開啟"
                                                     className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
                                                 >

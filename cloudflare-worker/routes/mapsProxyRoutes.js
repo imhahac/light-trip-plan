@@ -203,16 +203,36 @@ async function consumeQuotaFailClosed(env, bucket) {
         };
       }
 
-      await env.TRIPS_DB.batch([
+      const [dayRes, monthRes] = await env.TRIPS_DB.batch([
         env.TRIPS_DB.prepare(
           `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
-           ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1`
-        ).bind(dayKey, bucket),
+           ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
+           WHERE count < ?`
+        ).bind(dayKey, bucket, lim.dayLimit),
         env.TRIPS_DB.prepare(
           `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
-           ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1`
-        ).bind(monthKey, bucket),
+           ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
+           WHERE count < ?`
+        ).bind(monthKey, bucket, lim.monthLimit),
       ]);
+      const dayChanged = Number(dayRes?.meta?.changes ?? 1);
+      const monthChanged = Number(monthRes?.meta?.changes ?? 1);
+      if (monthChanged === 0) {
+        return {
+          ok: false,
+          status: 429,
+          error: `本月 Google Maps 免費保護上限已達 (${lim.monthLimit}/${lim.monthLimit})，為避免 Pay-as-you-go 產生費用已暫停呼叫，下月 1 日自動重設`,
+          quota: { bucket, dayUsed, dayLimit: lim.dayLimit, monthUsed: lim.monthLimit, monthLimit: lim.monthLimit },
+        };
+      }
+      if (dayChanged === 0) {
+        return {
+          ok: false,
+          status: 429,
+          error: `今日 Google Maps 配額上限已達 (${lim.dayLimit}/${lim.dayLimit})，明日 UTC 00:00 自動重設`,
+          quota: { bucket, dayUsed: lim.dayLimit, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
+        };
+      }
       return {
         ok: true,
         quota: {
@@ -530,10 +550,10 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     );
   }
 
-  // 速率限制保護
+  // 速率限制保護（BE-P0-1：正確傳遞 (env, "API_RATE_LIMITER", rlKey) 並檢查 rl.allowed）
   const rlKey = `maps:${auth.userId || auth.keyId || getClientIp(request)}`;
-  const rlOk = await checkNativeRateLimit(env.API_RATE_LIMITER, rlKey);
-  if (!rlOk) {
+  const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", rlKey);
+  if (!rl.allowed) {
     return json({ error: "請求過於頻繁，請稍後再試 (429 Too Many Requests)" }, 429, { "Retry-After": "60" });
   }
 

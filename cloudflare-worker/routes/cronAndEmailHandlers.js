@@ -131,15 +131,16 @@ export async function handleScheduled(event, env, ctx) {
         return;
       }
 
-      // 未綁定 Workflows 時優雅回退原 Cron 同步推播（單次最多 20 頻道保護）
+      // BE-P0-4：多租戶隔離防護 — 僅針對明確設定於 CRON_NOTIFY_CHANNELS 的白名單頻道發送全域 LINE/Email 摘要，禁止未設定時全表廣播所有租戶資料
       let targetChannels = [];
       if (env.CRON_NOTIFY_CHANNELS) {
         targetChannels = String(env.CRON_NOTIFY_CHANNELS)
           .split(",")
           .map((c) => sanitizeChannel(c))
           .filter(Boolean);
-      } else if (env.TRIPS_DB) {
-        targetChannels = await d1ListChannels(env);
+      } else {
+        auditLog("cron_notify_skipped_no_allowlist", { targetDate });
+        return;
       }
 
       const batchChannels = targetChannels.slice(0, MAX_CRON_CHANNELS_PER_RUN);

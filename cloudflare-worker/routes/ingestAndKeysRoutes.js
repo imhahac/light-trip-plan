@@ -27,6 +27,7 @@ import {
   sanitizeChannel,
   mergeIngestPayload,
   verifyTurnstileToken,
+  checkNativeRateLimit,
 } from "../lib/sharedUtils.js";
 import {
   buildCsvExport,
@@ -626,19 +627,28 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
       }
 
-      // 1. 驗證 Authorization (若 Worker 配置了 SHARE_SECRET_TOKEN，採常數時間比對)
+      // BE-P0-6：強制邊緣限流保護 KV 寫入配額
+      const shareRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `share:${getClientIp(request)}`);
+      if (!shareRl.allowed) {
+        return json({ error: "分享建立過於頻繁，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+
+      // 1. 驗證 Authorization（支援 SHARE_SECRET_TOKEN、Master/Sub-Key 或登入 Cookie）
       let hasValidToken = false;
-      if (env.SHARE_SECRET_TOKEN) {
-        const token = extractAuthToken(request);
-        if (!token || !timingSafeEqualStr(token, env.SHARE_SECRET_TOKEN)) {
-          auditLog("share_auth_failed", { path: "/share" });
-          return json({ error: "未授權存取：缺少有效的分享金鑰" }, 401);
-        }
+      const rawToken = extractAuthToken(request);
+      if (env.SHARE_SECRET_TOKEN && rawToken && timingSafeEqualStr(rawToken, env.SHARE_SECRET_TOKEN)) {
         hasValidToken = true;
-      } else if (extractAuthToken(request) || extractCookie(request, "ltp_session")) {
-        // 若請求帶有有效 API Token (Master/子金鑰) 或團隊登入 HttpOnly Cookie，視為已驗證請求，可免除 Turnstile
+      } else if (rawToken || extractCookie(request, "ltp_session")) {
         const maybeAuth = await authenticateApiRequest(request, env);
         if (maybeAuth.ok) hasValidToken = true;
+      }
+      if (env.SHARE_SECRET_TOKEN && !hasValidToken) {
+        auditLog("share_auth_failed", { path: "/share" });
+        return json({ error: "未授權存取：缺少有效的分享金鑰或登入憑證" }, 401);
+      }
+      if (!hasValidToken && !env.TURNSTILE_SECRET_KEY && env.ALLOW_ANONYMOUS_SHARE !== "true") {
+        // BE-P0-6：未設定 Turnstile 且未帶有效認證憑證時 fail-closed，防範匿名 KV 寫入耗盡
+        return json({ error: "未授權存取：請先登入或啟用 Turnstile 驗證後再建立分享快照 (401)" }, 401);
       }
 
       // 2. 嚴格檢查 Content-Length 防範 DoS
@@ -690,6 +700,10 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       if (!env.SHARED_TRIPS) {
         return json({ error: "KV namespace SHARED_TRIPS 未綁定" }, 500);
       }
+      const shareReadRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `share_get:${getClientIp(request)}`);
+      if (!shareReadRl.allowed) {
+        return json({ error: "讀取分享過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       const id = url.pathname.replace("/share/", "").trim();
       if (!id || !/^[0-9a-fA-F-]{36}$/.test(id)) {
         return json({ error: "無效的分享識別碼 ID (必須為 UUID 格式)" }, 400);
@@ -703,8 +717,19 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       });
     }
 
-    // ── 功能一：短網址邊緣還原代理 (逐跳手動驗證防範 302 SSRF 繞過 + 24h Edge Cache) ──
+    // ── 功能一：短網址邊緣還原代理 (BE-P0-5：強制認證＋限流＋逐跳 SSRF 驗證) ──
     if (apiType === 'unshorten') {
+      const proxyRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `unshorten:${getClientIp(request)}`);
+      if (!proxyRl.allowed) {
+        return json({ error: "短網址還原請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      if (env.REQUIRE_PROXY_AUTH !== "false") {
+        const unshortenAuth = await authenticateApiRequest(request, env);
+        if (!unshortenAuth.ok) {
+          auditLog("proxy_auth_failed", { apiType: "unshorten", status: unshortenAuth.status });
+          return json({ error: unshortenAuth.error }, unshortenAuth.status);
+        }
+      }
       const targetUrl = url.searchParams.get('url');
       if (!targetUrl) {
         return json({ error: "缺少必要的 'url' 參數" }, 400);
@@ -773,9 +798,12 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       }
     }
 
-    // ── 功能二：航班 API 代理 (強制走 HTTPS、逾時控制與參數 URL 編碼) ──────────
-    // 若 Worker 啟用 REQUIRE_PROXY_AUTH="true"，強制驗證 API 金鑰防止第三方盜用付費額度
-    if (env.REQUIRE_PROXY_AUTH === "true") {
+    // ── 功能二：航班 API 代理 (BE-P0-5：預設 fail-closed 強制認證＋邊緣限流，防付費 API 成本炸彈) ──
+    const flightRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `flight:${getClientIp(request)}`);
+    if (!flightRl.allowed) {
+      return json({ error: "航班查詢過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+    }
+    if (env.REQUIRE_PROXY_AUTH !== "false") {
       const proxyAuth = await authenticateApiRequest(request, env);
       if (!proxyAuth.ok) {
         auditLog("proxy_auth_failed", { apiType, status: proxyAuth.status });

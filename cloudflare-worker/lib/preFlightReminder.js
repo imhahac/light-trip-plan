@@ -200,9 +200,20 @@ export async function dispatchPreFlightReminders(env, nowMs = Date.now(), deps =
   if (!env?.TRIPS_DB) {
     return { checkedChannels: 0, alertsSent: 0, deduplicated: 0 };
   }
-  const listChannelsFn = deps.listChannels || d1ListChannels;
+  // BE-P0-4：多租戶隔離防護 — 全域 LINE/Email 提醒僅限明確列於 CRON_NOTIFY_CHANNELS 白名單之頻道，嚴禁全表掃描跨租戶廣播 PNR
+  let channels = [];
+  if (typeof deps.listChannels === "function") {
+    channels = (await deps.listChannels(env)).slice(0, MAX_CRON_CHANNELS_PER_RUN);
+  } else if (env?.CRON_NOTIFY_CHANNELS) {
+    channels = String(env.CRON_NOTIFY_CHANNELS)
+      .split(",")
+      .map((c) => String(c || "").trim())
+      .filter(Boolean)
+      .slice(0, MAX_CRON_CHANNELS_PER_RUN);
+  } else {
+    return { checkedChannels: 0, alertsSent: 0, deduplicated: 0, skippedReason: "CRON_NOTIFY_CHANNELS_NOT_CONFIGURED" };
+  }
   const readChannelFn = deps.readChannel || d1ReadChannel;
-  const channels = (await listChannelsFn(env)).slice(0, MAX_CRON_CHANNELS_PER_RUN);
   let alertsSent = 0;
   let deduplicated = 0;
 

@@ -58,7 +58,9 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, ite
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
-            throw new Error(data.error || `HTTP ${res.status}`);
+            const err = new Error(data.error || `HTTP ${res.status}`);
+            err.status = res.status;
+            throw err;
         }
         latestData = data;
     }
@@ -70,6 +72,7 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, ite
             headers: {
                 'Content-Type': 'application/json',
                 Authorization: `Bearer ${apiToken}`,
+                'X-Idempotency-Key': `${item.idempotencyKey}:ops`,
             },
             body: JSON.stringify({
                 ops: deleteOps.map((d) => ({ op: 'delete', type: d.type, id: String(d.id) })),
@@ -84,19 +87,26 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, ite
                     `${base}/api/v1/ingest?channel=${channel}&type=${encodeURIComponent(d.type)}&id=${encodeURIComponent(String(d.id))}`,
                     {
                         method: 'DELETE',
-                        headers: { Authorization: `Bearer ${apiToken}` },
+                        headers: {
+                            Authorization: `Bearer ${apiToken}`,
+                            'X-Idempotency-Key': `${item.idempotencyKey}:del:${d.type}:${d.id}`,
+                        },
                     }
                 );
                 if (!delRes.ok) {
                     const errBody = await delRes.json().catch(() => ({}));
-                    throw new Error(errBody.error || `HTTP ${delRes.status}`);
+                    const err = new Error(errBody.error || `HTTP ${delRes.status}`);
+                    err.status = delRes.status;
+                    throw err;
                 }
                 const delData = await delRes.json().catch(() => ({}));
                 latestData = { ...latestData, ...delData };
             }
         } else {
             const errBody = await opsRes.json().catch(() => ({}));
-            throw new Error(errBody.error || `HTTP ${opsRes.status}`);
+            const err = new Error(errBody.error || `HTTP ${opsRes.status}`);
+            err.status = opsRes.status;
+            throw err;
         }
     }
 
@@ -106,45 +116,71 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, ite
     return latestData;
 }
 
+let activeFlushPromise = null;
+
 /**
- * Flush all pending offline writes.
+ * Flush all pending offline writes (with concurrency mutex & poison-pill 4xx isolation).
  * If remote revision > item.baseRevision, pauses and returns { conflicts: [{ item, remote }] }
  * so the UI can let the user choose Keep Mine or Keep Theirs.
  */
 export async function flushOfflineOutbox({ endpointUrl, apiToken, forceKeepMine = false }) {
     if (isEffectivelyOffline()) {
-        return { flushed: 0, conflicts: [], skippedOffline: true };
+        return { flushed: 0, conflicts: [], failed: [], skippedOffline: true };
     }
     if (!endpointUrl || !apiToken) {
-        return { flushed: 0, conflicts: [], skippedUnconfigured: true };
+        return { flushed: 0, conflicts: [], failed: [], skippedUnconfigured: true };
+    }
+    // P1-11：併發鎖，防止 online 事件與手動點擊同時重放同一批 Outbox
+    if (activeFlushPromise) {
+        return activeFlushPromise;
     }
 
-    const pending = await syncOutboxRepo.getPending();
-    pending.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    activeFlushPromise = (async () => {
+        const pending = await syncOutboxRepo.getPending();
+        pending.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
 
-    let flushed = 0;
-    const conflicts = [];
+        let flushed = 0;
+        const conflicts = [];
+        const failed = [];
+        const POISON_STATUSES = new Set([400, 413, 422]);
 
-    for (const item of pending) {
-        if (!forceKeepMine && item.baseRevision > 0) {
-            const remote = await pullFromIngestApi({
-                endpointUrl,
-                apiToken,
-                channel: item.channel,
-                sinceRevision: item.baseRevision,
-            });
-            if (remote?.hasUpdate && Number(remote.revision) > item.baseRevision) {
-                conflicts.push({ item, remote });
-                continue;
+        for (const item of pending) {
+            try {
+                if (!forceKeepMine && item.baseRevision > 0) {
+                    const remote = await pullFromIngestApi({
+                        endpointUrl,
+                        apiToken,
+                        channel: item.channel,
+                        sinceRevision: item.baseRevision,
+                    });
+                    if (remote?.hasUpdate && Number(remote.revision) > item.baseRevision) {
+                        conflicts.push({ item, remote });
+                        continue;
+                    }
+                }
+
+                await pushOutboxItemWithIdempotency({ endpointUrl, apiToken, item });
+                await syncOutboxRepo.delete(item.id);
+                flushed++;
+            } catch (err) {
+                const status = Number(err?.status) || 0;
+                if (POISON_STATUSES.has(status)) {
+                    // P1-11：單筆永久性 4xx 毒丸項目自動移出佇列並記錄失敗，避免永遠堵死後續合法變更
+                    await syncOutboxRepo.delete(item.id).catch(() => {});
+                    failed.push({ item, status, error: err?.message || `HTTP ${status}`, dropped: true });
+                    continue;
+                }
+                // 401/403 或暫時性網路／5xx 保留於佇列待下次重試，但繼續處理不讓單筆異常未捕獲
+                failed.push({ item, status, error: err?.message || 'Sync failed', dropped: false });
             }
         }
 
-        await pushOutboxItemWithIdempotency({ endpointUrl, apiToken, item });
-        await syncOutboxRepo.delete(item.id);
-        flushed++;
-    }
+        return { flushed, conflicts, failed };
+    })().finally(() => {
+        activeFlushPromise = null;
+    });
 
-    return { flushed, conflicts };
+    return activeFlushPromise;
 }
 
 /**

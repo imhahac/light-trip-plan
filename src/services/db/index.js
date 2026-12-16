@@ -155,8 +155,13 @@ async function putItem(storeName, item) {
 
 async function deleteItem(storeName, id) {
     const db = await getDB();
+    let existingTripId = null;
+    try {
+        const existing = await db.get(storeName, id);
+        if (existing?.tripId) existingTripId = String(existing.tripId);
+    } catch { /* ignore */ }
     const res = await db.delete(storeName, id);
-    emitLocalMutation(storeName, 'delete', id, null);
+    emitLocalMutation(storeName, 'delete', id, existingTripId ? { id, tripId: existingTripId } : null);
     return res;
 }
 

@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
 import { useExchangeRates } from '../hooks/useExchangeRates';
 import { useTrips } from '../hooks/useTrips';
@@ -29,21 +29,24 @@ export function DataProvider({ children }) {
     const { hotels = [], rawHotels = [], addHotel, updateHotel, deleteHotel, updateHotelCalendarIds, setHotels } = useHotels();
     const { activities = [], setActivities, addActivity, updateActivity, deleteActivity, updateActivityCalendarId } = useActivities();
 
-    // ── 機票 CRUD ─────────────────────────────────────────────────────────────
-    const handleSaveTicket = (ticket) => {
+    // ── 機票 CRUD（P2：使用 useCallback 避免 DataContext 每次 render 重建 value）──
+    const handleSaveTicket = useCallback((ticket) => {
         setTickets(prev => editingTicket ? prev.map(t => t.id === ticket.id ? ticket : t) : [...prev, ticket]);
         setEditingTicket(null);
-    };
-    const handleEditTicket = (ticket) => { setEditingTicket(ticket); window.scrollTo({ top: 0, behavior: 'smooth' }); };
-    const handleCancelEdit = () => setEditingTicket(null);
-    const handleDeleteTicket = (id) => {
+    }, [editingTicket, setTickets]);
+    const handleEditTicket = useCallback((ticket) => {
+        setEditingTicket(ticket);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+    }, []);
+    const handleCancelEdit = useCallback(() => setEditingTicket(null), []);
+    const handleDeleteTicket = useCallback((id) => {
         toast('確定要刪除這筆機票訂單嗎？', {
             description: '相關的趟次配對將會被移除。',
             action: { label: '確認刪除', onClick: () => setTickets(prev => prev.filter(t => t.id !== id)) },
             cancel: { label: '取消', onClick: () => {} },
             duration: 8000,
         });
-    };
+    }, [setTickets]);
 
     // ── 飯店 CRUD ─────────────────────────────────────────────────────────────
     const { editingItem: editingHotel, handleSave: handleSaveHotel, handleEdit: handleEditHotel, handleCancelEdit: handleCancelEditHotel, handleDelete: handleDeleteHotel, isSaving: isSavingHotel } = useEntityManager({
@@ -56,8 +59,8 @@ export function DataProvider({ children }) {
     });
 
     // ── 本地 JSON 匯出入 ──────────────────────────────────────────────────────
-    const handleExport = () => exportData(tickets, tripLabels, rawHotels, activities, tripBudgets, tripOverrides);
-    const handleImport = (e) => {
+    const handleExport = useCallback(() => exportData(tickets, tripLabels, rawHotels, activities, tripBudgets, tripOverrides), [tickets, tripLabels, rawHotels, activities, tripBudgets, tripOverrides]);
+    const handleImport = useCallback((e) => {
         importData(e.target.files[0], (data) => {
             toast(`成功讀取 ${data.newTickets.length} 筆機票、${data.newHotels.length} 筆住宿、${data.newActivities.length} 筆活動`, {
                 action: { label: '確認覆寫', onClick: () => {
@@ -73,9 +76,9 @@ export function DataProvider({ children }) {
             });
         }, (err) => toast.error('匯入失敗', { description: err.message || '檔案格式錯誤或損毀。' }));
         e.target.value = '';
-    };
+    }, [setTickets, setTripLabels, setTripBudgets, setHotels, setActivities, setOverrides]);
 
-    const handleCreateMagicLink = async () => {
+    const handleCreateMagicLink = useCallback(async () => {
         const toastId = toast.loading('正在產生 Magic Sync 同步連結...');
         try {
             const dataToShare = {
@@ -100,7 +103,7 @@ export function DataProvider({ children }) {
                 description: err.message || '請檢查網路連線或 API 設定。'
             });
         }
-    };
+    }, [tickets, tripLabels, rawHotels, activities, tripBudgets, tripOverrides]);
 
     useEffect(() => {
         const queryParams = new URLSearchParams(window.location.search);

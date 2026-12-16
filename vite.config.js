@@ -99,9 +99,26 @@ export default defineConfig({
             },
             workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg}'],
+                // P1-9：大型懶載入包（maplibre/airports/pdf/recharts/jszip）不納入初次 SW 預快取，改由下方 runtimeCaching 按需快取
+                globIgnores: [
+                    '**/assets/maplibre-*.js',
+                    '**/assets/airports-*.js',
+                    '**/assets/pdf-*.js',
+                    '**/assets/recharts-*.js',
+                    '**/assets/jszip*.js',
+                ],
                 cleanupOutdatedCaches: true,
                 navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/version\.json$/],
                 runtimeCaching: [
+                    {
+                        urlPattern: /\/assets\/.*\.(js|mjs|css)$/i,
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'ltp-lazy-assets-cache',
+                            expiration: { maxEntries: 60, maxAgeSeconds: 60 * 60 * 24 * 30 },
+                            cacheableResponse: { statuses: [200] }
+                        }
+                    },
                     {
                         urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
                         handler: 'CacheFirst',
@@ -142,7 +159,7 @@ export default defineConfig({
         }
     },
     build: {
-        target: 'es2015',
+        target: 'es2020',
         rollupOptions: {
             output: {
                 manualChunks(id) {

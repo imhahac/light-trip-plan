@@ -118,6 +118,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
       SHARED_TRIPS: kv,
       API_SECRET_TOKEN: MASTER,
       ALLOWED_ORIGINS: "https://imhahac.github.io",
+      ALLOW_DEBUG_MAGIC_TOKEN: "true",
     };
   });
 
@@ -302,7 +303,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     const sharePost = await (
       await req("/share", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${MASTER}` },
         body: { trip: { title: "Public Snapshot" } },
       })
     ).json();

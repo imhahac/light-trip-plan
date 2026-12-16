@@ -78,7 +78,17 @@ export default function AiAssistantDrawer() {
     const [isOpen, setIsOpen] = useState(false);
     const [provider, setProvider] = useState('workers-ai');
     const [byokKey, setByokKey] = useState(() => {
-        try { return window.localStorage.getItem(STORAGE_KEYS.AI_ASSISTANT_BYOK) || ''; } catch { return ''; }
+        try {
+            // FE-P0-2：改用 sessionStorage 儲存 BYOK 金鑰並主動清除舊版 localStorage 明文殘留
+            const legacy = window.localStorage.getItem(STORAGE_KEYS.AI_ASSISTANT_BYOK);
+            if (legacy) {
+                window.sessionStorage.setItem(STORAGE_KEYS.AI_ASSISTANT_BYOK, legacy);
+                window.localStorage.removeItem(STORAGE_KEYS.AI_ASSISTANT_BYOK);
+            }
+            return window.sessionStorage.getItem(STORAGE_KEYS.AI_ASSISTANT_BYOK) || '';
+        } catch {
+            return '';
+        }
     });
     const [privacyAccepted, setPrivacyAccepted] = useState(() => {
         try { return window.localStorage.getItem(STORAGE_KEYS.AI_PRIVACY_OK) === '1'; } catch { return false; }
@@ -153,7 +163,11 @@ export default function AiAssistantDrawer() {
 
     const handleSaveByokKey = (val) => {
         setByokKey(val);
-        try { window.localStorage.setItem(STORAGE_KEYS.AI_ASSISTANT_BYOK, val); } catch { /* ignore */ }
+        try {
+            window.localStorage.removeItem(STORAGE_KEYS.AI_ASSISTANT_BYOK);
+            if (val) window.sessionStorage.setItem(STORAGE_KEYS.AI_ASSISTANT_BYOK, val);
+            else window.sessionStorage.removeItem(STORAGE_KEYS.AI_ASSISTANT_BYOK);
+        } catch { /* ignore */ }
     };
 
     const handleAcceptPrivacy = () => {

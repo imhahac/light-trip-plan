@@ -46,7 +46,11 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
 
       const ticket = `wst_${uuid().replace(/-/g, "")}`;
       const expiresAt = Date.now() + WS_TICKET_TTL_MS;
-      const keyId = auth.userId || auth.keyId || "master";
+      // BE-P0-7：區分唯讀成員／唯讀子金鑰與可編輯成員，避免 viewer 誤獲 editor + editingKey 權限
+      const isReadOnlySubkey = auth.role === "subkey" && !(Array.isArray(auth.permissions) && auth.permissions.includes("write"));
+      const isMemberViewer = access.memberRole === "viewer" || isReadOnlySubkey;
+      const rawKeyId = auth.userId || auth.keyId || "master";
+      const keyId = isMemberViewer ? `viewer:1:${rawKeyId}` : rawKeyId;
       const label = auth.label || "member";
 
       if (env.TRIPS_DB) {
@@ -121,8 +125,9 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       }
 
       const channel = sanitizeChannel(ticketRow.channel);
-      const isViewer = String(ticketRow.key_id || "").startsWith("viewer:");
-      const viewerIncludeCosts = ticketRow.key_id === "viewer:1" ? "1" : "0";
+      const rawTicketKeyId = String(ticketRow.key_id || "");
+      const isViewer = rawTicketKeyId.startsWith("viewer:");
+      const viewerIncludeCosts = rawTicketKeyId === "viewer:1" || rawTicketKeyId.startsWith("viewer:1:") ? "1" : "0";
       const id = env.TRIP_ROOMS.idFromName(channel);
       const stub = env.TRIP_ROOMS.get(id);
       const connectUrl = `https://trip-room.internal/connect?channel=${encodeURIComponent(channel)}&label=${encodeURIComponent(ticketRow.label || "member")}&keyId=${encodeURIComponent(ticketRow.key_id || "master")}&role=${isViewer ? "viewer" : "editor"}&includeCosts=${isViewer ? viewerIncludeCosts : "1"}`;
@@ -343,7 +348,8 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       const urls = {};
       if (cleanIds.length > 0) {
         const masters = getMasterTokens(env);
-        if (masters.length > 0) {
+        const signingSecret = (env.MEDIA_SIGNING_SECRET && String(env.MEDIA_SIGNING_SECRET).trim()) || masters[0] || "";
+        if (signingSecret) {
           // Workers Free 優化：以單次 SQL IN (...) 取代 50 次迴圈查詢（50 -> 1 subrequest），並複用單一 HMAC CryptoKey（大幅降低 10ms CPU 消耗）
           const placeholders = cleanIds.map(() => "?").join(", ");
           let rows = [];
@@ -356,7 +362,7 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
             rows = [];
           }
           if (rows.length > 0) {
-            const hmacKey = await importHmacKey(masters[0]);
+            const hmacKey = await importHmacKey(signingSecret);
             const exp = Math.floor(Date.now() / 1000) + MEDIA_SIGN_TTL_SECONDS;
             const expiresAt = new Date(exp * 1000).toISOString();
             for (const row of rows) {

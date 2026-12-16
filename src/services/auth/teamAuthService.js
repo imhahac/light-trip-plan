@@ -237,6 +237,24 @@ export async function logoutTeamSession({ endpointUrl = '' } = {}) {
 }
 
 /**
+ * Phase 3 GA 合規：自助永久刪除帳號與個人雲端資料（需二次確認 Email）
+ */
+export async function deleteTeamAccount({ confirmEmail, endpointUrl = '' }) {
+    const base = resolveTeamApiBaseUrl(endpointUrl);
+    if (!base) throw new Error('尚未設定 Worker API 端點網址');
+    const res = await fetch(`${base}/api/v1/auth/account`, {
+        method: 'DELETE',
+        credentials: 'include',
+        headers: buildAuthHeaders({ includeJson: true }),
+        body: JSON.stringify({ confirmEmail: String(confirmEmail || '').trim().toLowerCase() }),
+    });
+    const data = await parseJsonSafe(res);
+    if (!res.ok) throw new Error(data.error || `刪除帳號失敗 (HTTP ${res.status})`);
+    clearStoredTeamSession();
+    return data;
+}
+
+/**
  * 邀請碼管理（僅 Admin / Master Token）
  */
 export async function listInviteCodes({ endpointUrl = '', adminToken = '' } = {}) {

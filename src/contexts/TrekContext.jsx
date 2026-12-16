@@ -180,6 +180,8 @@ export function TrekProvider({ children }) {
     const exitSharedView = useCallback(() => {
         const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
         window.history.replaceState({ path: cleanUrl }, '', cleanUrl);
+        // FE-P0-4：同步清空 ref，避免 refreshTrips 讀到過期 sharedTripDataRef 直接 early-return
+        sharedTripDataRef.current = null;
         setSharedTripData(null);
         refreshTrips();
         toast.info('已退出唯讀分享模式，回到本地旅程');
@@ -275,6 +277,7 @@ export function TrekProvider({ children }) {
         if (sharedTripData) {
             const cleanUrl = window.location.protocol + "//" + window.location.host + window.location.pathname;
             window.history.replaceState({ path: cleanUrl }, '', cleanUrl);
+            sharedTripDataRef.current = null;
             setSharedTripData(null);
         }
         refreshTrips(tripId);

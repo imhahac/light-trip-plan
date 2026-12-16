@@ -25,6 +25,7 @@ import { readOfflineCachedMediaUrl } from '../../../services/offline/offlinePack
 import { copyToClipboard } from '../../../utils/clipboard';
 import { sanitizeSafeHref } from '../../../utils/imageSafety';
 import { useI18n } from '../../../i18n';
+import { useAccessibleDialog } from '../../common/AccessibleModal';
 
 export default function PlaceTicketDrawer({
     isOpen,
@@ -34,6 +35,7 @@ export default function PlaceTicketDrawer({
     mediaFiles = [],
 }) {
     const { t } = useI18n();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const [copiedCode, setCopiedCode] = useState('');
     const [highContrast, setHighContrast] = useState(true);
     const [resolvedMedia, setResolvedMedia] = useState([]);
@@ -96,6 +98,11 @@ export default function PlaceTicketDrawer({
                         // 2. 優先自離線旅遊包 Cache Storage 0ms 秒開
                         const cached = await readOfflineCachedMediaUrl(localItem?.r2MediaId || key);
                         if (cached?.url) {
+                            if (cancelled) {
+                                // P1-9：非同步等待期間若抽屜已關閉，立即回收新建立的 blob URL 防記憶體洩漏
+                                try { URL.revokeObjectURL(cached.url); } catch { /* ignore */ }
+                                return;
+                            }
                             url = cached.url;
                             createdObjectUrls.push(url);
                             mimeType = cached.mimeType || mimeType;
@@ -150,6 +157,8 @@ export default function PlaceTicketDrawer({
             onClick={onClose}
         >
             <div
+                {...dialogProps}
+                aria-label={place.name}
                 className={`w-full sm:max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
                     highContrast
                         ? 'bg-white text-slate-950'

@@ -69,7 +69,7 @@ export default {
     const apiType = url.searchParams.get("api");
     const rawFlightNo = url.searchParams.get("flight");
 
-    // 嚴格 CORS 標頭控制（R-08：僅在精確命中白名單非 "*"/"null" 時才附加 Allow-Credentials，避免瀏覽器拒收）
+    // 嚴格 CORS 與 API 安全標頭控制（R-08 + P1-2：防點擊劫持、防 Referrer 洩漏 URL Token、強制 HSTS）
     const corsHeaders = {
       "Access-Control-Allow-Origin": allowedOrigin,
       ...(allowedOrigin && allowedOrigin !== "*" && allowedOrigin !== "null" ? { "Access-Control-Allow-Credentials": "true" } : {}),
@@ -77,6 +77,10 @@ export default {
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
       "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Share-Token, X-Idempotency-Key, If-Match, CF-Turnstile-Response",
       "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "DENY",
+      "Referrer-Policy": "no-referrer",
+      "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+      "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'",
       "Cache-Control": "no-store"
     };
 
@@ -154,9 +158,26 @@ export default {
         return json({ error: auth.error }, auth.status);
       }
 
+      // P1-14：先驗證速率限制與 Payload 大小上限 (512KB) 再解析 JSON，防範未限流大封包 DoS
+      const mcpRlKey = auth.userId || auth.keyId || getClientIp(request);
+      const mcpRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `mcp:${mcpRlKey}`);
+      if (!mcpRl.allowed) {
+        trackMetric(env, { event: "rate_limited", route: "/mcp", method: "POST", status: 429, subjectId: mcpRlKey });
+        return json({ error: "MCP 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      const mcpMaxBytes = 512 * 1024;
+      const declaredLen = parseInt(request.headers.get("content-length") || "0", 10);
+      if (declaredLen > mcpMaxBytes) {
+        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large (max 512KB)" } }, 413);
+      }
+
       let rpcReq;
       try {
-        rpcReq = await request.json();
+        const rawText = await request.text();
+        if (new TextEncoder().encode(rawText).byteLength > mcpMaxBytes) {
+          return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large (max 512KB)" } }, 413);
+        }
+        rpcReq = JSON.parse(rawText);
       } catch {
         return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }, 400);
       }
@@ -224,13 +245,6 @@ export default {
         searchChannelDocs: (ch, query, maxResults) => searchChannelR2Docs(env, ch, query, maxResults),
       };
 
-      const mcpRlKey = auth.userId || auth.keyId || getClientIp(request);
-      const mcpRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `mcp:${mcpRlKey}`);
-      if (!mcpRl.allowed) {
-        trackMetric(env, { event: "rate_limited", route: "/mcp", method: "POST", status: 429, subjectId: mcpRlKey });
-        return json({ error: "MCP 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
-      }
-
       const mcpOut = await handleMcpRpc(rpcReq, { auth, env, helpers });
       auditLog("mcp_rpc", { method: rpcReq?.method, tool: rpcReq?.params?.name || null, keyId: auth.keyId, status: mcpOut.status });
       return json(mcpOut.body, mcpOut.status);
@@ -256,24 +270,64 @@ export default {
     }
 
 
+    // ── Phase 3 SRE：前端錯誤遙測上報端點 (POST /api/v1/telemetry/client-error) ──
+    if (url.pathname === "/api/v1/telemetry/client-error" && request.method === "POST") {
+      const telRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `telemetry:${getClientIp(request)}`);
+      if (!telRl.allowed) {
+        return json({ error: "Too many error reports (429)" }, 429, { "Retry-After": "60" });
+      }
+      try {
+        const raw = await request.text();
+        if (raw.length > 4096) {
+          return json({ error: "Payload Too Large (max 4KB)" }, 413);
+        }
+        const body = JSON.parse(raw);
+        auditLog("client_error_reported", {
+          source: String(body?.source || "runtime").slice(0, 40),
+          message: String(body?.message || "").slice(0, 300),
+          path: String(body?.path || "/").slice(0, 120),
+        });
+        return json({ accepted: true }, 202);
+      } catch {
+        return json({ error: "Invalid JSON" }, 400);
+      }
+    }
+
     const routeCtx = { request, env, ctx, url, corsHeaders, json, apiType, rawFlightNo };
 
-    const realtimeOrMediaRes = await handleRealtimeAndMediaRoutes(routeCtx);
-    if (realtimeOrMediaRes) return realtimeOrMediaRes;
+    // P2-2：Worker 頂層錯誤邊界 — 統一攔截未預期異常（含畸形 URL URIError），附帶 CORS 標頭與 requestId 回傳安全 JSON
+    try {
+      const realtimeOrMediaRes = await handleRealtimeAndMediaRoutes(routeCtx);
+      if (realtimeOrMediaRes) return realtimeOrMediaRes;
 
-    const aiRes = await handleAiRoutes(routeCtx);
-    if (aiRes) return aiRes;
+      const aiRes = await handleAiRoutes(routeCtx);
+      if (aiRes) return aiRes;
 
-    const authOrTripsRes = await handleAuthAndTripsRoutes(routeCtx);
-    if (authOrTripsRes) return authOrTripsRes;
+      const authOrTripsRes = await handleAuthAndTripsRoutes(routeCtx);
+      if (authOrTripsRes) return authOrTripsRes;
 
-    const mapsProxyRes = await handleMapsProxyRoutes(routeCtx);
-    if (mapsProxyRes) return mapsProxyRes;
+      const mapsProxyRes = await handleMapsProxyRoutes(routeCtx);
+      if (mapsProxyRes) return mapsProxyRes;
 
-    const recapRes = await handleRecapRoutes(routeCtx);
-    if (recapRes) return recapRes;
+      const recapRes = await handleRecapRoutes(routeCtx);
+      if (recapRes) return recapRes;
 
-    return handleIngestAndKeysRoutes(routeCtx);
+      return await handleIngestAndKeysRoutes(routeCtx);
+    } catch (err) {
+      const requestId = uuid().slice(0, 12);
+      const isUriErr = err instanceof URIError;
+      auditLog("worker_unhandled_error", {
+        requestId,
+        path: url.pathname,
+        method: request.method,
+        errorName: err?.name || "Error",
+        error: String(err?.message || err || "").slice(0, 200),
+      });
+      if (isUriErr) {
+        return json({ error: "無效的網址編碼格式 (400 Bad Request)", requestId }, 400);
+      }
+      return json({ error: "伺服器發生非預期錯誤，請稍後再試 (500)", requestId }, 500);
+    }
   },
 
   async scheduled(event, env, ctx) {

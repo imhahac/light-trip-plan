@@ -146,7 +146,8 @@ export async function handleRecapRoutes({ request, env, url, json }) {
           lat: Number.isFinite(Number(p.lat)) ? Number(p.lat) : null,
           lng: Number.isFinite(Number(p.lng)) ? Number(p.lng) : null,
           category: p.category || "",
-          notes: p.notes ? String(p.notes).slice(0, 120) : "",
+          // P1-13：公開回顧預設不輸出 place.notes，避免同步過來的訂位代號／門鎖密碼等私密備註外洩
+          notes: "",
         });
       }
       rawDays.forEach((d, idx) => {
@@ -164,7 +165,7 @@ export async function handleRecapRoutes({ request, env, url, json }) {
             lat: Number.isFinite(Number(p.lat)) ? Number(p.lat) : null,
             lng: Number.isFinite(Number(p.lng)) ? Number(p.lng) : null,
             category: p.category || "",
-            notes: p.notes ? String(p.notes).slice(0, 120) : "",
+            notes: "",
           });
         });
       });
@@ -262,7 +263,7 @@ export async function handleRecapRoutes({ request, env, url, json }) {
       return json({ error: auth.error }, auth.status);
     }
     const channel = sanitizeChannel(decodeURIComponent(createMatch[1]));
-    const access = await checkTripMemberAccess(env, auth, channel, "owner");
+    const access = await checkTripMemberAccess(env, auth, channel, "admin");
     if (!access.allowed) {
       return json({ error: access.error || "僅旅程擁有者或管理員可發佈公開回顧連結" }, access.status || 403);
     }
@@ -280,7 +281,8 @@ export async function handleRecapRoutes({ request, env, url, json }) {
 
     const title = String(body.title || "").trim().slice(0, 120);
     const allowedJournalIds = safeParseIdList(body.allowedJournalIds, 200);
-    const candidateMediaIds = safeParseIdList(body.allowedMediaIds, 100);
+    // P1-13：限制上限為 90 筆，避免 (channel + 100 ids = 101) 超過 Cloudflare D1 單次查詢 100 綁定參數上限
+    const candidateMediaIds = safeParseIdList(body.allowedMediaIds, 90);
     // A-01 IDOR 校驗：僅保留確實屬於此 channel 且為 image/* 的媒體 ID
     const verifiedMediaIds = await filterWhitelistedChannelImages(env, channel, candidateMediaIds);
     const showFlightMap = body.showFlightMap !== false ? 1 : 0;
@@ -333,7 +335,7 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     }
     const channel = sanitizeChannel(decodeURIComponent(revokeMatch[1]));
     const token = revokeMatch[2];
-    const access = await checkTripMemberAccess(env, auth, channel, "owner");
+    const access = await checkTripMemberAccess(env, auth, channel, "admin");
     if (!access.allowed) {
       return json({ error: access.error || "僅旅程擁有者或管理員可撤銷公開回顧連結" }, access.status || 403);
     }

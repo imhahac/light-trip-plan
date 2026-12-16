@@ -377,7 +377,7 @@ describe('Cloudflare Worker /api/v1/ingest 認證寫入與前端同步測試', (
         try {
             const req = new Request(
                 'https://worker.example.com/?api=unshorten&url=' + encodeURIComponent('https://maps.app.goo.gl/fake'),
-                { method: 'GET' }
+                { method: 'GET', headers: { Authorization: `Bearer ${env.API_SECRET_TOKEN}` } }
             );
             const res = await worker.fetch(req, env);
             expect(res.status).toBe(403);

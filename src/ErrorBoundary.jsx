@@ -3,6 +3,7 @@ import { logger } from './utils/logger';
 import { downloadDiagnosticDump } from './utils/diagnosticDump';
 import { closeAndDeleteDB } from './services/db';
 import { isChunkLoadError, recoverFromStaleChunkError } from './utils/lazyWithRetry';
+import { reportClientError } from './services/telemetry/errorReporter';
 
 export class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -16,6 +17,7 @@ export class ErrorBoundary extends React.Component {
 
   componentDidCatch(error, errorInfo) {
     logger.error("ErrorBoundary caught an error:", error, errorInfo);
+    reportClientError(error, { source: 'ErrorBoundary', componentStack: errorInfo?.componentStack || '' });
     this.setState({ errorInfo });
   }
 
