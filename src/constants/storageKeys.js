@@ -42,4 +42,7 @@ export const STORAGE_KEYS = {
     // ── 外部寫入 API 同步配置 ──
     API_SYNC_CONFIG: 'api-sync-config',
     API_SYNC_LAST_REVISION: 'api-sync-last-revision',
+    // ── Google Calendar / Tasks 本機對應表與同步紀錄（純本機，絕不推上 D1） ──
+    GOOGLE_SYNC_MAP: 'ltp-google-sync-map',
+    GOOGLE_SYNC_HISTORY: 'ltp-google-sync-history',
 };

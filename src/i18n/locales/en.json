@@ -348,6 +348,8 @@
   "header.signInTeamAccount": "Sign in to Team Account (Google / Magic Link)",
   "header.signedInBadge": "Signed in",
   "header.syncToCalendar": "Sync to Google Calendar",
+  "header.syncToTasks": "Sync Todos to Google Tasks",
+  "header.syncHistory": "Sync History",
   "header.systemStatus": "Inspect system status",
   "header.teamAccountSection": "Team & Sync Account",
   "header.teamLoggedOut": "Signed out of Team Account",

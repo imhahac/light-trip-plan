@@ -30,6 +30,8 @@ import {
     Globe,
     Bookmark,
     Users,
+    CheckSquare,
+    History,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -103,10 +105,14 @@ export default function TrekHeader() {
         login, 
         logout, 
         isSyncing, 
+        syncHistory = [],
         handleSyncToDrive, 
         handleLoadFromDrive, 
-        handleSyncToCalendar 
+        handleSyncToCalendar,
+        handleSyncToTasks,
     } = useSyncContext();
+
+    const [showGoogleSyncHistory, setShowGoogleSyncHistory] = useState(false);
 
     const [isExportModalOpen, setIsExportModalOpen] = useState(false);
     const [isUserMenuOpen, setIsUserMenuOpen] = useState(false);
@@ -1347,10 +1353,56 @@ export default function TrekHeader() {
                                                             type="button"
                                                             onClick={() => { handleSyncToCalendar(); setIsUserMenuOpen(false); }}
                                                             disabled={isSyncing}
-                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
                                                         >
-                                                            <Calendar className="w-4 h-4 text-blue-400" /> {t('header.syncToCalendar')}
+                                                            <span className="flex items-center gap-2">
+                                                                <Calendar className="w-4 h-4 text-blue-400" /> {t('header.syncToCalendar')}
+                                                            </span>
                                                         </button>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => { handleSyncToTasks?.(); setIsUserMenuOpen(false); }}
+                                                            disabled={isSyncing}
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
+                                                        >
+                                                            <span className="flex items-center gap-2">
+                                                                <CheckSquare className="w-4 h-4 text-cyan-400" /> {t('header.syncToTasks')}
+                                                            </span>
+                                                        </button>
+                                                        {syncHistory.length > 0 && (
+                                                            <div className="mt-1 pt-1 border-t border-slate-700/60 px-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setShowGoogleSyncHistory((v) => !v)}
+                                                                    className="w-full text-left py-1 text-[11px] text-slate-400 hover:text-slate-200 flex items-center justify-between transition"
+                                                                >
+                                                                    <span className="flex items-center gap-1.5">
+                                                                        <History className="w-3 h-3" />
+                                                                        {t('header.syncHistory')} ({new Date(syncHistory[0].timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })})
+                                                                    </span>
+                                                                    <span>{showGoogleSyncHistory ? '▲' : '▼'}</span>
+                                                                </button>
+                                                                {showGoogleSyncHistory && (
+                                                                    <div className="mt-1 mb-1 space-y-1 max-h-36 overflow-y-auto pr-0.5">
+                                                                        {syncHistory.slice(0, 5).map((rec) => (
+                                                                            <div key={rec.id} className="text-[10px] rounded bg-slate-800/80 px-2 py-1 text-slate-300 border border-slate-700/60">
+                                                                                <div className="flex items-center justify-between font-semibold">
+                                                                                    <span className={rec.success ? 'text-emerald-400' : 'text-rose-400'}>
+                                                                                        {rec.target === 'tasks' ? '☑️ Tasks' : '📅 Calendar'} · {rec.success ? 'OK' : 'ERR'}
+                                                                                    </span>
+                                                                                    <span className="text-slate-500">
+                                                                                        {new Date(rec.timestamp).toLocaleDateString([], { month: 'numeric', day: 'numeric' })} {new Date(rec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                                                                    </span>
+                                                                                </div>
+                                                                                <div className="text-slate-400 mt-0.5">
+                                                                                    +{rec.created} / ↻{rec.updated + rec.recreated} / -{rec.deleted}{rec.pulledCompleted > 0 ? ` / ✓${rec.pulledCompleted}` : ''}
+                                                                                </div>
+                                                                            </div>
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 )}
                                             </div>

@@ -348,6 +348,8 @@
   "header.signInTeamAccount": "登入團隊帳號（Google / Magic Link）",
   "header.signedInBadge": "已登入",
   "header.syncToCalendar": "一鍵同步至 Google 日曆",
+  "header.syncToTasks": "同步待辦至 Google Tasks",
+  "header.syncHistory": "同步紀錄",
   "header.systemStatus": "檢視系統環境與運行狀態",
   "header.teamAccountSection": "團隊帳號與共筆",
   "header.teamLoggedOut": "已登出團隊帳號",

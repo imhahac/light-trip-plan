@@ -1,9 +1,8 @@
-name: LINE Bot Cron Job
+name: LINE Bot Cron Job (Manual Legacy Backup)
 
 on:
-  schedule:
-    # 每天早上 8 點執行 (UTC 0 點) - 調整為 0:15 以避開整點高峰
-    - cron: '15 0 * * *'
+  # 每日 08:15 自動推播已由 Cloudflare Worker 雙 Cron 排程（直讀 D1，無 7 天 OAuth Token 過期問題）接手；
+  # 此舊版 Google Drive 備援工作流僅保留手動觸發，避免每日誤報警報。
   workflow_dispatch:
     inputs:
       test_date:
@@ -13,6 +12,9 @@ on:
 
 permissions:
   contents: read
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
   notify:

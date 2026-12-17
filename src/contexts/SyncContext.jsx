@@ -14,7 +14,14 @@ export function SyncProvider({ children }) {
     const { activities, setActivities, updateActivityCalendarId } = useActivityDataContext();
     const { tripOverrides, setOverrides: setTripOverrides } = useOverrideDataContext();
 
-    const { isSyncing, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar } = useGoogleSync({
+    const {
+        isSyncing,
+        syncHistory,
+        handleSyncToDrive,
+        handleLoadFromDrive,
+        handleSyncToCalendar,
+        handleSyncToTasks,
+    } = useGoogleSync({
         accessToken, accessTokenState, getLatestAccessToken, trySilentRefresh, isTokenExpired, login, logout,
         tickets, tripLabels, setTickets, setTripLabels,
         tripBudgets, setTripBudgets,
@@ -31,7 +38,7 @@ export function SyncProvider({ children }) {
 
     const value = {
         accessToken, accessTokenState, login, logout, isTokenExpired, trySilentRefresh,
-        isSyncing, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar
+        isSyncing, syncHistory, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar, handleSyncToTasks
     };
 
     return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;

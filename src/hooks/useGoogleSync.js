@@ -21,10 +21,18 @@
  *
  * export：{ isSyncing, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar }
  */
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
-import { syncToDrive, loadFromDrive, syncToCalendar } from '../utils/googleSync';
+import {
+    syncToDrive,
+    loadFromDrive,
+    syncToCalendar,
+    syncTodosToGoogleTasks,
+    loadGoogleSyncHistory,
+    appendGoogleSyncHistory,
+} from '../utils/googleSync';
 import { createRefreshTokenManager, runSyncActionSafely } from '../utils/googleSync/guard';
+import { tripRepo, todoRepo } from '../services/db';
 
 export function useGoogleSync({
     accessToken,
@@ -52,6 +60,8 @@ export function useGoogleSync({
     setTripOverrides,
 }) {
     const [isSyncing, setIsSyncing] = useState(false);
+    const [syncHistory, setSyncHistory] = useState(() => loadGoogleSyncHistory());
+    const syncInFlightRef = useRef(false);
     const refreshTokenOnce = useMemo(
         () => createRefreshTokenManager(async () => trySilentRefresh()),
         [trySilentRefresh]
@@ -74,8 +84,12 @@ export function useGoogleSync({
         logout();
     };
 
-    // ── 高階函式：封裝 Token 檢查與 Refresh 重試邏輯 ───────────────────
+    // ── 高階函式：封裝 Token 檢查、防重入鎖與 Refresh 重試邏輯 ──────────
     const withAuthGuard = async (actionFn, loadMsg) => {
+        if (syncInFlightRef.current) {
+            toast.info('正在進行 Google 同步，請稍候完成…');
+            return null;
+        }
         if (!getCurrentToken()) {
             toast.error('請先登入 Google', {
                 ...(login ? { action: { label: '立即登入', onClick: () => login() } } : {}),
@@ -91,21 +105,25 @@ export function useGoogleSync({
             }
         }
 
+        syncInFlightRef.current = true;
         setIsSyncing(true);
         const toastId = toast.loading(loadMsg);
-        let res = await runSyncActionSafely(actionFn, getCurrentToken());
-        setIsSyncing(false);
+        let res;
+        try {
+            res = await runSyncActionSafely(actionFn, getCurrentToken());
 
-        if (!res.success && res.expired) {
-            const ok = await refreshTokenOnce();
-            if (ok) {
-                setIsSyncing(true);
-                res = await runSyncActionSafely(actionFn, getCurrentToken());
-                setIsSyncing(false);
-            } else {
-                notifyExpiredAndPromptRelogin(toastId);
-                return null;
+            if (!res.success && res.expired) {
+                const ok = await refreshTokenOnce();
+                if (ok) {
+                    res = await runSyncActionSafely(actionFn, getCurrentToken());
+                } else {
+                    notifyExpiredAndPromptRelogin(toastId);
+                    return null;
+                }
             }
+        } finally {
+            syncInFlightRef.current = false;
+            setIsSyncing(false);
         }
 
         return { res, toastId };
@@ -173,44 +191,68 @@ export function useGoogleSync({
         }
     };
 
-    // ── 同步到 Google Calendar ────────────────────────────────────────────
+    // ── 同步到 Google Calendar（含航班、住宿、活動與未完成待辦） ──────────
     const handleSyncToCalendar = async () => {
+        const [allTrips, allTodos] = await Promise.all([
+            tripRepo.getAll().catch(() => []),
+            todoRepo.getAll().catch(() => []),
+        ]);
         const guard = await withAuthGuard(
-            (token) => syncToCalendar(segments, hotels, activities, token),
+            (token) => syncToCalendar(segments, hotels, activities, token, {
+                todos: allTodos,
+                trips: allTrips,
+                syncTodos: true,
+            }),
             '正在同步至 Google Calendar…'
         );
         if (!guard) return;
         const { res, toastId } = guard;
 
+        setSyncHistory(appendGoogleSyncHistory({
+            target: 'calendar',
+            success: Boolean(res.success),
+            created: res.created || 0,
+            updated: res.updated || 0,
+            recreated: res.recreated || 0,
+            unchanged: res.unchanged || 0,
+            deleted: res.deletedCount || 0,
+            byType: res.byType || null,
+            errorSummary: res.error || '',
+        }));
+
         if (res.success) {
-            // 將新的 calendarIds 回寫到 tickets
+            // 向下相容：回寫既有 calendarIds
             if (res.updatedCalendarIds && Object.keys(res.updatedCalendarIds).length > 0) {
-                setTickets(prev => prev.map(t =>
+                setTickets((prev) => prev.map((t) =>
                     res.updatedCalendarIds[t.id]
                         ? { ...t, calendarIds: { ...(t.calendarIds || {}), ...res.updatedCalendarIds[t.id] } }
                         : t
                 ));
             }
-            // 將飯店日曆 ID 回寫
             if (res.updatedHotelCalendarIds && updateHotelCalendarIds) {
                 Object.entries(res.updatedHotelCalendarIds).forEach(([hotelId, ids]) => {
                     updateHotelCalendarIds(hotelId, ids.checkInId, ids.checkOutId);
                 });
             }
-            // 將活動日曆 ID 回寫
             if (res.updatedActivityCalendarIds && updateActivityCalendarId) {
                 Object.entries(res.updatedActivityCalendarIds).forEach(([activityId, calendarId]) => {
                     updateActivityCalendarId(activityId, calendarId);
                 });
             }
-            
-            const deletedNote = res.deletedCount > 0
-                ? `，已自動清除 ${res.deletedCount} 個廢棄事件`
-                : '';
+
+            const parts = [];
+            if (res.created > 0) parts.push(`新增 ${res.created}`);
+            if (res.updated > 0) parts.push(`更新 ${res.updated}`);
+            if (res.recreated > 0) parts.push(`重建 ${res.recreated}`);
+            if (res.unchanged > 0) parts.push(`未變 ${res.unchanged}`);
+            if (res.deletedCount > 0) parts.push(`清除 ${res.deletedCount}`);
+            const bt = res.byType || {};
+            const typeSummary = `航班 ${bt.flights || 0} / 住宿 ${bt.hotels || 0} / 活動 ${bt.activities || 0} / 待辦 ${bt.todos || 0}`;
+
             toast.success('日曆同步成功！', {
                 id: toastId,
-                description: `共同步 ${res.count} 個航班事件${deletedNote}。${res.error ? `\n⚠️ 部分警告：${res.error}` : ''}`,
-                duration: 6000,
+                description: `${parts.join('、') || `共 ${res.count} 筆`}（${typeSummary}）。${res.error ? `\n⚠️ 部分警告：${res.error}` : ''}`,
+                duration: 7000,
             });
         } else {
             toast.error('日曆同步失敗', {
@@ -220,5 +262,83 @@ export function useGoogleSync({
         }
     };
 
-    return { isSyncing, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar };
+    // ── 同步行前待辦至 Google Tasks（每趟旅程獨立清單 ＋ 雙向完成狀態） ──
+    const handleSyncToTasks = async (targetTripId = null) => {
+        const [allTrips, allTodos] = await Promise.all([
+            tripRepo.getAll().catch(() => []),
+            todoRepo.getAll().catch(() => []),
+        ]);
+        const guard = await withAuthGuard(
+            (token) => syncTodosToGoogleTasks({
+                todos: allTodos,
+                trips: allTrips,
+                targetTripId,
+                accessToken: token,
+            }),
+            '正在同步行前待辦至 Google Tasks…'
+        );
+        if (!guard) return;
+        const { res, toastId } = guard;
+
+        if (!res.success && res.needsScopeUpgrade) {
+            toast.error('需重新授權 Google Tasks 權限', {
+                id: toastId,
+                description: '您先前的 Google 授權僅包含雲端硬碟與日曆，點擊右側按鈕即可一鍵補授權 Google Tasks。',
+                duration: 9000,
+                ...(login ? { action: { label: '立即重新授權', onClick: () => login() } } : {}),
+            });
+            return;
+        }
+
+        // 若 Google Tasks 端有新勾選完成（或重開），回寫 IndexedDB（自動觸發 UI 刷新與雲端同步）
+        if (Array.isArray(res.todosToUpdateLocally) && res.todosToUpdateLocally.length > 0) {
+            try {
+                await todoRepo.saveBatch(res.todosToUpdateLocally);
+            } catch {
+                // ignore local write failure, error will be visible in console
+            }
+        }
+
+        setSyncHistory(appendGoogleSyncHistory({
+            target: 'tasks',
+            success: Boolean(res.success),
+            created: res.created || 0,
+            updated: res.updated || 0,
+            recreated: res.recreated || 0,
+            unchanged: res.unchanged || 0,
+            deleted: res.deletedCount || 0,
+            pulledCompleted: res.pulledCompleted || 0,
+            errorSummary: res.error || '',
+        }));
+
+        if (res.success) {
+            const parts = [];
+            if (res.created > 0) parts.push(`新增 ${res.created}`);
+            if (res.updated > 0) parts.push(`更新 ${res.updated}`);
+            if (res.recreated > 0) parts.push(`重建 ${res.recreated}`);
+            if (res.unchanged > 0) parts.push(`未變 ${res.unchanged}`);
+            if (res.pulledCompleted > 0) parts.push(`自手機同步完成 ${res.pulledCompleted}`);
+            if (res.deletedCount > 0) parts.push(`清除 ${res.deletedCount}`);
+
+            toast.success('Google Tasks 同步成功！', {
+                id: toastId,
+                description: `已同步 ${res.listCount || 1} 個旅程清單：${parts.join('、') || `共 ${res.count} 筆`}。${res.error ? `\n⚠️ 部分警告：${res.error}` : ''}`,
+                duration: 7000,
+            });
+        } else {
+            toast.error('Google Tasks 同步失敗', {
+                id: toastId,
+                description: res.error || '同步過程中發生錯誤，請稍後再試。',
+            });
+        }
+    };
+
+    return {
+        isSyncing,
+        syncHistory,
+        handleSyncToDrive,
+        handleLoadFromDrive,
+        handleSyncToCalendar,
+        handleSyncToTasks,
+    };
 }

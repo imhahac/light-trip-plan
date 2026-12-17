@@ -26,11 +26,13 @@ import {
     Sparkles,
     Loader2,
     MapPin,
-    Globe
+    Globe,
+    Copy,
+    RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
-import { packingRepo, todoRepo, fileRepo } from '../../services/db';
+import { packingRepo, todoRepo, fileRepo, STORES } from '../../services/db';
 import { PACKING_CATEGORIES, PACKING_TEMPLATES, calculatePackingStats } from '../../services/packing/packingTemplates';
 import { calculateBaggageAllowance } from '../../services/packing/baggageAllowanceService';
 import { sanitizeSafeHref } from '../../utils/imageSafety';
@@ -46,11 +48,14 @@ import { useI18n } from '../../i18n';
 import { useSyncContext } from '../../contexts/SyncContext';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
+import { loadGoogleSyncMap, isTodoDone } from '../../utils/googleSync/syncState';
+import { copyToClipboard } from '../../utils/clipboard';
 
 export default function PackingAndTodoManager() {
     const { lang } = useI18n();
     const { activeTrip, trips = [], dataVersion = 0, updateTrip } = useTrek();
-    const { accessToken } = useSyncContext();
+    const { accessToken, isSyncing, handleSyncToTasks, handleSyncToCalendar, login } = useSyncContext();
+    const [googleSyncMap, setGoogleSyncMap] = useState(() => loadGoogleSyncMap());
 
     // 範圍模式：'trip' (預設：僅當前選定行程) | 'all' (全域：所有行程整合總匯)
     const [scope, setScope] = useLocalStorage(STORAGE_KEYS.PACKING_SCOPE, 'trip');
@@ -167,6 +172,23 @@ export default function PackingAndTodoManager() {
         loadAllData();
     }, [loadAllData, dataVersion]);
 
+    // 監聽 Google Tasks 雙向拉回完成狀態與同步對應表更新
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onMapUpdated = () => setGoogleSyncMap(loadGoogleSyncMap());
+        const onLocalMutation = (e) => {
+            if (e?.detail?.storeName === STORES.TODOS) {
+                loadAllData();
+            }
+        };
+        window.addEventListener('treklite:google-sync-map-updated', onMapUpdated);
+        window.addEventListener('treklite:local-mutation', onLocalMutation);
+        return () => {
+            window.removeEventListener('treklite:google-sync-map-updated', onMapUpdated);
+            window.removeEventListener('treklite:local-mutation', onLocalMutation);
+        };
+    }, [loadAllData]);
+
     if (!activeTrip && scope === 'trip') return null;
 
     // ── 行李操作 ──────────────────────────────────────────────────────────
@@ -234,9 +256,30 @@ export default function PackingAndTodoManager() {
 
     // ── 待辦操作 ──────────────────────────────────────────────────────────
     const handleToggleTodo = async (todo) => {
-        const updated = { ...todo, completed: !todo.completed };
+        const nextDone = !isTodoDone(todo);
+        const updated = { ...todo, completed: nextDone, isDone: nextDone, updatedAt: Date.now() };
         await todoRepo.save(updated);
         setTodos(prev => prev.map(t => t.id === todo.id ? updated : t));
+    };
+
+    const handleCopyTodosChecklist = async () => {
+        if (todos.length === 0) {
+            toast.info('目前沒有行前待辦可複製');
+            return;
+        }
+        const header = activeTrip?.title && scope === 'trip' ? `✈️ ${activeTrip.title} 行前待辦` : '✈️ 行前待辦清單';
+        const lines = todos.map((t) => {
+            const done = isTodoDone(t);
+            const due = t.dueDate ? ` (截止 ${t.dueDate})` : '';
+            const who = t.assignee ? ` [${t.assignee}]` : '';
+            return `- [${done ? 'x' : ' '}] ${t.title}${due}${who}`;
+        });
+        const ok = await copyToClipboard(`${header}\n${lines.join('\n')}`);
+        if (ok) {
+            toast.success('已複製核取清單！可直接貼到 Google Keep 或 LINE');
+        } else {
+            toast.error('複製失敗，請手動選取複製');
+        }
     };
 
     const handleAddTodo = async (e) => {
@@ -849,6 +892,50 @@ export default function PackingAndTodoManager() {
             {/* ── SubTab 2: 行前待辦 ─────────────────────────────────────── */}
             {activeSubTab === 'todos' && (
                 <div className="space-y-4">
+                    {/* Google Tasks / 日曆同步與 Keep 複製快捷列 */}
+                    <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-2">
+                        <div className="text-xs text-slate-600 dark:text-slate-300 font-medium">
+                            可同步至 <span className="font-bold text-cyan-600 dark:text-cyan-400">Google Tasks</span>（每趟旅程獨立清單＋雙向勾選）或 <span className="font-bold text-blue-600 dark:text-blue-400">Google 日曆</span>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                disabled={isSyncing}
+                                onClick={() => {
+                                    if (!accessToken) {
+                                        login?.();
+                                        return;
+                                    }
+                                    handleSyncToTasks?.(scope === 'trip' ? activeTrip?.id : null);
+                                }}
+                                className="px-3 py-1.5 bg-cyan-600 hover:bg-cyan-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                                <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+                                <span>{accessToken ? '同步 Google Tasks' : '連結 Google 同步 Tasks'}</span>
+                            </button>
+                            {accessToken && (
+                                <button
+                                    type="button"
+                                    disabled={isSyncing}
+                                    onClick={() => handleSyncToCalendar?.()}
+                                    className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+                                >
+                                    <Calendar className="w-3.5 h-3.5" />
+                                    <span>同步日曆</span>
+                                </button>
+                            )}
+                            <button
+                                type="button"
+                                onClick={handleCopyTodosChecklist}
+                                className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-lg text-xs font-bold transition flex items-center gap-1.5"
+                                title="複製為核取清單，可貼到 Google Keep 或 LINE"
+                            >
+                                <Copy className="w-3.5 h-3.5" />
+                                <span>複製清單 (Keep)</span>
+                            </button>
+                        </div>
+                    </div>
+
                     {/* 新增待辦輸入行 */}
                     <form onSubmit={handleAddTodo} className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm flex flex-wrap gap-2.5">
                         <input
@@ -902,23 +989,26 @@ export default function PackingAndTodoManager() {
                                 const isUrgent = todo.priority === 'urgent';
                                 const isHigh = todo.priority === 'high';
                                 const dueStatus = getTodoDueStatus(todo.dueDate);
+                                const todoDone = isTodoDone(todo);
+                                const syncedCal = Boolean(googleSyncMap?.calendar?.[`todo:${todo.id}`]?.eventId);
+                                const syncedTask = Boolean(googleSyncMap?.tasks?.items?.[todo.id]?.taskId);
 
                                 return (
                                     <div
                                         key={todo.id}
                                         onClick={() => handleToggleTodo(todo)}
                                         className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                                            todo.completed ? 'bg-slate-50 border-gray-200 opacity-60' : 'bg-white border-gray-200 hover:border-indigo-300 shadow-sm'
+                                            todoDone ? 'bg-slate-50 border-gray-200 opacity-60' : 'bg-white border-gray-200 hover:border-indigo-300 shadow-sm'
                                         }`}
                                     >
                                         <div className="flex items-center gap-3">
-                                            {todo.completed ? (
+                                            {todoDone ? (
                                                 <CheckSquare className="w-4 h-4 text-emerald-600 shrink-0" />
                                             ) : (
                                                 <Square className="w-4 h-4 text-slate-400 shrink-0" />
                                             )}
                                             <div>
-                                                <span className={`text-xs font-bold ${todo.completed ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                                                <span className={`text-xs font-bold ${todoDone ? 'line-through text-slate-400' : 'text-slate-800'}`}>
                                                     {todo.title}
                                                 </span>
                                                 <div className="text-[10px] text-slate-400 mt-1 flex flex-wrap items-center gap-2">
@@ -927,12 +1017,22 @@ export default function PackingAndTodoManager() {
                                                             <Calendar className="w-3 h-3" /> 截止: {formatDateWithWeekday(todo.dueDate, lang)}
                                                         </span>
                                                     )}
-                                                    {dueStatus && !todo.completed && (
+                                                    {dueStatus && !todoDone && (
                                                         <span className={`px-1.5 py-0.5 rounded border text-[10px] font-bold ${dueStatus.className}`}>
                                                             {dueStatus.text}
                                                         </span>
                                                     )}
                                                     <span>負責: {todo.assignee}</span>
+                                                    {syncedTask && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-cyan-50 text-cyan-700 border border-cyan-200 font-semibold">
+                                                            ☑️ Tasks
+                                                        </span>
+                                                    )}
+                                                    {syncedCal && !todoDone && (
+                                                        <span className="px-1.5 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 font-semibold">
+                                                            📅 日曆
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
                                         </div>

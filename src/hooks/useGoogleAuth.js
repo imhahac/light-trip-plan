@@ -16,7 +16,7 @@ import { logger } from '../utils/logger';
 import { TIMING } from '../constants/timing';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 
-const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events';
+const GOOGLE_SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/tasks';
 
 function readPersistedToken(key) {
     if (typeof window === 'undefined') return null;

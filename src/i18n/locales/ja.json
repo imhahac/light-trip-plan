@@ -348,6 +348,8 @@
   "header.signInTeamAccount": "チームログイン（Google / Magic Link）",
   "header.signedInBadge": "ログイン済",
   "header.syncToCalendar": "Google カレンダーに同期",
+  "header.syncToTasks": "Google ToDo に同期",
+  "header.syncHistory": "同期履歴",
   "header.systemStatus": "システム状態を確認",
   "header.teamAccountSection": "チームアカウント＆同期",
   "header.teamLoggedOut": "チームアカウントからログアウトしました",
