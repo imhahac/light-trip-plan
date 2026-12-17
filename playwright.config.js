@@ -20,6 +20,13 @@ export default defineConfig({
                 viewport: { width: 390, height: 844 },
             },
         },
+        {
+            name: 'chromium-mobile-pixel',
+            use: {
+                ...devices['Pixel 7'],
+                viewport: { width: 412, height: 915 },
+            },
+        },
     ],
     webServer: {
         command: 'npm run preview -- --host 127.0.0.1 --port 4173',

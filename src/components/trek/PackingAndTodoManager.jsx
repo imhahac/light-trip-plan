@@ -798,18 +798,18 @@ export default function PackingAndTodoManager() {
                             placeholder="指派 (例: 我/全體)"
                             value={newPackingAssignee}
                             onChange={(e) => setNewPackingAssignee(e.target.value)}
-                            className="w-28 border border-gray-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none"
+                            className="w-full sm:w-28 border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-2 sm:py-1.5 text-xs focus:outline-none"
                         />
                         <input
                             type="number"
                             placeholder="重量 (克)"
                             value={newPackingWeight}
                             onChange={(e) => setNewPackingWeight(e.target.value)}
-                            className="w-20 border border-gray-300 rounded-lg px-2 py-1.5 text-xs focus:outline-none"
+                            className="w-full sm:w-24 border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-2 sm:py-1.5 text-xs focus:outline-none"
                         />
                         <button
                             type="submit"
-                            className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1 shrink-0"
+                            className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 sm:py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1 shrink-0"
                         >
                             <Plus className="w-3.5 h-3.5" />
                             <span>加入</span>
@@ -819,7 +819,7 @@ export default function PackingAndTodoManager() {
                     {/* 行李清單 */}
                     <div className="space-y-2">
                         {filteredPackingItems.length === 0 ? (
-                            <div className="bg-white p-8 rounded-xl text-center text-slate-400 border border-gray-200">
+                            <div className="bg-white dark:bg-slate-900 p-8 rounded-xl text-center text-slate-400 border border-gray-200 dark:border-slate-800">
                                 尚未加入符合條件的行李物品，請點擊上方輸入加入或套用範本
                             </div>
                         ) : (
@@ -828,7 +828,9 @@ export default function PackingAndTodoManager() {
                                     key={item.id}
                                     onClick={() => handleTogglePacked(item)}
                                     className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                                        item.isPacked ? 'bg-slate-50 border-gray-200 opacity-60' : 'bg-white border-gray-200 hover:border-indigo-300 shadow-sm'
+                                        item.isPacked
+                                            ? 'bg-slate-50 dark:bg-slate-900/60 border-gray-200 dark:border-slate-800 opacity-60'
+                                            : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 shadow-sm'
                                     }`}
                                 >
                                     <div className="flex items-center gap-3">
@@ -838,7 +840,7 @@ export default function PackingAndTodoManager() {
                                             <Square className="w-4 h-4 text-slate-400 shrink-0" />
                                         )}
                                         <div>
-                                            <span className={`text-xs font-semibold ${item.isPacked ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                                            <span className={`text-xs font-semibold ${item.isPacked ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-100'}`}>
                                                 {item.itemName}
                                             </span>
                                             {item.notes && (
@@ -867,10 +869,12 @@ export default function PackingAndTodoManager() {
                                             </span>
                                         )}
                                         <button
+                                            type="button"
                                             onClick={(e) => { e.stopPropagation(); handleDeletePackingItem(item.id); }}
-                                            className="p-1 text-slate-300 hover:text-red-600 rounded transition"
+                                            aria-label="刪除行李項目"
+                                            className="touch-target inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition"
                                         >
-                                            <Trash2 className="w-3.5 h-3.5" />
+                                            <Trash2 className="w-4 h-4" />
                                         </button>
                                     </div>
                                 </div>
@@ -937,18 +941,18 @@ export default function PackingAndTodoManager() {
                     </div>
 
                     {/* 新增待辦輸入行 */}
-                    <form onSubmit={handleAddTodo} className="bg-white p-3.5 rounded-xl border border-gray-200 shadow-sm flex flex-wrap gap-2.5">
+                    <form onSubmit={handleAddTodo} className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-2.5">
                         <input
                             type="text"
                             placeholder="輸入行前待辦任務 (例如: 辦理國際駕照、購買 eSIM、換日幣)"
                             value={newTodoTitle}
                             onChange={(e) => setNewTodoTitle(e.target.value)}
-                            className="flex-1 min-w-[200px] border border-gray-300 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+                            className="flex-1 min-w-[200px] border border-gray-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
                         />
                         <select
                             value={newTodoPriority}
                             onChange={(e) => setNewTodoPriority(e.target.value)}
-                            className="border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs bg-white"
+                            className="w-full sm:w-auto border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs bg-white dark:bg-slate-900"
                         >
                             <option value="low">低優先級</option>
                             <option value="medium">中優先級</option>
@@ -961,17 +965,17 @@ export default function PackingAndTodoManager() {
                             placeholder="負責人 (例: 全體)"
                             value={newTodoAssignee}
                             onChange={(e) => setNewTodoAssignee(e.target.value)}
-                            className="w-28 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs focus:outline-none"
+                            className="w-full sm:w-28 border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs focus:outline-none"
                         />
                         <input
                             type="date"
                             value={newTodoDueDate}
                             onChange={(e) => setNewTodoDueDate(e.target.value)}
-                            className="border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                            className="w-full sm:w-auto border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs"
                         />
                         <button
                             type="submit"
-                            className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center gap-1"
+                            className="w-full sm:w-auto min-h-[44px] sm:min-h-0 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold transition flex items-center justify-center gap-1"
                         >
                             <Plus className="w-3.5 h-3.5" />
                             <span>新增待辦</span>
@@ -998,7 +1002,9 @@ export default function PackingAndTodoManager() {
                                         key={todo.id}
                                         onClick={() => handleToggleTodo(todo)}
                                         className={`p-3.5 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                                            todoDone ? 'bg-slate-50 border-gray-200 opacity-60' : 'bg-white border-gray-200 hover:border-indigo-300 shadow-sm'
+                                            todoDone
+                                                ? 'bg-slate-50 dark:bg-slate-900/60 border-gray-200 dark:border-slate-800 opacity-60'
+                                                : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 shadow-sm'
                                         }`}
                                     >
                                         <div className="flex items-center gap-3">
@@ -1008,7 +1014,7 @@ export default function PackingAndTodoManager() {
                                                 <Square className="w-4 h-4 text-slate-400 shrink-0" />
                                             )}
                                             <div>
-                                                <span className={`text-xs font-bold ${todoDone ? 'line-through text-slate-400' : 'text-slate-800'}`}>
+                                                <span className={`text-xs font-bold ${todoDone ? 'line-through text-slate-400' : 'text-slate-800 dark:text-slate-100'}`}>
                                                     {todo.title}
                                                 </span>
                                                 <div className="text-[10px] text-slate-400 mt-1 flex flex-wrap items-center gap-2">
@@ -1044,10 +1050,12 @@ export default function PackingAndTodoManager() {
                                                 {todo.priority.toUpperCase()}
                                             </span>
                                             <button
+                                                type="button"
                                                 onClick={(e) => { e.stopPropagation(); handleDeleteTodo(todo.id); }}
-                                                className="p-1 text-slate-300 hover:text-red-600 rounded transition"
+                                                aria-label="刪除待辦"
+                                                className="touch-target inline-flex items-center justify-center p-1.5 text-slate-400 hover:text-red-600 rounded-lg transition"
                                             >
-                                                <Trash2 className="w-3.5 h-3.5" />
+                                                <Trash2 className="w-4 h-4" />
                                             </button>
                                         </div>
                                     </div>

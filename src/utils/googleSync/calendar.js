@@ -228,10 +228,11 @@ function applyUpsertStats(state, category, res) {
  * 同步到 Google Calendar（含航班、住宿、活動與有截止日之未完成待辦）
  */
 export const syncToCalendar = async (segments = [], hotels = [], activities = [], accessToken, options = {}) => {
+    const localMap = loadGoogleSyncMap();
+    let localMapDirty = false;
     try {
         const calendarId = 'primary';
         const { todos = [], trips = [], syncTodos = true } = options || {};
-        const localMap = loadGoogleSyncMap();
         const tripTitleById = new Map((trips || []).map((t) => [t.id, t.title || '旅遊行程']));
 
         const syncableTodos = syncTodos
@@ -255,6 +256,7 @@ export const syncToCalendar = async (segments = [], hotels = [], activities = []
         // 1. 翻頁讀取受管事件建立遠端對照表
         const remoteFetch = await fetchManagedCalendarEvents(calendarId, accessToken);
         if (remoteFetch.expired) return { success: false, expired: true };
+        localMapDirty = true;
         state.errorLog += remoteFetch.errorLog || '';
 
         // 2. 清理孤兒事件（含已完成／已刪除之待辦）
@@ -414,8 +416,6 @@ export const syncToCalendar = async (segments = [], hotels = [], activities = []
             }
         }
 
-        saveGoogleSyncMap(localMap);
-
         if (state.count === 0 && state.deletedCount === 0 && state.errorLog === '') {
             return { success: false, ...state, error: '目前沒有行程事件或待辦需要同步' };
         }
@@ -427,5 +427,9 @@ export const syncToCalendar = async (segments = [], hotels = [], activities = []
     } catch (e) {
         logger.error('Calendar Sync Error:', e);
         return { success: false, count: 0, deletedCount: 0, error: e.message };
+    } finally {
+        if (localMapDirty) {
+            saveGoogleSyncMap(localMap);
+        }
     }
 };

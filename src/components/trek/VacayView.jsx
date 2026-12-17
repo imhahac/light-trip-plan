@@ -525,7 +525,7 @@ export default function VacayView() {
             </div>
 
             {/* ── Floating Bottom Pill Brush Toolbar (TREK signature) ──────── */}
-            <div className="sticky bottom-4 mt-6 mx-auto w-fit max-w-full z-20">
+            <div className="sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] md:bottom-4 mt-6 mx-auto w-fit max-w-full z-20">
                 <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 shadow-xl rounded-full px-2.5 py-1.5 flex items-center gap-1 overflow-x-auto">
                     {BRUSHES.map((b) => {
                         const active = brush === b.id;

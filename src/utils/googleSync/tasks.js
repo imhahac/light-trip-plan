@@ -211,8 +211,9 @@ export async function syncTodosToGoogleTasks({
     targetTripId = null,
     accessToken,
 }) {
+    const localMap = loadGoogleSyncMap();
+    let localMapDirty = false;
     try {
-        const localMap = loadGoogleSyncMap();
         const state = {
             count: 0,
             created: 0,
@@ -226,10 +227,10 @@ export async function syncTodosToGoogleTasks({
             errorLog: '',
         };
 
-        // 依目標旅程整理待同步之旅程群組
+        // 依目標旅程整理待同步之旅程群組（未綁定 tripId 之舊待辦歸入 default）
         const tripById = new Map((trips || []).map((t) => [t.id, t]));
         const scopedTodos = targetTripId
-            ? (todos || []).filter((t) => t?.id && t.tripId === targetTripId)
+            ? (todos || []).filter((t) => t?.id && (t.tripId || 'default') === targetTripId)
             : (todos || []).filter((t) => t?.id);
 
         const tripIdsToProcess = new Set();
@@ -237,11 +238,11 @@ export async function syncTodosToGoogleTasks({
             tripIdsToProcess.add(targetTripId);
         } else {
             for (const todo of scopedTodos) {
-                if (todo.tripId) tripIdsToProcess.add(todo.tripId);
+                tripIdsToProcess.add(todo.tripId || 'default');
             }
             // 也包含先前曾同步過清單的旅程，以利清理已全數刪除之孤兒任務
             for (const tid of Object.keys(localMap.tasks.lists || {})) {
-                if (tripById.has(tid)) tripIdsToProcess.add(tid);
+                if (tripById.has(tid) || tid === 'default') tripIdsToProcess.add(tid);
             }
         }
 
@@ -263,13 +264,14 @@ export async function syncTodosToGoogleTasks({
 
         for (const tripId of tripIdsToProcess) {
             const trip = tripById.get(tripId) || { id: tripId, title: '旅遊行程' };
-            const tripTodos = scopedTodos.filter((t) => t.tripId === tripId);
+            const tripTodos = scopedTodos.filter((t) => (t.tripId || 'default') === tripId);
             // 若該旅程從未同步過且目前無任何待辦，略過不建空清單
             if (tripTodos.length === 0 && !localMap.tasks.lists[tripId]) {
                 continue;
             }
 
             const ensured = await ensureTripTaskList({ trip, allLists, localMap, accessToken });
+            localMapDirty = true;
             if (!ensured.ok) {
                 if (ensured.expired || ensured.needsScopeUpgrade) {
                     return {
@@ -514,8 +516,6 @@ export async function syncTodosToGoogleTasks({
             }
         }
 
-        saveGoogleSyncMap(localMap);
-
         if (state.count === 0 && state.deletedCount === 0 && state.errorLog === '') {
             return { success: false, ...state, error: '目前沒有行前待辦需要同步至 Google Tasks' };
         }
@@ -527,5 +527,9 @@ export async function syncTodosToGoogleTasks({
     } catch (e) {
         logger.error('Google Tasks Sync Error:', e);
         return { success: false, count: 0, deletedCount: 0, todosToUpdateLocally: [], error: e.message };
+    } finally {
+        if (localMapDirty) {
+            saveGoogleSyncMap(localMap);
+        }
     }
 }

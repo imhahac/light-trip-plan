@@ -76,6 +76,38 @@ export default function AiAssistantDrawer() {
     const { activeTrip, dayPlans = [], refreshTrips, isSharedView } = useTrek();
     const { t } = useI18n();
     const [isOpen, setIsOpen] = useState(false);
+    const [isScrolling, setIsScrolling] = useState(false);
+    const isScrollingRef = useRef(false);
+    const scrollIdleTimerRef = useRef(null);
+
+    // RM-04：以 capture 捕獲全站（含內嵌容器）捲動；僅在行動端 (< 768px) 啟用並防重複觸發重渲染
+    useEffect(() => {
+        if (isOpen || typeof window === 'undefined') {
+            isScrollingRef.current = false;
+            setIsScrolling(false);
+            return undefined;
+        }
+        const onScroll = () => {
+            if (window.innerWidth >= 768) return;
+            if (!isScrollingRef.current) {
+                isScrollingRef.current = true;
+                setIsScrolling(true);
+            }
+            if (scrollIdleTimerRef.current) clearTimeout(scrollIdleTimerRef.current);
+            scrollIdleTimerRef.current = setTimeout(() => {
+                isScrollingRef.current = false;
+                setIsScrolling(false);
+            }, 600);
+        };
+        window.addEventListener('scroll', onScroll, { passive: true, capture: true });
+        return () => {
+            window.removeEventListener('scroll', onScroll, { capture: true });
+            if (scrollIdleTimerRef.current) {
+                clearTimeout(scrollIdleTimerRef.current);
+                scrollIdleTimerRef.current = null;
+            }
+        };
+    }, [isOpen]);
     const [provider, setProvider] = useState('workers-ai');
     const [byokKey, setByokKey] = useState(() => {
         try {
@@ -298,14 +330,16 @@ export default function AiAssistantDrawer() {
 
     return (
         <>
-            {/* 懸浮開啟按鈕（手機改精簡圓形 FAB 防遮擋卡片與大字卡，桌面維持膠囊展開） */}
+            {/* 懸浮開啟按鈕（手機捲動自動半透明縮小避讓，桌面維持膠囊展開） */}
             {!isOpen && (
                 <button
                     type="button"
                     onClick={() => setIsOpen(true)}
                     title={t('ai.openTitle')}
                     aria-label={t('ai.fabLabel')}
-                    className="fixed bottom-[4.5rem] md:bottom-6 right-3 md:right-6 z-[60] flex items-center justify-center md:gap-1.5 w-11 h-11 md:w-auto md:h-auto md:px-3.5 md:py-2.5 rounded-full bg-gradient-to-r from-violet-600/95 to-indigo-600/95 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-lg shadow-indigo-600/30 transition active:scale-95"
+                    className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 right-3 md:right-6 z-[60] flex items-center justify-center md:gap-1.5 w-11 h-11 md:w-auto md:h-auto md:px-3.5 md:py-2.5 rounded-full bg-gradient-to-r from-violet-600/95 to-indigo-600/95 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-lg shadow-indigo-600/30 transition-all duration-200 active:scale-95 ${
+                        isScrolling ? 'opacity-40 scale-90 pointer-events-none md:opacity-100 md:scale-100 md:pointer-events-auto' : 'opacity-100 scale-100'
+                    }`}
                 >
                     <Sparkles className="w-4 h-4 shrink-0" />
                     <span className="hidden md:inline">{t('ai.fabLabel')}</span>
@@ -313,9 +347,9 @@ export default function AiAssistantDrawer() {
             )}
 
             {isOpen && typeof document !== 'undefined' && document.body && createPortal(
-                <div className="fixed inset-0 z-[85] bg-black/40 backdrop-blur-xs flex justify-end" onClick={() => setIsOpen(false)}>
+                <div className="fixed inset-0 z-[85] bg-black/40 backdrop-blur-xs flex justify-end overscroll-contain" onClick={() => setIsOpen(false)}>
                     <div
-                        className="w-full max-w-md bg-white h-full shadow-2xl flex flex-col overflow-hidden"
+                        className="w-full max-w-md bg-white dark:bg-slate-900 h-[100dvh] shadow-2xl flex flex-col overflow-hidden pb-safe"
                         onClick={(e) => e.stopPropagation()}
                     >
                         {/* Header */}

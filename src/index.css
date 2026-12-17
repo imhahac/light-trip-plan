@@ -135,3 +135,32 @@ html[data-reduced-motion="true"] *::after {
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
 }
+
+/* ── Mobile UX v2 Baseline (iPhone 390px / Pixel 412px / 448px / Android 360px) ── */
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (max-width: 767px) {
+  /* 根治 iOS Safari 聚焦 < 16px 輸入框時自動放大，同時防止窄寬控制項溢位 */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+    max-width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+  }
+
+  /* Apple HIG / Material 3 最小 44×44px 拇指觸控目標工具類 */
+  .touch-target {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* 消除行動瀏覽器雙擊延遲 */
+  button,
+  a {
+    touch-action: manipulation;
+  }
+}

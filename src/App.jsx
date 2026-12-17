@@ -697,7 +697,7 @@ function AppContent() {
     const ActiveContent = CONTENT_COMPONENT_BY_TAB[effectiveTab] || TabContent;
 
     return (
-        <div className="min-h-screen bg-slate-50 font-sans text-slate-900 pb-20">
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 pb-28 md:pb-10">
             <TrekHeader />
 
             <div className="mx-auto p-4 md:p-6 max-w-[1600px] w-full">

@@ -75,5 +75,5 @@ jobs:
       - name: Build Production Bundle
         run: npm run build
 
-      - name: Run Blocking Desktop & Mobile 390px E2E Suite
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390
+      - name: Run Blocking Desktop, Mobile 390px & Pixel 412px E2E Suite
+        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
