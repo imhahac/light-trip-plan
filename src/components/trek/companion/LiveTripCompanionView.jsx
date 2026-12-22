@@ -55,8 +55,13 @@ export default function LiveTripCompanionView({
 }) {
     const { t } = useI18n();
     const destTimeZone = useMemo(() => inferDestinationTimeZone(activeTrip), [activeTrip]);
-    const localClock = useMemo(() => getClockInTimeZone(''), []);
-    const destClock = useMemo(() => getClockInTimeZone(destTimeZone), [destTimeZone]);
+    const [clockTick, setClockTick] = useState(0);
+    useEffect(() => {
+        const timer = setInterval(() => setClockTick((v) => v + 1), 30000);
+        return () => clearInterval(timer);
+    }, []);
+    const localClock = useMemo(() => getClockInTimeZone(''), [clockTick]);
+    const destClock = useMemo(() => getClockInTimeZone(destTimeZone), [destTimeZone, clockTick]);
     const showDualClock = Boolean(destTimeZone && destClock.hhmm !== localClock.hhmm);
     const initial = useMemo(() => resolveCompanionStops(places, null, destTimeZone), [places, destTimeZone]);
     const [activeIdx, setActiveIdx] = useState(initial.currentIndex);
@@ -129,11 +134,20 @@ export default function LiveTripCompanionView({
         (Array.isArray(currentPlace?.linkedReservationIds) ? currentPlace.linkedReservationIds.length : 0) +
         (Array.isArray(currentPlace?.linkedMediaIds) ? currentPlace.linkedMediaIds.length : 0);
 
-    const navUrl = currentPlace
-        ? (Number.isFinite(Number(currentPlace.lat)) && Number.isFinite(Number(currentPlace.lng))
-            ? `https://www.google.com/maps/dir/?api=1&destination=${currentPlace.lat},${currentPlace.lng}`
-            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(currentPlace.name || '')}`)
-        : '';
+    const navUrl = useMemo(() => {
+        if (!currentPlace) return '';
+        const hasLat = currentPlace.lat !== '' && currentPlace.lat !== null && currentPlace.lat !== undefined;
+        const hasLng = currentPlace.lng !== '' && currentPlace.lng !== null && currentPlace.lng !== undefined;
+        const lat = Number(currentPlace.lat);
+        const lng = Number(currentPlace.lng);
+        const isValidCoord = hasLat && hasLng
+            && Number.isFinite(lat) && Number.isFinite(lng)
+            && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
+            && !(lat === 0 && lng === 0);
+        return isValidCoord
+            ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
+            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(currentPlace.name || '')}`;
+    }, [currentPlace]);
 
     const handleQuickExpenseSubmit = async (e) => {
         e.preventDefault();

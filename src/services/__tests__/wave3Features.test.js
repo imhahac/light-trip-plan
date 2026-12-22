@@ -31,6 +31,16 @@ describe('Wave 3 High-Value Traveler & PO Features', () => {
         // 美術館 18:00 超過 17:00 打烊時間
         expect(res.closingWarnings.length).toBeGreaterThanOrEqual(1);
         expect(res.closingWarnings[0].placeName).toBe('美術館');
+
+        // 深夜景點順延跨午夜須回報警示（不靜默截斷）
+        const lateRes = applyIntraDayDelayShift(
+            [{ id: 'late1', name: '深夜拉麵', time: '22:30', durationMin: 60, isLocked: false }],
+            0,
+            120,
+            '2026-12-24'
+        );
+        expect(lateRes.updatedPlaces[0].time).toBe('23:55');
+        expect(lateRes.closingWarnings.some((w) => w.reason.includes('午夜'))).toBe(true);
     });
 
     it('TR-05: infers destination emergency hotlines and persists offline insurance vault locally', () => {
@@ -56,6 +66,9 @@ describe('Wave 3 High-Value Traveler & PO Features', () => {
             expect(tpl.daysCount).toBeGreaterThanOrEqual(4);
             expect(tpl.days.length).toBeGreaterThanOrEqual(2);
             expect(tpl.todos.length).toBeGreaterThanOrEqual(2);
+            for (const td of tpl.todos) {
+                expect(['low', 'medium', 'high']).toContain(td.priority);
+            }
         }
 
         for (let i = 0; i < 60; i += 1) {

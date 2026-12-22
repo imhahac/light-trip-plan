@@ -64,7 +64,8 @@ export function applyIntraDayDelayShift(places = [], startIndex = 0, delayMinute
         }
 
         if (origMin !== null) {
-            const shiftedMin = Math.min(23 * 60 + 55, origMin + shift);
+            const rawShifted = origMin + shift;
+            const shiftedMin = Math.min(23 * 60 + 55, rawShifted);
             const nextHHmm = formatMinutesToHHmm(shiftedMin);
             const nextPlace = {
                 ...place,
@@ -76,7 +77,14 @@ export function applyIntraDayDelayShift(places = [], startIndex = 0, delayMinute
             changedIds.push(nextPlace.id);
             prevEndMin = shiftedMin + duration;
 
-            if (dayDate) {
+            if (rawShifted > 23 * 60 + 55) {
+                closingWarnings.push({
+                    placeId: nextPlace.id,
+                    placeName: nextPlace.name || '景點',
+                    newTime: nextHHmm,
+                    reason: '順延後已跨午夜，暫定 23:55',
+                });
+            } else if (dayDate) {
                 const status = evaluateOpeningHours(nextPlace, dayDate, nextHHmm);
                 if (status && (status.severity === 'error' || status.severity === 'warning' || status.status === 'closed' || status.status === 'closing_soon')) {
                     closingWarnings.push({

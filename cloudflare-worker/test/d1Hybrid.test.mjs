@@ -2531,6 +2531,76 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     })).json();
     expect((afterPatchAct.data?.places || []).some((p) => p.id === "place_act-1228-04" && p.dayIndex === 5 && p.sourceDate === "2026-12-28")).toBe(true);
 
+    // 18b. MCP patch_item(activities) 補齊座標時須自動同步至關聯 place_<actId>，且 (0,0) 不可覆寫有效座標
+    const mcpPatchActCoord = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1031,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "mcp-sync-check",
+            type: "activities",
+            item: { id: "act-1228-04", lat: 36.9358, lng: 138.8091 },
+          },
+        },
+      }),
+    });
+    expect(mcpPatchActCoord.status).toBe(200);
+    await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1032,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "mcp-sync-check",
+            type: "activities",
+            item: { id: "act-1228-04", lat: 0, lng: 0 },
+          },
+        },
+      }),
+    });
+    const afterActCoord = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    const syncedPlace = (afterActCoord.data?.places || []).find((p) => p.id === "place_act-1228-04");
+    expect(syncedPlace?.lat).toBeCloseTo(36.9358, 4);
+    expect(syncedPlace?.lng).toBeCloseTo(138.8091, 4);
+
+    // 18c. MCP add_activity 帶入 lat/lng 須自動連動建立含座標之 place_<actId>
+    const mcpAddActCoord = await req("/mcp", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1033,
+        method: "tools/call",
+        params: {
+          name: "add_activity",
+          arguments: {
+            channel: "mcp-sync-check",
+            title: "越後湯澤站足湯",
+            startDate: "2026-12-28",
+            time: "15:00",
+            lat: 36.9362,
+            lng: 138.8099,
+          },
+        },
+      }),
+    });
+    expect(mcpAddActCoord.status).toBe(200);
+    const afterAddActCoord = await (await req("/api/v1/ingest?channel=mcp-sync-check", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect((afterAddActCoord.data?.places || []).some((p) => p.name === "越後湯澤站足湯" && Math.abs(p.lat - 36.9362) < 0.0001 && Math.abs(p.lng - 138.8099) < 0.0001)).toBe(true);
+
     // 19. MCP 統一新規則：initialize 含 instructions、add_place 支援 date 且依 HH:mm 時間順序插入、patch_item(trips) 正確更新旅程元資料
     const initRpc = await (await req("/mcp", {
       method: "POST",

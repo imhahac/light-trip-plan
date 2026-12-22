@@ -119,7 +119,7 @@ export const STARTER_TEMPLATES = [
             },
         ],
         todos: [
-            { title: '申請台灣駕照日文譯本（監理所）', priority: 'urgent', offsetDays: -14 },
+            { title: '申請台灣駕照日文譯本（監理所）', priority: 'high', offsetDays: -14 },
             { title: '預約那霸機場租車含 NOC 全險', priority: 'high', offsetDays: -10 },
         ],
         packing: [
@@ -185,6 +185,8 @@ export async function createTripFromStarterTemplate(templateId, startDateStr = '
                 dayPlanId,
                 dayIndex: i,
                 order: pIdx,
+                orderIndex: pIdx,
+                sourceDate: dayDate,
                 name: p.name,
                 time: p.time || '',
                 durationMin: p.durationMin || 60,

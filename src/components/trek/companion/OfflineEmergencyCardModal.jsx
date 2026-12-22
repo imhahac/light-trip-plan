@@ -2,7 +2,7 @@
  * OfflineEmergencyCardModal.jsx
  * TR-05：離線緊急救援專線（1-Tap tel: 撥號）＋ 純本機旅平險／醫療／緊急聯絡人小卡
  */
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { PhoneCall, ShieldAlert, X, Save, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import AccessibleModal from '../../common/AccessibleModal';
@@ -13,9 +13,20 @@ import {
     saveEmergencyCardVault,
 } from '../../../services/trips/emergencyInfoService';
 
+function sanitizeTelHref(raw) {
+    const cleaned = String(raw || '').replace(/[^0-9+*#,-]/g, '');
+    return cleaned ? `tel:${cleaned}` : '';
+}
+
 export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip }) {
     const [countryCode, setCountryCode] = useState(() => getEmergencyPresetForTrip(activeTrip).code);
     const [vault, setVault] = useState(() => loadEmergencyCardVault());
+
+    useEffect(() => {
+        if (isOpen) {
+            setCountryCode(getEmergencyPresetForTrip(activeTrip).code);
+        }
+    }, [isOpen, activeTrip]);
 
     const preset = getEmergencyPresetForTrip(activeTrip, countryCode);
 
@@ -103,14 +114,14 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                             placeholder="旅平險公司（例：富邦／國泰）"
                             value={vault.insuranceCompany}
                             onChange={(e) => setVault((v) => ({ ...v, insuranceCompany: e.target.value }))}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs"
                         />
                         <input
                             type="text"
                             placeholder="保單號碼 (Policy #)"
                             value={vault.policyNumber}
                             onChange={(e) => setVault((v) => ({ ...v, policyNumber: e.target.value }))}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-mono"
                         />
                     </div>
 
@@ -120,11 +131,11 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                             placeholder="24h 海外急難救助專線"
                             value={vault.assistancePhone}
                             onChange={(e) => setVault((v) => ({ ...v, assistancePhone: e.target.value }))}
-                            className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono"
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-mono"
                         />
-                        {vault.assistancePhone && (
+                        {sanitizeTelHref(vault.assistancePhone) && (
                             <a
-                                href={`tel:${vault.assistancePhone}`}
+                                href={sanitizeTelHref(vault.assistancePhone)}
                                 className="touch-target px-3 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
                             >
                                 <PhoneCall className="w-3.5 h-3.5" /> 撥打
@@ -138,15 +149,25 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                             placeholder="緊急聯絡人姓名"
                             value={vault.emergencyContactName}
                             onChange={(e) => setVault((v) => ({ ...v, emergencyContactName: e.target.value }))}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs"
+                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs"
                         />
-                        <input
-                            type="tel"
-                            placeholder="緊急聯絡人電話"
-                            value={vault.emergencyContactPhone}
-                            onChange={(e) => setVault((v) => ({ ...v, emergencyContactPhone: e.target.value }))}
-                            className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono"
-                        />
+                        <div className="flex items-center gap-2">
+                            <input
+                                type="tel"
+                                placeholder="緊急聯絡人電話"
+                                value={vault.emergencyContactPhone}
+                                onChange={(e) => setVault((v) => ({ ...v, emergencyContactPhone: e.target.value }))}
+                                className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-mono"
+                            />
+                            {sanitizeTelHref(vault.emergencyContactPhone) && (
+                                <a
+                                    href={sanitizeTelHref(vault.emergencyContactPhone)}
+                                    className="touch-target px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                                >
+                                    <PhoneCall className="w-3.5 h-3.5" />
+                                </a>
+                            )}
+                        </div>
                     </div>
 
                     <input
@@ -154,16 +175,26 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                         placeholder="血型 / 藥物過敏 / 常用藥物（例：O型、對盤尼西林過敏）"
                         value={vault.bloodTypeAndAllergies}
                         onChange={(e) => setVault((v) => ({ ...v, bloodTypeAndAllergies: e.target.value }))}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs"
+                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs"
                     />
 
-                    <input
-                        type="tel"
-                        placeholder="信用卡掛失專線"
-                        value={vault.lostCardPhone}
-                        onChange={(e) => setVault((v) => ({ ...v, lostCardPhone: e.target.value }))}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-mono"
-                    />
+                    <div className="flex items-center gap-2">
+                        <input
+                            type="tel"
+                            placeholder="信用卡掛失專線"
+                            value={vault.lostCardPhone}
+                            onChange={(e) => setVault((v) => ({ ...v, lostCardPhone: e.target.value }))}
+                            className="flex-1 px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-mono"
+                        />
+                        {sanitizeTelHref(vault.lostCardPhone) && (
+                            <a
+                                href={sanitizeTelHref(vault.lostCardPhone)}
+                                className="touch-target px-3 py-2 rounded-xl bg-amber-600 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                            >
+                                <PhoneCall className="w-3.5 h-3.5" /> 撥打
+                            </a>
+                        )}
+                    </div>
 
                     <button
                         type="submit"

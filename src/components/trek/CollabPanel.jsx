@@ -37,6 +37,7 @@ export default function CollabPanel({ tripId, onManualSync = null }) {
         setActivityFeed(getTripActivityFeed(tripId));
         if (typeof window === 'undefined' || !tripId) return undefined;
         const onRemoteSync = (e) => {
+            if (e?.detail?.tripId && String(e.detail.tripId) !== String(tripId)) return;
             const actor = e?.detail?.actor || '旅伴';
             const count = Number(e?.detail?.count) || 1;
             const updated = recordTripActivity({

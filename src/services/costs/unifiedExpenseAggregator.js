@@ -17,9 +17,11 @@ export function appendSystemLinkedExpenses({
 }) {
     const baseCur = String(tripBaseCurrency || 'TWD').toUpperCase();
     const baseToTwd = FALLBACK_RATES_TO_TWD[baseCur] || 1;
-    // PO-01：針對歷史未含 baseAmount 之快記帳目自動補算基準幣別換算值，杜絕 $0 或 4.8x 誤計
+    // PO-01：針對歷史未含 baseAmount（含 null / 空字串）之快記帳目自動補算基準幣別換算值，杜絕 $0 或 4.8x 誤計
     const list = (baseList || []).map((e) => {
-        if (!e || Number.isFinite(Number(e.baseAmount))) return e;
+        if (!e) return e;
+        const hasValidBase = e.baseAmount !== null && e.baseAmount !== undefined && e.baseAmount !== '' && Number.isFinite(Number(e.baseAmount));
+        if (hasValidBase) return e;
         const amt = Number(e.amount) || 0;
         const cur = String(e.currency || baseCur).toUpperCase();
         const curToTwd = FALLBACK_RATES_TO_TWD[cur] || 1;

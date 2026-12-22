@@ -298,6 +298,9 @@ export default function MapLibreView({
         });
 
         let handleClusterClick = null;
+        let handleUnclusteredClick = null;
+        let handlePointerEnter = null;
+        let handlePointerLeave = null;
         if (useCluster && validPlaces.length >= 2) {
             map.addSource('places-cluster-src', {
                 type: 'geojson',
@@ -361,6 +364,21 @@ export default function MapLibreView({
                 }
             };
             map.on('click', 'places-clusters', handleClusterClick);
+
+            handleUnclusteredClick = (e) => {
+                const hitId = e?.features?.[0]?.properties?.id;
+                if (!hitId || !onPlaceClick) return;
+                const matched = validPlaces.find((p) => p.id === hitId);
+                if (matched) onPlaceClick(matched);
+            };
+            map.on('click', 'places-unclustered', handleUnclusteredClick);
+
+            handlePointerEnter = () => { map.getCanvas().style.cursor = 'pointer'; };
+            handlePointerLeave = () => { map.getCanvas().style.cursor = ''; };
+            map.on('mouseenter', 'places-clusters', handlePointerEnter);
+            map.on('mouseleave', 'places-clusters', handlePointerLeave);
+            map.on('mouseenter', 'places-unclustered', handlePointerEnter);
+            map.on('mouseleave', 'places-unclustered', handlePointerLeave);
         } else {
             validPlaces.forEach((place) => {
                 const el = document.createElement('div');
@@ -444,6 +462,17 @@ export default function MapLibreView({
         return () => {
             if (handleClusterClick) {
                 map.off('click', 'places-clusters', handleClusterClick);
+            }
+            if (handleUnclusteredClick) {
+                map.off('click', 'places-unclustered', handleUnclusteredClick);
+            }
+            if (handlePointerEnter) {
+                map.off('mouseenter', 'places-clusters', handlePointerEnter);
+                map.off('mouseenter', 'places-unclustered', handlePointerEnter);
+            }
+            if (handlePointerLeave) {
+                map.off('mouseleave', 'places-clusters', handlePointerLeave);
+                map.off('mouseleave', 'places-unclustered', handlePointerLeave);
             }
         };
     }, [places, classifiedValidPlaces, activePlaceId, isMapLoaded, styleVersion, useCluster, showPhotoMarkers, onPlaceClick]);

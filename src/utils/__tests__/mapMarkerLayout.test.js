@@ -9,11 +9,12 @@ describe('mapMarkerLayout — missing coordinates, cross-region span & micro-spi
             { id: 'p3', name: '溫泉午餐', lat: '', lng: '' },
             { id: 'p4', name: '無效零座標', lat: 0, lng: 0 },
             { id: 'p5', name: '東京飯店入住', lat: 35.6915, lng: 139.7824 },
+            { id: 'p6', name: '超界經緯度反置', lat: 139.7824, lng: 35.6915 },
         ];
 
         const { validPlaces, missingCoordPlaces, maxSpanKm } = classifyMapPlaces(places);
         expect(validPlaces.map((p) => p._idx)).toEqual([2, 5]);
-        expect(missingCoordPlaces.map((p) => p._idx)).toEqual([1, 3, 4]);
+        expect(missingCoordPlaces.map((p) => p._idx)).toEqual([1, 3, 4, 6]);
         // 越後湯澤 ↔ 東京約 160+ km
         expect(maxSpanKm).toBeGreaterThan(140);
     });

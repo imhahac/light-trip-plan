@@ -608,6 +608,17 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
       }
       return fallbackIdx;
     };
+    const extractValidLatLng = (obj) => {
+      if (!obj || obj.lat === undefined || obj.lat === null || obj.lat === "" || obj.lng === undefined || obj.lng === null || obj.lng === "") {
+        return null;
+      }
+      const lat = Number(obj.lat);
+      const lng = Number(obj.lng);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+      if (lat === 0 && lng === 0) return null;
+      return { lat, lng };
+    };
     const matchedActIds = new Set();
     const syncPlaceWithAct = (p) => {
       if (!p || typeof p !== "object") return p;
@@ -618,6 +629,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
       matchedActIds.add(linkedActId);
       const act = updatedActById.get(linkedActId);
       const nextDayIndex = act.startDate ? calcActDayIndex(act.startDate, p.dayIndex ?? 0) : p.dayIndex;
+      const actCoords = extractValidLatLng(act);
       return {
         ...p,
         activityId: linkedActId,
@@ -627,6 +639,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
         ...(act.notes !== undefined && act.notes !== "" ? { notes: act.notes } : {}),
         ...(act.location ? { address: act.location } : {}),
         ...(act.category ? { category: act.category } : {}),
+        ...(actCoords ? { lat: actCoords.lat, lng: actCoords.lng } : {}),
       };
     };
     if (Array.isArray(merged.days) && merged.days.length > 0) {
@@ -660,6 +673,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
       if (normTitle && sameDayPlaces.some((pl) => String(pl?.name || "").trim().toLowerCase() === normTitle)) {
         continue;
       }
+      const newActCoords = extractValidLatLng(act);
       const newPlace = {
         id: `place_${actId}`,
         activityId: actId,
@@ -671,6 +685,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
         address: act.location || "",
         notes: act.notes || "",
         category: act.category || "attraction",
+        ...(newActCoords ? { lat: newActCoords.lat, lng: newActCoords.lng } : {}),
         ...(Array.isArray(act.members) && act.members.length > 0 ? { members: act.members } : {}),
       };
       const newMin = parseMin(newPlace.time);

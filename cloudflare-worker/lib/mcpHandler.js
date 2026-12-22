@@ -112,6 +112,8 @@ export const MCP_TOOLS = [
         time: { type: "string", description: "HH:mm" },
         location: { type: "string" },
         notes: { type: "string" },
+        lat: { type: "number", description: "Optional latitude (auto-synced to linked timeline place; (0,0) ignored)" },
+        lng: { type: "number", description: "Optional longitude (auto-synced to linked timeline place; (0,0) ignored)" },
         members: {
           type: "array",
           items: { type: "string" },
@@ -158,7 +160,7 @@ export const MCP_TOOLS = [
   },
   {
     name: "patch_item",
-    description: "Partially update an existing item by type and id (requires write permission). For daily stops use type='places' (auto-syncs date/sourceDate/dayIndex); for trip metadata use type='trips' (id='default', sets title/startDate/endDate/budget/members); updating type='activities' automatically syncs its linked timeline place.",
+    description: "Partially update an existing item by type and id (requires write permission). For daily stops use type='places' (auto-syncs date/sourceDate/dayIndex); for trip metadata use type='trips' (id='default', sets title/startDate/endDate/budget/members); updating type='activities' automatically syncs title/time/location/notes/lat/lng to its linked timeline place.",
     inputSchema: {
       type: "object",
       properties: {
@@ -650,6 +652,11 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title 或 startDate") };
         }
         const members = normalizeMembers(args.members);
+        const rawLat = args.lat !== undefined && args.lat !== null && args.lat !== "" ? Number(args.lat) : null;
+        const rawLng = args.lng !== undefined && args.lng !== null && args.lng !== "" ? Number(args.lng) : null;
+        const hasValidCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
+          && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
+          && !(rawLat === 0 && rawLng === 0);
         const randAct = crypto.randomUUID().slice(0, 6);
         payload = {
           activity: {
@@ -659,6 +666,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             time: String(args.time || "").slice(0, 10),
             location: String(args.location || "").slice(0, 160),
             notes: String(args.notes || "").slice(0, 500),
+            ...(hasValidCoords ? { lat: rawLat, lng: rawLng } : {}),
             ...(members.length > 0 ? { members } : {}),
           },
         };
@@ -876,6 +884,19 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             }
           }
           payload = { places: [normalizedItem] };
+        } else if (type === "activities") {
+          const rawLat = normalizedItem.lat !== undefined && normalizedItem.lat !== null && normalizedItem.lat !== "" ? Number(normalizedItem.lat) : null;
+          const rawLng = normalizedItem.lng !== undefined && normalizedItem.lng !== null && normalizedItem.lng !== "" ? Number(normalizedItem.lng) : null;
+          const validCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
+            && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
+            && !(rawLat === 0 && rawLng === 0);
+          if (validCoords) {
+            normalizedItem = { ...normalizedItem, lat: rawLat, lng: rawLng };
+          } else if (normalizedItem.lat !== undefined || normalizedItem.lng !== undefined) {
+            const { lat: _dropLat, lng: _dropLng, ...rest } = normalizedItem;
+            normalizedItem = rest;
+          }
+          payload = { activities: [normalizedItem] };
         } else {
           payload = { [type]: [normalizedItem] };
         }

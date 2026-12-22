@@ -25,7 +25,12 @@ export function classifyMapPlaces(places = []) {
         const hasLng = place.lng !== '' && place.lng !== null && place.lng !== undefined;
         const lat = Number(place.lat);
         const lng = Number(place.lng);
-        if (!hasLat || !hasLng || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        if (
+            !hasLat || !hasLng
+            || !Number.isFinite(lat) || !Number.isFinite(lng)
+            || Math.abs(lat) > 90 || Math.abs(lng) > 180
+            || (lat === 0 && lng === 0)
+        ) {
             missingCoordPlaces.push({ ...place, _idx });
             return;
         }
