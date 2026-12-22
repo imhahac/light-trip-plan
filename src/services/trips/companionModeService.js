@@ -8,18 +8,79 @@
 
 import { parseTimeToMinutes } from '../../utils/dateHelpers';
 
-export function getTodayIsoDate(now = new Date()) {
-    const y = now.getFullYear();
-    const m = String(now.getMonth() + 1).padStart(2, '0');
-    const d = String(now.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
+const DESTINATION_TZ_RULES = [
+    { re: /東京|大阪|京都|日本|福岡|札幌|北海道|沖繩|名古屋|湯澤|Tokyo|Japan|Osaka|Kyoto|Sapporo|Okinawa/i, tz: 'Asia/Tokyo' },
+    { re: /首爾|釜山|韓國|濟州|Seoul|Korea|Busan/i, tz: 'Asia/Seoul' },
+    { re: /曼谷|清邁|泰國|普吉|Bangkok|Thailand|Phuket/i, tz: 'Asia/Bangkok' },
+    { re: /新加坡|Singapore/i, tz: 'Asia/Singapore' },
+    { re: /香港|澳門|Hong Kong|Macau/i, tz: 'Asia/Hong_Kong' },
+    { re: /倫敦|英國|London|UK|Britain/i, tz: 'Europe/London' },
+    { re: /巴黎|法國|德國|義大利|瑞士|西班牙|荷蘭|歐洲|Paris|France|Germany|Italy|Switzerland|Spain|Europe/i, tz: 'Europe/Paris' },
+    { re: /紐約|波士頓|New York|Boston/i, tz: 'America/New_York' },
+    { re: /洛杉磯|舊金山|西雅圖|Los Angeles|San Francisco|Seattle/i, tz: 'America/Los_Angeles' },
+    { re: /雪梨|墨爾本|澳洲|Sydney|Melbourne|Australia/i, tz: 'Australia/Sydney' },
+];
+
+export function inferDestinationTimeZone(trip) {
+    if (trip?.timeZone && typeof trip.timeZone === 'string') return trip.timeZone;
+    const hint = `${trip?.title || ''} ${trip?.destination || ''}`;
+    for (const rule of DESTINATION_TZ_RULES) {
+        if (rule.re.test(hint)) return rule.tz;
+    }
+    return '';
 }
 
-export function isTripOngoing(trip, todayStr = getTodayIsoDate()) {
+export function getClockInTimeZone(timeZone = '', now = new Date()) {
+    const fallbackIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    const fallbackHh = String(now.getHours()).padStart(2, '0');
+    const fallbackMm = String(now.getMinutes()).padStart(2, '0');
+    if (!timeZone) {
+        return {
+            isoDate: fallbackIso,
+            minutesOfDay: now.getHours() * 60 + now.getMinutes(),
+            hhmm: `${fallbackHh}:${fallbackMm}`,
+            timeZone: '',
+        };
+    }
+    try {
+        const parts = new Intl.DateTimeFormat('en-CA', {
+            timeZone,
+            year: 'numeric',
+            month: '2-digit',
+            day: '2-digit',
+            hour: '2-digit',
+            minute: '2-digit',
+            hour12: false,
+        }).formatToParts(now);
+        const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+        const h = Number(map.hour) % 24;
+        const m = Number(map.minute) || 0;
+        return {
+            isoDate: `${map.year}-${map.month}-${map.day}`,
+            minutesOfDay: h * 60 + m,
+            hhmm: `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`,
+            timeZone,
+        };
+    } catch {
+        return {
+            isoDate: fallbackIso,
+            minutesOfDay: now.getHours() * 60 + now.getMinutes(),
+            hhmm: `${fallbackHh}:${fallbackMm}`,
+            timeZone: '',
+        };
+    }
+}
+
+export function getTodayIsoDate(now = new Date(), timeZone = '') {
+    return getClockInTimeZone(timeZone, now).isoDate;
+}
+
+export function isTripOngoing(trip, todayStr = null) {
     if (!trip?.startDate) return false;
+    const refDate = todayStr || getTodayIsoDate(new Date(), inferDestinationTimeZone(trip));
     const start = String(trip.startDate).slice(0, 10);
     const end = String(trip.endDate || trip.startDate).slice(0, 10);
-    return todayStr >= start && todayStr <= end;
+    return refDate >= start && refDate <= end;
 }
 
 export function resolveTodayDayIndex(tripDays = [], todayStr = getTodayIsoDate()) {
@@ -29,16 +90,16 @@ export function resolveTodayDayIndex(tripDays = [], todayStr = getTodayIsoDate()
 }
 
 /**
- * 依現在時間（分鐘數 0..1439）推算當日目前站點（NOW）與下一站（NEXT）
+ * 依現在時間（分鐘數 0..1439，或目的地時區現在時刻）推算當日目前站點（NOW）與下一站（NEXT）
  */
-export function resolveCompanionStops(places = [], nowMinutes = null) {
+export function resolveCompanionStops(places = [], nowMinutes = null, timeZone = '') {
     const list = Array.isArray(places) ? places : [];
     if (list.length === 0) {
         return { currentIndex: 0, currentPlace: null, nextPlace: null, minutesUntilNext: null };
     }
     const nowMin = Number.isFinite(Number(nowMinutes))
         ? Number(nowMinutes)
-        : (new Date().getHours() * 60 + new Date().getMinutes());
+        : getClockInTimeZone(timeZone).minutesOfDay;
 
     let currentIndex = 0;
     for (let i = 0; i < list.length; i += 1) {

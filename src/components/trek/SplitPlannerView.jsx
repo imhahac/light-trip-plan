@@ -33,6 +33,7 @@ import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
+import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
 import DayPlanTimeline from './DayPlanTimeline';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 const MapLibreView = lazyWithRetry(() => import('./MapLibreView'));
@@ -75,7 +76,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const { t, lang } = useI18n();
     const { 
         activeTrip, reservations, expenses = [], dayPlans, dataVersion = 0, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
-        isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips
+        isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips, selectTrip
     } = useTrek();
     const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
 
@@ -588,10 +589,53 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     if (!activeTrip) {
         return (
-            <div className="p-12 text-center text-slate-500">
-                <Calendar className="w-12 h-12 mx-auto mb-3 text-slate-300" />
-                <p className="text-base font-semibold">{t('planner.noTripTitle')}</p>
-                <p className="text-xs text-slate-400 mt-1">{t('planner.noTripSubtitle')}</p>
+            <div className="max-w-3xl mx-auto px-4 py-10 text-center space-y-6">
+                <div>
+                    <Calendar className="w-12 h-12 mx-auto mb-3 text-indigo-400" />
+                    <h2 className="text-lg font-black text-slate-800 dark:text-slate-100">{t('planner.noTripTitle')}</h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t('planner.noTripSubtitle')}</p>
+                </div>
+
+                {/* UX-05 / PO-03：精選離線行程範本市集（3 秒一鍵體驗完整功能） */}
+                <div className="text-left space-y-2.5">
+                    <div className="text-xs font-extrabold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                        <Sparkles className="w-4 h-4 text-indigo-500" />
+                        <span>一鍵套用精選範本快速開始</span>
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        {STARTER_TEMPLATES.map((tpl) => (
+                            <button
+                                key={tpl.id}
+                                type="button"
+                                onClick={async () => {
+                                    try {
+                                        const res = await createTripFromStarterTemplate(tpl.id);
+                                        await refreshTrips();
+                                        if (res?.trip?.id) selectTrip(res.trip.id);
+                                        toast.success(`✨ 已建立「${tpl.title}」（${res.counts.days} 天 · ${res.counts.places} 景點）`);
+                                    } catch (err) {
+                                        toast.error(err?.message || '建立範本旅程失敗');
+                                    }
+                                }}
+                                className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 shadow-sm hover:shadow-md transition text-left flex flex-col justify-between gap-2 group"
+                            >
+                                <div>
+                                    <div className="text-2xl mb-1.5">{tpl.emoji}</div>
+                                    <div className="text-sm font-black text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
+                                        {tpl.title}
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                                        {tpl.subtitle}
+                                    </div>
+                                </div>
+                                <div className="flex items-center justify-between text-[11px] font-bold text-indigo-600 dark:text-indigo-400 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                    <span>{tpl.daysCount} 天行程</span>
+                                    <span>一鍵載入 →</span>
+                                </div>
+                            </button>
+                        ))}
+                    </div>
+                </div>
             </div>
         );
     }

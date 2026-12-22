@@ -5,7 +5,7 @@
 **Light Trip Plan (v0.5.1 Beta)** 採用現代化 **Jamstack + Cloudflare 全棧多租戶即時協作 Serverless (Worker v0.5.1)** 架構：
 * **雙軌前端 (Client SPA / PWA)**：100% 靜態 React 應用程式（IndexedDB v5 / 23 Stores、標準 JSON 三語 i18n、旅程與雲端頻道 1:1 自動綁定、全地圖搜尋、800ms 即時 Auto-Push 與時間順序防呆），支援 **Cloudflare Pages 主站**（`trip.<domain>`，`VITE_BASE_PATH=/`）與 **GitHub Pages 備援**（`/light-trip-plan/`）。
 * **邊緣全棧閘道 (Cloudflare Worker · `trip-api.<domain>`)**：採 20+ 檔案 ESM 模組化架構（含前後端共用 `lib/sharedPure.js` 與 `lib/preFlightReminder.js`），整合 11 大 Bindings — **D1 唯一主庫 SSOT**（`0001` ～ `0005` `trips + trip_items + trip_recap_links` 單批原子 SQL CAS 與 Fail-Closed `authGuard.js` / `trip_members` RBAC / 行程綁定邀請碼）、**KV** 30 天唯讀快照、**R2**（50MB/頻道配額 + `GET /api/v1/media?channel=` 整備中心附件同步 + 24h HMAC 批次續簽 + 週清孤兒檔）、**AI Gateway (`default`) → Workers AI**（Gemma 4 對話 6 輪記憶、多模態收據 OCR 與多圖截圖抽景點 + 每戶每日額度）、**AI Search (`TRIP_SEARCH`)** 單頻道憑證檢索、**Durable Objects (`TripRoomDO`)**（含成員撤銷即時踢出 `4003`）、**Native Rate Limiters**、**Cloudflare Workflows (`DailyDigestWorkflow`)**、**Version Metadata**、**Workers Analytics Engine + Traces (10%)**，以及 **Streamable HTTP MCP Server (`POST /mcp`, 19 Tools)**、**Google RS256 / Resend Magic Link**、**Email Workers** 與 **Turnstile** 防護。
-* **雲端備份 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API，提供個人加密備份與 500MB 大檔斷點續傳。
+* **雲端備份與行事曆／待辦雙向同步 (Google Cloud OAuth 2.0)**：純前端授權直連 Google Drive API（個人加密備份與 500MB 大檔斷點續傳）、Google Calendar API（行程／待辦指紋同步）與 Google Tasks API（每趟獨立任務清單＋完成狀態三向合併）。
 * **雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額，不超 Cloudflare Free 帳號 5 Cron 上限)**：每日 `08:15 TW`（`15 0 * * *`）行程摘要推播（`DailyDigestWorkflow` → LINE + Resend）；每小時（`0 * * * *`）執行 **登機前 24h/3h 提醒**（IATA IANA 時區含 DST ＋ D1 `cron_runs` 去重），並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1 與 R2 孤兒檔清理。
 
 ---
@@ -60,12 +60,16 @@ flowchart TD
 2. 建立新專案（例如 `light-trip-plan`）。
 3. 前往 **API 和服務** > **程式庫**，搜尋並啟用：
    * `Google Drive API`
+   * `Google Calendar API`（選用，啟用行程與待辦雙向日曆同步）
+   * `Google Tasks API`（選用，啟用行前待辦每趟獨立任務清單雙向同步）
 
 ### 2. 設定 OAuth 同意畫面 (OAuth consent screen)
 1. User Type 選擇 **外部 (External)**，點擊建立。
 2. 填寫應用程式名稱（如 `Light Trip Plan`）與使用者支援電子郵件。
-3. 在 **範圍 (Scopes)** 步驟點擊「新增或移除範圍」，手動勾選或填入：
+3. 在 **範圍 (Scopes)**（Google Auth Platform → **Data Access**）步驟點擊「新增或移除範圍」，手動勾選或填入：
    * `https://www.googleapis.com/auth/drive.file`（僅存取本系統建立之檔案，權限最小最安全）
+   * `https://www.googleapis.com/auth/calendar.events`（選用，Google Calendar 同步）
+   * `https://www.googleapis.com/auth/tasks`（選用，Google Tasks 雙向同步）
 4. 在 **測試使用者 (Test users)** 步驟加入您自己的 Google 帳號（未通過 Google 驗證前，僅清單內帳號可登入）。
 
 ### 3. 建立 Web 用戶端憑證（⚠️ 嚴格遵循網址格式）
@@ -106,7 +110,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`npm run check:migrations`、`75 Suites / 316 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0008`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；PR 另由 `.github/workflows/pr-ci.yml` 執行阻斷式 Playwright 桌面＋390px 手機 E2E；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`，全面採用 `actions/checkout@v7`、`setup-node@v6`、`cloudflare/wrangler-action@v4` 與 Node 24）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`npm run check:migrations`、`80 Suites / 340 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0008`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；PR 另由 `.github/workflows/pr-ci.yml` 執行阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。

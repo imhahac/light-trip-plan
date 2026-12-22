@@ -531,13 +531,15 @@ export default function PackingAndTodoManager() {
             {activeSubTab === 'packing' && (
                 <div className="space-y-4">
                     {/* 進度與重量加總總覽 */}
-                    <div className="bg-white rounded-2xl p-4 border border-gray-200 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-gray-200 dark:border-slate-800 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                         <div className="flex-1 w-full">
                             <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                                <span className="text-slate-700">打包進度 ({packingStats.packedCount}/{packingStats.totalCount})</span>
-                                <span className="text-indigo-600 font-mono">{packingStats.progressPercent}%</span>
+                                <span className="text-slate-700 dark:text-slate-200">打包進度 ({packingStats.packedCount}/{packingStats.totalCount})</span>
+                                <span className={packingStats.progressPercent === 100 ? 'text-emerald-600 dark:text-emerald-400 font-mono' : 'text-indigo-600 dark:text-indigo-400 font-mono'}>
+                                    {packingStats.progressPercent === 100 && packingStats.totalCount > 0 ? '🎉 100% 完成' : `${packingStats.progressPercent}%`}
+                                </span>
                             </div>
-                            <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+                            <div className="w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                 <div
                                     className="h-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-300 rounded-full"
                                     style={{ width: `${packingStats.progressPercent}%` }}
@@ -547,52 +549,28 @@ export default function PackingAndTodoManager() {
 
                         <div className="flex items-center gap-2">
                             {showWeightRollup && (
-                                <div className="flex items-center gap-2 bg-slate-50 border border-slate-200 px-3.5 py-2 rounded-xl text-xs shrink-0">
-                                    <Scale className="w-4 h-4 text-indigo-600" />
+                                <div className="flex items-center gap-2 bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 px-3.5 py-2 rounded-xl text-xs shrink-0">
+                                    <Scale className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                                     <div>
                                         <span className="text-slate-400 font-medium">行李預估重量:</span>
-                                        <span className="font-bold font-mono text-slate-800 ml-1">
+                                        <span className="font-bold font-mono text-slate-800 dark:text-slate-100 ml-1">
                                             {packingStats.packedWeightKg} kg / {packingStats.totalWeightKg} kg
                                         </span>
                                     </div>
                                 </div>
                             )}
                             <button
+                                type="button"
                                 onClick={() => setShowWeightRollup(!showWeightRollup)}
                                 title={showWeightRollup ? '隱藏重量統計' : '顯示重量統計'}
-                                className={`p-2 rounded-xl border text-xs transition ${
-                                    showWeightRollup ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-gray-200 text-slate-400'
+                                className={`touch-target inline-flex items-center justify-center p-2 rounded-xl border text-xs transition ${
+                                    showWeightRollup ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-300' : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-700 text-slate-400'
                                 }`}
                             >
                                 <Scale className="w-4 h-4" />
                             </button>
                         </div>
                     </div>
-
-                    {/* 行李打包完成度進度條 */}
-                    {packingItems.length > 0 && (() => {
-                        const packedCount = packingItems.filter((i) => Boolean(i.isPacked || i.packed)).length;
-                        const totalCount = packingItems.length;
-                        const pct = Math.round((packedCount / totalCount) * 100);
-                        return (
-                            <div className="bg-white dark:bg-slate-900 rounded-xl px-4 py-3 border border-gray-200 dark:border-slate-700/80 shadow-2xs">
-                                <div className="flex items-center justify-between text-xs font-bold mb-1.5">
-                                    <span className="text-slate-700 dark:text-slate-200">
-                                        行李打包進度：{packedCount} / {totalCount} 項
-                                    </span>
-                                    <span className={pct === 100 ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'}>
-                                        {pct === 100 ? '🎉 全部打包完成！' : `${pct}%`}
-                                    </span>
-                                </div>
-                                <div className="h-2 w-full rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
-                                    <div
-                                        className={`h-full rounded-full transition-all duration-300 ${pct === 100 ? 'bg-emerald-500' : 'bg-indigo-500'}`}
-                                        style={{ width: `${pct}%` }}
-                                    />
-                                </div>
-                            </div>
-                        );
-                    })()}
 
                     {/* 快速套用範本與分類篩選 */}
                     <div className="flex flex-wrap items-center justify-between gap-2">

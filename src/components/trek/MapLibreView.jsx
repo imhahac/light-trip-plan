@@ -17,6 +17,7 @@ import { searchNearbyPlaces } from '../../services/map/exploreNearbyService';
 import { collectionRepo } from '../../services/db';
 import { buildGradedTrackGeoJson } from '../../services/import/geoImportService';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
+import { classifyMapPlaces, applyOverlapMicroOffsets } from '../../utils/mapMarkerLayout';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
 
@@ -161,6 +162,13 @@ export default function MapLibreView({
     const [is3dTerrain, setIs3dTerrain] = useState(false);
     const [useCluster, setUseCluster] = useState(false);
     const [showPhotoMarkers, setShowPhotoMarkers] = useState(false);
+    const [showMissingCoords, setShowMissingCoords] = useState(false);
+    const lastFitKeyRef = useRef('');
+
+    const { validPlaces: classifiedValidPlaces, missingCoordPlaces, maxSpanKm } = React.useMemo(
+        () => classifyMapPlaces(places),
+        [places]
+    );
     const [poiCategory, setPoiCategory] = useState(null); // 'sights' | 'food' | 'convenience' | null
     const [pois, setPois] = useState([]);
     const [isFetchingPoi, setIsFetchingPoi] = useState(false);
@@ -284,15 +292,12 @@ export default function MapLibreView({
         map.resize();
 
         const bounds = new maplibregl.LngLatBounds();
-        const validPlaces = [];
-        places.forEach((place, index) => {
-            const lat = Number(place.lat);
-            const lng = Number(place.lng);
-            if (isNaN(lat) || isNaN(lng) || (lat === 0 && lng === 0)) return;
-            bounds.extend([lng, lat]);
-            validPlaces.push({ ...place, lat, lng, _idx: index + 1 });
+        const validPlaces = applyOverlapMicroOffsets(classifiedValidPlaces);
+        validPlaces.forEach((p) => {
+            bounds.extend([p.lng, p.lat]);
         });
 
+        let handleClusterClick = null;
         if (useCluster && validPlaces.length >= 2) {
             map.addSource('places-cluster-src', {
                 type: 'geojson',
@@ -340,6 +345,22 @@ export default function MapLibreView({
                     'circle-stroke-color': '#ffffff',
                 },
             });
+
+            // 點擊聚合圓圈自動平滑放大展開該區域所有站點
+            handleClusterClick = async (e) => {
+                const features = map.queryRenderedFeatures(e.point, { layers: ['places-clusters'] });
+                const clusterId = features?.[0]?.properties?.cluster_id;
+                const coords = features?.[0]?.geometry?.coordinates;
+                const source = map.getSource('places-cluster-src');
+                if (clusterId === undefined || !coords || !source?.getClusterExpansionZoom) return;
+                try {
+                    const zoom = await source.getClusterExpansionZoom(clusterId);
+                    map.easeTo({ center: coords, zoom: Math.min(16, (zoom || 12) + 0.5), duration: 450 });
+                } catch {
+                    map.easeTo({ center: coords, zoom: Math.min(15, map.getZoom() + 2), duration: 450 });
+                }
+            };
+            map.on('click', 'places-clusters', handleClusterClick);
         } else {
             validPlaces.forEach((place) => {
                 const el = document.createElement('div');
@@ -351,6 +372,9 @@ export default function MapLibreView({
                 el.style.justifyContent = 'center';
 
                 const isActive = place.id === activePlaceId;
+                el.style.zIndex = isActive ? '40' : '10';
+                el.addEventListener('mouseenter', () => { el.style.zIndex = '50'; });
+                el.addEventListener('mouseleave', () => { el.style.zIndex = isActive ? '40' : '10'; });
                 const isHotel = place.isAnchorStart || place.isAnchorEnd || place.category === 'hotel';
                 const safePhoto = showPhotoMarkers
                     ? sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || '')
@@ -399,20 +423,41 @@ export default function MapLibreView({
                 });
 
                 const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
-                    .setLngLat([place.lng, place.lat])
+                    .setLngLat([place.displayLng, place.displayLat])
                     .addTo(map);
 
                 markersRef.current.push(marker);
             });
         }
 
-        // 自動縮放與視野貼齊
-        if (validPlaces.length > 1) {
-            map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
-        } else if (validPlaces.length === 1) {
-            map.flyTo({ center: [validPlaces[0].lng, validPlaces[0].lat], zoom: 14, duration: 600 });
+        // 僅在景點座標集合真正改變時自動 fitBounds（避免點擊單一景點卡切換 activePlaceId 時又被拉回 180km 全景！）
+        const fitKey = validPlaces.map((p) => `${p.id}:${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join('|');
+        if (fitKey !== lastFitKeyRef.current) {
+            lastFitKeyRef.current = fitKey;
+            if (validPlaces.length > 1) {
+                map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
+            } else if (validPlaces.length === 1) {
+                map.flyTo({ center: [validPlaces[0].lng, validPlaces[0].lat], zoom: 14, duration: 600 });
+            }
         }
-    }, [places, activePlaceId, isMapLoaded, styleVersion, useCluster, showPhotoMarkers, onPlaceClick]);
+
+        return () => {
+            if (handleClusterClick) {
+                map.off('click', 'places-clusters', handleClusterClick);
+            }
+        };
+    }, [places, classifiedValidPlaces, activePlaceId, isMapLoaded, styleVersion, useCluster, showPhotoMarkers, onPlaceClick]);
+
+    // 2.1 點選左側景點卡（activePlaceId 變更）時，若目前視野過遠（如跨區 180km Zoom 7）自動平滑放大聚焦該站
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !isMapLoaded || !activePlaceId) return;
+        const target = classifiedValidPlaces.find((p) => p.id === activePlaceId);
+        if (!target) return;
+        const currentZoom = typeof map.getZoom === 'function' ? map.getZoom() : 14;
+        const targetZoom = currentZoom < 13 ? 14 : currentZoom;
+        map.flyTo({ center: [target.lng, target.lat], zoom: targetZoom, duration: 500 });
+    }, [activePlaceId, isMapLoaded, classifiedValidPlaces]);
 
     // 2.5 繪製 Overpass 探索出的周邊 POI Marker（點擊可直接加入當日行程）
     useEffect(() => {
@@ -813,6 +858,54 @@ export default function MapLibreView({
             {places.length === 0 && (
                 <div className="absolute top-16 left-3 z-10 bg-slate-900/80 text-slate-200 text-[11px] font-medium px-3 py-1.5 rounded-lg shadow-md backdrop-blur-sm pointer-events-none flex items-center gap-1.5">
                     <span>💡 目前顯示預設視野，可於左側日程新增景點，或探索周邊點位</span>
+                </div>
+            )}
+
+            {/* 地圖標記狀態、缺座標預警與跨區縮放提示膠囊 */}
+            {places.length > 0 && pois.length === 0 && (
+                <div className="absolute bottom-3 left-3 z-10 flex flex-col items-start gap-1.5 max-w-[calc(100%-5rem)]">
+                    {showMissingCoords && missingCoordPlaces.length > 0 && (
+                        <div className="bg-white/95 dark:bg-slate-900/95 border border-amber-300 dark:border-amber-700 rounded-xl shadow-xl p-2.5 text-[11px] space-y-1 max-w-xs backdrop-blur-md">
+                            <div className="font-extrabold text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
+                                <span>以下 {missingCoordPlaces.length} 站缺少座標（點選可定位編輯）：</span>
+                                <button type="button" onClick={() => setShowMissingCoords(false)} className="text-slate-400 hover:text-slate-700">&times;</button>
+                            </div>
+                            <div className="space-y-1 max-h-32 overflow-y-auto">
+                                {missingCoordPlaces.map((mp) => (
+                                    <button
+                                        key={mp.id || mp._idx}
+                                        type="button"
+                                        onClick={() => {
+                                            setShowMissingCoords(false);
+                                            if (onPlaceClick) onPlaceClick(mp);
+                                        }}
+                                        className="w-full text-left px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-slate-800 dark:text-slate-100 font-semibold truncate transition"
+                                    >
+                                        #{mp._idx} {mp.name || '未命名站點'}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="bg-slate-900/85 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md">
+                            📍 已標記 {classifiedValidPlaces.length} / {places.length} 站
+                        </span>
+                        {missingCoordPlaces.length > 0 && (
+                            <button
+                                type="button"
+                                onClick={() => setShowMissingCoords((v) => !v)}
+                                className="bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-md transition"
+                            >
+                                ⚠️ {missingCoordPlaces.length} 站缺座標
+                            </button>
+                        )}
+                        {maxSpanKm > 30 && (
+                            <span className="bg-indigo-600/90 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md">
+                                🔍 跨區 {Math.round(maxSpanKm)} km · 點左側站點可放大
+                            </span>
+                        )}
+                    </div>
                 </div>
             )}
 

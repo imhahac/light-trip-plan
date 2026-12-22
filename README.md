@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-75%20Suites%20%C2%B7%20316%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-80%20Suites%20%C2%B7%20340%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.1%20(Beta)-blue)](./docs/release-notes.md)
@@ -33,7 +33,7 @@
 ```
 
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
-* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞）、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
+* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞，並內建**座標覆蓋狀態條與缺座標站點清單、重疊標記放射狀微偏移、選中置頂自動 `flyTo` 放大與聚合泡泡點擊自動展開**）、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
 * **行程／頻道擁有者命名空間（`<ownerSlug>-<tripSlug>`）**：已登入帳號新建或首次綁定雲端頻道自動帶入 Email `@` 前綴（例：`imhahac-osaka-2027`），既有歷史頻道（如 `tokyo-2026`）100% 原名保留；`TripSwitcher` 與 `TrekHeader` 即時顯示「我的」／「共享 · {{owner}} · 編輯／檢視」徽章；Master Token 攜帶有效 `ltp_session` Cookie 建立新頻道自動寫入 `trips.owner_id` 與 `trip_members(owner)`。
 * **原生拖曳排序、時間順序防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**（點擊警示膠囊或工具列「依時間排序」一鍵排順；跨日移動、編輯時間、JSON 合併匯入與 AI 加入皆自動依 `HH:mm` 插入正確順位），並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
 * **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
@@ -46,11 +46,12 @@
 * **TREK 空間介面與單一頂部全域導覽列**：頂部採清爽亮色 5 膠囊全域導覽（`My Trips`｜`Vacay`｜`Atlas`｜`Collections`｜`Journey`），進入 `My Trips` 後將旅程切換器 (`TripSwitcher`) 與 4 大工作台合併於單一情境列，大幅釋放地圖與排程視野；頁腳內建 **`BuildFooter` ＋ `version.json`** 即時比對遠端靜態編譯版本並支援一鍵清除 PWA 快取更新。
 * **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：**📔 Journey** 採大片封面 Hero Banner + `ALL JOURNEYS` 卡片牆與撰寫工作台（R2 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，可勾選印入 A4 回憶錄 PDF）；**🗓️ Vacay** 提供 12 個月週一起始互動日曆與底部浮動筆刷列（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）；**🗺️ Atlas** 採全螢幕 Esri 淺灰世界地圖＋頂部搜尋膠囊＋底部毛玻璃統計 HUD（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
 * **旅程全景時間軸 (`TripTimeline`) 全面升級**：採「頂部摘要條＋下方滿寬時間軸」可折疊卡片與完整深色模式，內建 **UTC 連續日曆骨架**（自動標示續住飯店、空白自由日單行顯示、長天期外站票安全折疊間隔條）、**登機證風格航段卡**（跨時區真實飛行時長、紅眼跨夜 `+1` 自動推算、轉機等候膠囊、Inline `⋯` 管理列）、依絕對日期精準整合每日景點摘要與「每日行程 Day X →」一鍵跳轉，並完整雙向連動右側 3D 地圖（手機版定位自動切換地圖視圖）。
-* **手機專屬底部導覽列 (`MobileBottomNav`)**：`< md` 行動裝置自動呈現 5 格底部固定導覽列（支援 iOS `safe-area-inset-bottom` 安全區與「更多」抽屜）。
+* **手機版 UI/UX v2 與行動專屬體驗**：`< md` 行動裝置提供 5 格底部導覽列（`MobileBottomNav`，支援 Dark Mode 與 iOS `viewport-fit=cover` 安全區）、月曆視圖行動端圓點網格＋智慧當日行程卡＋手勢左右滑換月、`AccessibleModal` 行動端 Bottom Sheet 與防捲動鎖、AI 浮球捲動避讓，並以 Playwright 覆蓋 **iPhone (`390×844`) 與 Google Pixel (`412×915`)** 雙裝置 E2E 回歸驗證。
+* **隨身模式進階工具（雙時區／延誤順延／離線 SOS 卡／零門檻範本）**：隨身模式內建**台灣／目的地雙時區時鐘**、行程延誤一鍵 **+30m / +1h / +2h 骨牌順延**（自動警示鎖定與打烊衝突）、100% 本機隔離不入雲之**離線緊急聯絡卡 (`OfflineEmergencyCardModal`)** 與一鍵 `tel:` 報警急救撥號，以及空白頁 3 套熱門路線一鍵範本開局。
 * **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節（含旅途日誌回憶錄）之出版級 A4 PDF 手冊 / Markdown 匯出**。
 
 ### 2. 💰 多幣別財務與智慧清帳 (Finance Workspace)
-* **Frankfurter API 匯率凍結**：記帳當下即時鎖定國際匯率（Frozen Rate），支援預訂費用自動連動。
+* **Frankfurter API 匯率凍結、自訂匯率與支付方式追蹤**：記帳當下即時鎖定國際匯率（Frozen Rate，含 4 秒逾時保護與持久化快取），支援手動覆寫自訂匯率、標記支付方式（`現金 / 刷卡 / 交通卡 IC`）與預訂費用自動連動。
 * **多付款人分帳 & 最大餘數法 (Largest Remainder Method)**：支援多人同時墊付、自訂分攤對象，精準計算至最小貨幣單位不留尾差。
 * **個人花費統計 & Settle-up 結算日誌**：即時檢視各成員「已墊付 / 應負擔 / 淨差額」，並提供最小轉帳次數撮合演算法與歷史結算紀錄 (`settlementLogs`)。
 * **AI 收據掃描（Gemma 4 多模態免 Key / BYOK）**：優先透過 **☁️ Cloudflare Workers AI (`@cf/google/gemma-4-26b-a4b-it`)** 多模態 Data URI（Magic Bytes 自動判別 MIME、失敗自動降級 Llama 3.2 Vision）或自備金鑰拍照辨識收據金額、幣別、類別與品項／免稅備註，並連動旅程成員自動預填分帳對象與成員明細快篩。
@@ -59,8 +60,8 @@
 
 ### 3. 🎒 整備中心、離線同步與非同步協作 (Preparation & Collab)
 * **智慧分袋行李清單**：內建氣候範本、三層能見度過濾與**分袋重量滾動統計**。
-* **行前待辦任務 (Todos)**：支援負責人指派、優先級分類與**每次工作階段到期自動提醒**。
-* **非同步旅伴協作看板 (`CollabPanel`)**：支援留言討論、投票提案與狀態追蹤，並可透過 Worker API 同步。
+* **行前待辦任務 (Todos) 與 Google Calendar / Tasks 雙向同步**：支援負責人指派、優先級分類與到期提醒，並整合 **Google Calendar**（分頁抓取、404/410 自動重建、指紋略過不重複建立）與 **Google Tasks**（每趟獨立任務清單、完成狀態三向合併、RFC 3339 到期日與 403 權限自動補授），於頂部面板提供完整同步歷史紀錄。
+* **非同步旅伴協作看板 (`CollabPanel`) 與動態時間軸**：支援留言討論、投票提案、狀態追蹤與即時協作活動流 (`activityFeedService`)，並可透過 Worker API 同步。
 * **離線優先同步、800ms 即時自動推送與多人在線協作**：頂部導覽列提供 **☁️ 雲端同步安心狀態膠囊**（自動偵測 **D1 強一致 / KV**，啟用 Durable Objects 時顯示 **`N 在線`** 與成員軟鎖聚焦狀態）；本地寫入透過 `autoPushSyncService` 800ms 去抖自動推送至列級 `/api/v1/trips/:channel/ops`（含 Local Dirty Guard 與遠端防迴圈保護），他人於編輯端或唯讀即時觀看端秒級同步；另內建離線寫入佇列 (`syncOutbox`)、**手動離線模式**、CORS 安全圖磚快取與 **`Keep-Mine / Keep-Theirs`** 衝突決策視窗。
 * **細粒度三模式分享 (`ShareButton`) 與三層成員撤銷即時淨化**：明確區分「團隊協作邀請連結 (`?invite=&ch=`)」「唯讀即時觀看 (`?live=`)」「30 天靜態快照 (`?view=`)」三種模式（完整三語系與 Safari 複製支援）；後端強制剝離費用與預算欄位；移除成員時透過 `TripRoomDO` WebSocket (`4003`) ＋ `authRole` 對帳 ＋ 403 即時淨化本機 IndexedDB 快取（絕不誤刪純本地草稿與擁有者行程）。
 * **整備中心附件 R2 跨裝置同步 ＋ 500MB Google Drive 續傳**：JPEG / PNG / WebP / PDF / GPX（≤ 10 MB）自動同步至 Cloudflare R2（支援 24h `signedUrl` 與團隊 Cookie 認證）；大檔採用 Google Drive Resumable API 斷點續傳與軟刪除垃圾桶 (`fileTrash`)。
@@ -130,7 +131,7 @@ npm run build
 ```
 
 ### 2. 品質門禁與自動化測試 (CI Gate)
-本專案透過 `.github/workflows/pr-ci.yml`（PR 阻斷式門禁，含 Playwright 桌面＋390px 手機 E2E）與 `.github/workflows/deploy.yml`（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）執行嚴格發布門禁，並透過 `.github/workflows/d1-weekly-backup.yml` 每週自動將 D1 匯出驗證歸檔至 R2：
+本專案透過 `.github/workflows/pr-ci.yml`（PR 阻斷式門禁，含 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` 手機 E2E，全面升級 `actions/checkout@v7` / `setup-node@v6` / Node 24）與 `.github/workflows/deploy.yml`（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）執行嚴格發布門禁，並透過 `.github/workflows/d1-weekly-backup.yml` 每週自動將 D1 匯出驗證歸檔至 R2：
 ```bash
 # 靜態代碼檢查 (含前端 ESLint ＋ Worker ESM 模組 lint:worker，強制 0 錯誤、0 警告)
 npm run lint
@@ -138,7 +139,7 @@ npm run lint
 # D1 Migration 命名與排序治理檢查
 npm run check:migrations
 
-# 單元與整合測試 (75 個測試套件 · 316 項測試，含 D1 node:sqlite、GA 資安與 FinOps 測試)
+# 單元與整合測試 (80 個測試套件 · 340 項測試，含 D1 node:sqlite、GA 資安、Google 雙向同步與地圖標記測試)
 npm test -- --run
 
 # 正式依賴弱點掃描 (0 vulnerabilities)

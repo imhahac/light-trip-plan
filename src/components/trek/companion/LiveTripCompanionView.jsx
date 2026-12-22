@@ -21,8 +21,13 @@ import {
     X,
     Check,
     Shuffle,
+    ShieldAlert,
+    FastForward,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { freezeExchangeRate } from '../../../services/costs/currencyService';
+import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
+import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
 import { getDayWeather } from '../../../services/weather/weatherService';
 import { evaluateOpeningHours } from '../../../services/places/openingHoursService';
@@ -30,6 +35,8 @@ import { swapPlaceWithAlternative } from '../../../utils/placeAlternatives';
 import {
     resolveCompanionStops,
     inferQuickExpenseDefaults,
+    inferDestinationTimeZone,
+    getClockInTimeZone,
 } from '../../../services/trips/companionModeService';
 import { TaxiCardModal } from '../TaxiCardModal';
 import PlaceTicketDrawer from '../timeline/PlaceTicketDrawer';
@@ -47,11 +54,17 @@ export default function LiveTripCompanionView({
     onPlacesMutated = null,
 }) {
     const { t } = useI18n();
-    const initial = useMemo(() => resolveCompanionStops(places), [places]);
+    const destTimeZone = useMemo(() => inferDestinationTimeZone(activeTrip), [activeTrip]);
+    const localClock = useMemo(() => getClockInTimeZone(''), []);
+    const destClock = useMemo(() => getClockInTimeZone(destTimeZone), [destTimeZone]);
+    const showDualClock = Boolean(destTimeZone && destClock.hhmm !== localClock.hhmm);
+    const initial = useMemo(() => resolveCompanionStops(places, null, destTimeZone), [places, destTimeZone]);
     const [activeIdx, setActiveIdx] = useState(initial.currentIndex);
     const [weather, setWeather] = useState(null);
     const [showTaxiModal, setShowTaxiModal] = useState(false);
     const [showTicketDrawer, setShowTicketDrawer] = useState(false);
+    const [showEmergencyModal, setShowEmergencyModal] = useState(false);
+    const [isShiftingDelay, setIsShiftingDelay] = useState(false);
 
     // 3 秒快記花費表單狀態
     const currentPlace = places[activeIdx] || places[0] || null;
@@ -131,16 +144,26 @@ export default function LiveTripCompanionView({
         }
         setIsSavingExp(true);
         try {
+            const baseCurrency = activeTrip.baseCurrency || 'TWD';
+            const frozen = await freezeExchangeRate(amt, expCurrency, baseCurrency);
             await expenseRepo.save({
                 id: `exp_quick_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
                 title: expTitle.trim() || currentPlace?.name || '旅途快記',
                 amount: amt,
                 currency: expCurrency,
+                baseCurrency,
+                baseAmount: frozen.baseAmount,
+                frozenRate: frozen.frozenRate,
+                frozenAt: frozen.frozenAt,
                 category: expCategory,
                 date: dayDate || activeTrip.startDate || new Date().toISOString().slice(0, 10),
+                paidBy: '我',
                 payer: '我',
+                participants: ['我'],
                 splitAmong: ['我'],
+                splitMode: 'equal',
+                paymentMethod: 'cash',
                 notes: '隨身模式快記',
                 createdAt: Date.now(),
             });
@@ -153,6 +176,49 @@ export default function LiveTripCompanionView({
             toast.error(err?.message || '記帳失敗');
         } finally {
             setIsSavingExp(false);
+        }
+    };
+
+    const handleDelayShift = async (delayMinutes) => {
+        if (!currentPlace || isShiftingDelay) return;
+        setIsShiftingDelay(true);
+        try {
+            const { updatedPlaces, changedIds, lockedCollisions, closingWarnings } = applyIntraDayDelayShift(
+                places,
+                activeIdx,
+                delayMinutes,
+                dayDate
+            );
+            if (changedIds.length === 0) {
+                toast.info('後續站點尚未設定時間，無需順延');
+                return;
+            }
+            const toSave = updatedPlaces.filter((p) => changedIds.includes(p.id));
+            if (typeof placeItemRepo.saveBatch === 'function') {
+                await placeItemRepo.saveBatch(toSave);
+            } else {
+                for (const item of toSave) await placeItemRepo.save(item);
+            }
+            onPlacesMutated?.();
+            const warnParts = [];
+            if (lockedCollisions.length > 0) {
+                warnParts.push(`⚠️ 撞到 ${lockedCollisions.length} 個鎖定預約（${lockedCollisions[0].placeName}）`);
+            }
+            if (closingWarnings.length > 0) {
+                warnParts.push(`⚠️ ${closingWarnings.length} 站可能超過打烊時間（${closingWarnings[0].placeName}）`);
+            }
+            if (warnParts.length > 0) {
+                toast.warning(`已順延 ${changedIds.length} 站 (+${delayMinutes}分)`, {
+                    description: warnParts.join('；'),
+                    duration: 8000,
+                });
+            } else {
+                toast.success(`已將本站與後續共 ${changedIds.length} 站順延 +${delayMinutes} 分鐘`);
+            }
+        } catch (err) {
+            toast.error(err?.message || '順延行程失敗');
+        } finally {
+            setIsShiftingDelay(false);
         }
     };
 
@@ -177,19 +243,38 @@ export default function LiveTripCompanionView({
                                 {isOngoing ? t('companion.liveBadge') : t('companion.previewBadge')}
                             </span>
                         </div>
-                        <div className="text-[11px] text-indigo-100 truncate">
-                            Day {dayIndex + 1} · {dayDate} · {places.length} {t('companion.stopsUnit')}
+                        <div className="text-[11px] text-indigo-100 truncate flex flex-wrap items-center gap-1.5">
+                            <span>Day {dayIndex + 1} · {dayDate} · {places.length} {t('companion.stopsUnit')}</span>
+                            {showDualClock && (
+                                <span
+                                    data-testid="companion-dual-clock"
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/15 text-[10px] font-mono font-bold text-white"
+                                >
+                                    🕒 {destClock.hhmm} ({destTimeZone.split('/').pop()}) · {localClock.hhmm}
+                                </span>
+                            )}
                         </div>
                     </div>
                 </div>
-                <button
-                    type="button"
-                    onClick={onExit}
-                    className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 transition"
-                >
-                    <X className="w-3.5 h-3.5" />
-                    <span>{t('companion.exitBtn')}</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => setShowEmergencyModal(true)}
+                        className="px-2.5 py-1.5 rounded-xl bg-rose-500/90 hover:bg-rose-500 text-white text-xs font-extrabold inline-flex items-center gap-1 shrink-0 transition shadow-xs"
+                        title="開啟離線緊急救援與旅平險小卡"
+                    >
+                        <ShieldAlert className="w-3.5 h-3.5" />
+                        <span>SOS</span>
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onExit}
+                        className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0 transition"
+                    >
+                        <X className="w-3.5 h-3.5" />
+                        <span>{t('companion.exitBtn')}</span>
+                    </button>
+                </div>
             </div>
 
             {!currentPlace ? (
@@ -282,6 +367,27 @@ export default function LiveTripCompanionView({
                                 <Ticket className="w-5 h-5" />
                                 <span>{linkedCount > 0 ? t('companion.ticketCountBtn', { count: linkedCount }) : t('companion.ticketBtn')}</span>
                             </button>
+                        </div>
+
+                        {/* TR-04：班機／交通延誤一鍵順延列 */}
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                            <span className="text-[11px] font-bold text-slate-500 dark:text-slate-400 inline-flex items-center gap-1">
+                                <FastForward className="w-3.5 h-3.5 text-amber-500" />
+                                行程延誤順延：
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                                {[30, 60, 120].map((mins) => (
+                                    <button
+                                        key={mins}
+                                        type="button"
+                                        disabled={isShiftingDelay}
+                                        onClick={() => handleDelayShift(mins)}
+                                        className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-[11px] font-extrabold transition active:scale-95 disabled:opacity-50"
+                                    >
+                                        +{mins >= 60 ? `${mins / 60}h` : `${mins}m`}
+                                    </button>
+                                ))}
+                            </div>
                         </div>
 
                         {/* NEXT 下一站預告 */}
@@ -440,6 +546,12 @@ export default function LiveTripCompanionView({
                 place={currentPlace}
                 reservations={reservations}
                 mediaFiles={mediaFiles}
+            />
+
+            <OfflineEmergencyCardModal
+                isOpen={showEmergencyModal}
+                onClose={() => setShowEmergencyModal(false)}
+                activeTrip={activeTrip}
             />
         </div>
     );

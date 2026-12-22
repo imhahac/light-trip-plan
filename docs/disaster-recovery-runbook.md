@@ -1,8 +1,8 @@
 # Light Trip Plan 災難復原與監控維運手冊（SRE Runbook）
 
 ## 1. 自動化 D1 資料庫備份（零 Worker CPU 成本）
-- **排程**：[.github/workflows/d1-weekly-backup.yml](file:///workspaces/reverse-ticket-manager/.github/workflows/d1-weekly-backup.yml) 每週日 `03:00 UTC`（台北時間 `11:00`）自動執行。
-- **流程**：`npx wrangler d1 export light-trip-plan-db --remote` → 本地 `scripts/verify-d1-backup.mjs` 完整匯入校驗 → `gzip -9` → 上傳至 R2 `backups/d1/YYYY-MM-DD.sql.gz`。
+- **排程**：[.github/workflows/d1-weekly-backup.yml](../.github/workflows/d1-weekly-backup.yml) 每週日 `03:00 UTC`（台北時間 `11:00`）自動執行（使用 `TRIPS_R2_BUCKET_NAME` 與 `cloudflare/wrangler-action@v4`）。
+- **流程**：`npx wrangler d1 export light-trip-plan-db --remote` → 本地 `scripts/verify-d1-backup.mjs` 完整匯入校驗（自動拒收空 SQL 或 0 張資料表之無效匯出）→ `gzip -9` → 上傳至 R2 `backups/d1/YYYY-MM-DD.sql.gz`。
 - **生命週期清理**：建議於 Cloudflare R2 Bucket 設定 Object Lifecycle Rule：`prefix = backups/d1/`，超過 **30 天**自動刪除。
 
 ## 2. D1 災難還原步驟（RTO < 15 分鐘）

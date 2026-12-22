@@ -1,10 +1,11 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect, useState } from 'react';
 import TripTimeline from './TripTimeline';
 import TicketList from './TicketList';
 import HotelList from '../features/hotels/components/HotelList';
 import ActivityList from './ActivityList';
 import TripCalendar from './TripCalendar';
 import { lazyWithRetry } from '../utils/lazyWithRetry';
+import { reservationRepo } from '../services/db';
 
 const TripMap = lazyWithRetry(() => import('./TripMap'));
 
@@ -44,6 +45,16 @@ export default function TabContent() {
     const { handleEditHotel, handleDeleteHotel } = useHotelDataContext();
     const { handleEditActivity, handleDeleteActivity } = useActivityDataContext();
     const { tripOverrides, removeSegment, restoreSegment, moveSegmentToTrip, clearAllOverrides } = useOverrideDataContext();
+    const [calendarReservations, setCalendarReservations] = useState([]);
+
+    useEffect(() => {
+        if (activeTab !== 'calendar') return;
+        let cancelled = false;
+        reservationRepo.getAll()
+            .then((rows) => { if (!cancelled) setCalendarReservations(Array.isArray(rows) ? rows : []); })
+            .catch(() => { if (!cancelled) setCalendarReservations([]); });
+        return () => { cancelled = true; };
+    }, [activeTab]);
 
     const hasActiveGlobalFilter = Boolean((filterStatus && filterStatus !== 'all') || (searchTerm && searchTerm.trim()));
     const filterLabelMap = {
@@ -124,7 +135,7 @@ export default function TabContent() {
         const calendarTrips = selectedTripIdForMap
             ? allItinerary.filter((t) => t.id === selectedTripIdForMap)
             : allItinerary;
-        return <TripCalendar trips={calendarTrips} tripLabels={tripLabels} />;
+        return <TripCalendar trips={calendarTrips} tripLabels={tripLabels} extraReservations={calendarReservations} />;
     }
 
     if (activeTab === 'map') {

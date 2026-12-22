@@ -173,19 +173,49 @@ function buildOpenApiSpec(origin) {
         get: { summary: "Inspect current multi-tenant session user", security: [] },
       },
       "/api/v1/auth/logout": {
-        post: { summary: "Clear ltp_session cookie", security: [] },
+        post: { summary: "Increment users.token_version, revoke refresh family, and clear auth cookies", security: [] },
+      },
+      "/api/v1/auth/refresh": {
+        post: { summary: "Rotate revocable D1 refresh token (15s multi-tab grace window) and issue fresh 30m Access JWT", security: [] },
+      },
+      "/api/v1/auth/account": {
+        delete: { summary: "GDPR self-service account erasure (transfers co-owned trips, cascade-clears solo D1+R2)" },
       },
       "/api/v1/invites": {
-        get: { summary: "List invite codes (Master Admin only)" },
-        post: { summary: "Create invite code with maxUses and expiry (Master Admin only)" },
-        delete: { summary: "Revoke invite code (Master Admin only)" },
+        get: { summary: "List invite codes (Master Admin / Owner)" },
+        post: { summary: "Create invite code with maxUses and expiry" },
+        delete: { summary: "Revoke invite code" },
+      },
+      "/api/v1/trips/{channel}/invite-link": {
+        post: { summary: "Generate trip-bound one-click collaboration invite link (owner/Admin)" },
+      },
+      "/api/v1/invites/accept": {
+        post: { summary: "Redeem a trip invite code as authenticated user and join trip_members" },
+      },
+      "/api/v1/maps/quota": {
+        get: { summary: "Read current Google Maps proxy monthly/daily Fail-Closed SKU quota usage" },
+      },
+      "/api/v1/maps/places/search": {
+        post: { summary: "On-demand Google Places API (New) Pro text search (Edge Cache + D1 quota)" },
+      },
+      "/api/v1/maps/places/enrich": {
+        post: { summary: "On-demand Google Places API (New) Enterprise hours & rating enrichment" },
+      },
+      "/api/v1/maps/routes/transit": {
+        post: { summary: "On-demand Google Routes API Transit leg routing (lines, colors, fares)" },
+      },
+      "/api/v1/admin/quotas": {
+        get: { summary: "Inspect global FinOps Maps & AI quota watermarks (Master Admin only)" },
+      },
+      "/api/v1/telemetry/client-error": {
+        post: { summary: "Ingest PII-redacted client error telemetry into Analytics Engine", security: [] },
       },
       "/api/v1/user/global": {
         get: { summary: "Read per-user isolated global items (collections, vacayLeaves, atlasBucket)" },
-        patch: { summary: "Upsert/delete per-user isolated global items" },
+        patch: { summary: "Upsert/delete per-user isolated global items (max 64KB, RBAC enforced)" },
       },
       "/mcp": {
-        post: { summary: "Streamable HTTP MCP Server (JSON-RPC 2.0, 12 travel tools, rate-limited & Sub-Key RBAC)" },
+        post: { summary: "Streamable HTTP MCP Server (JSON-RPC 2.0, 19 travel tools, rate-limited & 512KB cap)" },
       },
     },
   };

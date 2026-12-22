@@ -9,6 +9,13 @@
 import { STORAGE_KEYS } from '../../constants/storageKeys.js';
 import { isEffectivelyOffline } from '../sync/offlineModeService.js';
 import { enqueueOfflineWrite } from '../sync/offlineOutboxService.js';
+import { fetchWithTeamAuthRetry, getStoredTeamJwt } from '../auth/teamAuthService.js';
+
+function apiFetchWithRetry(url, init, apiToken, endpointBase) {
+    const clean = String(apiToken || '').trim();
+    const isManualApiToken = Boolean(clean && clean !== getStoredTeamJwt());
+    return fetchWithTeamAuthRetry(url, init, { endpointUrl: endpointBase, isManualApiToken });
+}
 
 const DEFAULT_WORKER_BASE = (
     (typeof import.meta !== 'undefined' && import.meta.env?.VITE_FLIGHT_PROXY_URL) ||
@@ -129,11 +136,11 @@ export async function pullFromIngestApi({
         params.set('sinceRevision', String(sinceRevision));
     }
 
-    const res = await fetch(`${base}/api/v1/ingest?${params.toString()}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/ingest?${params.toString()}`, {
         method: 'GET',
         credentials: 'include',
         headers,
-    });
+    }, apiToken, base);
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -188,12 +195,12 @@ export async function pushToIngestApi({
         mode: mode === 'replace' ? 'replace' : 'merge',
     });
 
-    const res = await fetch(`${base}/api/v1/ingest?${params.toString()}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/ingest?${params.toString()}`, {
         method: 'POST',
         credentials: 'include',
         headers,
         body: JSON.stringify(payload),
-    });
+    }, apiToken, base);
 
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -766,11 +773,11 @@ export async function pullTripOps({
     if (type) qs.set('type', type);
     const headers = {};
     if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
-    const res = await fetch(`${base}/api/v1/trips/${ch}/ops?${qs.toString()}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/trips/${ch}/ops?${qs.toString()}`, {
         method: 'GET',
         credentials: 'include',
         headers,
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(data.error || `項目拉取失敗 (HTTP ${res.status})`);
     return data;
@@ -791,12 +798,12 @@ export async function patchTripOps({
     const ch = encodeURIComponent(channel || 'default');
     const headers = { 'Content-Type': 'application/json' };
     if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
-    const res = await fetch(`${base}/api/v1/trips/${ch}/ops`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/trips/${ch}/ops`, {
         method: 'PATCH',
         credentials: 'include',
         headers,
         body: JSON.stringify({ ops }),
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const err = new Error(data.error || `項目同步失敗 (HTTP ${res.status})`);

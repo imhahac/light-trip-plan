@@ -55,7 +55,8 @@ import { useTicketDataContext } from '../../contexts/DataContext';
 import { expenseRepo, settlementLogRepo } from '../../services/db';
 import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../services/ai/byokVisionService';
 import { isDateOverlap } from '../../services/reservations/unifiedReservationService';
-import { SUPPORTED_CURRENCIES, getExchangeRate, freezeExchangeRate } from '../../services/costs/currencyService';
+import { SUPPORTED_CURRENCIES, getExchangeRateWithMeta, freezeExchangeRate } from '../../services/costs/currencyService';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 import { appendSystemLinkedExpenses } from '../../services/costs/unifiedExpenseAggregator';
 import { splitEqual, splitByWeights, calculateNetBalances, calculatePerPersonSummary } from '../../services/costs/splitCalculator';
 import { calculateSettleUpReport } from '../../services/costs/settleUpService';
@@ -184,6 +185,9 @@ export default function CostManager() {
     const [formCurrency, setFormCurrency] = useState('JPY');
     const [formDate, setFormDate] = useState(() => new Date().toISOString().slice(0, 10));
     const [liveRate, setLiveRate] = useState(1);
+    const [liveRateSource, setLiveRateSource] = useState('live');
+    const [formCustomRate, setFormCustomRate] = useState('');
+    const [formPaymentMethod, setFormPaymentMethod] = useState('cash'); // 'cash' | 'card' | 'ic'
     const [formPaidBy, setFormPaidBy] = useState('我');
     const [splitMode, setSplitMode] = useState('equal'); // 'equal' | 'ratio' | 'exact' | 'personal'
     const [allMembers, setAllMembers] = useState(['我', '旅伴A', '旅伴B']);
@@ -263,10 +267,21 @@ export default function CostManager() {
         return () => window.removeEventListener('treklite:expense-updated', onExpenseUpdated);
     }, [loadCustomExpenses]);
 
-    // 2. 當幣別變動時，即時獲取預估匯率 (統一採用 exchangerate-api)
+    const { dialogProps: addExpenseDialogProps } = useAccessibleDialog({
+        isOpen: isAddModalOpen,
+        onClose: () => { setIsAddModalOpen(false); setEditingExpense(null); },
+    });
+
+    // 2. 當幣別變動時，即時獲取預估匯率與離線快取狀態
     useEffect(() => {
         const base = activeTrip?.baseCurrency || 'TWD';
-        getExchangeRate(formCurrency, base).then(r => setLiveRate(r));
+        let cancelled = false;
+        getExchangeRateWithMeta(formCurrency, base).then((meta) => {
+            if (cancelled) return;
+            setLiveRate(meta.rate);
+            setLiveRateSource(meta.source || 'live');
+        });
+        return () => { cancelled = true; };
     }, [formCurrency, activeTrip?.baseCurrency]);
 
     // 3. 依 Scope 篩選歸屬的機票、飯店、活動
@@ -328,8 +343,9 @@ export default function CostManager() {
             reservations,
             activeTripId: activeTrip?.id,
             scope,
+            tripBaseCurrency: activeTrip?.baseCurrency || 'TWD',
         });
-    }, [customExpenses, scopedTickets, scopedHotels, scopedActivities, reservations, activeTrip?.id, scope]);
+    }, [customExpenses, scopedTickets, scopedHotels, scopedActivities, reservations, activeTrip?.id, activeTrip?.baseCurrency, scope]);
 
     // 4.1 依使用者設定之排序規則（日期升冪/降冪、金額大到小/小到大、類別）產出明細
     const sortedUnifiedExpenses = useMemo(() => {
@@ -519,7 +535,8 @@ export default function CostManager() {
         });
     };
 
-    const liveEstimatedBase = Math.round((parseFloat(formAmount) || 0) * (formCurrency === baseCurrency ? 1 : liveRate));
+    const effectiveRate = (Number(formCustomRate) > 0 ? Number(formCustomRate) : liveRate);
+    const liveEstimatedBase = Math.round((parseFloat(formAmount) || 0) * (formCurrency === baseCurrency ? 1 : effectiveRate));
 
     const previewShares = useMemo(() => {
         if (liveEstimatedBase <= 0) return {};
@@ -572,7 +589,7 @@ export default function CostManager() {
             }
         }
 
-        const frozen = await freezeExchangeRate(amt, formCurrency, baseCurrency);
+        const frozen = await freezeExchangeRate(amt, formCurrency, baseCurrency, formCustomRate || null);
         // 支援二位小數幣別 (USD/EUR/GBP/SGD/AUD/CAD) 以整數分 (cents) 精準分攤，避免四捨五入誤差
         const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
         const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
@@ -653,6 +670,8 @@ export default function CostManager() {
             date: formDate,
             dateRange: editingExpense?.dateRange || formDate,
             rateToTripBase: frozen.rateToTripBase,
+            rateSource: frozen.rateSource,
+            paymentMethod: formPaymentMethod || 'cash',
             baseCurrency,
             baseAmount: frozen.baseAmount,
             frozenAt: frozen.frozenAt,
@@ -676,6 +695,8 @@ export default function CostManager() {
         setEditingExpense(null);
         setFormTitle('');
         setFormAmount('');
+        setFormCustomRate('');
+        setFormPaymentMethod('cash');
         setIsAddModalOpen(false);
         await loadCustomExpenses();
     };
@@ -1445,8 +1466,15 @@ export default function CostManager() {
 
             {/* ── Modal 1: 記錄新支出 / 編輯分帳 ────────────────────────────────────────── */}
             {isAddModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
+                <div
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
+                    onClick={(e) => { if (e.target === e.currentTarget) { setIsAddModalOpen(false); setEditingExpense(null); } }}
+                >
+                    <div
+                        {...addExpenseDialogProps}
+                        aria-label="記錄新支出與分帳"
+                        className="bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 sm:p-6 pb-safe shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150 max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto"
+                    >
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="font-bold text-base flex items-center gap-2">
                                 <Split className="w-5 h-5 text-indigo-600" />
@@ -1619,15 +1647,55 @@ export default function CostManager() {
                             </div>
 
                             {formCurrency !== baseCurrency && (
-                                <div className="p-3 bg-indigo-50/70 border border-indigo-100 rounded-xl text-xs text-indigo-800 flex items-center justify-between">
-                                    <span>
-                                        即時預估匯率: 1 {formCurrency} ≈ {liveRate} {baseCurrency}
-                                    </span>
-                                    <span className="font-mono font-bold">
-                                        ≈ ${Math.round((parseFloat(formAmount) || 0) * liveRate).toLocaleString()} {baseCurrency}
-                                    </span>
+                                <div className="p-3 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800 rounded-xl text-xs text-indigo-800 dark:text-indigo-200 space-y-2">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <span>
+                                            {liveRateSource === 'cached-offline'
+                                                ? '⚠️ 離線快取匯率'
+                                                : liveRateSource === 'fallback'
+                                                ? '⚠️ 預設估算匯率'
+                                                : '即時預估匯率'}: 1 {formCurrency} ≈ {effectiveRate} {baseCurrency}
+                                        </span>
+                                        <span className="font-mono font-bold shrink-0">
+                                            ≈ ${Math.round((parseFloat(formAmount) || 0) * effectiveRate).toLocaleString()} {baseCurrency}
+                                        </span>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <label className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 shrink-0">自訂匯率</label>
+                                        <input
+                                            type="number"
+                                            step="any"
+                                            min="0"
+                                            placeholder={`留空使用 ${liveRate}`}
+                                            value={formCustomRate}
+                                            onChange={(e) => setFormCustomRate(e.target.value)}
+                                            className="flex-1 border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 rounded-lg px-2 py-1 text-xs font-mono"
+                                        />
+                                    </div>
                                 </div>
                             )}
+
+                            {/* 付款方式（現金 / 信用卡 / 交通 IC 卡） */}
+                            <div className="grid grid-cols-3 gap-1.5 bg-slate-50 dark:bg-slate-800/70 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">
+                                {[
+                                    { key: 'cash', label: '💵 現金' },
+                                    { key: 'card', label: '💳 信用卡' },
+                                    { key: 'ic', label: '🐧 IC 卡' },
+                                ].map((pm) => (
+                                    <button
+                                        key={pm.key}
+                                        type="button"
+                                        onClick={() => setFormPaymentMethod(pm.key)}
+                                        className={`py-1.5 rounded-lg transition ${
+                                            formPaymentMethod === pm.key
+                                                ? 'bg-indigo-600 text-white shadow-xs'
+                                                : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
+                                        }`}
+                                    >
+                                        {pm.label}
+                                    </button>
+                                ))}
+                            </div>
 
                             {/* ── 分帳設定面板 ── */}
                             <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">

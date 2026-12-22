@@ -151,6 +151,32 @@ export async function refreshTeamSession({ endpointUrl = '' } = {}) {
 }
 
 /**
+ * CR-02：共用 Team Session 401 自動單飛續簽重試封裝（解決 30 分鐘 Access JWT 過期後背景同步／API 中斷）
+ * 若為手動 API Secret Token（非 Team JWT / Cookie）則不觸發續簽。
+ */
+export async function fetchWithTeamAuthRetry(url, init = {}, { endpointUrl = '', isManualApiToken = false } = {}) {
+    const res = await fetch(url, init);
+    if (res.status !== 401 || isManualApiToken) {
+        return res;
+    }
+    const refreshed = await refreshTeamSession({ endpointUrl });
+    if (!refreshed?.ok) {
+        return res;
+    }
+    const nextHeaders = new Headers(init?.headers || {});
+    if (refreshed.accessToken) {
+        nextHeaders.set('Authorization', `Bearer ${refreshed.accessToken}`);
+        if (nextHeaders.has('X-API-Key')) {
+            nextHeaders.set('X-API-Key', refreshed.accessToken);
+        }
+    }
+    return fetch(url, {
+        ...init,
+        headers: nextHeaders,
+    });
+}
+
+/**
  * 查詢目前團隊登入狀態 (`GET /api/v1/auth/me`)
  */
 export async function fetchTeamAuthMe({ endpointUrl = '', adminToken = '' } = {}) {

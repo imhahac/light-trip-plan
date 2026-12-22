@@ -108,7 +108,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
 | `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 與 `googleMapsProxyConfigured` 綁定狀態） |
-| `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（可一鍵匯入 Postman / n8n / AI Agent） |
+| `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（完整同步全站端點，含 Refresh/Logout/GDPR 刪帳/Recap/Quotas/Telemetry，可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
 | `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳標題／日期／版本／`ownerId`／`ownerName`／`myRole` 與 `authRole`，絕不回傳 `ownerEmail`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
 | `GET` | `/api/v1/maps/quota` | 任一有效憑證 (`read`) | 查詢 Google Maps 代理本月與今日 3 個 SKU 桶（`places_pro` / `places_enterprise` / `routes_transit`）之已用次數與硬上限 |
@@ -123,6 +123,8 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision`，首次自動 `db.batch()` 懶遷移） |
 | `PATCH` | `/api/v1/trips/:channel/ops` | `write` + RBAC (`owner`/`editor`) | 項目列級 CAS 併發寫入（突破 900KB 上限、支援 20 人並發零 409 互蓋並廣播 `TripRoomDO`） |
 | `POST` | `/api/v1/trips/:channel/live-share` | `admin` (`owner` / Master) | 產生或撤銷唯讀即時觀看 `liveToken`（撤銷時通知 `TripRoomDO` `/kick-viewers` 強制中斷既有觀看者 WS） |
+| `POST / DELETE` | `/api/v1/trips/:channel/recap` | `owner` / Admin | 建立或撤銷嚴格白名單互動旅途回顧連結（`?recap=`，自動過濾護照 PDF、財務與 `place.notes`） |
+| `GET` | `/api/v1/recap/:token` | 公開 (Recap Token) | 讀取公開互動旅途回顧內容並動態續簽精選 R2 照片（撤銷後回傳 HTTP `410`） |
 | `GET` | `/api/v1/trips/:channel/live-ops` | `liveToken` | 唯讀即時觀看增量讀取（後端強制剝離 `expenses`、`price`、`budget` 與 `trip.memberProfiles` Email 隱私欄位） |
 | `GET` | `/api/v1/realtime/viewer-ticket` | `liveToken` | 唯讀觀看者換取 60 秒一次性 WebSocket 票券（加入 `TripRoomDO` 唯讀監聽） |
 | `POST` | `/api/v1/auth/google` | 公開 (+ 邀請碼) | 驗證 Google ID Token（Web Crypto RS256 JWKS）並簽發 30m `ltp_session` ＋ 輪替 `ltp_refresh` First-Party Cookie |

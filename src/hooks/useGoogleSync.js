@@ -32,7 +32,7 @@ import {
     appendGoogleSyncHistory,
 } from '../utils/googleSync';
 import { createRefreshTokenManager, runSyncActionSafely } from '../utils/googleSync/guard';
-import { tripRepo, todoRepo } from '../services/db';
+import { tripRepo, todoRepo, restoreAllIndexedDBData } from '../services/db';
 
 export function useGoogleSync({
     accessToken,
@@ -163,7 +163,7 @@ export function useGoogleSync({
                 description: `找到的檔案：${result.foundFilesLog}`,
                 action: {
                     label: '確認覆寫',
-                    onClick: () => {
+                    onClick: async () => {
                         setTickets(result.tickets);
                         setTripLabels(result.tripLabels || {});
                         if (setTripBudgets) setTripBudgets(result.tripBudgets || {});
@@ -175,6 +175,16 @@ export function useGoogleSync({
                         }
                         if (setTripOverrides) {
                             setTripOverrides(result.tripOverrides || {});
+                        }
+                        if (result.trekData && typeof result.trekData === 'object') {
+                            try {
+                                await restoreAllIndexedDBData(result.trekData);
+                                if (typeof window !== 'undefined') {
+                                    window.dispatchEvent(new CustomEvent('treklite:remote-sync-applied', { detail: { source: 'gdrive-restore' } }));
+                                }
+                            } catch {
+                                // ignore partial restore error
+                            }
                         }
                         toast.success('雲端資料載入成功！');
                     },

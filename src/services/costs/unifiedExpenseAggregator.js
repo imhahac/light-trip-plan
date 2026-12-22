@@ -13,8 +13,24 @@ export function appendSystemLinkedExpenses({
     reservations = [],
     activeTripId = null,
     scope = 'trip',
+    tripBaseCurrency = 'TWD',
 }) {
-    const list = [...baseList];
+    const baseCur = String(tripBaseCurrency || 'TWD').toUpperCase();
+    const baseToTwd = FALLBACK_RATES_TO_TWD[baseCur] || 1;
+    // PO-01：針對歷史未含 baseAmount 之快記帳目自動補算基準幣別換算值，杜絕 $0 或 4.8x 誤計
+    const list = (baseList || []).map((e) => {
+        if (!e || Number.isFinite(Number(e.baseAmount))) return e;
+        const amt = Number(e.amount) || 0;
+        const cur = String(e.currency || baseCur).toUpperCase();
+        const curToTwd = FALLBACK_RATES_TO_TWD[cur] || 1;
+        const rate = cur === baseCur ? 1 : (curToTwd / baseToTwd);
+        return {
+            ...e,
+            baseCurrency: e.baseCurrency || baseCur,
+            baseAmount: Math.round(amt * rate * 100) / 100,
+            rateToTripBase: e.rateToTripBase || rate,
+        };
+    });
     const existingIds = new Set(list.map((e) => e.id));
 
     // 整合機票

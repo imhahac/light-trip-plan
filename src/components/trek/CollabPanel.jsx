@@ -5,9 +5,10 @@
  * Intentionally avoids background polling to protect Cloudflare KV free tier limits.
  */
 import React, { useState, useEffect, useCallback } from 'react';
-import { StickyNote, Link as LinkIcon, BarChart2, ListTodo, Plus, Trash2, ThumbsUp, RefreshCw } from 'lucide-react';
+import { StickyNote, Link as LinkIcon, BarChart2, ListTodo, Plus, Trash2, ThumbsUp, RefreshCw, Activity } from 'lucide-react';
 import { toast } from 'sonner';
 import { collabItemRepo } from '../../services/db';
+import { getTripActivityFeed, recordTripActivity } from '../../services/sync/activityFeedService';
 import { createStableId } from '../../utils/id';
 import { sanitizeSafeHref } from '../../utils/imageSafety';
 import { useTrek } from '../../contexts/TrekContext';
@@ -29,6 +30,26 @@ export default function CollabPanel({ tripId, onManualSync = null }) {
     const [title, setTitle] = useState('');
     const [detail, setDetail] = useState('');
     const [isSyncing, setIsSyncing] = useState(false);
+    const [activityFeed, setActivityFeed] = useState(() => getTripActivityFeed(tripId));
+    const [showFeed, setShowFeed] = useState(false);
+
+    useEffect(() => {
+        setActivityFeed(getTripActivityFeed(tripId));
+        if (typeof window === 'undefined' || !tripId) return undefined;
+        const onRemoteSync = (e) => {
+            const actor = e?.detail?.actor || '旅伴';
+            const count = Number(e?.detail?.count) || 1;
+            const updated = recordTripActivity({
+                tripId,
+                actor,
+                action: 'sync',
+                summary: `${actor} 同步了 ${count} 筆行程變更`,
+            });
+            setActivityFeed(updated);
+        };
+        window.addEventListener('treklite:remote-sync-applied', onRemoteSync);
+        return () => window.removeEventListener('treklite:remote-sync-applied', onRemoteSync);
+    }, [tripId]);
 
     const loadItems = useCallback(async () => {
         if (!tripId) {
@@ -58,6 +79,13 @@ export default function CollabPanel({ tripId, onManualSync = null }) {
             createdAt: Date.now(),
         };
         await collabItemRepo.save(entry);
+        setActivityFeed(recordTripActivity({
+            tripId,
+            actor: '我',
+            action: 'add',
+            storeName: 'collabItems',
+            summary: `新增共筆「${entry.title}」`,
+        }));
         setTitle('');
         setDetail('');
         await loadItems();
@@ -237,6 +265,40 @@ export default function CollabPanel({ tripId, onManualSync = null }) {
             ) : (
                 <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-4">{t('collab.tabDisabled')}</p>
             )}
+
+            {/* PO-03：協作變更動態牆（Activity Feed） */}
+            <div className="pt-2.5 border-t border-slate-200/80 dark:border-slate-700/80">
+                <button
+                    type="button"
+                    onClick={() => setShowFeed((v) => !v)}
+                    className="w-full flex items-center justify-between text-xs font-extrabold text-slate-600 dark:text-slate-300 hover:text-indigo-600 dark:hover:text-indigo-400 transition py-1"
+                >
+                    <span className="inline-flex items-center gap-1.5">
+                        <Activity className="w-3.5 h-3.5 text-indigo-500" />
+                        <span>⚡ 協作變更動態 ({activityFeed.length})</span>
+                    </span>
+                    <span className="text-[11px]">{showFeed ? '▲' : '▼'}</span>
+                </button>
+                {showFeed && (
+                    <div className="mt-2 space-y-1.5 max-h-44 overflow-y-auto pr-1" data-testid="collab-activity-feed">
+                        {activityFeed.length === 0 ? (
+                            <p className="text-[11px] text-slate-400 dark:text-slate-500 text-center py-2">尚無變更紀錄</p>
+                        ) : (
+                            activityFeed.slice(0, 15).map((log) => (
+                                <div key={log.id} className="text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between gap-2">
+                                    <span className="text-slate-700 dark:text-slate-200 truncate">
+                                        <strong className="text-indigo-600 dark:text-indigo-400 mr-1">{log.actor}</strong>
+                                        {log.summary}
+                                    </span>
+                                    <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                                        {new Date(log.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                    </span>
+                                </div>
+                            ))
+                        )}
+                    </div>
+                )}
+            </div>
         </div>
     );
 }

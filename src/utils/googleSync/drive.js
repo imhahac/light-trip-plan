@@ -1,5 +1,5 @@
 import { logger } from '../logger';
-import { exportAllIndexedDBData, restoreAllIndexedDBData } from '../../services/db';
+import { exportAllIndexedDBData } from '../../services/db';
 
 async function findDriveFile(accessToken) {
     const query = encodeURIComponent(`name="reverse-tickets.json" and trashed=false`);
@@ -138,13 +138,21 @@ export const loadFromDrive = async (accessToken) => {
             throw new Error('雲端檔案內容格式毀損或不相容');
         }
 
-        if (data && typeof data === 'object' && data.trekData && typeof data.trekData === 'object') {
-            await restoreAllIndexedDBData(data.trekData).catch((err) => {
-                logger.warn('Failed to restore IndexedDB trekData from Drive backup:', err);
-            });
-        }
+        const trekData = (data && typeof data === 'object' && data.trekData && typeof data.trekData === 'object')
+            ? data.trekData
+            : null;
 
-        return { success: true, tickets, tripLabels, hotels, activities, tripBudgets, tripOverrides, foundFilesLog: allFoundFiles };
+        return {
+            success: true,
+            tickets,
+            tripLabels,
+            hotels,
+            activities,
+            tripBudgets,
+            tripOverrides,
+            trekData,
+            foundFilesLog: allFoundFiles,
+        };
     } catch (e) {
         logger.error('Drive API Error:', e);
         return { success: false, error: e.message };

@@ -37,63 +37,125 @@ export const FALLBACK_RATES_TO_TWD = {
     CAD: 23.5
 };
 
-const rateCache = {}; // 快取: `${from}_${to}` -> { rate, timestamp }
-const CACHE_DURATION_MS = 1000 * 60 * 30; // 30 分鐘快取
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
+const rateCache = {}; // 快取: `${from}_${to}` -> { rate, timestamp, source }
+const CACHE_DURATION_MS = 1000 * 60 * 30; // 即時匯率 30 分鐘快取
+const FALLBACK_RETRY_MS = 1000 * 60;      // 備援匯率僅快取 60 秒，恢復連線即時重抓
+
+function loadPersistedRates() {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    try {
+        const raw = window.localStorage.getItem(STORAGE_KEYS.EXCHANGE_RATE_CACHE);
+        const parsed = raw ? JSON.parse(raw) : {};
+        return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+        return {};
+    }
+}
+
+function persistLiveRate(cacheKey, rate, timestamp) {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    try {
+        const current = loadPersistedRates();
+        current[cacheKey] = { rate, timestamp };
+        window.localStorage.setItem(STORAGE_KEYS.EXCHANGE_RATE_CACHE, JSON.stringify(current));
+    } catch {
+        // ignore storage quota errors
+    }
+}
 
 /**
- * 取得最新匯率 (統一採用 exchangerate-api，失敗則回退離線基準匯率)
+ * 取得最新匯率與來源狀態（live / cached-offline / fallback）
+ */
+export async function getExchangeRateWithMeta(fromCurrency = 'TWD', toCurrency = 'TWD') {
+    const from = String(fromCurrency || 'TWD').toUpperCase();
+    const to = String(toCurrency || 'TWD').toUpperCase();
+
+    if (from === to) {
+        return { rate: 1, source: 'live', fetchedAt: Date.now() };
+    }
+
+    const cacheKey = `${from}_${to}`;
+    const cached = rateCache[cacheKey];
+    const ttl = cached?.source === 'fallback' ? FALLBACK_RETRY_MS : CACHE_DURATION_MS;
+    if (cached && Date.now() - cached.timestamp < ttl) {
+        return { rate: cached.rate, source: cached.source || 'live', fetchedAt: cached.timestamp };
+    }
+
+    const isOffline = typeof navigator !== 'undefined' && navigator.onLine === false;
+    try {
+        if (isOffline) throw new Error('offline');
+        const url = `https://api.exchangerate-api.com/v4/latest/${from}`;
+        // 4 秒逾時保護：弱網／地下鐵環境下不卡住記帳流程，直接回退持久化匯率
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 4000) : null;
+        let res;
+        try {
+            res = await fetch(url, controller ? { signal: controller.signal } : undefined);
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
+        if (res && res.ok) {
+            const data = await res.json();
+            const rate = data.rates?.[to];
+            if (typeof rate === 'number' && rate > 0) {
+                const now = Date.now();
+                rateCache[cacheKey] = { rate, timestamp: now, source: 'live' };
+                persistLiveRate(cacheKey, rate, now);
+                return { rate, source: 'live', fetchedAt: now };
+            }
+        }
+    } catch (err) {
+        logger.warn(`Exchange rate fetch failed for ${from} -> ${to}, checking persisted cache:`, err);
+    }
+
+    // 離線優先使用最近一次真實抓取之持久化匯率
+    const persisted = loadPersistedRates()[cacheKey];
+    if (persisted && typeof persisted.rate === 'number' && persisted.rate > 0) {
+        rateCache[cacheKey] = { rate: persisted.rate, timestamp: Date.now(), source: 'cached-offline', fetchedAt: persisted.timestamp };
+        return { rate: persisted.rate, source: 'cached-offline', fetchedAt: persisted.timestamp || null };
+    }
+
+    // 最後回退靜態基準匯率（僅短快取 60 秒）
+    const fromVal = FALLBACK_RATES_TO_TWD[from] || 1;
+    const toVal = FALLBACK_RATES_TO_TWD[to] || 1;
+    const fallbackRate = Math.round((fromVal / toVal) * 10000) / 10000;
+    const now = Date.now();
+    rateCache[cacheKey] = { rate: fallbackRate, timestamp: now, source: 'fallback' };
+    return { rate: fallbackRate, source: 'fallback', fetchedAt: null };
+}
+
+/**
+ * 取得最新匯率 (統一採用 exchangerate-api，失敗優先回退最近持久化真實匯率，最後回退靜態匯率)
  * @param {string} fromCurrency - 例如 'JPY'
  * @param {string} toCurrency - 例如 'TWD'
  * @returns {Promise<number>} 1 單位 fromCurrency 等於多少 toCurrency
  */
 export async function getExchangeRate(fromCurrency = 'TWD', toCurrency = 'TWD') {
-    const from = fromCurrency.toUpperCase();
-    const to = toCurrency.toUpperCase();
-
-    if (from === to) return 1;
-
-    const cacheKey = `${from}_${to}`;
-    const cached = rateCache[cacheKey];
-    if (cached && Date.now() - cached.timestamp < CACHE_DURATION_MS) {
-        return cached.rate;
-    }
-
-    try {
-        const url = `https://api.exchangerate-api.com/v4/latest/${from}`;
-        const res = await fetch(url);
-        if (res.ok) {
-            const data = await res.json();
-            const rate = data.rates?.[to];
-            if (typeof rate === 'number' && rate > 0) {
-                rateCache[cacheKey] = { rate, timestamp: Date.now() };
-                return rate;
-            }
-        }
-    } catch (err) {
-        logger.warn(`Exchange rate fetch failed for ${from} -> ${to}, using fallback:`, err);
-    }
-
-    // 離線備援計算: rate = (FALLBACK[from] / FALLBACK[to])
-    const fromVal = FALLBACK_RATES_TO_TWD[from] || 1;
-    const toVal = FALLBACK_RATES_TO_TWD[to] || 1;
-    const fallbackRate = Math.round((fromVal / toVal) * 10000) / 10000;
-    // 寫入快取防範頻繁失敗導致的網路風暴
-    rateCache[cacheKey] = { rate: fallbackRate, timestamp: Date.now() };
-    return fallbackRate;
+    const meta = await getExchangeRateWithMeta(fromCurrency, toCurrency);
+    return meta.rate;
 }
 
 /**
- * 在建立或確認支出時凍結匯率與換算金額
+ * 在建立或確認支出時凍結匯率與換算金額（支援使用者手動覆寫換匯所／刷卡匯率）
  */
-export async function freezeExchangeRate(amount, fromCurrency, baseCurrency = 'TWD') {
+export async function freezeExchangeRate(amount, fromCurrency, baseCurrency = 'TWD', customRate = null) {
     const numAmount = Number(amount) || 0;
-    const rate = await getExchangeRate(fromCurrency, baseCurrency);
+    const parsedCustom = Number(customRate);
+    const hasCustom = Number.isFinite(parsedCustom) && parsedCustom > 0;
+    const meta = hasCustom
+        ? { rate: parsedCustom, source: 'custom', fetchedAt: Date.now() }
+        : await getExchangeRateWithMeta(fromCurrency, baseCurrency);
+    const rate = meta.rate;
     const baseAmount = Math.round(numAmount * rate * 100) / 100;
 
     return {
         originalAmount: numAmount,
         currency: fromCurrency,
         rateToTripBase: rate,
+        frozenRate: rate,
+        rateSource: meta.source,
         baseCurrency,
         baseAmount,
         frozenAt: Date.now()

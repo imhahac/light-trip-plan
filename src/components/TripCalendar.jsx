@@ -45,16 +45,63 @@ export function pickSmartSelectedDay({ year, month, daysInMonth, eventDaysSet, n
     return 1;
 }
 
-export default function TripCalendar({ trips = [], tripLabels = {} }) {
+export default function TripCalendar({ trips = [], tripLabels = {}, extraReservations = [] }) {
     const { t, lang } = useI18n();
     const [currentMonth, setCurrentMonth] = useState(() => new Date());
     const [manualSelectedDay, setManualSelectedDay] = useState(null);
     const touchStartRef = useRef(null);
 
-    // 展平所有航段、住宿與活動
-    const allSegments = useMemo(() => trips.flatMap((tr) => tr.segments || []), [trips]);
-    const allHotels = useMemo(() => trips.flatMap((tr) => tr.matchedHotels || []), [trips]);
-    const allActivities = useMemo(() => trips.flatMap((tr) => tr.matchedActivities || []), [trips]);
+    // 展平所有航段、住宿與活動（PO-02：並融合 STORES.RESERVATIONS 中透過 PDF/PKPass 匯入之預訂）
+    const { allSegments, allHotels, allActivities } = useMemo(() => {
+        const segs = trips.flatMap((tr) => tr.segments || []);
+        const hots = trips.flatMap((tr) => tr.matchedHotels || []);
+        const acts = trips.flatMap((tr) => tr.matchedActivities || []);
+
+        const seenSegKeys = new Set(segs.map((s) => `${s.date || ''}|${s.flightNo || ''}|${String(s.from || '').slice(0, 3)}`));
+        const seenHotelKeys = new Set(hots.map((h) => `${h.checkIn || ''}|${(h.name || '').trim().toLowerCase()}`));
+        const seenActKeys = new Set(acts.map((a) => `${a.startDate || ''}|${(a.title || '').trim().toLowerCase()}`));
+
+        for (const r of Array.isArray(extraReservations) ? extraReservations : []) {
+            if (!r) continue;
+            const rType = String(r.type || '').toLowerCase();
+            if (rType === 'flight') {
+                const fd = r.flightDetails || {};
+                const depRaw = fd.departureTime || r.departureTime || r.startDate || r.date || '';
+                const date = String(depRaw).slice(0, 10);
+                if (!date) continue;
+                const time = String(depRaw).includes('T') ? String(depRaw).slice(11, 16) : '';
+                const from = fd.from || r.departureAirport || 'DEP';
+                const to = fd.to || r.arrivalAirport || 'ARR';
+                const flightNo = fd.flightNumber || r.flightNumber || '';
+                const key = `${date}|${flightNo}|${String(from).slice(0, 3)}`;
+                if (!seenSegKeys.has(key)) {
+                    seenSegKeys.add(key);
+                    segs.push({ id: `res_${r.id}`, date, time, from, to, flightNo, ticket: { airline: fd.airline || r.airline || r.title || '航班', type: 'normal' } });
+                }
+            } else if (rType === 'hotel' || rType === 'accommodation') {
+                const ad = r.accommodationDetails || {};
+                const name = ad.name || r.title || r.hotelName || '住宿';
+                const checkIn = String(ad.checkInDate || r.checkInDate || r.startDate || r.date || '').slice(0, 10);
+                const checkOut = String(ad.checkOutDate || r.checkOutDate || r.endDate || checkIn).slice(0, 10);
+                if (!checkIn) continue;
+                const key = `${checkIn}|${name.trim().toLowerCase()}`;
+                if (!seenHotelKeys.has(key)) {
+                    seenHotelKeys.add(key);
+                    hots.push({ id: `res_${r.id}`, name, checkIn, checkOut });
+                }
+            } else {
+                const startDate = String(r.date || r.startDate || '').slice(0, 10);
+                if (!startDate) continue;
+                const title = r.title || '預訂項目';
+                const key = `${startDate}|${title.trim().toLowerCase()}`;
+                if (!seenActKeys.has(key)) {
+                    seenActKeys.add(key);
+                    acts.push({ id: `res_${r.id}`, title, startDate, endDate: String(r.endDate || startDate).slice(0, 10), time: r.time || '', location: r.location || '' });
+                }
+            }
+        }
+        return { allSegments: segs, allHotels: hots, allActivities: acts };
+    }, [trips, extraReservations]);
 
     const year = currentMonth.getFullYear();
     const month = currentMonth.getMonth();
@@ -519,4 +566,5 @@ export default function TripCalendar({ trips = [], tripLabels = {} }) {
 TripCalendar.propTypes = {
     trips: PropTypes.array.isRequired,
     tripLabels: PropTypes.object,
+    extraReservations: PropTypes.array,
 };

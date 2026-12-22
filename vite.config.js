@@ -129,12 +129,12 @@ export default defineConfig({
                         }
                     },
                     {
-                        // 僅被動快取支援 CORS (status 200) 的開放向量圖磚與 Terrarium 地形，嚴格避免 opaque (status 0) 7MB 空間膨脹
-                        urlPattern: /^https:\/\/(tiles\.openfreemap\.org|s3\.amazonaws\.com\/elevation-tiles-prod)\/.*/i,
+                        // 被動快取支援 CORS (status 200) 的 Esri / OSM / OpenFreeMap 開放圖磚與 Terrarium 地形，確保地下鐵離線可看圖
+                        urlPattern: /^https:\/\/(server\.arcgisonline\.com|tile\.openstreetmap\.org|tiles\.openfreemap\.org|s3\.amazonaws\.com\/elevation-tiles-prod)\/.*/i,
                         handler: 'CacheFirst',
                         options: {
                             cacheName: 'ltp-map-tiles-cache',
-                            expiration: { maxEntries: 250, maxAgeSeconds: 60 * 60 * 24 * 14 },
+                            expiration: { maxEntries: 600, maxAgeSeconds: 60 * 60 * 24 * 30 },
                             cacheableResponse: { statuses: [200] }
                         }
                     }

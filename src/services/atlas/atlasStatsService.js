@@ -24,21 +24,42 @@ export function countryCodeToFlag(cc) {
     return String.fromCodePoint(...[...code].map((c) => 0x1F1E6 + c.charCodeAt(0) - 65));
 }
 
-export function getCountryDisplayName(cc) {
+const regionDisplayCache = new Map();
+
+export function getCountryDisplayName(cc, lang = 'zh-TW') {
     const code = String(cc || '').trim().toUpperCase();
+    if (!/^[A-Z]{2}$/.test(code)) return COUNTRY_LABELS[code] || code;
+    const normalizedLang = lang === 'en' ? 'en' : lang === 'ja' ? 'ja' : 'zh-TW';
+    if (normalizedLang === 'zh-TW' && COUNTRY_LABELS[code]) {
+        return COUNTRY_LABELS[code];
+    }
+    try {
+        if (typeof Intl !== 'undefined' && typeof Intl.DisplayNames === 'function') {
+            let dn = regionDisplayCache.get(normalizedLang);
+            if (!dn) {
+                dn = new Intl.DisplayNames([normalizedLang], { type: 'region' });
+                regionDisplayCache.set(normalizedLang, dn);
+            }
+            const resolved = dn.of(code);
+            if (resolved && resolved !== code) return resolved;
+        }
+    } catch {
+        // fallback below
+    }
     return COUNTRY_LABELS[code] || code;
 }
 
 /**
  * 彙算跨旅程世界足跡與飛行數據
  */
-export async function computeAtlasStats({ trips = [], tickets = [], hotels = [], manualBucket = [] }) {
+export async function computeAtlasStats({ trips = [], tickets = [], hotels = [], reservations = [], manualBucket = [] }) {
     const visitedCountries = new Set();
     const visitedAirports = new Map();
     const airlineCounts = new Map();
     let totalFlightKm = 0;
     let totalSegments = 0;
     let totalSpendTWD = 0;
+    const seenFlightKeys = new Set();
 
     for (const t of Array.isArray(tickets) ? tickets : []) {
         if (!t) continue;
@@ -57,12 +78,40 @@ export async function computeAtlasStats({ trips = [], tickets = [], hotels = [],
         if (fromAp && toAp) {
             const legKm = getDistanceFromLatLonInKm(fromAp.lat, fromAp.lng, toAp.lat, toAp.lng) || 0;
             if (t.outboundDate) {
+                seenFlightKeys.add(`${fromAp.iata}-${toAp.iata}-${String(t.outboundDate).slice(0, 10)}`);
                 totalFlightKm += legKm;
                 totalSegments += 1;
             }
             if (t.inboundDate && t.type !== 'oneway') {
+                seenFlightKeys.add(`${toAp.iata}-${fromAp.iata}-${String(t.inboundDate).slice(0, 10)}`);
                 totalFlightKm += legKm;
                 totalSegments += 1;
+            }
+        }
+    }
+
+    // PO-02：納入 STORES.RESERVATIONS 中透過 PDF/PKPass 匯入之航班（依航段＋日期去重，避免與舊機票重複計數）
+    for (const r of Array.isArray(reservations) ? reservations : []) {
+        if (!r || String(r.type || '').toLowerCase() !== 'flight') continue;
+        const fd = r.flightDetails || {};
+        const dep = fd.from || r.departureAirport || '';
+        const arr = fd.to || r.arrivalAirport || '';
+        const depDate = String(fd.departureTime || r.departureTime || r.startDate || r.date || '').slice(0, 10);
+        const fromAp = await getAirport(dep).catch(() => null);
+        const toAp = await getAirport(arr).catch(() => null);
+        if (fromAp?.country) visitedCountries.add(fromAp.country.toUpperCase());
+        if (toAp?.country) visitedCountries.add(toAp.country.toUpperCase());
+        if (fromAp?.iata) visitedAirports.set(fromAp.iata, fromAp);
+        if (toAp?.iata) visitedAirports.set(toAp.iata, toAp);
+        if (fromAp && toAp) {
+            const key = `${fromAp.iata}-${toAp.iata}-${depDate}`;
+            if (!seenFlightKeys.has(key)) {
+                seenFlightKeys.add(key);
+                const legKm = getDistanceFromLatLonInKm(fromAp.lat, fromAp.lng, toAp.lat, toAp.lng) || 0;
+                totalFlightKm += legKm;
+                totalSegments += 1;
+                const airline = String(fd.airline || r.airline || '').trim();
+                if (airline) airlineCounts.set(airline, (airlineCounts.get(airline) || 0) + 1);
             }
         }
     }

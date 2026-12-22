@@ -13,13 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（D1 Migration 治理驗證）、`npm test -- --run`（**75 Suites / 316 Tests 100% 通過**）、`npm run build`（PWA precache **2,146 KiB，−58.8%**）與阻斷式 Playwright E2E 測試（含 390px 手機地圖與無水平溢位回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm test -- --run`（**80 Suites / 340 Tests 100% 通過**）、`npm run build`（PWA precache **88 entries · 2,225 KiB**）與阻斷式 Playwright E2E 測試（含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
 
 ---
 
-## 🚀 v0.5.1 (Beta) — Gemma 4 AI 記憶與多模態 OCR、首屏瘦身、4 大智慧功能、MCP 17 工具與多租戶協作加固
+## 🚀 v0.5.1 (Beta) — Gemma 4 AI、Google 雙向同步、手機 UX v2、GA 企業級加固與跨區地圖標記修復
 
-- **更新日期**：2026-12-07 ～ 2026-12-16
+- **更新日期**：2026-12-07 ～ 2026-12-22
 - **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
@@ -66,7 +66,12 @@
      - **零信任認證與後端資安紅線（M1 / Phase 1）**：新增 D1 Migrations **`0007_maps_quota_usage.sql`** 與 **`0008_refresh_tokens.sql`**；導入 **30 分鐘 Access JWT ＋ 可撤銷輪替 Refresh Token**（`POST /api/v1/auth/refresh`，15 秒多分頁寬限期＋重放偵測撤銷整族）與 `/auth/logout` 即時遞增 `users.token_version`；Cookie 請求強制 CSRF `Origin` 白名單；`ENVIRONMENT === "production"` 嚴格密鑰隔離（`JWT_SECRET` / `MEDIA_SIGNING_SECRET`）與禁 `localhost` CORS；修復 `mapsProxyRoutes` 限流與原子配額、`TripRoomDO` 認證 `viewer` 越權與 50 連線／4KB 上限、`POST /mcp` 限流與 512KB 上限、Email Worker 寄件者對 `trip_members` RBAC 檢核、Fail-Closed 代理與 SSRF 防護、全站安全標頭（HSTS / CSP / `X-Frame-Options: DENY`）與前端 `/boot-guard.js` 外置 CSP 化。
      - **資料一致性、金融精度與 FinOps（M2 / Phase 2）**：IndexedDB `blocking()`/`terminated()` ＋ `BroadcastChannel('treklite-db-sync')` 跨分頁同步 ＋ `QuotaExceededError` 警示；`offlineOutboxService` 導入並發互斥鎖、`X-Idempotency-Key` 與 4xx 毒丸隔離；`autoPushSyncService` 停止落盤、`deleteItem` 綁定 `tripId` 與 `tripShiftService` 自動推播；`splitCalculator` 整數分計算與 `unifiedExpenseAggregator` 外幣預訂換算；KMZ Zip-Bomb 防護；Google Maps 單用戶每日配額（`MAPS_PER_USER_DAILY_LIMIT`）＋ 80% 警示、`GET /api/v1/admin/quotas`、Magic Link 發信前帳號／邀請碼檢查與 `<TurnstileWidget />` 接入；SW precache 瘦身 **−58.8%**（`5,213 KiB → 2,146 KiB`）。
      - **SRE 災難復原、GDPR 合規與無障礙（M3 / Phase 3）**：每週 D1 自動備份至 R2（`.github/workflows/d1-weekly-backup.yml` ＋ `verify-d1-backup.mjs`）與完整 [`docs/disaster-recovery-runbook.md`](./disaster-recovery-runbook.md)；三語《隱私權政策與服務條款》視窗（`LegalComplianceModal`）、WCAG 2.1 AA 統一對話框（`AccessibleModal` / `useAccessibleDialog`）、PII 遮罩遙測上報（`POST /api/v1/telemetry/client-error`）、GDPR 自助刪帳（`DELETE /api/v1/auth/account`，自動移交共同行程或級聯清理 D1＋R2）與可攜式個人資料 ZIP 匯出（`gdprDataExportService.js`）。
-     - **架構演進、漸進式 TypeScript 與企業級 CI/CD（M4 / M5）**：新增 `tsconfig.json` ＋ `src/types/trip.ts`、`SectionErrorBoundary` 與全站 `lazyWithRetry()`、`CollabPanel` Dark Mode＋三語化、`sanitizeSafeHref()` XSS 協定白名單、阻斷式 PR 門禁（`.github/workflows/pr-ci.yml` 含 `npm run check:migrations` 與 Playwright 桌面＋390px 手機 E2E）與 `wrangler.toml` `[env.staging]` 環境。全倉自動化驗證達 **75 Suites / 316 Tests** 全綠、`npm audit --omit=dev` **0 vulnerabilities**。
+     - **架構演進、漸進式 TypeScript 與企業級 CI/CD（M4 / M5）**：新增 `tsconfig.json` ＋ `src/types/trip.ts`、`SectionErrorBoundary` 與全站 `lazyWithRetry()`、`CollabPanel` Dark Mode＋三語化、`sanitizeSafeHref()` XSS 協定白名單、阻斷式 PR 門禁（`.github/workflows/pr-ci.yml` 含 `npm run check:migrations` 與 Playwright 桌面＋iPhone＋Pixel E2E）與 `wrangler.toml` `[env.staging]` 環境。
+  8. **Google Calendar / Tasks 雙向同步、手機 UX v2、五大視角 Wave 1–3 與地圖標記 3 項修復（2026-12-17 ～ 2026-12-22）**：
+     - **Google Calendar ＋ Tasks 雙向同步**：支援每趟獨立 Google Tasks 清單、完成狀態三向合併、RFC 3339 到期日、Calendar 分頁同步＋404/410 重建＋指紋略過、403 自動引導補授 `tasks` 權限與頂部同步歷史面板。
+     - **手機版 UI/UX v2（iPhone `390×844` ＋ Google Pixel `412×915`）**：月曆視圖行動端圓點網格＋智慧當日行程卡＋手勢左右滑換月＋Dark Mode、`AccessibleModal` 行動端 Bottom Sheet、AI 浮球捲動避讓、`viewport-fit=cover` 與 Pixel E2E 驗證。
+     - **五大視角審查 Wave 1–3 落地**：修復 Drive 還原前覆寫風險、`fetchWithTeamAuthRetry()` 靜默續期重試、Workbox Esri/OSM 離線圖磚、預訂資料橋接至月曆與足跡、自訂匯率與 `cash/card/ic` 支付方式追蹤、隨身模式**雙時區時鐘／一鍵 `+30m/+1h/+2h` 延誤骨牌順延／100% 本機離線 SOS 緊急聯絡卡**、空白頁 3 套熱門路線一鍵範本、`CollabPanel` 協作動態流與 OpenAPI 3.1 全端點同步。
+     - **跨區地圖標記修復 (`MapLibreView.jsx` / `mapMarkerLayout.js`)**：新增座標覆蓋狀態條與缺座標站點一鍵補齊清單、> 30 km 跨區提示、選中標記置頂＋重疊微偏移展開、修正點擊站點縮放回彈 Bug 並自動 `flyTo` 放大至 `zoom >= 14`，以及聚合泡泡點擊自動展開。全倉自動化驗證達 **80 Suites / 340 Tests** 全綠、`npm audit --omit=dev` **0 vulnerabilities**。
 
 ---
 
@@ -154,7 +159,7 @@
 | :--- | :--- | :--- |
 | **前端瀏覽器** | Chrome / Edge 110+、Safari 16.4+ (iOS / macOS)、Firefox 115+ | Safari iOS 啟用 First-Party Cookie 需將 `VITE_FLIGHT_PROXY_URL` 設為同主網域子域（如 `https://trip-api.<domain>`） |
 | **Node.js (CI/開發)** | Node.js `22+` | `d1Hybrid.test.mjs` 依賴內建 `node:sqlite` |
-| **Cloudflare D1** | Migrations `0001` ～ `0006` | CI 自動執行 `wrangler d1 migrations apply --remote` |
+| **Cloudflare D1** | Migrations `0001` ～ `0008`（共 9 份） | CI 自動執行 `npm run check:migrations` 與 `wrangler d1 migrations apply --remote` |
 | **Cloudflare Bindings** | `SHARED_TRIPS` (必備)；`TRIPS_DB`、`TRIP_MEDIA`、`AI`、`TRIP_ROOMS`、`ANALYTICS` (選配條件式) | 未設定選配項目時自動優雅降級，不阻斷服務 |
 
 ---

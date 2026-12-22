@@ -19,7 +19,7 @@ import {
     getCountryDisplayName,
     COUNTRY_LABELS,
 } from '../../services/atlas/atlasStatsService';
-import { atlasBucketRepo } from '../../services/db';
+import { atlasBucketRepo, reservationRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { searchPlaces } from '../../services/places/placeSearchService';
 import { useTrek } from '../../contexts/TrekContext';
@@ -89,7 +89,7 @@ export default function AtlasView() {
     const { trips = [] } = useTrek();
     const { tickets = [] } = useTicketDataContext();
     const { rawHotels = [] } = useHotelDataContext();
-    const { t } = useI18n();
+    const { t, lang } = useI18n();
 
     const mapContainerRef = useRef(null);
     const mapRef = useRef(null);
@@ -105,8 +105,11 @@ export default function AtlasView() {
     const [isSyncing, setIsSyncing] = useState(false);
 
     const refreshStats = useCallback(async () => {
-        const manualBucket = await atlasBucketRepo.getAll().catch(() => []);
-        const computed = await computeAtlasStats({ trips, tickets, hotels: rawHotels, manualBucket });
+        const [manualBucket, reservations] = await Promise.all([
+            atlasBucketRepo.getAll().catch(() => []),
+            reservationRepo.getAll().catch(() => []),
+        ]);
+        const computed = await computeAtlasStats({ trips, tickets, hotels: rawHotels, reservations, manualBucket });
         setStats(computed);
     }, [trips, tickets, rawHotels]);
 
@@ -161,7 +164,7 @@ export default function AtlasView() {
                 border-radius:999px;border:2px solid #fff;box-shadow:0 4px 12px rgba(15,23,42,0.22);
                 cursor:pointer;white-space:nowrap;
             `;
-            el.textContent = `${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)}`;
+            el.textContent = `${countryCodeToFlag(cc)} ${getCountryDisplayName(cc, lang)}`;
             const marker = new maplibregl.Marker({ element: el })
                 .setLngLat(coords)
                 .addTo(map);
@@ -173,7 +176,7 @@ export default function AtlasView() {
             const coords = COUNTRY_CENTROIDS[cc];
             if (!coords) return;
             const el = document.createElement('div');
-            el.title = `願望清單：${getCountryDisplayName(cc)}`;
+            el.title = `${t('atlas.bucketLabel')}: ${getCountryDisplayName(cc, lang)}`;
             el.style.cssText = `
                 width:28px;height:28px;border-radius:999px;background:#fbbf24;color:#fff;
                 border:2.5px solid #fff;box-shadow:0 4px 12px rgba(245,158,11,0.4);
@@ -486,11 +489,11 @@ export default function AtlasView() {
                                             onClick={() => flyToCountry(cc)}
                                             className="flex items-center gap-1"
                                         >
-                                            <span>{countryCodeToFlag(cc)} {getCountryDisplayName(cc)}</span>
+                                            <span>{countryCodeToFlag(cc)} {getCountryDisplayName(cc, lang)}</span>
                                         </button>
                                         <button
                                             type="button"
-                                            aria-label={`移除已造訪 ${getCountryDisplayName(cc)}`}
+                                            aria-label={`Remove ${getCountryDisplayName(cc, lang)}`}
                                             onClick={() => handleRemoveVisitedCountry(cc)}
                                             title={t('atlas.removeTitle')}
                                             className="text-emerald-600/70 hover:text-rose-500 transition"
@@ -510,7 +513,7 @@ export default function AtlasView() {
                                         className="px-2.5 py-1 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-bold text-amber-800 flex items-center gap-1.5"
                                     >
                                         <button type="button" onClick={() => flyToCountry(cc)}>
-                                            {countryCodeToFlag(cc)} {getCountryDisplayName(cc)}
+                                            {countryCodeToFlag(cc)} {getCountryDisplayName(cc, lang)}
                                         </button>
                                         <button
                                             type="button"

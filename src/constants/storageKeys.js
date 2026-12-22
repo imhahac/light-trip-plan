@@ -45,4 +45,7 @@ export const STORAGE_KEYS = {
     // ── Google Calendar / Tasks 本機對應表與同步紀錄（純本機，絕不推上 D1） ──
     GOOGLE_SYNC_MAP: 'ltp-google-sync-map',
     GOOGLE_SYNC_HISTORY: 'ltp-google-sync-history',
+    EXCHANGE_RATE_CACHE: 'ltp-exchange-rate-cache',
+    EMERGENCY_CARD_VAULT: 'ltp-emergency-card-vault',
+    COLLAB_ACTIVITY_FEED: 'ltp-collab-activity-feed',
 };

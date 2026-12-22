@@ -5,7 +5,7 @@
  * - 僅於使用者明確點擊按需按鈕時呼叫（Pro 精準搜尋 / Enterprise 單點營業評價 / Routes 單段轉乘）
  */
 
-import { resolveSyncAuthContext } from '../auth/teamAuthService';
+import { resolveSyncAuthContext, fetchWithTeamAuthRetry, getStoredTeamJwt } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
 
 const HEALTH_CACHE_TTL_MS = 5 * 60 * 1000;
@@ -28,12 +28,16 @@ async function postMapsProxy(path, payload) {
         throw new Error('請先登入團隊帳號或設定雲端同步端點後方可使用 Google Maps 強化查詢');
     }
     const base = endpointUrl.replace(/\/+$/, '');
-    const doFetch = (token) => fetch(`${base}${path}`, {
-        method: 'POST',
-        credentials: 'include',
-        headers: buildHeaders(token),
-        body: JSON.stringify(payload),
-    });
+    const doFetch = (token) => {
+        const clean = String(token || '').trim();
+        const isManualApiToken = Boolean(clean && clean !== getStoredTeamJwt());
+        return fetchWithTeamAuthRetry(`${base}${path}`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: buildHeaders(token),
+            body: JSON.stringify(payload),
+        }, { endpointUrl: base, isManualApiToken });
+    };
 
     let res = await doFetch(apiToken);
     if (res.status === 401 && storedApiToken && hasTeamSession) {

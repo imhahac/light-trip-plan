@@ -12,6 +12,19 @@ vi.mock('../../../services/db', () => ({
     fileRepo: { getByTrip: vi.fn().mockResolvedValue([]) },
 }));
 
+vi.mock('../../../services/costs/currencyService', () => ({
+    freezeExchangeRate: vi.fn(async (amount, currency, baseCurrency) => ({
+        originalAmount: Number(amount) || 0,
+        currency,
+        baseCurrency,
+        rateToTripBase: 0.21,
+        frozenRate: 0.21,
+        rateSource: 'live',
+        baseAmount: Math.round((Number(amount) || 0) * 0.21 * 100) / 100,
+        frozenAt: Date.now(),
+    })),
+}));
+
 vi.mock('../../../services/weather/weatherService', () => ({
     getDayWeather: vi.fn().mockResolvedValue({ icon: '🌧️', tempMin: 8, tempMax: 15, rainProb: 80 }),
 }));
