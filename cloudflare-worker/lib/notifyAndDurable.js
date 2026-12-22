@@ -484,7 +484,9 @@ export class TripRoomDO {
       const kickedSockets = new Set();
       for (const ws of sockets) {
         const meta = this._getSocketMeta(ws);
-        if (meta && (meta.keyId === revokedUserId || meta.userId === revokedUserId)) {
+        const rawMetaKeyId = String(meta?.keyId || "");
+        const normalizedMetaId = rawMetaKeyId.replace(/^viewer:[01]:/, "");
+        if (meta && (meta.userId === revokedUserId || rawMetaKeyId === revokedUserId || normalizedMetaId === revokedUserId)) {
           try {
             ws.send(payload);
           } catch {
@@ -543,16 +545,24 @@ export class TripRoomDO {
     }
 
     if (url.pathname === "/kick-viewers" && request.method === "POST") {
+      const ch = sanitizeChannel(url.searchParams.get("channel") || "default");
       const sockets = this.ctx.getWebSockets();
       let kicked = 0;
       for (const ws of sockets) {
         const meta = this._getSocketMeta(ws);
-        if (meta?.role === "viewer") {
+        // CR-P1-1：僅踢除匿名 Live Share 觀看者，保留已授權之 trip_members viewer 連線
+        const isLive = meta?.isLiveShare === true
+          || meta?.keyId === "viewer:0"
+          || meta?.keyId === "viewer:1";
+        if (meta?.role === "viewer" && isLive) {
           try {
             ws.close(4003, "Live share revoked or rotated");
             kicked += 1;
           } catch { /* ignore */ }
         }
+      }
+      if (kicked > 0) {
+        this._broadcastPresence(ch);
       }
       return new Response(JSON.stringify({ ok: true, kicked }), {
         status: 200,
@@ -572,7 +582,9 @@ export class TripRoomDO {
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const label = (url.searchParams.get("label") || "member").slice(0, 60);
       const keyId = (url.searchParams.get("keyId") || "master").slice(0, 60);
+      const userId = (url.searchParams.get("userId") || "").slice(0, 60);
       const role = url.searchParams.get("role") === "viewer" ? "viewer" : "editor";
+      const isLiveShare = url.searchParams.get("isLiveShare") === "1" || keyId === "viewer:0" || keyId === "viewer:1";
       const includeCosts = url.searchParams.get("includeCosts") === "1";
 
       // globalThis.WebSocketPair 為 Cloudflare Workers 內建 API
@@ -584,7 +596,9 @@ export class TripRoomDO {
           channel,
           label,
           keyId,
+          userId,
           role,
+          isLiveShare,
           includeCosts,
           activeDay: null,
           editingKey: null,

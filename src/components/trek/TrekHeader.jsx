@@ -241,8 +241,8 @@ export default function TrekHeader() {
 
     const handleRetryOutbox = async () => {
         if (isFlushingOutbox || isEffectivelyOffline()) return;
-        const { endpointUrl, apiToken } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
-        if (!endpointUrl || !apiToken) {
+        const { endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext({ overrideTeamUser: teamUser || getStoredTeamUser() });
+        if (!endpointUrl || !hasAuth) {
             toast.error(t('header.outboxNeedAuth'));
             return;
         }
@@ -439,6 +439,7 @@ export default function TrekHeader() {
                 toast.warning('⚠️ 偵測到單筆版本衝突 (409)，請於衝突解決視窗選擇要保留的版本');
             },
             onOutboxQueued: (count) => {
+                refreshOutboxCount?.();
                 toast.info(`📦 已將 ${count} 筆變更暫存至離線佇列，將於恢復連線後自動補送`);
             },
         });

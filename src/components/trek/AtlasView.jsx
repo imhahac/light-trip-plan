@@ -7,8 +7,7 @@
  */
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibregl from '../../utils/maplibreInit';
 import {
     Search, Globe, Star, Plane, Trash2, Plus, CloudUpload, CloudDownload, Loader2,
 } from 'lucide-react';

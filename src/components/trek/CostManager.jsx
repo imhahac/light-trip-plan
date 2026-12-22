@@ -239,18 +239,22 @@ export default function CostManager() {
         }
     };
 
-    // 1. 載入手動記帳支出 (依 Scope 切換當前行程或全域)
+    // 1. 載入手動記帳支出 (依 Scope 切換當前行程或全域)，附序號守衛防競態覆蓋
+    const loadExpSeqRef = React.useRef(0);
     const loadCustomExpenses = useCallback(async () => {
+        const seq = ++loadExpSeqRef.current;
         if (scope === 'trip') {
             if (!activeTrip?.id) {
-                setCustomExpenses([]);
+                if (seq === loadExpSeqRef.current) setCustomExpenses([]);
                 return;
             }
             const all = await expenseRepo.getByTrip(activeTrip.id);
+            if (seq !== loadExpSeqRef.current) return;
             all.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
             setCustomExpenses(all);
         } else {
             const all = await expenseRepo.getAll();
+            if (seq !== loadExpSeqRef.current) return;
             all.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
             setCustomExpenses(all);
         }

@@ -102,6 +102,7 @@ describe("Phase 2 GA Hardening & Anti-DoS Regression Guards", () => {
     vi.doMock("../../src/services/api/ingestApiService", () => ({
       pullFromIngestApi: vi.fn(),
       setLastSyncedRevision: vi.fn(),
+      getStoredApiSyncConfig: () => ({ endpointUrl: "https://w.example", apiToken: "tok" }),
     }));
 
     const originalFetch = globalThis.fetch;

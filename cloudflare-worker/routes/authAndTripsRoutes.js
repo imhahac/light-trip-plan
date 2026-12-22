@@ -258,12 +258,22 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       ).bind(tokenHash, email, inviteCode, expiresAt, nowMs).run();
 
       const rawRedirect = String(body.redirectOrigin || "").trim();
-      const validatedOrigin = rawRedirect ? resolveAllowedCorsOrigin(rawRedirect, env) : "null";
-      const appBase = (
-        validatedOrigin && validatedOrigin !== "null" && validatedOrigin !== "*"
-          ? validatedOrigin
-          : "https://trip.imcloud.dev"
-      ).replace(/\/+$/, "");
+      let appBase = "https://trip.imcloud.dev";
+      if (rawRedirect) {
+        try {
+          const parsedRedirect = new URL(rawRedirect);
+          const validatedOrigin = resolveAllowedCorsOrigin(parsedRedirect.origin, env);
+          if (validatedOrigin && validatedOrigin !== "null" && validatedOrigin !== "*") {
+            const rawPath = parsedRedirect.pathname || "/";
+            const safePath = rawPath.startsWith("/") && !rawPath.startsWith("//") && !rawPath.includes("..")
+              ? rawPath.replace(/\/+$/, "")
+              : "";
+            appBase = `${validatedOrigin}${safePath}`;
+          }
+        } catch {
+          appBase = "https://trip.imcloud.dev";
+        }
+      }
       const verifyUrl = `${appBase}/?magicToken=${encodeURIComponent(rawToken)}`;
       const allowDebugToken = env.ALLOW_DEBUG_MAGIC_TOKEN === "true";
       if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
@@ -414,6 +424,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
     }
 
     if (url.pathname === "/api/v1/auth/logout" && request.method === "POST") {
+      // CR-P1-3：強制 CSRF Origin 檢查，防止跨站表單強制登出受害者所有裝置
+      const csrf = verifyCookieCsrfOrigin(request, env);
+      if (!csrf.ok) return json({ error: csrf.error }, csrf.status);
       // M1：登出時立即撤銷 D1 Refresh Token 家族並遞增 token_version，讓既有 JWT 瞬間失效
       const rawRefresh = extractCookie(request, "ltp_refresh");
       const maybeAuth = await authenticateApiRequest(request, env).catch(() => ({ ok: false }));

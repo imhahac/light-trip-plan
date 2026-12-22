@@ -13,8 +13,6 @@ env:
 jobs:
   e2e-smoke:
     runs-on: ubuntu-latest
-    # R8: Non-blocking smoke check with Chromium-only + cached browser binary
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
@@ -32,9 +30,8 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install @playwright/test & Chromium
+      - name: Install Playwright Chromium
         run: |
-          npm install --no-save @playwright/test
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             npx playwright install --with-deps chromium
           fi
@@ -43,4 +40,4 @@ jobs:
         run: npm run build
 
       - name: Run Playwright E2E smoke tests
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390
+        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel

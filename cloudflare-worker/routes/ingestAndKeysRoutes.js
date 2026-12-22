@@ -413,17 +413,25 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
 
         if (env.TRIPS_DB) {
           const actor = auth.label || auth.keyId || "ingest";
-          const d1Res = await d1WriteChannel(env, {
-            channel,
-            normalizedInput,
-            mode,
-            idempotencyKey,
-            snapshotId,
-            updatedAt,
-            baseRevision,
-            actor,
-            ownerId: auth.userId || auth.sessionUserId || null,
-          });
+          let d1Res;
+          try {
+            d1Res = await d1WriteChannel(env, {
+              channel,
+              normalizedInput,
+              mode,
+              idempotencyKey,
+              snapshotId,
+              updatedAt,
+              baseRevision,
+              actor,
+              ownerId: auth.userId || auth.sessionUserId || null,
+            });
+          } catch (writeErr) {
+            if (writeErr?.status === 413) {
+              return json({ error: writeErr.message || "Payload Too Large (413)" }, 413);
+            }
+            throw writeErr;
+          }
           if (d1Res.deduplicated) {
             return json(d1Res.cachedResponse);
           }
@@ -783,6 +791,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           const resp = await fetchWithTimeout(check.url, { redirect: "manual" }, UPSTREAM_TIMEOUT_MS);
           if (resp.status >= 300 && resp.status < 400) {
             const location = resp.headers.get("Location");
+            try { await resp.body?.cancel(); } catch { /* ignore */ }
             if (!location) {
               return respondUnshorten(check.url);
             }
@@ -796,6 +805,11 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       } catch (error) {
         return json({ error: error.message }, 500);
       }
+    }
+
+    // ── CR-P2-5：非代理請求且為未知路徑直接回 404，不誤落入航班代理回 401/400 ──
+    if (!apiType && url.pathname !== "/") {
+      return json({ error: "Not Found" }, 404);
     }
 
     // ── 功能二：航班 API 代理 (BE-P0-5：預設 fail-closed 強制認證＋邊緣限流，防付費 API 成本炸彈) ──

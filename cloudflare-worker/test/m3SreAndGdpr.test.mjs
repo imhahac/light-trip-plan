@@ -117,5 +117,28 @@ describe("M3 SRE Backup Verification & GDPR Owned-Channel Deletion", () => {
     expect(sharedRow.owner_id).toBe("u_bob");
     const soloRow = await d1.prepare("SELECT id FROM trips WHERE id = 'solo-trip'").first();
     expect(soloRow).toBeNull();
+    expect(res.headers.get("Set-Cookie")).toContain("Max-Age=0");
+
+    // Negative guards: wrong confirmEmail -> 400, sub-key -> 403
+    const bobJwt = await signUserJwt(env, { sub: "u_bob", email: "bob@example.com", role: "user", ver: 1 });
+    const wrongEmailRes = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/account", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${bobJwt}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmEmail: "not-bob@example.com" }),
+      }),
+      env
+    );
+    expect(wrongEmailRes.status).toBe(400);
+
+    const noAuthRes = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/account", {
+        method: "DELETE",
+        headers: { Authorization: "Bearer m3-master", "Content-Type": "application/json" },
+        body: JSON.stringify({ confirmEmail: "bob@example.com" }),
+      }),
+      env
+    );
+    expect(noAuthRes.status).toBe(403);
   });
 });

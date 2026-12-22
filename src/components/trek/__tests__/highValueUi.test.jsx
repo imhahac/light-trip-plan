@@ -8,7 +8,7 @@ import { TaxiCardModal } from '../TaxiCardModal';
 
 vi.mock('../../../services/db', () => ({
     expenseRepo: { save: vi.fn().mockResolvedValue(true) },
-    placeItemRepo: { save: vi.fn().mockResolvedValue(true) },
+    placeItemRepo: { save: vi.fn().mockResolvedValue(true), saveBatch: vi.fn().mockResolvedValue(true) },
     fileRepo: { getByTrip: vi.fn().mockResolvedValue([]) },
 }));
 
@@ -37,7 +37,7 @@ vi.mock('../../../services/offline/offlinePackService', () => ({
     }),
 }));
 
-import { expenseRepo } from '../../../services/db';
+import { expenseRepo, placeItemRepo } from '../../../services/db';
 
 const wrap = (ui) => render(<I18nProvider>{ui}</I18nProvider>);
 
@@ -91,6 +91,20 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         const savedArg = expenseRepo.save.mock.calls[0][0];
         expect(savedArg.amount).toBe(1200);
         expect(savedArg.currency).toBe('JPY');
+
+        // 驗證延誤順延按鈕 (+30m) 與 SOS 離線緊急小卡按鈕
+        const delayBtn = screen.getByRole('button', { name: /\+30\s*分|\+30m/i });
+        fireEvent.click(delayBtn);
+        await waitFor(() => {
+            expect(placeItemRepo.saveBatch).toHaveBeenCalledTimes(1);
+        });
+        const shifted = placeItemRepo.saveBatch.mock.calls[0][0];
+        expect(shifted[0].time).toBe('09:30');
+
+        fireEvent.click(screen.getByRole('button', { name: /SOS/i }));
+        await waitFor(() => {
+            expect(screen.getByText('離線緊急救援 ＆ 旅平險小卡')).toBeTruthy();
+        });
     });
 
     it('⭐2 PlaceTicketDrawer displays linked confirmation code, offline cached QR image, and revokes blob URL on unmount', async () => {

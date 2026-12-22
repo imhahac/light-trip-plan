@@ -17,6 +17,7 @@ const LS_SYNC_EVENT = 'treklite:ls-sync';
 export function useLocalStorage(key, initialValue) {
     const initialRef = useRef(initialValue);
     initialRef.current = initialValue;
+    const instanceIdRef = useRef(Symbol('ls'));
 
     const [storedValue, setStoredValue] = useState(() => {
         if (typeof window === "undefined") {
@@ -37,6 +38,7 @@ export function useLocalStorage(key, initialValue) {
         if (typeof window === "undefined") return undefined;
         const onSync = (e) => {
             if (e?.detail?.key !== key) return;
+            if (e?.detail?.sourceId === instanceIdRef.current) return;
             const next = e.detail.value;
             setStoredValue((prev) => {
                 const resolved = (next === null || next === undefined) ? initialRef.current : next;
@@ -65,7 +67,9 @@ export function useLocalStorage(key, initialValue) {
                         window.localStorage.setItem(key, JSON.stringify(valueToStore));
                     }
                     queueMicrotask(() => {
-                        window.dispatchEvent(new CustomEvent(LS_SYNC_EVENT, { detail: { key, value: valueToStore } }));
+                        window.dispatchEvent(new CustomEvent(LS_SYNC_EVENT, {
+                            detail: { key, value: valueToStore, sourceId: instanceIdRef.current },
+                        }));
                     });
                 }
 

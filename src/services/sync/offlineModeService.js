@@ -3,7 +3,9 @@
  * Global manual offline-mode toggle so users can purposefully switch Light Trip Plan offline.
  */
 
-const STORAGE_KEY = 'ltp_manual_offline_mode';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
+const STORAGE_KEY = STORAGE_KEYS.MANUAL_OFFLINE_MODE;
 const EVENT_NAME = 'ltp-offline-mode-change';
 
 export function isManualOfflineMode() {

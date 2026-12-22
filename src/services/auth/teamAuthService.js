@@ -325,12 +325,12 @@ export async function logoutTeamSession({ endpointUrl = '' } = {}) {
 export async function deleteTeamAccount({ confirmEmail, endpointUrl = '' }) {
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
-    const res = await fetch(`${base}/api/v1/auth/account`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/auth/account`, {
         method: 'DELETE',
         credentials: 'include',
         headers: buildAuthHeaders({ includeJson: true }),
         body: JSON.stringify({ confirmEmail: String(confirmEmail || '').trim().toLowerCase() }),
-    });
+    }, { endpointUrl: base, isManualApiToken: false });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `刪除帳號失敗 (HTTP ${res.status})`);
     clearStoredTeamSession();
@@ -343,11 +343,11 @@ export async function deleteTeamAccount({ confirmEmail, endpointUrl = '' }) {
 export async function listInviteCodes({ endpointUrl = '', adminToken = '' } = {}) {
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
-    const res = await fetch(`${base}/api/v1/invites`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/invites`, {
         method: 'GET',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `讀取邀請碼失敗 (HTTP ${res.status})`);
     return data.invites || [];
@@ -356,7 +356,7 @@ export async function listInviteCodes({ endpointUrl = '', adminToken = '' } = {}
 export async function createInviteCode({ code = '', maxUses = 10, expiresInDays = 30, endpointUrl = '', adminToken = '' } = {}) {
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
-    const res = await fetch(`${base}/api/v1/invites`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/invites`, {
         method: 'POST',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken, includeJson: true }),
@@ -365,7 +365,7 @@ export async function createInviteCode({ code = '', maxUses = 10, expiresInDays 
             maxUses: Number(maxUses) || 10,
             ...(expiresInDays ? { expiresInDays: Number(expiresInDays) } : {}),
         }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `建立邀請碼失敗 (HTTP ${res.status})`);
     return data.invite;
@@ -374,11 +374,11 @@ export async function createInviteCode({ code = '', maxUses = 10, expiresInDays 
 export async function revokeInviteCode({ code, endpointUrl = '', adminToken = '' }) {
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
-    const res = await fetch(`${base}/api/v1/invites/${encodeURIComponent(code)}`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/invites/${encodeURIComponent(code)}`, {
         method: 'DELETE',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `撤銷邀請碼失敗 (HTTP ${res.status})`);
     return data;
@@ -391,11 +391,11 @@ export async function listTripMembers({ channel, endpointUrl = '', adminToken = 
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
     const safeChannel = encodeURIComponent(String(channel || 'default').trim());
-    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/trips/${safeChannel}/members`, {
         method: 'GET',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `讀取成員名單失敗 (HTTP ${res.status})`);
     return data.members || [];

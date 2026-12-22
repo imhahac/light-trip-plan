@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibregl from '../utils/maplibreInit';
 import { AIRPORT_COORDINATES, geocodeAddress } from '../utils/geoUtils';
 import { getOSRMRoute } from '../services/map/routeService';
 import { logger } from '../utils/logger';

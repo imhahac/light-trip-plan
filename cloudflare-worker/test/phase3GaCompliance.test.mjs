@@ -13,7 +13,7 @@ describe("Phase 3 GA Compliance, SRE Telemetry & Financial Aggregator", () => {
     const mockDb = {
       prepare: (sql) => ({
         bind: (...args) => ({
-          first: async () => null,
+          first: async () => (sql.includes("FROM users WHERE id") ? { role: "user", token_version: 1 } : null),
           run: async () => {
             executedSqls.push({ sql, args });
             return { meta: { changes: 1 } };

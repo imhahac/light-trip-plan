@@ -188,7 +188,9 @@ export async function fetchGoogleMapsQuota() {
 }
 
 // ── 24h 本機轉乘詳細路線快取 + 精簡 D1 摘要 (< 200 bytes) + 車資解析 ──────────────
-const TRANSIT_CACHE_KEY = 'ltp_google_transit_cache_v1';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
+const TRANSIT_CACHE_KEY = STORAGE_KEYS.GOOGLE_TRANSIT_CACHE;
 const TRANSIT_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_TRANSIT_CACHE_ENTRIES = 30;
 

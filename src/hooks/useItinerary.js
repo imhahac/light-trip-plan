@@ -19,17 +19,18 @@ import { useMemo } from 'react';
 import { AIRPORT_COORDINATES, getDistanceFromLatLonInKm } from '../utils/geoUtils';
 import { isTaiwan } from '../utils/airportUtils';
 import { parseLocalDate } from '../utils/dateHelpers';
+import { STORAGE_KEYS } from '../constants/storageKeys';
 
 const getCachedAirportCoords = (code) => {
     if (!code) return null;
     const cleanCode = code.trim().toUpperCase();
     if (AIRPORT_COORDINATES[cleanCode]) return AIRPORT_COORDINATES[cleanCode];
-    const cached = localStorage.getItem(`ap_coords_${cleanCode}`);
+    const cached = localStorage.getItem(`${STORAGE_KEYS.AIRPORT_COORDS_PREFIX}${cleanCode}`);
     if (cached) {
         try {
             return JSON.parse(cached);
         } catch (e) {
-            localStorage.removeItem(`ap_coords_${cleanCode}`);
+            localStorage.removeItem(`${STORAGE_KEYS.AIRPORT_COORDS_PREFIX}${cleanCode}`);
         }
     }
     return null;

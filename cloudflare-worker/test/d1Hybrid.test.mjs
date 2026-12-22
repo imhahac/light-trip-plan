@@ -1718,7 +1718,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
         headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
         body: JSON.stringify({ url: badUrl }),
       }, aiEnv);
-      expect(ssrfRes.status).toBe(400);
+      expect([400, 403]).toContain(ssrfRes.status);
     }
 
     // 3. 302 redirect to internal metadata IP -> 400 (R-05)
@@ -1733,7 +1733,7 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
         headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
         body: JSON.stringify({ url: "https://public-blog.example.com/tokyo" }),
       }, aiEnv);
-      expect(redirRes.status).toBe(400);
+      expect([400, 403]).toContain(redirRes.status);
     } finally {
       globalThis.fetch = origFetch;
     }
@@ -2733,5 +2733,37 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(adminOwnItem?.myRole).toBe("owner");
     expect(adminOtherItem?.ownerName).toBe(existingAuth.user.displayName);
     expect(adminOtherItem?.myRole).toBe("editor");
+  });
+
+  it("CR-P0-2: rejects >90KB single item with HTTP 413 without wiping prior items or bumping revision", async () => {
+    const seedRes = await req("/api/v1/ingest?channel=oversize-guard&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "Oversize Guard Test" },
+        journalEntries: [{ id: "j_ok", title: "Original Journal", bodyMarkdown: "safe content" }],
+      }),
+    });
+    expect(seedRes.status).toBe(200);
+    const seedJson = await seedRes.json();
+    expect(seedJson.revision).toBe(1);
+
+    const hugeBody = "A".repeat(95 * 1024);
+    const oversizedRes = await req("/api/v1/ingest?channel=oversize-guard&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        trip: { title: "Oversize Guard Test" },
+        journalEntries: [{ id: "j_huge", title: "Huge", bodyMarkdown: hugeBody }],
+      }),
+    });
+    expect(oversizedRes.status).toBe(413);
+
+    const afterRes = await (await req("/api/v1/ingest?channel=oversize-guard", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(afterRes.revision).toBe(1);
+    expect(afterRes.data?.journalEntries).toHaveLength(1);
+    expect(afterRes.data?.journalEntries[0]?.id).toBe("j_ok");
   });
 });

@@ -12,6 +12,7 @@
         "check:migrations": "node scripts/check-d1-migrations.mjs",
         "preview": "vite preview",
         "test": "vitest run",
+        "test:coverage": "vitest run --coverage",
         "test:e2e": "playwright test",
         "test:live": "RUN_LIVE_TESTS=true vitest run src/services/__tests__/realServicesVerification.test.js"
     },
@@ -30,10 +31,12 @@
         "sonner": "^1.4.41"
     },
     "devDependencies": {
+        "@playwright/test": "^1.52.0",
         "@testing-library/react": "^15.0.0",
         "@types/react": "^18.2.66",
         "@types/react-dom": "^18.2.22",
         "@vitejs/plugin-react": "^5.2.0",
+        "@vitest/coverage-v8": "^4.1.5",
         "autoprefixer": "^10.4.19",
         "eslint": "^8.57.0",
         "eslint-plugin-react": "^7.34.1",

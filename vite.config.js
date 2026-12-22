@@ -188,5 +188,15 @@ export default defineConfig({
                 'e2e/**',
                 'src/services/__tests__/realServicesVerification.test.js',
             ],
+        coverage: {
+            provider: 'v8',
+            reporter: ['text', 'json-summary'],
+            include: [
+                'src/services/**/*.js',
+                'src/utils/**/*.js',
+                'cloudflare-worker/lib/**/*.js',
+            ],
+            exclude: ['**/__tests__/**', '**/*.test.*', '**/node_modules/**'],
+        },
     }
 })

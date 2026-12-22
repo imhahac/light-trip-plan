@@ -458,7 +458,9 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           allowedSet.add(chName);
         }
       }
-      const rawMeta = typeof listChannelsWithMeta === "function" ? await listChannelsWithMeta() : [];
+      const rawMeta = (allowedSet.size > 0 && typeof listChannelsWithMeta === "function")
+        ? await listChannelsWithMeta()
+        : [];
       const items = (Array.isArray(rawMeta) ? rawMeta : [])
         .filter((it) => it?.channel && allowedSet.has(String(it.channel)))
         .map(toPublicMetaItem);
@@ -468,12 +470,23 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     if (toolName === "get_weather_forecast") {
       const lat = Number(args.lat);
       const lng = Number(args.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-        return { status: 200, body: rpcErr(id, -32602, "lat 與 lng 必須為有效數字") };
+      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+        return { status: 200, body: rpcErr(id, -32602, "lat 必須介於 -90~90 且 lng 必須介於 -180~180") };
       }
-      const res = await fetch(
-        `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`
-      );
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      let res;
+      try {
+        res = await fetch(
+          `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lng}&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`,
+          { signal: controller.signal }
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!res.ok) {
+        return { status: 200, body: rpcOk(id, toolText({ error: `天氣服務暫時無法回應 (HTTP ${res.status})` }, true)) };
+      }
       const data = await res.json();
       return { status: 200, body: rpcOk(id, toolText(data.daily || data)) };
     }
@@ -721,12 +734,13 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         }
         const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
         const members = normalizeMembers(args.members);
-        const lat = args.lat !== null && args.lat !== undefined && args.lat !== "" && Number.isFinite(Number(args.lat))
-          ? Number(args.lat)
-          : null;
-        const lng = args.lng !== null && args.lng !== undefined && args.lng !== "" && Number.isFinite(Number(args.lng))
-          ? Number(args.lng)
-          : null;
+        const rawLat = args.lat !== null && args.lat !== undefined && args.lat !== "" ? Number(args.lat) : null;
+        const rawLng = args.lng !== null && args.lng !== undefined && args.lng !== "" ? Number(args.lng) : null;
+        const validAddPlaceCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
+          && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
+          && !(rawLat === 0 && rawLng === 0);
+        const lat = validAddPlaceCoords ? rawLat : null;
+        const lng = validAddPlaceCoords ? rawLng : null;
         const durationMin = args.durationMin !== null && args.durationMin !== undefined && args.durationMin !== "" && Number.isFinite(Number(args.durationMin)) && Number(args.durationMin) > 0
           ? Math.round(Number(args.durationMin))
           : null;
@@ -853,7 +867,8 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       } else if (toolName === "patch_item") {
         const type = String(args.type || "").trim();
         const isTripMeta = type === "trips" || type === "trip";
-        if ((!allowedItemTypes.has(type) && !isTripMeta) || !args.item || (!isTripMeta && !args.item.id)) {
+        const isPlainItem = Boolean(args.item) && typeof args.item === "object" && !Array.isArray(args.item);
+        if ((!allowedItemTypes.has(type) && !isTripMeta) || !isPlainItem || (!isTripMeta && !args.item.id)) {
           return { status: 200, body: rpcErr(id, -32602, "patch_item 需要合法 type 與含 id 的 item 物件") };
         }
         let normalizedItem = args.item.members !== undefined

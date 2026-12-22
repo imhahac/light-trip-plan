@@ -9,7 +9,9 @@
  */
 import React, { createContext, useContext, useState, useEffect, useMemo } from 'react';
 
-const STORAGE_KEY = 'ltp_appearance_prefs';
+import { STORAGE_KEYS } from '../constants/storageKeys';
+
+const STORAGE_KEY = STORAGE_KEYS.APPEARANCE_PREFS;
 
 export const ACCENT_SCHEMES = [
     { id: 'indigo', label: '靛藍', hex: '#4f46e5', hover: '#4338ca', soft: '#eef2ff', border: '#c7d2fe' },

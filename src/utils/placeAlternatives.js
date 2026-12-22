@@ -3,6 +3,8 @@
  * v0.5.0 功能 #2：雨天備案 Plan B 與旅伴去重投票核心演算法
  */
 
+import { STORAGE_KEYS } from '../constants/storageKeys';
+
 /**
  * 取得本機裝置穩定投票者 ID（已登入團隊帳號時優先傳入 teamUser.email）
  */
@@ -10,7 +12,7 @@ export function resolveVoterId(teamUserEmail = '') {
     const email = String(teamUserEmail || '').trim().toLowerCase();
     if (email) return `user:${email}`;
 
-    const STORAGE_KEY = 'treklite_local_voter_id';
+    const STORAGE_KEY = STORAGE_KEYS.LOCAL_VOTER_ID;
     try {
         if (typeof localStorage !== 'undefined') {
             let id = localStorage.getItem(STORAGE_KEY);

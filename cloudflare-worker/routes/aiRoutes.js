@@ -18,6 +18,7 @@ import {
   trackMetric,
   sanitizeChannel,
   checkNativeRateLimit,
+  validateSafePublicUrl,
 } from "../lib/sharedUtils.js";
 import { d1ReadChannel, replayChannelInbox } from "../lib/d1Storage.js";
 import { authenticateApiRequest } from "../lib/auth.js";
@@ -46,6 +47,15 @@ export async function handleAiRoutes({ request, env, url, json }) {
       }
       const access = await checkTripMemberAccess(env, auth, sanitizeChannel(url.searchParams.get("channel")), "write");
       if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const rlReceipt = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${auth.userId || auth.keyId || getClientIp(request)}`);
+      if (!rlReceipt.allowed) {
+        return json({ error: "AI 辨識請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      const receiptLen = Number(request.headers.get("Content-Length") || 0);
+      if (Number.isFinite(receiptLen) && receiptLen > MAX_PAYLOAD_BYTES + 16 * 1024) {
+        return json({ error: "圖片請求超過 900KB 上限 (413)" }, 413);
+      }
 
       let body = {};
       try {
@@ -164,6 +174,15 @@ export async function handleAiRoutes({ request, env, url, json }) {
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const access = await checkTripMemberAccess(env, auth, channel, "write");
       if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const rlBooking = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${auth.userId || auth.keyId || getClientIp(request)}`);
+      if (!rlBooking.allowed) {
+        return json({ error: "AI 辨識請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      const bookingLen = Number(request.headers.get("Content-Length") || 0);
+      if (Number.isFinite(bookingLen) && bookingLen > 100 * 1024) {
+        return json({ error: "訂房信解析請求超過 100KB 上限 (413)" }, 413);
+      }
 
       let body = {};
       try {
@@ -293,59 +312,6 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "截圖總大小超過上限（約 650KB），請減少張數或重新壓縮" }, 400);
       }
 
-      const validateSafePublicUrl = (candidate) => {
-        let parsedUrl;
-        try {
-          parsedUrl = new URL(candidate);
-        } catch {
-          return { ok: false, error: "無效的網址格式" };
-        }
-        if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-          return { ok: false, error: "僅支援 http:// 或 https:// 公開網址" };
-        }
-        if (parsedUrl.username || parsedUrl.password) {
-          return { ok: false, error: "不允許包含帳號密碼的網址" };
-        }
-        const host = parsedUrl.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-        if (!host || host === "localhost" || host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")) {
-          return { ok: false, error: "禁止存取本機或內部網路位址 (SSRF 防護)" };
-        }
-        // 封鎖純數字 / 十六進位 / 八進位 IP 變形（如 0x7f000001、2130706433、0177.0.0.1）
-        if (/^(0x[0-9a-f]+|\d+)$/i.test(host) || /^0\d+\./.test(host)) {
-          return { ok: false, error: "禁止存取數值編碼 IP 位址 (SSRF 防護)" };
-        }
-        // 封鎖 IPv6 本機/私網/IPv4-mapped
-        if (host.includes(":")) {
-          if (
-            host === "::1" ||
-            host === "::" ||
-            host.startsWith("fe80:") ||
-            host.startsWith("fc") ||
-            host.startsWith("fd") ||
-            host.startsWith("::ffff:")
-          ) {
-            return { ok: false, error: "禁止存取私網或本機 IPv6 位址 (SSRF 防護)" };
-          }
-        }
-        // 封鎖 IPv4 私網 / 本機 / Link-Local / CGNAT / 0.0.0.0
-        const ipv4 = host.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-        if (ipv4) {
-          const [a, b] = [Number(ipv4[1]), Number(ipv4[2])];
-          if (
-            a === 0 ||
-            a === 10 ||
-            a === 127 ||
-            (a === 169 && b === 254) ||
-            (a === 172 && b >= 16 && b <= 31) ||
-            (a === 192 && b === 168) ||
-            (a === 100 && b >= 64 && b <= 127)
-          ) {
-            return { ok: false, error: "禁止存取私網或雲端 Metadata IP 位址 (SSRF 防護)" };
-          }
-        }
-        return { ok: true, url: parsedUrl.toString() };
-      };
-
       let sourceText = rawTextInput;
       let fetchedTitle = "";
       if (!sourceText && rawUrlInput) {
@@ -353,8 +319,8 @@ export async function handleAiRoutes({ request, env, url, json }) {
         let finalResponse = null;
         for (let hop = 0; hop <= 3; hop++) {
           const check = validateSafePublicUrl(currentUrl);
-          if (!check.ok) {
-            return json({ error: check.error }, 400);
+          if (!check.safe) {
+            return json({ error: check.error }, check.status || 400);
           }
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 6000);
@@ -378,6 +344,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
 
           if (res.status >= 300 && res.status < 400) {
             const loc = res.headers.get("location");
+            try { await res.body?.cancel(); } catch { /* ignore */ }
             if (!loc || hop === 3) {
               return json({ error: "網頁重導向次數過多或無效，請直接複製文章內文貼上" }, 422);
             }

@@ -371,7 +371,7 @@ async function applyInviteTripMembership(
   let inv = null;
   try {
     inv = await env.TRIPS_DB.prepare(
-      "SELECT code, trip_channel, trip_role, revoked, used_count, max_uses, expires_at FROM invite_codes WHERE code = ?"
+      "SELECT code, trip_channel, trip_role, revoked, used_count, max_uses, expires_at FROM invite_codes WHERE UPPER(code) = UPPER(?)"
     ).bind(code).first();
   } catch {
     // 舊資料庫尚未套用 0006 遷移時優雅降級
@@ -408,7 +408,7 @@ async function applyInviteTripMembership(
     const consumeRes = await env.TRIPS_DB.prepare(
       `UPDATE invite_codes
        SET used_count = used_count + 1
-       WHERE code = ? AND revoked = 0 AND used_count < max_uses
+       WHERE UPPER(code) = UPPER(?) AND revoked = 0 AND used_count < max_uses
          AND (expires_at IS NULL OR expires_at > ?)`
     ).bind(code, nowIso).run();
     if (Number(consumeRes?.meta?.changes || 0) < 1) {
@@ -472,7 +472,7 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
   const invRes = await env.TRIPS_DB.prepare(
     `UPDATE invite_codes
      SET used_count = used_count + 1
-     WHERE code = ? AND revoked = 0 AND used_count < max_uses
+     WHERE UPPER(code) = UPPER(?) AND revoked = 0 AND used_count < max_uses
        AND (expires_at IS NULL OR expires_at > ?)`
   ).bind(code, nowIso).run();
   if (Number(invRes?.meta?.changes || 0) < 1) {
@@ -489,7 +489,7 @@ async function upsertAuthUser(env, { email, displayName, avatarUrl = "", authPro
   } catch (err) {
     // 若 INSERT 失敗（例如同 Email 併發註冊觸發 UNIQUE 衝突），立即回補邀請碼名額避免永久外洩
     await env.TRIPS_DB.prepare(
-      "UPDATE invite_codes SET used_count = MAX(0, used_count - 1) WHERE code = ?"
+      "UPDATE invite_codes SET used_count = MAX(0, used_count - 1) WHERE UPPER(code) = UPPER(?)"
     ).bind(code).run();
     const racedUser = await env.TRIPS_DB.prepare(
       "SELECT id, email, display_name, avatar_url, role FROM users WHERE email = ?"
@@ -644,16 +644,23 @@ async function authenticateApiRequest(request, env) {
           const userRow = await env.TRIPS_DB.prepare(
             "SELECT role, token_version FROM users WHERE id = ?"
           ).bind(String(jwtPayload.sub)).first();
-          if (userRow) {
-            const currentVer = Number(userRow.token_version || 1);
-            const tokenVer = Number(jwtPayload.ver || 1);
-            if (tokenVer < currentVer) {
-              return { ok: false, status: 401, error: "登入工作階段已登出或撤銷，請重新登入 (401)" };
-            }
-            effectiveRole = userRow.role === "admin" ? "admin" : "user";
+          if (!userRow) {
+            // CR-P1-2：帳號已刪除時立即令舊 JWT 失效（禁止 30 分鐘殘留權限）
+            return { ok: false, status: 401, error: "帳號不存在或已刪除，請重新登入 (401)" };
           }
-        } catch {
-          // 尚未套用 0008 migration 時略過 token_version 檢查
+          const currentVer = Number(userRow.token_version || 1);
+          const tokenVer = Number(jwtPayload.ver || 1);
+          if (tokenVer < currentVer) {
+            return { ok: false, status: 401, error: "登入工作階段已登出或撤銷，請重新登入 (401)" };
+          }
+          effectiveRole = userRow.role === "admin" ? "admin" : "user";
+        } catch (err) {
+          const msg = String(err?.message || err || "");
+          const isSchemaCompat = /no such (column|table)/i.test(msg);
+          if (!isSchemaCompat) {
+            // Fail-Closed：D1 非預期異常時不得放行可能已撤銷之 Token
+            return { ok: false, status: 503, error: "認證服務暫時無法驗證工作階段 (503)" };
+          }
         }
       }
       return {

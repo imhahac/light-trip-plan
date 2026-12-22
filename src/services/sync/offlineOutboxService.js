@@ -5,6 +5,7 @@
 
 import { syncOutboxRepo } from '../db';
 import { pullFromIngestApi, setLastSyncedRevision } from '../api/ingestApiService';
+import { fetchWithTeamAuthRetry, getStoredTeamJwt, resolveSyncAuthContext } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from './offlineModeService';
 
 function generateIdempotencyKey() {
@@ -38,24 +39,33 @@ export async function enqueueOfflineWrite({ channel = 'default', mode = 'merge',
 /**
  * Push a single outbox item to the Worker with X-Idempotency-Key header (including queued deleteOps).
  */
-export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, item }) {
+export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken = '', item }) {
     const base = String(endpointUrl || '').replace(/\/+$/, '');
     const channel = encodeURIComponent(item.channel || 'default');
     const mode = item.mode === 'replace' ? 'replace' : 'merge';
     const hasPayload = Boolean(item.payload && typeof item.payload === 'object' && Object.keys(item.payload).length > 0);
     const deleteOps = Array.isArray(item.deleteOps) ? item.deleteOps.filter((d) => d?.type && d?.id) : [];
+    const effectiveToken = String(apiToken || getStoredTeamJwt() || '').trim();
+    const syncCtx = resolveSyncAuthContext({ explicitEndpointUrl: base });
+    const isManualApiToken = Boolean(syncCtx.storedApiToken && effectiveToken === syncCtx.storedApiToken);
+    const authHeader = effectiveToken ? { Authorization: `Bearer ${effectiveToken}` } : {};
 
     let latestData = {};
     if (hasPayload || deleteOps.length === 0) {
-        const res = await fetch(`${base}/api/v1/ingest?channel=${channel}&mode=${mode}`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${apiToken}`,
-                'X-Idempotency-Key': item.idempotencyKey,
+        const res = await fetchWithTeamAuthRetry(
+            `${base}/api/v1/ingest?channel=${channel}&mode=${mode}`,
+            {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...authHeader,
+                    'X-Idempotency-Key': item.idempotencyKey,
+                },
+                body: JSON.stringify(item.payload || {}),
             },
-            body: JSON.stringify(item.payload || {}),
-        });
+            { endpointUrl: base, isManualApiToken }
+        );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
             const err = new Error(data.error || `HTTP ${res.status}`);
@@ -67,31 +77,38 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken, ite
 
     // 補送離線期間的刪除操作（優先走 /ops 批次 tombstone，若舊版 Worker 不支援則回退單筆 DELETE /ingest）
     if (deleteOps.length > 0) {
-        const opsRes = await fetch(`${base}/api/v1/trips/${channel}/ops`, {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json',
-                Authorization: `Bearer ${apiToken}`,
-                'X-Idempotency-Key': `${item.idempotencyKey}:ops`,
+        const opsRes = await fetchWithTeamAuthRetry(
+            `${base}/api/v1/trips/${channel}/ops`,
+            {
+                method: 'PATCH',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/json',
+                    ...authHeader,
+                    'X-Idempotency-Key': `${item.idempotencyKey}:ops`,
+                },
+                body: JSON.stringify({
+                    ops: deleteOps.map((d) => ({ op: 'delete', type: d.type, id: String(d.id) })),
+                }),
             },
-            body: JSON.stringify({
-                ops: deleteOps.map((d) => ({ op: 'delete', type: d.type, id: String(d.id) })),
-            }),
-        });
+            { endpointUrl: base, isManualApiToken }
+        );
         if (opsRes.ok) {
             const opsData = await opsRes.json().catch(() => ({}));
             latestData = { ...latestData, ...opsData };
         } else if (opsRes.status === 404 || opsRes.status === 503) {
             for (const d of deleteOps) {
-                const delRes = await fetch(
+                const delRes = await fetchWithTeamAuthRetry(
                     `${base}/api/v1/ingest?channel=${channel}&type=${encodeURIComponent(d.type)}&id=${encodeURIComponent(String(d.id))}`,
                     {
                         method: 'DELETE',
+                        credentials: 'include',
                         headers: {
-                            Authorization: `Bearer ${apiToken}`,
+                            ...authHeader,
                             'X-Idempotency-Key': `${item.idempotencyKey}:del:${d.type}:${d.id}`,
                         },
-                    }
+                    },
+                    { endpointUrl: base, isManualApiToken }
                 );
                 if (!delRes.ok) {
                     const errBody = await delRes.json().catch(() => ({}));
@@ -123,11 +140,13 @@ let activeFlushPromise = null;
  * If remote revision > item.baseRevision, pauses and returns { conflicts: [{ item, remote }] }
  * so the UI can let the user choose Keep Mine or Keep Theirs.
  */
-export async function flushOfflineOutbox({ endpointUrl, apiToken, forceKeepMine = false }) {
+export async function flushOfflineOutbox({ endpointUrl, apiToken = '', forceKeepMine = false }) {
     if (isEffectivelyOffline()) {
         return { flushed: 0, conflicts: [], failed: [], skippedOffline: true };
     }
-    if (!endpointUrl || !apiToken) {
+    const syncCtx = resolveSyncAuthContext({ explicitEndpointUrl: endpointUrl });
+    const hasAuth = Boolean(apiToken || syncCtx.hasAuth);
+    if (!endpointUrl || !hasAuth) {
         return { flushed: 0, conflicts: [], failed: [], skippedUnconfigured: true };
     }
     // P1-11：併發鎖，防止 online 事件與手動點擊同時重放同一批 Outbox

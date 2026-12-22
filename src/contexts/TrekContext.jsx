@@ -346,10 +346,24 @@ export function TrekProvider({ children }) {
     }, [refreshTrips]);
 
     const deleteTrip = useCallback(async (tripId) => {
+        const target = trips.find(t => t.id === tripId);
         await tripRepo.delete(tripId);
+        // CR-P2-3：刪除旅程時同步清理該頻道未補送之 syncOutbox 佇列，防幽靈資料回寫雲端
+        const channel = String(target?.syncChannel || '').trim();
+        if (channel) {
+            try {
+                const { syncOutboxRepo } = await import('../services/db');
+                const pending = await syncOutboxRepo.getPending();
+                for (const item of pending || []) {
+                    if (item?.channel === channel) {
+                        await syncOutboxRepo.delete(item.id);
+                    }
+                }
+            } catch { /* ignore outbox cleanup errors */ }
+        }
         toast.info('旅程已刪除');
         await refreshTrips();
-    }, [refreshTrips]);
+    }, [trips, refreshTrips]);
 
     const toggleArchiveTrip = useCallback(async (tripId) => {
         const target = trips.find(t => t.id === tripId);
@@ -365,7 +379,7 @@ export function TrekProvider({ children }) {
         await refreshTrips(target.id);
     }, [trips, refreshTrips]);
 
-    const value = {
+    const value = React.useMemo(() => ({
         trips,
         activeTripId,
         activeTrip,
@@ -386,7 +400,26 @@ export function TrekProvider({ children }) {
         deleteTrip,
         toggleArchiveTrip,
         refreshTrips
-    };
+    }), [
+        trips,
+        activeTripId,
+        activeTrip,
+        reservations,
+        dayPlans,
+        dataVersion,
+        isLoading,
+        viewMode,
+        setViewMode,
+        sharedTripData,
+        importSharedTripToLocal,
+        exitSharedView,
+        selectTrip,
+        createTrip,
+        updateTrip,
+        deleteTrip,
+        toggleArchiveTrip,
+        refreshTrips,
+    ]);
 
     return (
         <TrekContext.Provider value={value}>

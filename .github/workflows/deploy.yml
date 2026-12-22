@@ -65,12 +65,60 @@ jobs:
         with:
           path: './dist'
 
+  # 1.5 Blocking E2E Gate on push to main (prevents direct pushes bypassing Playwright checks)
+  e2e:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: 'npm'
+
+      - name: Install dependencies (Lockfile Reproducible)
+        run: npm ci
+
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Playwright Chromium
+        run: |
+          if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
+            npx playwright install --with-deps chromium
+          fi
+
+      - name: Build project for E2E
+        env:
+          VITE_GOOGLE_MAPS_API_KEY: ""
+        run: npm run build
+
+      - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px)
+        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+
+      - name: Upload Playwright Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-playwright-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7
+
   # 2. 部署到 GitHub Pages (Deploy)
   deploy:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
-    needs: build
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     name: Deploy
     steps:
@@ -78,9 +126,9 @@ jobs:
         id: deployment
         uses: actions/deploy-pages@v5
 
-  # 3. 部署 Cloudflare Worker (Deploy Worker，必須先通過 build 內的 Lint/SCA/Tests 門禁)
+  # 3. 部署 Cloudflare Worker (Deploy Worker，必須先通過 build 與 e2e 門禁)
   deploy-worker:
-    needs: build
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     name: Deploy Worker
     steps:

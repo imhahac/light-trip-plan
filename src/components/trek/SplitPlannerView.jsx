@@ -221,12 +221,12 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     }, [activeTrip, isSharedView, sharedTripData]);
 
     const handleToggleFullTrip = useCallback(async () => {
-        setIsFullTripMode((prev) => {
-            const next = !prev;
-            if (next) loadAllTripPlaces();
-            return next;
-        });
-    }, [loadAllTripPlaces]);
+        const next = !isFullTripMode;
+        setIsFullTripMode(next);
+        if (next) {
+            await loadAllTripPlaces();
+        }
+    }, [isFullTripMode, loadAllTripPlaces]);
 
     const currentSelectedDayIndex = activeTrip?.id ? (selectedDayByTrip?.[activeTrip.id] ?? 0) : 0;
 

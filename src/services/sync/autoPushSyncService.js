@@ -47,8 +47,20 @@ function opsToOutboxPayload(ops = []) {
     const payload = {};
     for (const item of ops) {
         if (item.op === 'delete' || !item.data) continue;
-        if (!Array.isArray(payload[item.type])) payload[item.type] = [];
-        payload[item.type].push(item.data);
+        // CR-P0-1：對齊 POST /api/v1/ingest mergeIngestPayload() 欄位鍵名，杜絕離線編輯 trips / dayPlans / packing / journals 被靜默忽略
+        if (item.type === 'trips') {
+            payload.trip = item.data;
+            continue;
+        }
+        const ingestKey = item.type === 'dayPlans'
+            ? 'days'
+            : item.type === 'packing'
+                ? 'packingItems'
+                : item.type === 'journals'
+                    ? 'journalEntries'
+                    : item.type;
+        if (!Array.isArray(payload[ingestKey])) payload[ingestKey] = [];
+        payload[ingestKey].push(item.data);
     }
     return payload;
 }

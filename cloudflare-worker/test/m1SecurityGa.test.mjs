@@ -226,4 +226,97 @@ describe("M1 GA Security 90%+: 30m JWT, Refresh Rotation, Live Revocation, CSRF 
     await worker.email(fakeEmail, { ...env, ALLOWED_EMAIL_SENDERS: "alice@example.com" }, {});
     expect(rejectedReason).toContain("write permission");
   });
+
+  it("QA-P1-2 + CR-P1-2 + CR-P1-3: exercises HTTP /api/v1/auth/refresh rotation/replay/CSRF, /logout CSRF, and deleted-user JWT 401", async () => {
+    await d1.prepare(
+      "INSERT INTO invite_codes (code, created_by, max_uses, used_count, expires_at, revoked, created_at) VALUES ('M1HTTP', 'master', 5, 0, '2099-01-01', 0, '2026-01-01')"
+    ).run();
+    const mlRes = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/magic-link", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://imhahac.github.io" },
+        body: JSON.stringify({
+          email: "http@example.com",
+          inviteCode: "m1http", // CR-P1-7 lowercase invite code test
+          redirectOrigin: "https://imhahac.github.io/light-trip-plan/",
+        }),
+      }),
+      env
+    );
+    expect(mlRes.status).toBe(200);
+    const { debugToken } = await mlRes.json();
+    const verRes = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/magic-link/verify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://imhahac.github.io" },
+        body: JSON.stringify({ token: debugToken }),
+      }),
+      env
+    );
+    expect(verRes.status).toBe(200);
+    const verJson = await verRes.json();
+    const setCookies = verRes.headers.getSetCookie ? verRes.headers.getSetCookie() : [verRes.headers.get("Set-Cookie") || ""];
+    const refreshCookie = setCookies.find((c) => c.startsWith("ltp_refresh="));
+    const rawRefresh1 = decodeURIComponent(refreshCookie.split(";")[0].split("=")[1]);
+
+    // 1. Cross-origin CSRF blocked on both /auth/refresh and /auth/logout
+    const csrfRefresh = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://evil.example", Cookie: `ltp_refresh=${rawRefresh1}` },
+        body: "{}",
+      }),
+      env
+    );
+    expect(csrfRefresh.status).toBe(403);
+
+    const csrfLogout = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/logout", {
+        method: "POST",
+        headers: { Origin: "https://evil.example", Cookie: `ltp_refresh=${rawRefresh1}` },
+      }),
+      env
+    );
+    expect(csrfLogout.status).toBe(403);
+
+    // 2. Valid HTTP refresh rotates cookie
+    const okRefresh = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://trip.imcloud.dev", Cookie: `ltp_refresh=${rawRefresh1}` },
+        body: "{}",
+      }),
+      env
+    );
+    expect(okRefresh.status).toBe(200);
+    const okJson = await okRefresh.json();
+    expect(okJson.accessToken).toBeTruthy();
+
+    // 3. Replay after 15s grace returns 401 with replayDetected + cleared cookies
+    d1.raw.prepare("UPDATE refresh_tokens SET rotated_at = ?").run(Date.now() - 30000);
+    const replayRes = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/auth/refresh", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: "https://trip.imcloud.dev", Cookie: `ltp_refresh=${rawRefresh1}` },
+        body: "{}",
+      }),
+      env
+    );
+    expect(replayRes.status).toBe(401);
+    const replayJson = await replayRes.json();
+    expect(replayJson.replayDetected).toBe(true);
+    const replayCookies = replayRes.headers.getSetCookie ? replayRes.headers.getSetCookie().join(";") : (replayRes.headers.get("Set-Cookie") || "");
+    expect(replayCookies).toContain("Max-Age=0");
+
+    // 4. CR-P1-2: deleted user JWT rejected immediately with 401
+    d1.raw.prepare("DELETE FROM users WHERE id = ?").run(verJson.user.id);
+    const afterDelete = await worker.fetch(
+      new Request("https://api.imcloud.dev/api/v1/user/global", {
+        method: "GET",
+        headers: { Authorization: `Bearer ${okJson.accessToken}` },
+      }),
+      env
+    );
+    expect(afterDelete.status).toBe(401);
+  });
 });

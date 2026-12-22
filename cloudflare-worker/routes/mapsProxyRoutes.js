@@ -220,6 +220,23 @@ async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = tru
         };
       }
 
+      // CR-P1-8：先原子驗證／遞增單用戶每日配額，避免個人超限併發時灌水全站 day/month 計數器
+      if (checkUserCap) {
+        const userRes = await env.TRIPS_DB.prepare(
+          `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
+           ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
+           WHERE count < ?`
+        ).bind(dayKey, userBucket, perUserDayLimit).run();
+        if (Number(userRes?.meta?.changes ?? 1) === 0) {
+          return {
+            ok: false,
+            status: 429,
+            error: `您今日的 Google Maps 個人配額已達上限 (${perUserDayLimit}/${perUserDayLimit})，明日 UTC 00:00 自動重設`,
+            quota: { bucket, userDayLimit: perUserDayLimit, dayUsed, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
+          };
+        }
+      }
+
       const stmts = [
         env.TRIPS_DB.prepare(
           `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
@@ -232,27 +249,9 @@ async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = tru
            WHERE count < ?`
         ).bind(monthKey, bucket, lim.monthLimit),
       ];
-      if (checkUserCap) {
-        stmts.push(
-          env.TRIPS_DB.prepare(
-            `INSERT INTO maps_quota_usage (period, bucket, count) VALUES (?, ?, 1)
-             ON CONFLICT(period, bucket) DO UPDATE SET count = count + 1
-             WHERE count < ?`
-          ).bind(dayKey, userBucket, perUserDayLimit)
-        );
-      }
       const batchRes = await env.TRIPS_DB.batch(stmts);
       const dayChanged = Number(batchRes?.[0]?.meta?.changes ?? 1);
       const monthChanged = Number(batchRes?.[1]?.meta?.changes ?? 1);
-      const userChanged = checkUserCap ? Number(batchRes?.[2]?.meta?.changes ?? 1) : 1;
-      if (userChanged === 0) {
-        return {
-          ok: false,
-          status: 429,
-          error: `您今日的 Google Maps 個人配額已達上限 (${perUserDayLimit}/${perUserDayLimit})，明日 UTC 00:00 自動重設`,
-          quota: { bucket, userDayLimit: perUserDayLimit, dayUsed, dayLimit: lim.dayLimit, monthUsed, monthLimit: lim.monthLimit },
-        };
-      }
       if (monthChanged === 0) {
         return {
           ok: false,

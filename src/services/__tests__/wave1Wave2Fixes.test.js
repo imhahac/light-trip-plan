@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { fetchWithTeamAuthRetry } from '../auth/teamAuthService';
 import { buildOpenApiSpec } from '../../../cloudflare-worker/lib/openapiSpec.js';
 import { appendSystemLinkedExpenses } from '../costs/unifiedExpenseAggregator';
@@ -13,10 +13,16 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '../../..');
 
 describe('Wave 1 & Wave 2 Multi-Angle Audit Fixes', () => {
+    const originalFetch = globalThis.fetch;
+
     beforeEach(() => {
         localStorage.clear();
         sessionStorage.clear();
         vi.restoreAllMocks();
+    });
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
     });
 
     it('UX-01 / UX-02 / TR-01: enforces Tailwind darkMode class, viewport-fit=cover, and Esri/OSM offline tile cache', () => {

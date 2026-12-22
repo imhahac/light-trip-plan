@@ -7,6 +7,8 @@ export default defineConfig({
     use: {
         baseURL: 'http://127.0.0.1:4173/light-trip-plan/',
         trace: 'on-first-retry',
+        screenshot: 'only-on-failure',
+        video: 'retain-on-failure',
     },
     projects: [
         {
@@ -26,6 +28,10 @@ export default defineConfig({
                 ...devices['Pixel 7'],
                 viewport: { width: 412, height: 915 },
             },
+        },
+        {
+            name: 'webkit-iphone',
+            use: { ...devices['iPhone 14'] },
         },
     ],
     webServer: {

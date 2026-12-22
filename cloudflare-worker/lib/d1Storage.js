@@ -91,26 +91,34 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
   const nowIso = updatedAt || new Date().toISOString();
 
   const tripTitle = String(mergedPayload?.trip?.title || mergedPayload?.title || "").trim().slice(0, 120);
-  // 原子條件式 CAS 推進 trips.revision（承接 If-Match / baseRevision 樂觀鎖）
-  const casTripRes = await env.TRIPS_DB.prepare(
-    `UPDATE trips
-     SET revision = ?,
-         title = CASE WHEN ? != '' THEN ? ELSE title END,
-         updated_at = ?
-     WHERE id = ? AND revision = ?`
-  ).bind(nextRevision, tripTitle, tripTitle, nowIso, channel, currentRevision).run();
-  if (Number(casTripRes?.meta?.changes || 0) === 0) {
-    return { conflict: true, currentRevision };
+
+  // CR-P0-2：先預檢全部項目大小（>90KB 直接回 413，絕不遞增版號或在 replace 模式下靜默清空舊資料）
+  const oversizeTarget = findOversizedTripItem(mergedPayload, currentState.tripItemId || "default");
+  if (oversizeTarget) {
+    const err = new Error(`單筆資料超過 90KB 上限 (${oversizeTarget.type}:${oversizeTarget.id}, ${oversizeTarget.bytes} bytes)`);
+    err.status = 413;
+    throw err;
   }
 
-  const appliedOps = await writePayloadToTripItems(env, channel, mergedPayload, nextRevision, nowIso, {
+  // 先驗證與寫入 trip_items，若為單批 <= 79 句則併入同一個原子 db.batch()（含條件式 UPDATE trips SET revision）
+  const itemWriteRes = await writePayloadToTripItems(env, channel, mergedPayload, nextRevision, nowIso, {
     isReplace: mode === "replace",
     snapshotId,
     previousSnapshotId: currentState.snapshotId,
     existingItemJsonMap: currentState.itemJsonMap,
     existingTripItemId: currentState.tripItemId,
     actor,
+    tripRevisionCas: {
+      expectedRevision: currentRevision,
+      nextRevision,
+      tripTitle,
+      channel,
+    },
   });
+  if (itemWriteRes?.conflict) {
+    return { conflict: true, currentRevision };
+  }
+  const appliedOps = itemWriteRes?.appliedOps || [];
 
   const responseObj = {
     success: true,
@@ -215,6 +223,19 @@ async function d1ClearChannel(env, channel) {
     ]);
   } catch {
     // 尚未套用 0004 migration 時安全略過
+  }
+  // CR-P2-4：清除媒體前先按 owner_id 扣回 users.storage_used_bytes，防空間配額永久虛胖
+  try {
+    const tripOwner = await env.TRIPS_DB.prepare("SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?").bind(channel, channel).first();
+    const mediaSum = await env.TRIPS_DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_files WHERE channel = ?").bind(channel).first();
+    const freedBytes = Number(mediaSum?.total_bytes || 0);
+    if (tripOwner?.owner_id && freedBytes > 0) {
+      await env.TRIPS_DB.prepare(
+        "UPDATE users SET storage_used_bytes = MAX(0, storage_used_bytes - ?) WHERE id = ?"
+      ).bind(freedBytes, tripOwner.owner_id).run();
+    }
+  } catch {
+    // 忽略舊 schema 或欄位缺漏
   }
   // P1-5：多租戶完整級聯清除，防範頻道名稱重用時殘留舊成員權限、邀請碼、公開回顧與 R2 媒體
   const cascadeDeletes = [
@@ -582,6 +603,47 @@ async function assembleChannelPayloadFromTripItems(env, channel) {
 }
 
 /**
+ * CR-P0-2：寫入前預檢所有項目 JSON UTF-8 位元組大小，避免 replace 模式先軟刪後靜默丟棄 >90KB 項目
+ */
+function findOversizedTripItem(payload, existingTripItemId = "default") {
+  if (!payload || typeof payload !== "object") return null;
+  const enc = new TextEncoder();
+  const check = (type, id, obj) => {
+    const bytes = enc.encode(JSON.stringify(obj)).byteLength;
+    if (bytes > MAX_SINGLE_ITEM_BYTES) return { type, id, bytes };
+    return null;
+  };
+  if (payload.trip && typeof payload.trip === "object") {
+    const hit = check("trips", existingTripItemId || "default", payload.trip);
+    if (hit) return hit;
+  }
+  const hasTopLevelPlaces = Array.isArray(payload.places) && payload.places.length > 0;
+  for (const chKey of ARRAY_CHANNEL_KEYS) {
+    const val = payload[chKey];
+    if (!Array.isArray(val)) continue;
+    const itemType = CHANNEL_KEY_TO_ITEM_TYPE[chKey] || chKey;
+    if (!ALLOWED_TRIP_ITEM_TYPES.has(itemType)) continue;
+    for (let idx = 0; idx < val.length; idx++) {
+      const item = val[idx];
+      if (!item || typeof item !== "object") continue;
+      const itemId = String(
+        item.id || (chKey === "days" ? `day_${item.dayIndex ?? idx}` : `${itemType}_${idx}`)
+      ).slice(0, 128);
+      const cleanItem = ((itemType === "days" || itemType === "dayPlans") && hasTopLevelPlaces && Array.isArray(item.places))
+        ? (() => {
+            const copy = { ...item };
+            delete copy.places;
+            return copy;
+          })()
+        : item;
+      const hit = check(itemType, itemId, cleanItem);
+      if (hit) return hit;
+    }
+  }
+  return null;
+}
+
+/**
  * 將合併後之 payload 精準寫入唯一主庫 trip_items（merge 僅寫異動列，replace 先軟刪舊列），並回傳實際變更 ops[] 供即時廣播
  */
 async function writePayloadToTripItems(
@@ -597,9 +659,12 @@ async function writePayloadToTripItems(
     existingItemJsonMap = new Map(),
     existingTripItemId = "default",
     actor = "ingest",
+    tripRevisionCas = null,
   } = {}
 ) {
-  if (!env?.TRIPS_DB || !payload || typeof payload !== "object") return [];
+  if (!env?.TRIPS_DB || !payload || typeof payload !== "object") {
+    return tripRevisionCas ? { conflict: false, appliedOps: [] } : [];
+  }
   const nowIso = updatedAt || new Date().toISOString();
   const stmts = [];
   const appliedOps = [];
@@ -614,7 +679,15 @@ async function writePayloadToTripItems(
 
   const queueUpsert = (itemType, itemId, obj) => {
     const dataJson = JSON.stringify(obj);
-    if (new TextEncoder().encode(dataJson).byteLength > MAX_SINGLE_ITEM_BYTES) return;
+    const bytes = new TextEncoder().encode(dataJson).byteLength;
+    if (bytes > MAX_SINGLE_ITEM_BYTES) {
+      if (tripRevisionCas) {
+        const err = new Error(`單筆資料超過 90KB 上限 (${itemType}:${itemId}, ${bytes} bytes)`);
+        err.status = 413;
+        throw err;
+      }
+      return;
+    }
     const mapKey = `${itemType}:${itemId}`;
     if (!isReplace && existingItemJsonMap.get(mapKey) === dataJson) {
       return; // 內容未變動，略過 D1 寫入與廣播雜訊
@@ -674,6 +747,41 @@ async function writePayloadToTripItems(
         : item;
       queueUpsert(itemType, itemId, cleanItem);
     }
+  }
+
+  if (tripRevisionCas) {
+    const casStmt = env.TRIPS_DB.prepare(
+      `UPDATE trips
+       SET revision = ?,
+           title = CASE WHEN ? != '' THEN ? ELSE title END,
+           updated_at = ?
+       WHERE id = ? AND revision = ?`
+    ).bind(
+      tripRevisionCas.nextRevision,
+      tripRevisionCas.tripTitle,
+      tripRevisionCas.tripTitle,
+      nowIso,
+      tripRevisionCas.channel,
+      tripRevisionCas.expectedRevision
+    );
+    if (stmts.length <= 79) {
+      // 單批原子交易：trip_items 寫入與 trips.revision 推進同生共死
+      const batchRes = await env.TRIPS_DB.batch([...stmts, casStmt]);
+      const casRes = batchRes[batchRes.length - 1];
+      if (Number(casRes?.meta?.changes || 0) === 0) {
+        return { conflict: true, appliedOps: [] };
+      }
+      return { conflict: false, appliedOps };
+    }
+    // 超過 79 句大匯入：先寫完 trip_items（不預先推版號），最後再原子推進 revision
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
+    }
+    const casRes = await casStmt.run();
+    if (Number(casRes?.meta?.changes || 0) === 0) {
+      return { conflict: true, appliedOps: [] };
+    }
+    return { conflict: false, appliedOps };
   }
 
   for (let i = 0; i < stmts.length; i += 80) {
@@ -959,12 +1067,24 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
   const tentativeRev = Number(revPreviewRow?.revision || 0) + 1;
 
   if (casItems.length > 0) {
-    // 1. 預先快照所有 CAS 目標列並前置驗證版本，不匹配直接回 409（完全不碰寫入）
+    // 1. CR-P1-6：以批次 SQL IN (...) 取代逐筆 SELECT，徹底消除 N+1 Subrequest 爆炸
     const snapshots = new Map();
+    const casKeys = casItems.map((it) => `${it.type}:${it.id}`);
+    for (let i = 0; i < casKeys.length; i += 60) {
+      const chunk = casKeys.slice(i, i + 60);
+      const ph = chunk.map(() => "?").join(",");
+      const res = await env.TRIPS_DB.prepare(
+        `SELECT item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at
+         FROM trip_items
+         WHERE trip_id = ? AND (item_type || ':' || item_id) IN (${ph})`
+      ).bind(channel, ...chunk).all();
+      for (const row of (Array.isArray(res?.results) ? res.results : [])) {
+        snapshots.set(`${row.item_type}:${row.item_id}`, row);
+      }
+    }
+
     for (const item of casItems) {
-      const snap = await env.TRIPS_DB.prepare(
-        "SELECT version, trip_revision, data_json, deleted, updated_by, updated_at FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-      ).bind(channel, item.type, item.id).first();
+      const snap = snapshots.get(`${item.type}:${item.id}`) || null;
       const currentVer = snap ? Number(snap.version) : 0;
       if (currentVer !== item.baseVersion) {
         let currentData = null;
@@ -985,7 +1105,6 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
           },
         };
       }
-      snapshots.set(`${item.type}:${item.id}`, snap || null);
     }
 
     // 2. 單一 db.batch() 原子執行整批條件式 CAS
@@ -1031,13 +1150,13 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
         if (snap) {
           rbStmts.push(
             env.TRIPS_DB.prepare(
-              "UPDATE trip_items SET version = ?, trip_revision = ?, data_json = ?, deleted = ?, updated_by = ?, updated_at = ? WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-            ).bind(snap.version, snap.trip_revision, snap.data_json, snap.deleted, snap.updated_by, snap.updated_at, channel, item.type, item.id)
+              "UPDATE trip_items SET version = ?, trip_revision = ?, data_json = ?, deleted = ?, updated_by = ?, updated_at = ? WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = ?"
+            ).bind(snap.version, snap.trip_revision, snap.data_json, snap.deleted, snap.updated_by, snap.updated_at, channel, item.type, item.id, Number(snap.version) + 1)
           );
         } else {
           rbStmts.push(
             env.TRIPS_DB.prepare(
-              "DELETE FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+              "DELETE FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = 1"
             ).bind(channel, item.type, item.id)
           );
         }
@@ -1097,11 +1216,24 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
     }
   }
 
+  const existingNonCasVersions = new Map();
+  if (nonCasItems.length > 0) {
+    const ncKeys = nonCasItems.map((it) => `${it.type}:${it.id}`);
+    for (let i = 0; i < ncKeys.length; i += 60) {
+      const chunk = ncKeys.slice(i, i + 60);
+      const ph = chunk.map(() => "?").join(",");
+      const res = await env.TRIPS_DB.prepare(
+        `SELECT item_type, item_id, version FROM trip_items WHERE trip_id = ? AND (item_type || ':' || item_id) IN (${ph})`
+      ).bind(channel, ...chunk).all();
+      for (const row of (Array.isArray(res?.results) ? res.results : [])) {
+        existingNonCasVersions.set(`${row.item_type}:${row.item_id}`, Number(row.version || 0));
+      }
+    }
+  }
+
   for (const item of nonCasItems) {
-    const prev = await env.TRIPS_DB.prepare(
-      "SELECT version FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-    ).bind(channel, item.type, item.id).first();
-    const nextVersion = prev ? Number(prev.version) + 1 : 1;
+    const prevVer = existingNonCasVersions.get(`${item.type}:${item.id}`) || 0;
+    const nextVersion = prevVer + 1;
     if (item.op === "delete") {
       stmts.push(
         env.TRIPS_DB.prepare(

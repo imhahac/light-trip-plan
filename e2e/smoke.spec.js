@@ -1,10 +1,7 @@
-import { test, expect } from '@playwright/test';
+import { test, expect } from './fixtures';
 
 test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
-    test('loads main app without uncaught page errors and switches primary spaces cleanly', async ({ page }) => {
-        const pageErrors = [];
-        page.on('pageerror', (err) => pageErrors.push(err.message));
-
+    test('loads main app without errors and switches primary spaces cleanly', async ({ page }) => {
         await page.goto('./');
         await page.waitForLoadState('domcontentloaded');
         await expect(page.locator('#root')).not.toBeEmpty();
@@ -12,18 +9,23 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
         const viewport = page.viewportSize() || { width: 1280, height: 720 };
         const isMobile = viewport.width < 768;
 
-        // 驗證首屏零水平溢位 (同時覆蓋 Desktop 1280px、iPhone 390px、Google Pixel 412px)
+        // 驗證首屏零水平溢位 (覆蓋 Desktop 1280px、iPhone 390px、Google Pixel 412px)
         const hasInitialOverflow = await page.evaluate(
             () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1
         );
         expect(hasInitialOverflow).toBe(false);
 
         if (isMobile) {
-            // 強制斷言底部導覽列存在（絕不用 if(isVisible) 假綠燈）
             const bottomNav = page.locator('nav[aria-label="行動端底部導覽列"]');
             await expect(bottomNav).toBeVisible();
 
-            // 1. 切換「地圖」驗證 MapLibre Canvas 真實渲染寬高 > 200px 且無水平溢位
+            // 全新空白 IndexedDB 工作階段：先等待並點擊一鍵載入精選範本，讓行程與地圖真實渲染
+            const starterBtn = page.getByRole('button', { name: /東京經典/i }).first();
+            await expect(starterBtn).toBeVisible({ timeout: 10000 });
+            await starterBtn.click();
+            await expect(page.getByText(/淺草寺|東京經典 5 日自由行/i).first()).toBeVisible({ timeout: 10000 });
+
+            // 1. 切換「地圖」驗證 MapLibre Canvas 真實渲染寬高 > 200px
             const mapNavBtn = bottomNav.locator('button', { hasText: /地圖|Map|マップ/i }).first();
             await expect(mapNavBtn).toBeVisible();
             await mapNavBtn.click();
@@ -34,11 +36,11 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             expect(box.width).toBeGreaterThan(200);
             expect(box.height).toBeGreaterThan(200);
 
-            // 2. 開啟「更多」抽屜 -> 切換「月曆」驗證點陣月曆與單日詳情卡無水平溢位
+            // 2. 開啟「更多」抽屜 -> 切換「月曆」驗證點陣月曆與單日詳情卡
             const moreBtn = bottomNav.locator('button', { hasText: /更多|More|その他/i }).first();
             await expect(moreBtn).toBeVisible();
             await moreBtn.click();
-            const calBtn = page.locator('button', { hasText: /月曆|Calendar|カレンダー/i }).first();
+            const calBtn = page.getByTestId('mobile-more-drawer').locator('button', { hasText: /月曆|Calendar|カレンダー/i }).first();
             await expect(calBtn).toBeVisible();
             await calBtn.click();
             await expect(page.getByTestId('mobile-calendar-grid')).toBeVisible();
@@ -49,20 +51,17 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             );
             expect(hasCalOverflow).toBe(false);
         } else {
-            // 桌面端：驗證頂部全域導覽列可見且切換分頁無錯誤
+            // 桌面端：強制斷言頂部導覽列與 Vacay 切換真實渲染（絕不用 if (count) 假綠燈）
             const header = page.locator('header').first();
             await expect(header).toBeVisible();
             const vacayBtn = header.locator('button', { hasText: /Vacay|特休/i }).first();
-            if (await vacayBtn.count()) {
-                await vacayBtn.click();
-                await expect(page.locator('#root')).not.toBeEmpty();
-            }
+            await expect(vacayBtn).toBeVisible();
+            await vacayBtn.click();
+            await expect(page.getByText(/特休|連假|Annual Leave|Public Holiday|有給|祝日/i).first()).toBeVisible({ timeout: 10000 });
         }
-
-        expect(pageErrors).toEqual([]);
     });
 
-    test('renders English locale cleanly on navigation header when localStorage ltp_locale=en', async ({ page }) => {
+    test('renders English locale cleanly when localStorage ltp_locale=en', async ({ page }) => {
         await page.addInitScript(() => {
             window.localStorage.setItem('ltp_locale', 'en');
         });
@@ -72,5 +71,24 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
         const header = page.locator('header').first();
         await expect(header).toBeVisible();
         await expect(header).not.toContainText(/[\u4e00-\u9fff]/);
+        const viewport = page.viewportSize() || { width: 1280, height: 720 };
+        if (viewport.width < 768) {
+            const bottomNav = page.locator('nav').last();
+            await expect(bottomNav).toBeVisible();
+            await expect(bottomNav).not.toContainText(/[\u4e00-\u9fff]/);
+        }
+    });
+
+    test('renders Japanese locale cleanly when localStorage ltp_locale=ja', async ({ page }) => {
+        await page.addInitScript(() => {
+            window.localStorage.setItem('ltp_locale', 'ja');
+        });
+        await page.goto('./');
+        await page.waitForLoadState('domcontentloaded');
+
+        const header = page.locator('header').first();
+        await expect(header).toBeVisible();
+        // 日文語系不應出現繁體專屬導覽字串
+        await expect(header).not.toContainText(/行程規劃|匯入匯出|我的旅程/);
     });
 });

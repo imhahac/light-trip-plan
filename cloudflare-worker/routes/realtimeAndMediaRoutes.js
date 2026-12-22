@@ -7,10 +7,12 @@ import { checkTripMemberAccess } from "../lib/authGuard.js";
 import {
   uuid,
   auditLog,
+  getClientIp,
   recordAuthFailure,
   timingSafeEqualStr,
   trackMetric,
   sanitizeChannel,
+  checkNativeRateLimit,
 } from "../lib/sharedUtils.js";
 import {
   authenticateApiRequest,
@@ -46,7 +48,7 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
 
       const ticket = `wst_${uuid().replace(/-/g, "")}`;
       const expiresAt = Date.now() + WS_TICKET_TTL_MS;
-      // BE-P0-7：區分唯讀成員／唯讀子金鑰與可編輯成員，避免 viewer 誤獲 editor + editingKey 權限
+      // BE-P0-7 + CR-P1-1：區分唯讀成員／唯讀子金鑰與可編輯成員，同時保留原始 userId 供精準撤銷踢除
       const isReadOnlySubkey = auth.role === "subkey" && !(Array.isArray(auth.permissions) && auth.permissions.includes("write"));
       const isMemberViewer = access.memberRole === "viewer" || isReadOnlySubkey;
       const rawKeyId = auth.userId || auth.keyId || "master";
@@ -127,10 +129,14 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       const channel = sanitizeChannel(ticketRow.channel);
       const rawTicketKeyId = String(ticketRow.key_id || "");
       const isViewer = rawTicketKeyId.startsWith("viewer:");
+      const isLiveShare = rawTicketKeyId === "viewer:0" || rawTicketKeyId === "viewer:1";
+      const resolvedUserId = rawTicketKeyId.startsWith("viewer:0:") || rawTicketKeyId.startsWith("viewer:1:")
+        ? rawTicketKeyId.slice("viewer:0:".length)
+        : (isLiveShare ? "" : rawTicketKeyId);
       const viewerIncludeCosts = rawTicketKeyId === "viewer:1" || rawTicketKeyId.startsWith("viewer:1:") ? "1" : "0";
       const id = env.TRIP_ROOMS.idFromName(channel);
       const stub = env.TRIP_ROOMS.get(id);
-      const connectUrl = `https://trip-room.internal/connect?channel=${encodeURIComponent(channel)}&label=${encodeURIComponent(ticketRow.label || "member")}&keyId=${encodeURIComponent(ticketRow.key_id || "master")}&role=${isViewer ? "viewer" : "editor"}&includeCosts=${isViewer ? viewerIncludeCosts : "1"}`;
+      const connectUrl = `https://trip-room.internal/connect?channel=${encodeURIComponent(channel)}&label=${encodeURIComponent(ticketRow.label || "member")}&keyId=${encodeURIComponent(ticketRow.key_id || "master")}&userId=${encodeURIComponent(resolvedUserId)}&role=${isViewer ? "viewer" : "editor"}&isLiveShare=${isLiveShare ? "1" : "0"}&includeCosts=${isViewer ? viewerIncludeCosts : "1"}`;
       const doReq = new Request(connectUrl, {
         method: "GET",
         headers: request.headers,
@@ -143,15 +149,21 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       if (!env.TRIP_ROOMS || !env.TRIPS_DB) {
         return json({ error: "D1 或 Durable Objects 尚未綁定啟用" }, 503);
       }
+      const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `viewer:${getClientIp(request)}`);
+      if (!rl.allowed) {
+        return json({ error: "請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const liveToken = String(url.searchParams.get("token") || "").trim();
       if (!liveToken || liveToken.length < 16) {
+        recordAuthFailure(request);
         return json({ error: "缺少有效的 Live 觀看金鑰 (401)" }, 401);
       }
       const tripRow = await env.TRIPS_DB.prepare(
         "SELECT id, revision, live_share_token, live_share_include_costs FROM trips WHERE id = ?"
       ).bind(channel).first();
       if (!tripRow?.live_share_token || !timingSafeEqualStr(tripRow.live_share_token, liveToken)) {
+        recordAuthFailure(request);
         return json({ error: "Live 觀看連結無效或已撤銷 (403)" }, 403);
       }
       const ticket = `wst_${uuid().replace(/-/g, "")}`;
@@ -230,6 +242,16 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       const channel = sanitizeChannel(url.searchParams.get("channel"));
       const access = await checkTripMemberAccess(env, auth, channel, "write");
       if (!access.allowed) return json({ error: access.error }, access.status);
+
+      const mediaRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `media:${auth.userId || auth.keyId || getClientIp(request)}`);
+      if (!mediaRl.allowed) {
+        return json({ error: "上傳請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      // CR-P1-5：讀入 Body 前先檢核 Content-Length，杜絕超大請求導致 Worker OOM
+      const declaredLen = Number(request.headers.get("Content-Length") || 0);
+      if (Number.isFinite(declaredLen) && declaredLen > MAX_MEDIA_BYTES + 256 * 1024) {
+        return json({ error: "檔案大小須介於 1 Byte 至 10 MB 之間 (413)" }, 413);
+      }
 
       let bytes;
       let contentType = (request.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
@@ -365,9 +387,15 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
             const hmacKey = await importHmacKey(signingSecret);
             const exp = Math.floor(Date.now() / 1000) + MEDIA_SIGN_TTL_SECONDS;
             const expiresAt = new Date(exp * 1000).toISOString();
+            const accessCache = new Map();
             for (const row of rows) {
               if (!row?.id || !row?.r2_key) continue;
-              const access = await checkTripMemberAccess(env, auth, row.channel || "default", "read");
+              const rowCh = row.channel || "default";
+              let access = accessCache.get(rowCh);
+              if (!access) {
+                access = await checkTripMemberAccess(env, auth, rowCh, "read");
+                accessCache.set(rowCh, access);
+              }
               if (!access.allowed) continue;
               const sig = await hmacSha256HexWithKey(hmacKey, `${row.id}:${exp}`);
               urls[row.id] = {

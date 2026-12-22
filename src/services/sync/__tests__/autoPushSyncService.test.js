@@ -255,4 +255,93 @@ describe('autoPushSyncService (F-04 & F-05 regressions)', () => {
         });
         expect(placePutCall[1].alternatives).toHaveLength(1);
     });
+
+    it('CR-P0-1: maps trips/dayPlans/packing/journals to /api/v1/ingest schema keys when queueing outbox', async () => {
+        mockPatchTripOps.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+        const ctrl = createAutoPushController({
+            tripId: 'trip_1',
+            channel: 'tokyo-2026',
+        });
+
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.TRIPS, id: 'trip_1', op: 'put', data: { id: 'trip_1', title: 'Updated Tokyo' } },
+        }));
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.DAY_PLANS, id: 'day_1', op: 'put', data: { id: 'day_1', tripId: 'trip_1', title: 'Day 1' } },
+        }));
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PACKING_ITEMS, id: 'pk_1', op: 'put', data: { id: 'pk_1', tripId: 'trip_1', itemName: 'Passport' } },
+        }));
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.JOURNAL_ENTRIES, id: 'j_1', op: 'put', data: { id: 'j_1', tripId: 'trip_1', title: 'Great ramen' } },
+        }));
+
+        await ctrl.flushNow();
+        ctrl.stop();
+
+        expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
+        const queuedPayload = mockEnqueueOfflineWrite.mock.calls[0][0].payload;
+        expect(queuedPayload.trip).toEqual({ id: 'trip_1', title: 'Updated Tokyo' });
+        expect(queuedPayload.days).toEqual([{ id: 'day_1', tripId: 'trip_1', title: 'Day 1' }]);
+        expect(queuedPayload.packingItems).toEqual([{ id: 'pk_1', tripId: 'trip_1', itemName: 'Passport' }]);
+        expect(queuedPayload.journalEntries).toEqual([{ id: 'j_1', tripId: 'trip_1', title: 'Great ramen' }]);
+        expect(queuedPayload.trips).toBeUndefined();
+        expect(queuedPayload.dayPlans).toBeUndefined();
+        expect(queuedPayload.packing).toBeUndefined();
+        expect(queuedPayload.journals).toBeUndefined();
+    });
+
+    it('QA-P1-3: covers 401/403 outbox + auth error event, stop() mid-debounce flush, R-02 cross-trip isolation, R-07 dirty guard, and remote activity delete cascade', async () => {
+        // 1. 401 queues to outbox and dispatches treklite:sync-auth-error
+        const authErr = new Error('expired');
+        authErr.status = 401;
+        mockPatchTripOps.mockRejectedValueOnce(authErr);
+        const authErrListener = vi.fn();
+        window.addEventListener('treklite:sync-auth-error', authErrListener);
+
+        const ctrl = createAutoPushController({ tripId: 'trip_1', channel: 'tokyo-2026' });
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'p_auth', op: 'put', data: { id: 'p_auth', tripId: 'trip_1', name: 'Tokyo Tower' } },
+        }));
+        await ctrl.flushNow();
+        window.removeEventListener('treklite:sync-auth-error', authErrListener);
+        expect(authErrListener).toHaveBeenCalledTimes(1);
+        expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
+
+        // 2. R-02 cross-trip isolation: mutation for another tripId must be ignored
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'p_other', op: 'put', data: { id: 'p_other', tripId: 'trip_other', name: 'Osaka Castle' } },
+        }));
+        expect(ctrl.isPendingKey('places', 'p_other')).toBe(false);
+
+        // 3. R-07 Local Dirty Guard: pending key must NOT be overwritten by remote op_applied
+        const { getDB } = await import('../../db');
+        const mockDb = await getDB();
+        mockDb.put.mockClear();
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'p_dirty', op: 'put', data: { id: 'p_dirty', tripId: 'trip_1', name: 'Local Edit' } },
+        }));
+        await ctrl.applyRemoteOps({
+            channel: 'tokyo-2026',
+            revision: 99,
+            ops: [{ op: 'upsert', type: 'places', id: 'p_dirty', data: { id: 'p_dirty', name: 'Remote Old' } }],
+        });
+        expect(mockDb.put).not.toHaveBeenCalled();
+
+        // 4. Remote activity delete cascades to place_<actId>
+        mockDb.delete.mockClear();
+        await ctrl.applyRemoteOps({
+            channel: 'tokyo-2026',
+            revision: 100,
+            ops: [{ op: 'delete', type: 'activities', id: 'act_del_99' }],
+        });
+        expect(mockDb.delete).toHaveBeenCalledWith(STORES.PLACE_ITEMS, 'place_act_del_99');
+
+        // 5. stop() mid-debounce flushes pending ops into syncOutbox instead of dropping
+        mockEnqueueOfflineWrite.mockClear();
+        ctrl.stop();
+        expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
+        expect(mockEnqueueOfflineWrite.mock.calls[0][0].payload.places[0].id).toBe('p_dirty');
+    });
 });

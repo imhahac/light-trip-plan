@@ -6,7 +6,7 @@
  * - 檔案中心：50MB 大檔與 500MB 影片直傳 Google Drive、軟刪除垃圾桶與一鍵還原
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { 
     CheckSquare, 
     Square, 
@@ -98,23 +98,30 @@ export default function PackingAndTodoManager() {
         };
     }, [activeTrip?.syncChannel]);
 
-    // 1. 載入資料 (依 Scope 區分當前旅程或全域；已綁定雲端頻道時同步合併 Cloudflare R2 附件)
+    // 1. 載入資料 (依 Scope 區分當前旅程或全域；已綁定雲端頻道時同步合併 Cloudflare R2 附件，附序號守衛防競態)
+    const loadSeqRef = useRef(0);
     const loadAllData = useCallback(async () => {
+        const seq = ++loadSeqRef.current;
         if (scope === 'trip') {
             if (!activeTrip?.id) {
-                setPackingItems([]);
-                setTodos([]);
-                setFiles([]);
+                if (seq === loadSeqRef.current) {
+                    setPackingItems([]);
+                    setTodos([]);
+                    setFiles([]);
+                }
                 return;
             }
             const pItems = await packingRepo.getByTrip(activeTrip.id);
+            if (seq !== loadSeqRef.current) return;
             setPackingItems(pItems);
 
             const tItems = await todoRepo.getByTrip(activeTrip.id);
+            if (seq !== loadSeqRef.current) return;
             tItems.sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
             setTodos(tItems);
 
             const fItems = await fileRepo.getByTrip(activeTrip.id);
+            if (seq !== loadSeqRef.current) return;
             let mergedFiles = fItems;
             const cloudAuth = resolveCloudMediaAuth();
             if (cloudAuth.canSync) {
@@ -154,16 +161,19 @@ export default function PackingAndTodoManager() {
                     // 離線或未綁定 R2 時靜默降級回本地檔案列表
                 }
             }
-            setFiles(mergedFiles);
+            if (seq === loadSeqRef.current) setFiles(mergedFiles);
         } else {
             const pItems = await packingRepo.getAll();
+            if (seq !== loadSeqRef.current) return;
             setPackingItems(pItems);
 
             const tItems = await todoRepo.getAll();
+            if (seq !== loadSeqRef.current) return;
             tItems.sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
             setTodos(tItems);
 
             const fItems = await fileRepo.getAll();
+            if (seq !== loadSeqRef.current) return;
             setFiles(fItems);
         }
     }, [scope, activeTrip, resolveCloudMediaAuth]);

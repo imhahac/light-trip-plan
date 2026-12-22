@@ -191,11 +191,12 @@ async function getById(storeName, id) {
     return db.get(storeName, id);
 }
 
-async function putItem(storeName, item) {
+async function putItem(storeName, item, options = {}) {
     const db = await getDB();
+    const preserveUpdatedAt = Boolean(options?.preserveUpdatedAt || (remoteSyncDepth > 0 && item?.updatedAt));
     const itemWithTimestamp = {
         ...item,
-        updatedAt: item.updatedAt || Date.now()
+        updatedAt: preserveUpdatedAt ? (item.updatedAt || Date.now()) : Date.now(),
     };
     try {
         await db.put(storeName, itemWithTimestamp);
@@ -361,6 +362,7 @@ export const dayNoteRepo = {
 };
 
 export const reservationRepo = {
+    getAll: () => getAll(STORES.RESERVATIONS),
     getByTrip: (tripId) => getByIndex(STORES.RESERVATIONS, 'tripId', tripId),
     get: (id) => getById(STORES.RESERVATIONS, id),
     save: (reservation) => putItem(STORES.RESERVATIONS, reservation),

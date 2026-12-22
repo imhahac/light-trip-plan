@@ -75,6 +75,7 @@ export default function MobileBottomNav() {
                     onClick={() => setMoreOpen(false)}
                 >
                     <div
+                        data-testid="mobile-more-drawer"
                         className="absolute bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2 animate-in slide-in-from-bottom-4 duration-150"
                         onClick={(e) => e.stopPropagation()}
                     >

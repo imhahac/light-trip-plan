@@ -67,7 +67,6 @@ jobs:
 
       - name: Install Playwright Chromium
         run: |
-          npm install --no-save @playwright/test@1.52.0
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             npx playwright install --with-deps chromium
           fi
@@ -77,3 +76,13 @@ jobs:
 
       - name: Run Blocking Desktop, Mobile 390px & Pixel 412px E2E Suite
         run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+
+      - name: Upload Playwright Report on Failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-failure-artifacts
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 7

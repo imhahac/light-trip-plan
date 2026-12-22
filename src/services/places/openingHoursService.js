@@ -20,7 +20,9 @@ const OSM_DAY_MAP = {
     sa: 6,
 };
 
-const CACHE_KEY_PREFIX = 'treklite_osm_oh_v1:';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
+const CACHE_KEY_PREFIX = STORAGE_KEYS.OSM_OPENING_HOURS_PREFIX;
 const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 function expandDayRange(startIdx, endIdx) {

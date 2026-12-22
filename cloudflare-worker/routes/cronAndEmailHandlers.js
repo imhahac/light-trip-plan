@@ -73,19 +73,21 @@ export async function handleScheduled(event, env, ctx) {
             try {
               await env.TRIPS_DB.prepare("DELETE FROM ai_user_daily_usage WHERE usage_date < ?").bind(aiCutoffDate).run();
               await env.TRIPS_DB.prepare("DELETE FROM auth_sessions WHERE expires_at < ?").bind(nowMs).run();
+              await env.TRIPS_DB.prepare("DELETE FROM refresh_tokens WHERE expires_at < ? OR (revoked = 1 AND created_at < ?)").bind(nowMs, nowMs - 7 * 86400000).run();
             } catch {
-              // 尚未套用 0003/0005 migration 時優雅略過
+              // 尚未套用 0003/0005/0008 migration 時優雅略過
             }
-            // TD-08：每週對帳清理 R2 孤兒物件（僅清除超過 1 小時且 D1 media_files 無紀錄者，防誤刪上傳中檔案）
+            // TD-08 + CR-P2-4：每週對帳清理 R2 孤兒物件（支援 cursor 分頁，最多 5 頁防耗盡 CPU）
             let orphanR2Deleted = 0;
             if (env.TRIP_MEDIA && typeof env.TRIP_MEDIA.list === "function" && typeof env.TRIP_MEDIA.delete === "function") {
               try {
-                const listed = await env.TRIP_MEDIA.list({ prefix: "media/", limit: 100 });
-                const objects = Array.isArray(listed?.objects) ? listed.objects : [];
-                if (objects.length > 0) {
-                  const dbRows = await env.TRIPS_DB.prepare("SELECT r2_key FROM media_files").all();
-                  const knownKeys = new Set((dbRows?.results || []).map((r) => r.r2_key));
-                  const safeAgeCutoff = nowMs - 60 * 60 * 1000;
+                const dbRows = await env.TRIPS_DB.prepare("SELECT r2_key FROM media_files").all();
+                const knownKeys = new Set((dbRows?.results || []).map((r) => r.r2_key));
+                const safeAgeCutoff = nowMs - 60 * 60 * 1000;
+                let cursor;
+                for (let page = 0; page < 5; page++) {
+                  const listed = await env.TRIP_MEDIA.list({ prefix: "media/", limit: 100, ...(cursor ? { cursor } : {}) });
+                  const objects = Array.isArray(listed?.objects) ? listed.objects : [];
                   const orphanKeys = objects
                     .filter((obj) => {
                       if (!obj?.key || knownKeys.has(obj.key)) return false;
@@ -95,8 +97,10 @@ export async function handleScheduled(event, env, ctx) {
                     .map((obj) => obj.key);
                   if (orphanKeys.length > 0) {
                     await Promise.all(orphanKeys.map((k) => env.TRIP_MEDIA.delete(k)));
-                    orphanR2Deleted = orphanKeys.length;
+                    orphanR2Deleted += orphanKeys.length;
                   }
+                  if (!listed?.truncated || !listed?.cursor) break;
+                  cursor = listed.cursor;
                 }
               } catch {
                 // R2 對帳清理不阻斷每週 D1 清理
@@ -242,6 +246,18 @@ export async function handleEmail(message, env, ctx) {
             }
             return;
           }
+        } else {
+          // CR-P2-4：若目標頻道已存在且擁有 owner_id，未註冊之寄件者必須 Fail-Closed 拒絕寫入
+          const existingTrip = await env.TRIPS_DB.prepare(
+            "SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?"
+          ).bind(targetChannel, targetChannel).first();
+          if (existingTrip?.owner_id) {
+            auditLog("email_rejected_unregistered_owner_channel", { senderDomain, targetChannel });
+            if (typeof message?.setReject === "function") {
+              message.setReject("Sender is not authorized for this trip channel");
+            }
+            return;
+          }
         }
       } catch {
         // 忽略尚未套用多租戶 migration 的舊資料庫
@@ -330,7 +346,7 @@ export async function handleEmail(message, env, ctx) {
       }
 
       const summary = summarizeIngestPayload(extracted);
-      auditLog("email_ingest_success", { sender, targetChannel, revision: newRevision, summary });
+      auditLog("email_ingest_success", { senderDomain, targetChannel, revision: newRevision, summary });
       await notifyTripRoomRevision(env, ctx, targetChannel, newRevision, `email:${sender}`);
 
       await sendResendEmail(env, {

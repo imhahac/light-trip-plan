@@ -3,11 +3,16 @@
  */
 import React from 'react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, act } from '@testing-library/react';
 import AddPlaceModal from '../AddPlaceModal';
 
 vi.mock('../../../services/sync/offlineModeService', () => ({
     isEffectivelyOffline: () => false,
+}));
+
+vi.mock('../../../services/map/googleMapsProxyService', () => ({
+    checkGoogleMapsProxyAvailable: vi.fn().mockResolvedValue(false),
+    searchPlacesWithGoogle: vi.fn().mockResolvedValue([]),
 }));
 
 const tripDays = [
@@ -82,7 +87,7 @@ describe('AddPlaceModal (3 Tabs, Continuous Add, Day-Scoped Added State)', () =>
         expect(screen.getByText('加入')).toBeTruthy();
     });
 
-    it('supports picking from Collections tab, Manual tab submission, and Esc to close', () => {
+    it('supports picking from Collections tab, Manual tab submission, and Esc to close', async () => {
         const onClose = vi.fn();
         const onSelectResult = vi.fn();
         const onAddManualPlace = vi.fn();
@@ -108,7 +113,9 @@ describe('AddPlaceModal (3 Tabs, Continuous Add, Day-Scoped Added State)', () =>
         // 切換口袋庫並加入
         fireEvent.click(screen.getByText('口袋庫'));
         expect(screen.getByText(/藍瓶咖啡 清澄白河/)).toBeTruthy();
-        fireEvent.click(screen.getByText('加入'));
+        await act(async () => {
+            fireEvent.click(screen.getByText('加入'));
+        });
         expect(onSelectResult).toHaveBeenCalledWith(
             expect.objectContaining({ id: 'col-1', name: '藍瓶咖啡 清澄白河' })
         );
@@ -147,7 +154,9 @@ describe('AddPlaceModal (3 Tabs, Continuous Add, Day-Scoped Added State)', () =>
             />
         );
 
-        fireEvent.click(screen.getByText('加入'));
+        await act(async () => {
+            fireEvent.click(screen.getByText('加入'));
+        });
         // 等待非同步 rejection 回滾後，按鈕應恢復為「加入」而非假顯示「已加入」
         await vi.waitFor(() => {
             expect(screen.getByText('加入')).toBeTruthy();

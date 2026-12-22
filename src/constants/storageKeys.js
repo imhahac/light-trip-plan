@@ -48,4 +48,13 @@ export const STORAGE_KEYS = {
     EXCHANGE_RATE_CACHE: 'ltp-exchange-rate-cache',
     EMERGENCY_CARD_VAULT: 'ltp-emergency-card-vault',
     COLLAB_ACTIVITY_FEED: 'ltp-collab-activity-feed',
+    // ── 收斂統一之外觀、快取與離線設定鍵（保持原字串 100% 向下相容） ──
+    APPEARANCE_PREFS: 'ltp_appearance_prefs',
+    LOCAL_VOTER_ID: 'treklite_local_voter_id',
+    MANUAL_OFFLINE_MODE: 'ltp_manual_offline_mode',
+    OFFLINE_PACK_MANIFEST: 'ltp_offline_pack_manifest_v1',
+    GOOGLE_TRANSIT_CACHE: 'ltp_google_transit_cache_v1',
+    RECENT_PLACE_SEARCHES: 'ltp_recent_place_searches',
+    OSM_OPENING_HOURS_PREFIX: 'treklite_osm_oh_v1:',
+    AIRPORT_COORDS_PREFIX: 'ap_coords_',
 };

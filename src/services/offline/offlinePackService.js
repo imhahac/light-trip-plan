@@ -7,7 +7,9 @@
  */
 
 export const OFFLINE_PACK_CACHE_NAME = 'ltp-offline-pack-v1';
-const MANIFEST_STORAGE_KEY = 'ltp_offline_pack_manifest_v1';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
+const MANIFEST_STORAGE_KEY = STORAGE_KEYS.OFFLINE_PACK_MANIFEST;
 const MAX_OFFLINE_PACK_BYTES = 30 * 1024 * 1024; // 30 MB 上限保護
 
 /**

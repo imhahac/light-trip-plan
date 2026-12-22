@@ -8,8 +8,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibregl from '../../utils/maplibreInit';
 import { Loader2, Mountain, Layers, Route, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
 import { fetchViewportPOIs } from '../../services/places/placeSearchService';
@@ -220,6 +219,10 @@ export default function MapLibreView({
             markersRef.current = [];
             poiMarkersRef.current.forEach(m => m.remove());
             poiMarkersRef.current = [];
+            if (searchMarkerRef.current) {
+                searchMarkerRef.current.remove();
+                searchMarkerRef.current = null;
+            }
             map.remove();
             mapRef.current = null;
             setIsMapLoaded(false);

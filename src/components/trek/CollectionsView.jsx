@@ -8,8 +8,7 @@
  */
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
+import maplibregl from '../../utils/maplibreInit';
 import {
     Plus, Search, Star, MapPin, Trash2, CheckCircle2, Bookmark,
     CloudUpload, CloudDownload, Loader2, Layers, ArrowRightCircle, X, Sparkles,

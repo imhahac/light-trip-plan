@@ -108,21 +108,24 @@ export default function DayPlanTimeline({
     const [isQueryingTransit, setIsQueryingTransit] = useState(false);
     const [openNavPlaceId, setOpenNavPlaceId] = useState(null);
 
-    // 1. 根據旅程日期生成天數列表 (Day 1...Day N)
+    // 1. 根據旅程日期生成天數列表 (Day 1...Day N)，純 UTC 遞增防 DST 跳日＋365 天防凍結上限
     const tripDays = useMemo(() => {
         const days = [];
         if (activeTrip && activeTrip.startDate && activeTrip.endDate) {
-            const start = new Date(activeTrip.startDate);
-            const end = new Date(activeTrip.endDate);
-            let curr = new Date(start);
-            let idx = 1;
-            while (curr <= end) {
-                days.push({
-                    dayIndex: idx,
-                    date: curr.toISOString().slice(0, 10)
-                });
-                curr.setDate(curr.getDate() + 1);
-                idx++;
+            const sMatch = String(activeTrip.startDate).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            const eMatch = String(activeTrip.endDate).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+            if (sMatch && eMatch) {
+                const curr = new Date(Date.UTC(Number(sMatch[1]), Number(sMatch[2]) - 1, Number(sMatch[3])));
+                const end = new Date(Date.UTC(Number(eMatch[1]), Number(eMatch[2]) - 1, Number(eMatch[3])));
+                let idx = 1;
+                while (curr <= end && idx <= 365) {
+                    days.push({
+                        dayIndex: idx,
+                        date: curr.toISOString().slice(0, 10)
+                    });
+                    curr.setUTCDate(curr.getUTCDate() + 1);
+                    idx++;
+                }
             }
         }
         if (days.length === 0) {
@@ -653,11 +656,13 @@ export default function DayPlanTimeline({
 
     // 2. 載入景點資料（唯讀靜態快照優先讀取 sharedTripData.places）
     useEffect(() => {
-        if (!activeTrip) return;
+        if (!activeTrip) return undefined;
+        let cancelled = false;
         async function loadPlaces() {
             const rawPlaces = isSharedView && Array.isArray(sharedTripData?.places)
                 ? sharedTripData.places
                 : await placeItemRepo.getByTrip(activeTrip.id);
+            if (cancelled) return;
             let allPlaces = rawPlaces;
 
             // 自癒超出目前旅程天數範圍之異常 dayIndex（例如先前跨裝置日期暫時漂移產生的 dayIndex=68..79）
@@ -734,9 +739,12 @@ export default function DayPlanTimeline({
                 mapping[k].sort((a, b) => (a.orderIndex || 0) - (b.orderIndex || 0));
             });
 
-            setDayPlacesMap(mapping);
+            if (!cancelled) setDayPlacesMap(mapping);
         }
         loadPlaces();
+        return () => {
+            cancelled = true;
+        };
     }, [activeTrip?.id, tripDays.length, dataVersion, isSharedView, sharedTripData]);
 
     const fullActiveDayPlaces = useMemo(

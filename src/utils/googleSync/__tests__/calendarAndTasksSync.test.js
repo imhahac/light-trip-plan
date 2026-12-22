@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { syncToCalendar } from '../calendar';
 import { syncTodosToGoogleTasks } from '../tasks';
 import {
@@ -21,9 +21,15 @@ function mockJsonResponse(body, status = 200) {
 }
 
 describe('Google Calendar & Tasks Sync Upgrade (v2)', () => {
+    const originalFetch = globalThis.fetch;
+
     beforeEach(() => {
         localStorage.clear();
         vi.restoreAllMocks();
+    });
+
+    afterEach(() => {
+        globalThis.fetch = originalFetch;
     });
 
     it('addUtcDays, toGoogleTaskDue, and isTodoDone handle edge cases safely', () => {

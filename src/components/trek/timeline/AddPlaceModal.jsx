@@ -26,7 +26,9 @@ import {
     searchPlacesWithGoogle,
 } from '../../../services/map/googleMapsProxyService';
 
-const RECENT_SEARCH_KEY = 'ltp_recent_place_searches';
+import { STORAGE_KEYS } from '../../../constants/storageKeys';
+
+const RECENT_SEARCH_KEY = STORAGE_KEYS.RECENT_PLACE_SEARCHES;
 const MAX_RECENT_SEARCHES = 6;
 
 function loadRecentSearches() {
