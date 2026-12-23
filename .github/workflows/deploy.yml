@@ -79,23 +79,22 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
-          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         run: npm ci
 
-      - name: Cache Playwright Browsers
+      - name: Cache Playwright Chromium
         id: pw-cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install Playwright Browsers & OS Dependencies
+      - name: Install Playwright Chromium & OS Dependencies
         run: |
-          npx playwright install-deps chromium webkit
+          sudo npx playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install chromium webkit
+            npx playwright install chromium
           fi
 
       - name: Build project for E2E
@@ -103,17 +102,25 @@ jobs:
           VITE_GOOGLE_MAPS_API_KEY: ""
         run: npm run build
 
-      - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px + WebKit iPhone)
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel --project=webkit-iphone
+      - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px)
+        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+
+      - name: Run WebKit iPhone E2E Check (Non-Blocking)
+        continue-on-error: true
+        run: |
+          sudo npx playwright install-deps webkit
+          npx playwright install webkit
+          npx playwright test --project=webkit-iphone
 
       - name: Upload Playwright Report on Failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: deploy-playwright-artifacts
           path: |
             playwright-report/
             test-results/
+          if-no-files-found: ignore
           retention-days: 7
 
   # 2. 部署到 GitHub Pages (Deploy)

@@ -32,7 +32,7 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          npx playwright install-deps chromium
+          sudo npx playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             npx playwright install chromium
           fi
