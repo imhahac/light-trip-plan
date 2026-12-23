@@ -26,7 +26,9 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { freezeExchangeRate } from '../../../services/costs/currencyService';
+import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
+import { normalizeMembers } from '../../../utils/memberFilter';
 import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
 import { getDayWeather } from '../../../services/weather/weatherService';
@@ -83,7 +85,11 @@ export default function LiveTripCompanionView({
     const [expAmount, setExpAmount] = useState('');
     const [expCurrency, setExpCurrency] = useState(expenseDefaults.currency);
     const [expCategory, setExpCategory] = useState(expenseDefaults.category);
+    const [quickSplitScope, setQuickSplitScope] = useState('self');
     const [isSavingExp, setIsSavingExp] = useState(false);
+
+    const tripMembers = useMemo(() => normalizeMembers(activeTrip?.members), [activeTrip?.members]);
+    const canSplitAll = tripMembers.length > 1;
 
     useEffect(() => {
         setExpTitle(expenseDefaults.title);
@@ -160,6 +166,20 @@ export default function LiveTripCompanionView({
         try {
             const baseCurrency = activeTrip.baseCurrency || 'TWD';
             const frozen = await freezeExchangeRate(amt, expCurrency, baseCurrency);
+            const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
+            const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
+            const scaledTotal = Math.round(frozen.baseAmount * scale);
+            const isSplitAll = quickSplitScope === 'all' && tripMembers.length > 1;
+            const participants = isSplitAll ? tripMembers : ['我'];
+            const payer = isSplitAll && tripMembers.includes('我') ? '我' : (participants[0] || '我');
+            const rawShares = splitEqual(scaledTotal, participants);
+            const shares = {};
+            Object.entries(rawShares).forEach(([p, val]) => {
+                shares[p] = scale === 1 ? val : val / scale;
+            });
+            const normalizedCategory = expCategory === 'tickets'
+                ? 'ticket'
+                : (expCategory === 'accommodation' ? 'lodging' : expCategory);
             await expenseRepo.save({
                 id: `exp_quick_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
@@ -168,15 +188,19 @@ export default function LiveTripCompanionView({
                 currency: expCurrency,
                 baseCurrency,
                 baseAmount: frozen.baseAmount,
-                frozenRate: frozen.frozenRate,
+                rateToTripBase: frozen.rateToTripBase ?? frozen.frozenRate,
+                frozenRate: frozen.frozenRate ?? frozen.rateToTripBase,
+                rateSource: frozen.rateSource || 'live',
                 frozenAt: frozen.frozenAt,
-                category: expCategory,
+                category: normalizedCategory,
                 date: dayDate || activeTrip.startDate || new Date().toISOString().slice(0, 10),
-                paidBy: '我',
-                payer: '我',
-                participants: ['我'],
-                splitAmong: ['我'],
-                splitMode: 'equal',
+                paidBy: payer,
+                payer,
+                participants,
+                splitAmong: participants,
+                splitType: isSplitAll ? 'equal' : 'personal',
+                splitMode: isSplitAll ? 'equal' : 'personal',
+                shares,
                 paymentMethod: 'cash',
                 notes: '隨身模式快記',
                 createdAt: Date.now(),
@@ -517,19 +541,40 @@ export default function LiveTripCompanionView({
                                 className="col-span-8 sm:col-span-4 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-sm font-mono font-bold"
                             />
                         </div>
-                        <div className="flex items-center justify-between gap-2">
-                            <select
-                                value={expCategory}
-                                onChange={(e) => setExpCategory(e.target.value)}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold"
-                            >
-                                <option value="food">🍜 餐飲</option>
-                                <option value="transport">🚆 交通</option>
-                                <option value="shopping">🛍️ 購物</option>
-                                <option value="tickets">🎟️ 門票</option>
-                                <option value="accommodation">🏨 住宿</option>
-                                <option value="other">📌 其他</option>
-                            </select>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <select
+                                    value={expCategory}
+                                    onChange={(e) => setExpCategory(e.target.value)}
+                                    aria-label={t('companion.quickExpenseTitle')}
+                                    className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-xs font-semibold text-slate-800 dark:text-slate-100"
+                                >
+                                    <option value="food">{t('companion.catFood')}</option>
+                                    <option value="transport">{t('companion.catTransport')}</option>
+                                    <option value="shopping">{t('companion.catShopping')}</option>
+                                    <option value="ticket">{t('companion.catTicket')}</option>
+                                    <option value="lodging">{t('companion.catLodging')}</option>
+                                    <option value="other">{t('companion.catOther')}</option>
+                                </select>
+                                {canSplitAll && (
+                                    <div className="inline-flex rounded-lg border border-slate-200 dark:border-slate-700 p-0.5 bg-slate-100 dark:bg-slate-800 text-[11px] font-bold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setQuickSplitScope('self')}
+                                            className={`px-2 py-1 rounded-md transition ${quickSplitScope === 'self' ? 'bg-white dark:bg-slate-700 text-slate-900 dark:text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'}`}
+                                        >
+                                            {t('companion.splitSelf')}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setQuickSplitScope('all')}
+                                            className={`px-2 py-1 rounded-md transition ${quickSplitScope === 'all' ? 'bg-emerald-600 text-white shadow-xs' : 'text-slate-500 dark:text-slate-400'}`}
+                                        >
+                                            {t('companion.splitAll')}
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
                             <button
                                 type="submit"
                                 disabled={isSavingExp || !expAmount}

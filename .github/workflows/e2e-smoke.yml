@@ -30,10 +30,11 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright Chromium & OS Dependencies
         run: |
+          npx playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install --with-deps chromium
+            npx playwright install chromium
           fi
 
       - name: Build production bundle

@@ -72,6 +72,50 @@ function getIanaOffsetMsAtLocal(localAsUtcMs, timeZone) {
  * 將出發機場當地起飛日期/時間 (YYYY-MM-DD, HH:mm) 依 IANA 真實時區（含 DST）轉換為 UTC 毫秒數；
  * 若傳入之 rawIso 已包含明確時區 (Z 或 ±HH:mm)，直接解析該真實 UTC 時間戳。
  */
+function extractKnownIataCode(raw) {
+  const s = String(raw || "").trim().toUpperCase();
+  if (!s) return "";
+  const paren = s.match(/\(([A-Z]{3})\)/);
+  if (paren && IATA_TIMEZONE_MAP[paren[1]]) return paren[1];
+  for (const m of s.matchAll(/\b([A-Z]{3})\b/g)) {
+    if (IATA_TIMEZONE_MAP[m[1]]) return m[1];
+  }
+  return paren ? paren[1] : s.slice(0, 3);
+}
+
+function parseClockTime(rawTime) {
+  const s = String(rawTime || "").trim();
+  const ampm = s.match(/(\d{1,2}):(\d{2})\s*(AM|PM)?/i);
+  if (!ampm) return null;
+  let hh = Number(ampm[1]);
+  const mm = Number(ampm[2]);
+  if (mm < 0 || mm > 59) return null;
+  const suffix = ampm[3] ? ampm[3].toUpperCase() : "";
+  if (suffix === "PM" && hh < 12) hh += 12;
+  if (suffix === "AM" && hh === 12) hh = 0;
+  if (hh < 0 || hh > 23) return null;
+  return { hh, mm, hhmm: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}` };
+}
+
+function formatUtcInTimeZone(utcMs, timeZone) {
+  try {
+    const parts = new globalThis.Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).formatToParts(new Date(utcMs));
+    const map = Object.fromEntries(parts.map((p) => [p.type, p.value]));
+    const hh = map.hour === "24" ? "00" : map.hour;
+    return { date: `${map.year}-${map.month}-${map.day}`, time: `${hh}:${map.minute}` };
+  } catch {
+    return null;
+  }
+}
+
 export function parseFlightDepartureUtcMs(dateStr, timeStr, iataCode = "", rawIso = "") {
   const isoStr = String(rawIso || "").trim();
   if (isoStr && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(isoStr)) {
@@ -79,18 +123,17 @@ export function parseFlightDepartureUtcMs(dateStr, timeStr, iataCode = "", rawIs
     if (Number.isFinite(parsedMs)) return parsedMs;
   }
   const cleanDate = String(dateStr || "").trim().slice(0, 10);
-  const cleanTime = String(timeStr || "").trim().slice(0, 5);
   const dm = cleanDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  const tm = cleanTime.match(/^(\d{1,2}):(\d{2})$/);
-  if (!dm || !tm) return null;
-  const code = String(iataCode || "").trim().toUpperCase().slice(0, 3);
+  const parsedClock = parseClockTime(timeStr);
+  if (!dm || !parsedClock) return null;
+  const code = extractKnownIataCode(iataCode);
   const timeZone = IATA_TIMEZONE_MAP[code] || "Asia/Taipei";
   const localAsUtc = Date.UTC(
     Number(dm[1]),
     Number(dm[2]) - 1,
     Number(dm[3]),
-    Number(tm[1]),
-    Number(tm[2]),
+    parsedClock.hh,
+    parsedClock.mm,
     0
   );
   // 兩次收斂修正 DST 切換邊界小時誤差
@@ -125,16 +168,22 @@ export function findPreFlightAlertsForPayload(payload = {}, channel = "default",
     if (seenKey.has(dedupKey)) return;
     seenKey.add(dedupKey);
 
+    const code = extractKnownIataCode(from);
+    const timeZone = IATA_TIMEZONE_MAP[code] || "Asia/Taipei";
+    const hasExplicitTz = Boolean(rawIso && /(?:Z|[+-]\d{2}:?\d{2})$/i.test(String(rawIso).trim()));
+    const localDisplay = hasExplicitTz ? formatUtcInTimeZone(depUtcMs, timeZone) : null;
+    const parsedClock = parseClockTime(depTime);
+
     alerts.push({
       dedupKey,
-      depDate: String(depDate).slice(0, 10),
-      depTime: String(depTime).slice(0, 5),
+      depDate: localDisplay?.date || String(depDate).slice(0, 10),
+      depTime: localDisplay?.time || parsedClock?.hhmm || String(depTime).slice(0, 5),
       windowType,
       hoursUntil: Math.round(hoursUntil * 10) / 10,
       tripTitle,
       flightNo: String(flightNo || "航班").trim(),
-      from: String(from || "").toUpperCase(),
-      to: String(to || "").toUpperCase(),
+      from: code || String(from || "").toUpperCase(),
+      to: extractKnownIataCode(to) || String(to || "").toUpperCase(),
       terminal: String(terminal || "").trim(),
       pnr: String(pnr || "").trim(),
     });
@@ -172,9 +221,10 @@ export function findPreFlightAlertsForPayload(payload = {}, channel = "default",
   for (const r of Array.isArray(payload.reservations) ? payload.reservations : []) {
     if (!r || String(r.type || "").toLowerCase() !== "flight") continue;
     const fd = r.flightDetails || {};
-    const rawDep = fd.departureTime || r.departureTime || "";
-    const depDate = rawDep.includes("T") ? rawDep.slice(0, 10) : (r.date || r.startDate || "").slice(0, 10);
-    const depTime = rawDep.includes("T") ? rawDep.slice(11, 16) : (fd.time || r.time || "");
+    const rawDep = String(fd.departureTime || r.departureTime || "").trim();
+    const depMatch = rawDep.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2})/);
+    const depDate = depMatch ? depMatch[1] : (r.date || r.startDate || "").slice(0, 10);
+    const depTime = depMatch ? depMatch[2] : (fd.time || r.time || "");
     if (depDate && depTime) {
       evaluateLeg({
         legId: `res_${r.id || "fl"}`,

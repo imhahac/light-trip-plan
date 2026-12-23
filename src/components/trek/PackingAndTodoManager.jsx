@@ -43,6 +43,7 @@ import {
     deleteMediaFromR2,
 } from '../../services/api/ingestApiService';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { formatDateWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
 import { useSyncContext } from '../../contexts/SyncContext';
@@ -85,6 +86,7 @@ export default function PackingAndTodoManager() {
     // ── 檔案狀態 ──────────────────────────────────────────────────────────
     const [files, setFiles] = useState([]);
     const [showTrash, setShowTrash] = useLocalStorage(STORAGE_KEYS.PACKING_SHOW_TRASH, false);
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const [uploadProgress, setUploadProgress] = useState(null);
 
     const resolveCloudMediaAuth = useCallback(() => {
@@ -412,7 +414,11 @@ export default function PackingAndTodoManager() {
     const handleMoveToTrash = async (id) => {
         const target = files.find((f) => f.id === id);
         if (target?.isRemoteOnly && target?.r2MediaId) {
-            if (!confirm(`確定要從雲端 R2 永久刪除「${target.fileName}」嗎？`)) return;
+            const ok = await requestConfirm({
+                message: `確定要從雲端 R2 永久刪除「${target.fileName}」嗎？`,
+                danger: true,
+            });
+            if (!ok) return;
             const cloudAuth = resolveCloudMediaAuth();
             if (cloudAuth.canSync) {
                 try {
@@ -442,7 +448,11 @@ export default function PackingAndTodoManager() {
     };
 
     const handlePermanentDelete = async (id) => {
-        if (confirm('確定要永久刪除此檔案嗎？此動作無法復原。')) {
+        const ok = await requestConfirm({
+            message: '確定要永久刪除此檔案嗎？此動作無法復原。',
+            danger: true,
+        });
+        if (ok) {
             const target = files.find((f) => f.id === id);
             if (target?.r2MediaId) {
                 const cloudAuth = resolveCloudMediaAuth();
@@ -677,9 +687,9 @@ export default function PackingAndTodoManager() {
                                     ))}
                                 </div>
                                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
-                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.checkedOverweight ? 'bg-rose-50 border-rose-300' : 'bg-white border-slate-200'}`}>
+                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.checkedOverweight ? 'bg-rose-50 dark:bg-rose-950/45 border-rose-300 dark:border-rose-800' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}>
                                         <div className="flex items-center justify-between gap-2">
-                                            <span className="font-extrabold text-slate-700">🧳 託運行李配額</span>
+                                            <span className="font-extrabold text-slate-700 dark:text-slate-200">🧳 託運行李配額</span>
                                             <span className="inline-flex items-center gap-1 font-mono font-bold">
                                                 <span>{allowance.checkedKg} /</span>
                                                 <input
@@ -688,24 +698,24 @@ export default function PackingAndTodoManager() {
                                                     max="60"
                                                     value={allowance.checkedLimitKg}
                                                     onChange={(e) => handleUpdateAllowance('checkedKg', e.target.value)}
-                                                    className="w-11 px-1 py-0.2 border border-slate-300 rounded text-center bg-slate-50"
+                                                    className="w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                                     title="託運上限公斤"
                                                 />
                                                 <span>kg</span>
                                             </span>
                                         </div>
-                                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                             <div className={`h-full rounded-full ${allowance.checkedOverweight ? 'bg-rose-500' : 'bg-indigo-500'}`} style={{ width: `${allowance.checkedPct}%` }} />
                                         </div>
-                                        <div className={`text-[10px] font-bold ${allowance.checkedOverweight ? 'text-rose-700' : 'text-emerald-700'}`}>
+                                        <div className={`text-[10px] font-bold ${allowance.checkedOverweight ? 'text-rose-700 dark:text-rose-300' : 'text-emerald-700 dark:text-emerald-300'}`}>
                                             {allowance.checkedOverweight
                                                 ? `⚠️ 已超重 ${Math.abs(allowance.checkedRemainingKg)} kg`
                                                 : `🎁 剩餘可買伴手禮額度：${allowance.checkedRemainingKg} kg`}
                                         </div>
                                     </div>
-                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.carryOnOverweight ? 'bg-rose-50 border-rose-300' : 'bg-white border-slate-200'}`}>
+                                    <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.carryOnOverweight ? 'bg-rose-50 dark:bg-rose-950/45 border-rose-300 dark:border-rose-800' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}>
                                         <div className="flex items-center justify-between gap-2">
-                                            <span className="font-extrabold text-slate-700">🎒 手提／隨身配額</span>
+                                            <span className="font-extrabold text-slate-700 dark:text-slate-200">🎒 手提／隨身配額</span>
                                             <span className="inline-flex items-center gap-1 font-mono font-bold">
                                                 <span>{allowance.carryOnKg} /</span>
                                                 <input
@@ -714,16 +724,16 @@ export default function PackingAndTodoManager() {
                                                     max="30"
                                                     value={allowance.carryOnLimitKg}
                                                     onChange={(e) => handleUpdateAllowance('carryOnKg', e.target.value)}
-                                                    className="w-11 px-1 py-0.2 border border-slate-300 rounded text-center bg-slate-50"
+                                                    className="w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                                     title="手提上限公斤"
                                                 />
                                                 <span>kg</span>
                                             </span>
                                         </div>
-                                        <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                        <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                             <div className={`h-full rounded-full ${allowance.carryOnOverweight ? 'bg-rose-500' : 'bg-emerald-500'}`} style={{ width: `${allowance.carryOnPct}%` }} />
                                         </div>
-                                        <div className={`text-[10px] font-bold ${allowance.carryOnOverweight ? 'text-rose-700' : 'text-slate-600'}`}>
+                                        <div className={`text-[10px] font-bold ${allowance.carryOnOverweight ? 'text-rose-700 dark:text-rose-300' : 'text-slate-600 dark:text-slate-300'}`}>
                                             {allowance.carryOnOverweight
                                                 ? `⚠️ 手提已超重 ${Math.abs(allowance.carryOnRemainingKg)} kg`
                                                 : `剩餘手提空間：${allowance.carryOnRemainingKg} kg`}
@@ -833,7 +843,7 @@ export default function PackingAndTodoManager() {
                                             </span>
                                             {item.notes && (
                                                 <div className="mt-1">
-                                                    <span className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/60 px-2 py-0.5 rounded-md inline-flex items-center gap-1 font-medium">
+                                                    <span className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50 dark:bg-amber-950/50 border border-amber-200/60 dark:border-amber-800/60 px-2 py-0.5 rounded-md inline-flex items-center gap-1 font-medium">
                                                         💡 {item.notes}
                                                     </span>
                                                 </div>
@@ -841,10 +851,10 @@ export default function PackingAndTodoManager() {
                                             <div className="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
                                                 <span>負責: {item.assignee || '全體'}</span>
                                                 {item.visibilityTier === 'private' && (
-                                                    <span className="text-amber-600 bg-amber-50 px-1 rounded">🔒 私人</span>
+                                                    <span className="text-amber-700 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/50 px-1 rounded">🔒 私人</span>
                                                 )}
                                                 {item.visibilityTier === 'travellers' && (
-                                                    <span className="text-indigo-600 bg-indigo-50 px-1 rounded">👥 旅伴</span>
+                                                    <span className="text-indigo-700 dark:text-indigo-300 bg-indigo-50 dark:bg-indigo-950/50 px-1 rounded">👥 旅伴</span>
                                                 )}
                                             </div>
                                         </div>
@@ -1058,7 +1068,7 @@ export default function PackingAndTodoManager() {
             {activeSubTab === 'files' && (
                 <div className="space-y-4">
                     {/* 上傳橫幅 */}
-                    <div className="relative border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 hover:bg-indigo-50/80 rounded-2xl p-6 text-center transition-all cursor-pointer">
+                    <div className="relative border-2 border-dashed border-indigo-200 dark:border-indigo-800 hover:border-indigo-400 bg-indigo-50/50 dark:bg-indigo-950/30 hover:bg-indigo-50/80 dark:hover:bg-indigo-950/50 rounded-2xl p-6 text-center transition-all cursor-pointer">
                         <input
                             type="file"
                             onChange={handleFileUpload}
@@ -1066,13 +1076,13 @@ export default function PackingAndTodoManager() {
                             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
                         />
                         <div className="flex flex-col items-center justify-center pointer-events-none">
-                            <div className="w-11 h-11 rounded-full bg-indigo-100 flex items-center justify-center text-indigo-600 mb-2">
+                            <div className="w-11 h-11 rounded-full bg-indigo-100 dark:bg-indigo-900/60 flex items-center justify-center text-indigo-600 dark:text-indigo-300 mb-2">
                                 {uploadProgress !== null ? <Loader2 className="w-6 h-6 animate-spin" /> : <UploadCloud className="w-6 h-6" />}
                             </div>
-                            <p className="text-sm font-bold text-slate-800">
+                            <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
                                 {uploadProgress !== null ? `正在上傳 Google Drive (${uploadProgress}%)...` : '上傳行程附件或旅遊紀錄影片'}
                             </p>
-                            <p className="text-xs text-slate-500 mt-1">
+                            <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                                 檔案上限 <strong>50MB</strong> · 影片上限 <strong>500MB</strong> · 分塊串流直傳個人 Google Drive
                             </p>
                         </div>
@@ -1174,6 +1184,7 @@ export default function PackingAndTodoManager() {
                     </div>
                 </div>
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

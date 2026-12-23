@@ -39,9 +39,11 @@ import { RESERVATION_TYPES, RESERVATION_TYPE_CONFIG, RESERVATION_STATUS } from '
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { importBookingFile } from '../../services/import';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 
 export default function ReservationManager({ unifiedReservations = null }) {
     const { t, lang } = useI18n();
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { activeTrip, reservations, refreshTrips } = useTrek();
     const { setActiveTab } = useUIContext();
     const [selectedCategory, setSelectedCategory] = useLocalStorage(STORAGE_KEYS.RESERVATION_CATEGORY, 'all');
@@ -228,7 +230,11 @@ export default function ReservationManager({ unifiedReservations = null }) {
             toast.info(`此項目由「${res.sourceLabel}」自動關聯，請於上方『票券憑證』工作台進行管理或修改。`);
             return;
         }
-        if (confirm(`確定要將預訂項目「${res.title || '此項目'}」移至回收桶嗎？（可隨時還原）`)) {
+        const ok = await requestConfirm({
+            message: `確定要將預訂項目「${res.title || '此項目'}」移至回收桶嗎？（可隨時還原）`,
+            danger: true,
+        });
+        if (ok) {
             await fileTrashRepo.save({
                 id: `trash_${res.id}`,
                 tripId: activeTrip.id,
@@ -852,6 +858,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                     </div>
                 </div>
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

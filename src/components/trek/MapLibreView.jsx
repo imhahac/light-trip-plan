@@ -140,6 +140,7 @@ export default function MapLibreView({
     places = [], 
     activePlaceId = null,
     onPlaceClick = null,
+    onMissingPlaceClick = null,
     onAddPoiToDay = null,
     targetDayLabel = '',
     routeGeometry = null,
@@ -899,8 +900,8 @@ export default function MapLibreView({
                     {showMissingCoords && missingCoordPlaces.length > 0 && (
                         <div className="bg-white/95 dark:bg-slate-900/95 border border-amber-300 dark:border-amber-700 rounded-xl shadow-xl p-2.5 text-[11px] space-y-1 max-w-xs backdrop-blur-md">
                             <div className="font-extrabold text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
-                                <span>以下 {missingCoordPlaces.length} 站缺少座標（點選可定位編輯）：</span>
-                                <button type="button" onClick={() => setShowMissingCoords(false)} className="text-slate-400 hover:text-slate-700">&times;</button>
+                                <span>{t('map.missingCoordsHeader', { count: missingCoordPlaces.length })}</span>
+                                <button type="button" onClick={() => setShowMissingCoords(false)} aria-label={t('common.close', 'Close')} className="text-slate-400 hover:text-slate-700">&times;</button>
                             </div>
                             <div className="space-y-1 max-h-32 overflow-y-auto">
                                 {missingCoordPlaces.map((mp) => (
@@ -909,7 +910,11 @@ export default function MapLibreView({
                                         type="button"
                                         onClick={() => {
                                             setShowMissingCoords(false);
-                                            if (onPlaceClick) onPlaceClick(mp);
+                                            if (onMissingPlaceClick) {
+                                                onMissingPlaceClick(mp);
+                                            } else if (onPlaceClick) {
+                                                onPlaceClick(mp);
+                                            }
                                         }}
                                         className="w-full text-left px-2 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/50 hover:bg-amber-100 dark:hover:bg-amber-900/60 text-slate-800 dark:text-slate-100 font-semibold truncate transition"
                                     >
@@ -921,20 +926,20 @@ export default function MapLibreView({
                     )}
                     <div className="flex flex-wrap items-center gap-1.5">
                         <span className="bg-slate-900/85 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md">
-                            📍 已標記 {classifiedValidPlaces.length} / {places.length} 站
+                            {t('map.markedCount', { valid: classifiedValidPlaces.length, total: places.length })}
                         </span>
                         {missingCoordPlaces.length > 0 && (
                             <button
                                 type="button"
                                 onClick={() => setShowMissingCoords((v) => !v)}
-                                className="bg-amber-500 hover:bg-amber-600 text-white text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-md transition"
+                                className="bg-amber-400 hover:bg-amber-300 text-slate-950 text-[11px] font-extrabold px-2.5 py-1 rounded-lg shadow-md transition"
                             >
-                                ⚠️ {missingCoordPlaces.length} 站缺座標
+                                {t('map.missingCoordsBtn', { count: missingCoordPlaces.length })}
                             </button>
                         )}
                         {maxSpanKm > 30 && (
                             <span className="bg-indigo-600/90 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md">
-                                🔍 跨區 {Math.round(maxSpanKm)} km · 點左側站點可放大
+                                {t('map.spanHint', { km: Math.round(maxSpanKm) })}
                             </span>
                         )}
                     </div>

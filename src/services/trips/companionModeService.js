@@ -148,9 +148,9 @@ export function inferQuickExpenseDefaults(place, trip) {
     } else if (/shop|mall|market/.test(rawCat) || /百貨|藥妝|唐吉訶德|超市|伴手禮|Outlet|Shop/i.test(rawName)) {
         category = 'shopping';
     } else if (/museum|park|temple|ticket|attraction/.test(rawCat) || /門票|展望台|晴空塔|迪士尼|環球影城|博物館|美術館|纜車|滑雪/i.test(rawName)) {
-        category = 'tickets';
+        category = 'ticket';
     } else if (/hotel|lodging/.test(rawCat) || /飯店|旅館|Hotel|Inn/i.test(rawName)) {
-        category = 'accommodation';
+        category = 'lodging';
     }
 
     return {

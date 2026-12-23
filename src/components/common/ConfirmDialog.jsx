@@ -4,27 +4,33 @@
  */
 import React, { useState, useCallback } from 'react';
 import AccessibleModal from './AccessibleModal';
+import { useI18n } from '../../i18n';
 
 export default function ConfirmDialog({
     isOpen,
-    title = '確認操作',
+    title,
     message = '',
-    confirmLabel = '確認',
-    cancelLabel = '取消',
+    confirmLabel,
+    cancelLabel,
     danger = false,
     onConfirm,
     onCancel,
 }) {
+    const i18n = useI18n?.() || null;
+    const t = i18n?.t;
+    const resolvedTitle = title || (t ? t('common.confirmTitle', '確認操作') : '確認操作');
+    const resolvedConfirm = confirmLabel || (t ? t('common.confirm', '確認') : '確認');
+    const resolvedCancel = cancelLabel || (t ? t('common.cancel', '取消') : '取消');
     return (
         <AccessibleModal
             isOpen={isOpen}
             onClose={onCancel}
-            ariaLabel={title}
+            ariaLabel={resolvedTitle}
             maxWidthClass="max-w-sm"
         >
             <div className="p-5 space-y-4">
                 <div className="space-y-1.5">
-                    <h3 className="text-base font-black text-slate-900 dark:text-white">{title}</h3>
+                    <h3 className="text-base font-black text-slate-900 dark:text-white">{resolvedTitle}</h3>
                     {message && (
                         <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300 whitespace-pre-line">
                             {message}
@@ -37,7 +43,7 @@ export default function ConfirmDialog({
                         onClick={onCancel}
                         className="min-h-[38px] px-3.5 py-1.5 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                     >
-                        {cancelLabel}
+                        {resolvedCancel}
                     </button>
                     <button
                         type="button"
@@ -48,7 +54,7 @@ export default function ConfirmDialog({
                                 : 'bg-indigo-600 hover:bg-indigo-500'
                         }`}
                     >
-                        {confirmLabel}
+                        {resolvedConfirm}
                     </button>
                 </div>
             </div>
@@ -57,20 +63,18 @@ export default function ConfirmDialog({
 }
 
 /**
- * 便利 Hook：以 Promise 取代原生 confirm()，呼叫方式：
- * const { confirm, ConfirmDialogElement } = useConfirmDialog();
- * if (!(await confirm({ title, message, danger: true }))) return;
+ * 便利 Hook：以 Promise 取代原生阻塞對話框
  */
 export function useConfirmDialog() {
     const [state, setState] = useState(null);
 
-    const confirm = useCallback((options = {}) => (
+    const requestConfirm = useCallback((options = {}) => (
         new Promise((resolve) => {
             setState({
-                title: options.title || '確認操作',
+                title: options.title,
                 message: options.message || '',
-                confirmLabel: options.confirmLabel || '確認',
-                cancelLabel: options.cancelLabel || '取消',
+                confirmLabel: options.confirmLabel,
+                cancelLabel: options.cancelLabel,
                 danger: Boolean(options.danger),
                 resolve,
             });
@@ -104,5 +108,5 @@ export function useConfirmDialog() {
         />
     );
 
-    return { confirm, ConfirmDialogElement };
+    return { confirm: requestConfirm, ConfirmDialogElement };
 }

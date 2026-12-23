@@ -4,6 +4,7 @@
  */
 
 import { logger } from '../../utils/logger';
+import { isEffectivelyOffline } from '../sync/offlineModeService';
 
 export const WMO_WEATHER_MAP = {
     0: { label: '晴朗', icon: '☀️' },
@@ -51,9 +52,8 @@ async function fetchWithTimeout(url, options = {}, timeoutMs = 4500) {
 async function fetchMetNoForecastFallback(lat, lng, targetDate) {
     try {
         const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${lat.toFixed(4)}&lon=${lng.toFixed(4)}`;
-        const res = await fetchWithTimeout(url, {
-            headers: { 'User-Agent': 'LightTripPlan/1.0 (https://github.com/imhahac/light-trip-plan)' }
-        }, 4500);
+        // 移除瀏覽器禁用之 User-Agent 標頭（Fetch 規範會自動忽略並可能觸發預檢失敗）
+        const res = await fetchWithTimeout(url, {}, 4500);
         if (!res.ok) return null;
         const data = await res.json();
         const series = data?.properties?.timeseries;
@@ -114,17 +114,26 @@ async function fetchMetNoForecastFallback(lat, lng, targetDate) {
  * @returns {Promise<{tempMax: number, tempMin: number, rainProb: number, desc: string, icon: string, isHistoricalEstimate: boolean}|null>}
  */
 export async function getDayWeather(lat, lng, targetDate) {
-    if (!lat || !lng || !targetDate) return null;
+    if (lat === null || lat === undefined || lat === '' || lng === null || lng === undefined || lng === '' || !targetDate) {
+        return null;
+    }
+    const numLat = Number(lat);
+    const numLng = Number(lng);
+    if (!Number.isFinite(numLat) || !Number.isFinite(numLng) || Math.abs(numLat) > 90 || Math.abs(numLng) > 180 || (numLat === 0 && numLng === 0)) {
+        return null;
+    }
+    if (isEffectivelyOffline()) return null;
 
     const today = new Date().toISOString().slice(0, 10);
-    const target = new Date(targetDate);
-    const now = new Date(today);
+    const target = new Date(`${String(targetDate).slice(0, 10)}T00:00:00Z`);
+    const now = new Date(`${today}T00:00:00Z`);
+    if (Number.isNaN(target.getTime())) return null;
     const diffDays = Math.round((target - now) / 86400000);
 
-    // 1. 若在未來 16 天之內且不是過去日期，走 Open-Meteo 16-day forecast (含逾時控制與備援)
+    // 1. 若在未來 16 天之內且不是過去日期，走 Open-Meteo 16-day forecast (含明確 forecast_days=16、逾時控制與備援)
     if (diffDays >= 0 && diffDays <= 15) {
         try {
-            const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=auto`;
+            const url = `https://api.open-meteo.com/v1/forecast?latitude=${numLat.toFixed(4)}&longitude=${numLng.toFixed(4)}&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=16&timezone=auto`;
             const res = await fetchWithTimeout(url, {}, 4500);
             if (res.ok) {
                 const data = await res.json();
@@ -149,17 +158,20 @@ export async function getDayWeather(lat, lng, targetDate) {
         }
 
         // Open-Meteo 即時預報逾時或失敗時，優先切換至 MET Norway 即時預報備援
-        const fallbackForecast = await fetchMetNoForecastFallback(lat, lng, targetDate);
+        const fallbackForecast = await fetchMetNoForecastFallback(numLat, numLng, targetDate);
         if (fallbackForecast) {
             return fallbackForecast;
         }
     }
 
-    // 2. 超出 16 天範圍或過去日期，調用前一年同日期的歷史氣候紀錄 (Historical Archive)
+    // 2. 超出 16 天範圍或過去日期，調用前一年同日期的歷史氣候紀錄 (Historical Archive；安全處理閏日與 UTC 年份)
     try {
-        const pastYear = target.getFullYear() - 1;
-        const pastDateStr = `${pastYear}-${targetDate.slice(5)}`;
-        const archiveUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${lat.toFixed(4)}&longitude=${lng.toFixed(4)}&start_date=${pastDateStr}&end_date=${pastDateStr}&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
+        const pastYear = target.getUTCFullYear() - 1;
+        let md = String(targetDate).slice(5, 10);
+        const isLeap = (pastYear % 4 === 0 && pastYear % 100 !== 0) || pastYear % 400 === 0;
+        if (md === '02-29' && !isLeap) md = '02-28';
+        const pastDateStr = `${pastYear}-${md}`;
+        const archiveUrl = `https://archive-api.open-meteo.com/v1/archive?latitude=${numLat.toFixed(4)}&longitude=${numLng.toFixed(4)}&start_date=${pastDateStr}&end_date=${pastDateStr}&daily=weather_code,temperature_2m_max,temperature_2m_min&timezone=auto`;
 
         const res = await fetchWithTimeout(archiveUrl, {}, 5000);
         if (!res.ok) return null;

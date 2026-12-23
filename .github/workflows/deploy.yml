@@ -33,6 +33,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
+          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         run: npm ci
@@ -78,21 +79,23 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
+          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         run: npm ci
 
-      - name: Cache Playwright Chromium
+      - name: Cache Playwright Browsers
         id: pw-cache
         uses: actions/cache@v6
         with:
           path: ~/.cache/ms-playwright
-          key: playwright-chromium-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+          key: playwright-chromium-webkit-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
-      - name: Install Playwright Chromium
+      - name: Install Playwright Browsers & OS Dependencies
         run: |
+          npx playwright install-deps chromium webkit
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install --with-deps chromium
+            npx playwright install chromium webkit
           fi
 
       - name: Build project for E2E
@@ -100,8 +103,8 @@ jobs:
           VITE_GOOGLE_MAPS_API_KEY: ""
         run: npm run build
 
-      - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px)
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+      - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px + WebKit iPhone)
+        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel --project=webkit-iphone
 
       - name: Upload Playwright Report on Failure
         if: failure()
@@ -253,7 +256,7 @@ jobs:
 
   # 4. 部署 Cloudflare Pages 雙軌主站 (VITE_BASE_PATH=/，條件式啟用：需設定 CF_PAGES_PROJECT_NAME)
   deploy-cf-pages:
-    needs: build
+    needs: [build, e2e]
     runs-on: ubuntu-latest
     name: Deploy Cloudflare Pages
     steps:
@@ -303,4 +306,19 @@ jobs:
         with:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           command: pages deploy dist --project-name=${{ vars.CF_PAGES_PROJECT_NAME }} --branch=main --commit-dirty=true
+
+      - name: Post-Deploy Cloudflare Pages Smoke Check
+        if: steps.check-pages.outputs.configured == 'true' && vars.CF_PAGES_URL != ''
+        shell: bash
+        env:
+          CF_PAGES_URL: ${{ vars.CF_PAGES_URL }}
+        run: |
+          VERSION_URL="${CF_PAGES_URL%/}/version.json"
+          echo "Verifying Cloudflare Pages version at ${VERSION_URL}..."
+          STATUS=$(curl -s -o /dev/null -w "%{http_code}" --retry 3 --retry-delay 2 "${VERSION_URL}")
+          if [ "$STATUS" != "200" ]; then
+            echo "::error ::Expected HTTP 200 from ${VERSION_URL}, got ${STATUS}"
+            exit 1
+          fi
+          echo "Cloudflare Pages smoke check passed (HTTP 200)."
 

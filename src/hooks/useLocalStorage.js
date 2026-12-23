@@ -18,6 +18,7 @@ export function useLocalStorage(key, initialValue) {
     const initialRef = useRef(initialValue);
     initialRef.current = initialValue;
     const instanceIdRef = useRef(Symbol('ls'));
+    const mountedRef = useRef(true);
 
     const [storedValue, setStoredValue] = useState(() => {
         if (typeof window === "undefined") {
@@ -33,6 +34,15 @@ export function useLocalStorage(key, initialValue) {
             return initialValue;
         }
     });
+    const currentRef = useRef(storedValue);
+    currentRef.current = storedValue;
+
+    useEffect(() => {
+        mountedRef.current = true;
+        return () => {
+            mountedRef.current = false;
+        };
+    }, []);
 
     useEffect(() => {
         if (typeof window === "undefined") return undefined;
@@ -40,16 +50,14 @@ export function useLocalStorage(key, initialValue) {
             if (e?.detail?.key !== key) return;
             if (e?.detail?.sourceId === instanceIdRef.current) return;
             const next = e.detail.value;
-            setStoredValue((prev) => {
-                const resolved = (next === null || next === undefined) ? initialRef.current : next;
-                if (Object.is(prev, resolved)) return prev;
-                try {
-                    if (JSON.stringify(prev) === JSON.stringify(resolved)) return prev;
-                } catch {
-                    // ignore non-serializable comparison fallback
-                }
-                return resolved;
-            });
+            const resolved = (next === null || next === undefined) ? initialRef.current : next;
+            if (Object.is(currentRef.current, resolved)) return;
+            try {
+                if (JSON.stringify(currentRef.current) === JSON.stringify(resolved)) return;
+            } catch {
+                // ignore non-serializable comparison fallback
+            }
+            setStoredValue(resolved);
         };
         window.addEventListener(LS_SYNC_EVENT, onSync);
         return () => window.removeEventListener(LS_SYNC_EVENT, onSync);
@@ -66,13 +74,16 @@ export function useLocalStorage(key, initialValue) {
                     } else {
                         window.localStorage.setItem(key, JSON.stringify(valueToStore));
                     }
+                    const sourceId = instanceIdRef.current;
                     queueMicrotask(() => {
+                        if (!mountedRef.current) return;
                         window.dispatchEvent(new CustomEvent(LS_SYNC_EVENT, {
-                            detail: { key, value: valueToStore, sourceId: instanceIdRef.current },
+                            detail: { key, value: valueToStore, sourceId },
                         }));
                     });
                 }
 
+                currentRef.current = valueToStore;
                 return valueToStore;
             });
         } catch (error) {

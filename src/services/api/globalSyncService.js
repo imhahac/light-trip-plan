@@ -6,7 +6,7 @@
 
 import { collectionRepo, vacayLeaveRepo, atlasBucketRepo } from '../db';
 import { getStoredApiSyncConfig, pullFromIngestApi, pushToIngestApi } from './ingestApiService';
-import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
+import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl, fetchWithTeamAuthRetry } from '../auth/teamAuthService';
 
 export const GLOBAL_SYNC_CHANNEL = '_global';
 
@@ -47,12 +47,16 @@ export async function pushGlobalDataToCloud(mode = 'merge') {
         if (ops.length === 0) return { success: true, appliedCount: 0, isolated: true };
         const headers = { 'Content-Type': 'application/json' };
         if (target.token) headers.Authorization = `Bearer ${target.token}`;
-        const res = await fetch(`${target.endpointUrl}/api/v1/user/global`, {
-            method: 'PATCH',
-            credentials: 'include',
-            headers,
-            body: JSON.stringify({ ops }),
-        });
+        const res = await fetchWithTeamAuthRetry(
+            `${target.endpointUrl}/api/v1/user/global`,
+            {
+                method: 'PATCH',
+                credentials: 'include',
+                headers,
+                body: JSON.stringify({ ops }),
+            },
+            { endpointUrl: target.endpointUrl }
+        );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `個人全域資料同步失敗 (HTTP ${res.status})`);
         return { ...data, isolated: true };
@@ -85,11 +89,15 @@ export async function pullGlobalDataFromCloud() {
     if (target.kind === 'user_global') {
         const headers = {};
         if (target.token) headers.Authorization = `Bearer ${target.token}`;
-        const res = await fetch(`${target.endpointUrl}/api/v1/user/global`, {
-            method: 'GET',
-            credentials: 'include',
-            headers,
-        });
+        const res = await fetchWithTeamAuthRetry(
+            `${target.endpointUrl}/api/v1/user/global`,
+            {
+                method: 'GET',
+                credentials: 'include',
+                headers,
+            },
+            { endpointUrl: target.endpointUrl }
+        );
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || `拉取個人全域資料失敗 (HTTP ${res.status})`);
         data = body.data || null;

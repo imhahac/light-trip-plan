@@ -6,11 +6,11 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, act } from '@testing-library/react';
 import AddPlaceModal from '../AddPlaceModal';
 
-vi.mock('../../../services/sync/offlineModeService', () => ({
+vi.mock('../../../../services/sync/offlineModeService', () => ({
     isEffectivelyOffline: () => false,
 }));
 
-vi.mock('../../../services/map/googleMapsProxyService', () => ({
+vi.mock('../../../../services/map/googleMapsProxyService', () => ({
     checkGoogleMapsProxyAvailable: vi.fn().mockResolvedValue(false),
     searchPlacesWithGoogle: vi.fn().mockResolvedValue([]),
 }));
@@ -125,7 +125,9 @@ describe('AddPlaceModal (3 Tabs, Continuous Add, Day-Scoped Added State)', () =>
         fireEvent.change(screen.getByPlaceholderText('例如：銀座秘密拉麵小店'), {
             target: { value: '銀座秘密拉麵' },
         });
-        fireEvent.click(screen.getByText('+ 手動加入至行程'));
+        await act(async () => {
+            fireEvent.click(screen.getByText('+ 手動加入至行程'));
+        });
         expect(onAddManualPlace).toHaveBeenCalledWith(
             expect.objectContaining({ name: '銀座秘密拉麵' })
         );

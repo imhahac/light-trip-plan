@@ -104,11 +104,12 @@ export default defineConfig({
                     '**/assets/maplibre-*.js',
                     '**/assets/airports-*.js',
                     '**/assets/pdf-*.js',
+                    '**/assets/pdf.worker*',
                     '**/assets/recharts-*.js',
                     '**/assets/jszip*.js',
                 ],
                 cleanupOutdatedCaches: true,
-                navigateFallbackDenylist: [/^\/assets\//, /^\/api\//, /^\/version\.json$/],
+                navigateFallbackDenylist: [/\/assets\//, /\/api\//, /\/version\.json$/],
                 runtimeCaching: [
                     {
                         urlPattern: /\/assets\/.*\.(js|mjs|css)$/i,
@@ -125,6 +126,15 @@ export default defineConfig({
                         options: {
                             cacheName: 'google-fonts-cache',
                             expiration: { maxEntries: 10, maxAgeSeconds: 60 * 60 * 24 * 365 },
+                            cacheableResponse: { statuses: [0, 200] }
+                        }
+                    },
+                    {
+                        urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+                        handler: 'CacheFirst',
+                        options: {
+                            cacheName: 'google-fonts-files-cache',
+                            expiration: { maxEntries: 30, maxAgeSeconds: 60 * 60 * 24 * 365 },
                             cacheableResponse: { statuses: [0, 200] }
                         }
                     },
@@ -195,8 +205,16 @@ export default defineConfig({
                 'src/services/**/*.js',
                 'src/utils/**/*.js',
                 'cloudflare-worker/lib/**/*.js',
+                'cloudflare-worker/routes/**/*.js',
+                'cloudflare-worker/worker.js',
             ],
             exclude: ['**/__tests__/**', '**/*.test.*', '**/node_modules/**'],
+            thresholds: {
+                lines: 67,
+                statements: 63,
+                functions: 62,
+                branches: 52,
+            },
         },
     }
 })

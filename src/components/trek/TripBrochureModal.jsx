@@ -32,6 +32,7 @@ import {
     matchesMemberPerspective,
 } from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 
 export default function TripBrochureModal({ 
     isOpen, 
@@ -44,6 +45,7 @@ export default function TripBrochureModal({
     expenses = [] 
 }) {
     const { lang, t } = useI18n();
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const [internalDays, setInternalDays] = useState(null);
     // Phase 2: PDF 手冊客製化開關（封面 / 景點照片 / 每日自動分頁 / 費用總表）
     const [includeCover, setIncludeCover] = useState(true);
@@ -156,13 +158,13 @@ export default function TripBrochureModal({
 
     if (!isOpen || !trip) return null;
 
-    const totalExpense = scopedExpenses.reduce((sum, e) => sum + (Number(e.amountTwd) || Number(e.amount) || 0), 0);
+    const totalExpense = scopedExpenses.reduce((sum, e) => sum + (Number(e.baseAmount) || Number(e.amountTwd) || Number(e.amount) || 0), 0);
 
     const handlePrint = () => {
         window.print();
     };
 
-    const handleCopyMarkdown = () => {
+    const handleCopyMarkdown = async () => {
         let md = `# 📖 ${trip.title}${isMemberScoped ? `（${memberFilter} 個人行程手冊）` : ''}\n\n`;
         md += `**日期**：${formatDateRangeWithWeekday(trip.startDate, trip.endDate, lang) || '未定'}\n`;
         md += `**天數**：共 ${effectiveDayPlans.length} 天 | **幣別**：${trip.baseCurrency || 'TWD'} | **總費用**：約 $${totalExpense.toLocaleString()}\n\n`;
@@ -222,13 +224,21 @@ export default function TripBrochureModal({
             md += `\n`;
         }
 
-        navigator.clipboard.writeText(md);
-        toast.success('已複製完整 Markdown 手冊內容至剪貼簿！');
+        try {
+            if (navigator?.clipboard?.writeText) {
+                await navigator.clipboard.writeText(md);
+                toast.success('已複製完整 Markdown 手冊內容至剪貼簿！');
+            } else {
+                throw new Error('Clipboard API unavailable');
+            }
+        } catch {
+            toast.error('無法自動複製，請確認瀏覽器剪貼簿權限');
+        }
     };
 
     const brochureContent = (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex justify-center p-2 sm:p-6 print:p-0 print:bg-white print:static">
-            <div className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
+            <div {...dialogProps} aria-label="A4 旅遊手冊排版" className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
                 
                 {/* 頂部操作列 (列印時隱藏) */}
                 <div className="p-4 bg-slate-900 text-white space-y-2.5 no-print sticky top-0 z-10 shadow-md">

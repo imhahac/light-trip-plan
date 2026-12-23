@@ -158,6 +158,20 @@ describe("Phase 3: F4 MCP 19 tools (R7 lossless member preservation) & F5 Pre-Fl
     expect(alerts3h).toHaveLength(1);
     expect(alerts3h[0].windowType).toBe("3h");
 
+    // Wave 4B: Tokyo (NRT) resolves Asia/Tokyo (UTC+9), 9:30 AM parses cleanly, and space-separated reservation time works
+    expect(parseFlightDepartureUtcMs("2026-12-23", "9:30 AM", "Tokyo (NRT)")).toBe(Date.UTC(2026, 11, 23, 0, 30, 0));
+    const spaceResAlerts = findPreFlightAlertsForPayload({
+      trip: { title: "Space Time" },
+      reservations: [{
+        id: "r_space",
+        type: "flight",
+        flightDetails: { from: "Tokyo (NRT)", to: "TPE", departureTime: "2026-12-23 15:00" },
+      }],
+    }, "tokyo-2026", Date.UTC(2026, 11, 22, 6, 0, 0));
+    expect(spaceResAlerts).toHaveLength(1);
+    expect(spaceResAlerts[0].from).toBe("NRT");
+    expect(spaceResAlerts[0].depTime).toBe("15:00");
+
     // 10h before -> neither window
     expect(findPreFlightAlertsForPayload(payload, "tokyo-2026", Date.UTC(2026, 11, 22, 16, 0, 0))).toHaveLength(0);
 

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { parseGeoFile, parseMapLinks } from '../../services/import/geoImportService';
 import {
     parseUnifiedJsonInput,
@@ -84,6 +85,7 @@ function triggerJsonDownload(filename, payload) {
 
 export default function ExportImportModal({ isOpen, onClose }) {
     const { t } = useI18n();
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { activeTrip, dayPlans, reservations, refreshTrips } = useTrek();
 
     // 整合機票、飯店、活動與覆寫資料
@@ -470,7 +472,10 @@ export default function ExportImportModal({ isOpen, onClose }) {
             return;
         }
 
-        if (!confirm(`確定要將旅程出發日平移 ${diff > 0 ? `+${diff}` : diff} 天至 ${newStartDate} 嗎？\n所有行程日程、機票航班時間與住宿日期將同步重新錨定。`)) {
+        const ok = await requestConfirm({
+            message: `確定要將旅程出發日平移 ${diff > 0 ? `+${diff}` : diff} 天至 ${newStartDate} 嗎？\n所有行程日程、機票航班時間與住宿日期將同步重新錨定。`,
+        });
+        if (!ok) {
             return;
         }
 
@@ -1610,6 +1615,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                     />
                 </Suspense>
             )}
+            {ConfirmDialogElement}
         </>
     );
 

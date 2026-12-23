@@ -11,8 +11,13 @@ function isBenignExternalUrl(urlStr) {
     return (
         urlStr.includes('arcgisonline.com') ||
         urlStr.includes('openstreetmap.org') ||
+        urlStr.includes('openfreemap.org') ||
         urlStr.includes('open-meteo.com') ||
+        urlStr.includes('api.met.no') ||
         urlStr.includes('exchangerate-api.com') ||
+        urlStr.includes('date.nager.at') ||
+        urlStr.includes('cdn.jsdelivr.net') ||
+        urlStr.includes('raw.githubusercontent.com') ||
         urlStr.includes('fonts.googleapis.com') ||
         urlStr.includes('fonts.gstatic.com') ||
         urlStr.includes('amazonaws.com/elevation-tiles-prod')
@@ -53,8 +58,8 @@ export const test = base.extend({
             }
         });
 
-        // 本機 .env.local 預設指向 http://127.0.0.1:8787；E2E 靜態預覽未啟 Worker 時先提供乾淨 stub，保留其他所有真實 console/HTTP 錯誤偵測
-        await page.route(/^https?:\/\/(127\.0\.0\.1|localhost):8787\//, async (route) => {
+        // Stub 本機與正式預設 Worker URL，確保 E2E 決定性零外部 flake，同時保留真實前端 console/page/same-origin HTTP 斷言
+        const fulfillStub = async (route) => {
             const origin = route.request().headers().origin || 'http://127.0.0.1:4173';
             await route.fulfill({
                 status: 200,
@@ -65,7 +70,9 @@ export const test = base.extend({
                 },
                 body: JSON.stringify({ authenticated: false, user: null, ok: true }),
             });
-        });
+        };
+        await page.route(/^https?:\/\/(127\.0\.0\.1|localhost):8787\//, fulfillStub);
+        await page.route(/^https:\/\/flight-api-proxy\.imhahac\.workers\.dev\//, fulfillStub);
 
         await use(page);
 

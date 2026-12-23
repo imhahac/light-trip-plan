@@ -6,6 +6,7 @@ import React, { useState, useEffect } from 'react';
 import { PhoneCall, ShieldAlert, X, Save, Lock } from 'lucide-react';
 import { toast } from 'sonner';
 import AccessibleModal from '../../common/AccessibleModal';
+import { useI18n } from '../../../i18n';
 import {
     COUNTRY_EMERGENCY_PRESETS,
     getEmergencyPresetForTrip,
@@ -19,6 +20,8 @@ function sanitizeTelHref(raw) {
 }
 
 export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip }) {
+    const i18n = useI18n?.() || null;
+    const t = i18n?.t || ((_, fb) => fb);
     const [countryCode, setCountryCode] = useState(() => getEmergencyPresetForTrip(activeTrip).code);
     const [vault, setVault] = useState(() => loadEmergencyCardVault());
 
@@ -38,19 +41,19 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
     };
 
     return (
-        <AccessibleModal isOpen={isOpen} onClose={onClose} ariaLabel="離線緊急救援與旅平險小卡" maxWidthClass="max-w-lg">
+        <AccessibleModal isOpen={isOpen} onClose={onClose} ariaLabel={t('sos.modalTitle', '離線緊急救援 ＆ 旅平險小卡')} maxWidthClass="max-w-lg">
             <div className="px-5 py-3.5 bg-gradient-to-r from-rose-600 to-red-600 text-white flex items-center justify-between shrink-0">
                 <div className="flex items-center gap-2">
                     <ShieldAlert className="w-5 h-5 shrink-0" />
                     <div>
-                        <h3 className="text-sm font-black">離線緊急救援 ＆ 旅平險小卡</h3>
-                        <p className="text-[10px] text-rose-100">無網路也能隨時查看與一鍵撥號</p>
+                        <h3 className="text-sm font-black">{t('sos.modalTitle', '離線緊急救援 ＆ 旅平險小卡')}</h3>
+                        <p className="text-[10px] text-rose-100">{t('sos.subtitle', '無網路也能隨時查看與一鍵撥號')}</p>
                     </div>
                 </div>
                 <button
                     type="button"
                     onClick={onClose}
-                    aria-label="關閉緊急小卡"
+                    aria-label={t('sos.closeLabel', '關閉緊急小卡')}
                     className="touch-target inline-flex items-center justify-center p-1.5 rounded-lg bg-white/15 hover:bg-white/25 transition"
                 >
                     <X className="w-4 h-4" />
@@ -62,7 +65,7 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                 <div className="space-y-2.5">
                     <div className="flex items-center justify-between gap-2">
                         <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200">
-                            {preset.flag} 當地緊急專線（一鍵撥號）
+                            {preset.flag} {t('sos.localNumbers', '當地緊急專線（一鍵撥號）')}
                         </span>
                         <select
                             value={countryCode}

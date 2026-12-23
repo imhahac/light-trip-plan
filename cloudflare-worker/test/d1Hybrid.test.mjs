@@ -2766,4 +2766,55 @@ describe("Cloudflare Worker v2.2 Hybrid (D1 + KV)", () => {
     expect(afterRes.data?.journalEntries).toHaveLength(1);
     expect(afterRes.data?.journalEntries[0]?.id).toBe("j_ok");
   });
+
+  it("Wave 4A/4B: large >85-item d1WriteChannel CAS conflict does not mutate trip_items, and invite DELETE is case-insensitive", async () => {
+    const places = Array.from({ length: 85 }, (_, i) => ({
+      id: `p_${i}`,
+      dayIndex: 0,
+      name: `Stop ${i}`,
+    }));
+    const seed = await req("/api/v1/ingest?channel=big-cas&mode=replace", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ trip: { title: "Big CAS" }, places: [{ id: "keep_me", dayIndex: 0, name: "Original" }] }),
+    });
+    expect(seed.status).toBe(200);
+    const seedJson = await seed.json();
+    expect(seedJson.revision).toBe(1);
+
+    const stale = await req("/api/v1/ingest?channel=big-cas&mode=replace", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${MASTER}`,
+        "Content-Type": "application/json",
+        "If-Match": '"99"',
+      },
+      body: JSON.stringify({ trip: { title: "Stale Big CAS" }, places }),
+    });
+    expect(stale.status).toBe(409);
+
+    const after = await (await req("/api/v1/ingest?channel=big-cas", {
+      headers: { Authorization: `Bearer ${MASTER}` },
+    })).json();
+    expect(after.revision).toBe(1);
+    expect(after.data?.places?.map((p) => p.id)).toEqual(["keep_me"]);
+
+    // Case-insensitive invite revocation + 404 on missing invite
+    const invCreate = await (await req("/api/v1/invites", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${MASTER}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ maxUses: 5, expiresInDays: 7 }),
+    })).json();
+    expect(invCreate.invite?.code?.length).toBeGreaterThanOrEqual(20);
+    const revLower = await req(`/api/v1/invites/${invCreate.invite.code.toLowerCase()}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    expect(revLower.status).toBe(200);
+    const revMissing = await req("/api/v1/invites/NO-SUCH-CODE", {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${MASTER}` },
+    });
+    expect(revMissing.status).toBe(404);
+  });
 });

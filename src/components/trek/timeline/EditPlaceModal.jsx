@@ -16,8 +16,11 @@ import {
     Sparkles,
     Users,
     Ticket,
+    MapPin,
 } from 'lucide-react';
 import { normalizeMembers } from '../../../utils/memberFilter';
+import { useAccessibleDialog } from '../../common/AccessibleModal';
+import { useI18n } from '../../../i18n';
 
 export default function EditPlaceModal({
     editingPlace,
@@ -37,6 +40,12 @@ export default function EditPlaceModal({
     setEditPlaceName,
     editPlaceAddress,
     setEditPlaceAddress,
+    editPlaceLat = '',
+    setEditPlaceLat = null,
+    editPlaceLng = '',
+    setEditPlaceLng = null,
+    isGeocodingEditPlace = false,
+    onRegeocodePlace = null,
     showOhSection,
     setShowOhSection,
     editOhIs24h,
@@ -71,8 +80,13 @@ export default function EditPlaceModal({
     editLinkedMediaIds = [],
     setEditLinkedMediaIds = null,
 }) {
+    const { t } = useI18n();
     const [newMemberInput, setNewMemberInput] = useState('');
     const [showTicketLinkSection, setShowTicketLinkSection] = useState(false);
+    const { dialogProps } = useAccessibleDialog({
+        isOpen: Boolean(editingPlace),
+        onClose,
+    });
     if (!editingPlace) return null;
 
     const mergedMemberOptions = normalizeMembers([...availableMembers, ...editPlaceMembers]);
@@ -94,14 +108,16 @@ export default function EditPlaceModal({
 
     return (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
+            <div {...dialogProps} aria-label={t('editPlace.title', '修改景點資訊')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
                 <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-gray-100 dark:border-slate-800 shrink-0">
                     <h3 className="font-bold text-base flex items-center gap-2">
                         <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                        <span>修改景點資訊</span>
+                        <span>{t('editPlace.title', '修改景點資訊')}</span>
                     </h3>
                     <button
+                        type="button"
                         onClick={onClose}
+                        aria-label={t('common.close', '關閉')}
                         className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 text-lg leading-none"
                     >
                         &times;
@@ -204,6 +220,57 @@ export default function EditPlaceModal({
                                 className="w-full border border-gray-300 dark:border-slate-700 rounded-xl px-3 py-2 text-sm bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
                             />
                         </div>
+
+                        {setEditPlaceLat && setEditPlaceLng && (
+                            <div className="border border-slate-200 dark:border-slate-700 rounded-xl p-3 space-y-2 bg-slate-50/60 dark:bg-slate-800/40">
+                                <div className="flex items-center justify-between gap-2">
+                                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                        <MapPin className="w-3.5 h-3.5 text-rose-500" />
+                                        <span>地圖座標</span>
+                                        {editPlaceLat && editPlaceLng ? (
+                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 font-bold">已定位</span>
+                                        ) : (
+                                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 font-bold">缺少座標</span>
+                                        )}
+                                    </label>
+                                    {typeof onRegeocodePlace === 'function' && (
+                                        <button
+                                            type="button"
+                                            onClick={onRegeocodePlace}
+                                            disabled={isGeocodingEditPlace}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-bold transition"
+                                        >
+                                            {isGeocodingEditPlace ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
+                                            <span>{isGeocodingEditPlace ? '定位中...' : '自動定位搜尋'}</span>
+                                        </button>
+                                    )}
+                                </div>
+                                <div className="grid grid-cols-2 gap-2">
+                                    <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">緯度 (Lat)</label>
+                                        <input
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="例：35.6762"
+                                            value={editPlaceLat}
+                                            onChange={(e) => setEditPlaceLat(e.target.value)}
+                                            className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">經度 (Lng)</label>
+                                        <input
+                                            type="text"
+                                            inputMode="decimal"
+                                            placeholder="例：139.6503"
+                                            value={editPlaceLng}
+                                            onChange={(e) => setEditPlaceLng(e.target.value)}
+                                            className="w-full border border-gray-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-indigo-500"
+                                        />
+                                    </div>
+                                </div>
+                            </div>
+                        )}
 
                         {/* v0.5.0 功能 #4：可折疊營業時間與公休日設定 + 免費 OSM 查詢 */}
                         <div className="border border-slate-200 dark:border-slate-700 rounded-xl overflow-hidden">

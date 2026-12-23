@@ -17,7 +17,14 @@ async function loadSafeImageForCanvas(url) {
                 img.src = url;
             });
         }
-        const res = await fetch(url, { mode: 'cors' });
+        const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = controller ? setTimeout(() => controller.abort(), 8000) : null;
+        let res;
+        try {
+            res = await fetch(url, controller ? { mode: 'cors', signal: controller.signal } : { mode: 'cors' });
+        } finally {
+            if (timer) clearTimeout(timer);
+        }
         if (!res.ok) return null;
         const blob = await res.blob();
         objUrl = URL.createObjectURL(blob);
@@ -89,7 +96,7 @@ export async function generateRecapStoryPosterBlob({
         ctx.save();
         drawRoundedRect(ctx, cardX, cardY, cardW, cardH, 44);
         ctx.clip();
-        if (loaded?.img) {
+        if (loaded?.img && loaded.img.width > 0 && loaded.img.height > 0) {
             const img = loaded.img;
             const scale = Math.max(cardW / img.width, cardH / img.height);
             const dw = img.width * scale;
@@ -119,7 +126,7 @@ export async function generateRecapStoryPosterBlob({
 
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 66px system-ui, sans-serif';
-    ctx.fillText(String(title || 'My Journey').slice(0, 22), 88, 1035);
+    ctx.fillText(String(title || 'My Journey').slice(0, 22), 88, 1035, W - 176);
 
     if (dateRange) {
         ctx.fillStyle = '#cbd5e1';

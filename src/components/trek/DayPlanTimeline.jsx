@@ -69,6 +69,8 @@ export default function DayPlanTimeline({
     onRouteCalculated,
     unifiedReservations = null,
     availableMembers = [],
+    externalEditPlaceId = null,
+    onExternalEditPlaceHandled = null,
 }) {
     const { t, lang } = useI18n();
     const { activeTrip, reservations = [], dayPlans, dataVersion = 0, refreshTrips, updateTrip, isSharedView, sharedTripData } = useTrek();
@@ -163,6 +165,9 @@ export default function DayPlanTimeline({
     const [showOhSection, setShowOhSection] = useState(false);
     const [isFetchingOsmOh, setIsFetchingOsmOh] = useState(false);
     const [editPlaceAddress, setEditPlaceAddress] = useState('');
+    const [editPlaceLat, setEditPlaceLat] = useState('');
+    const [editPlaceLng, setEditPlaceLng] = useState('');
+    const [isGeocodingEditPlace, setIsGeocodingEditPlace] = useState(false);
     const [editPlaceDayIndex, setEditPlaceDayIndex] = useState(0);
     const [editPlaceRating, setEditPlaceRating] = useState(0);
     const [editPlacePhotoUrl, setEditPlacePhotoUrl] = useState('');
@@ -253,12 +258,54 @@ export default function DayPlanTimeline({
         setEditGoogleEnrichedAt(place.googleEnrichedAt || '');
         setShowOhSection(Boolean(normOh && (normOh.open || normOh.close || normOh.closedDays.length > 0 || normOh.is24h || normOh.rawOsm)));
         setEditPlaceAddress(place.address || '');
+        const hasLat = place.lat !== '' && place.lat !== null && place.lat !== undefined && Number.isFinite(Number(place.lat));
+        const hasLng = place.lng !== '' && place.lng !== null && place.lng !== undefined && Number.isFinite(Number(place.lng));
+        setEditPlaceLat(hasLat && !(Number(place.lat) === 0 && Number(place.lng) === 0) ? String(place.lat) : '');
+        setEditPlaceLng(hasLng && !(Number(place.lat) === 0 && Number(place.lng) === 0) ? String(place.lng) : '');
         setEditPlaceDayIndex(place.dayIndex ?? selectedDayIndex);
         setEditPlaceRating(Number(place.rating) || 0);
         setEditPlacePhotoUrl(place.customPhotoUrl || '');
         setEditPlaceMembers(normalizeMembers(place.members));
         setEditLinkedReservationIds(Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.map(String) : []);
         setEditLinkedMediaIds(Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.map(String) : []);
+    };
+
+    // 由外部（如地圖缺座標氣泡或健檢跳轉）指定直接開啟編輯特定景點
+    useEffect(() => {
+        if (!externalEditPlaceId) return;
+        const allLoaded = Object.values(dayPlacesMapRef.current || {}).flat();
+        const found = allLoaded.find((p) => String(p?.id) === String(externalEditPlaceId));
+        if (found) {
+            if (typeof found.dayIndex === 'number' && found.dayIndex !== selectedDayIndex) {
+                setSelectedDayIndex(found.dayIndex);
+            }
+            handleOpenEditPlace(found);
+            onExternalEditPlaceHandled?.();
+        }
+    }, [externalEditPlaceId, dayPlacesMap, selectedDayIndex, setSelectedDayIndex, onExternalEditPlaceHandled]);
+
+    const handleRegeocodeEditPlace = async () => {
+        const q = (editPlaceName || editPlaceAddress || editingPlace?.name || '').trim();
+        if (!q || isGeocodingEditPlace) return;
+        setIsGeocodingEditPlace(true);
+        try {
+            const results = await searchPlaces(q);
+            const first = Array.isArray(results) ? results.find((r) => Number.isFinite(Number(r?.lat)) && Number.isFinite(Number(r?.lng))) : null;
+            if (!first) {
+                toast.info('找不到符合的座標，請嘗試更精確的地標名稱或手動輸入經緯度');
+                return;
+            }
+            setEditPlaceLat(String(Number(first.lat).toFixed(6)));
+            setEditPlaceLng(String(Number(first.lng).toFixed(6)));
+            if (!editPlaceAddress.trim() && first.address) {
+                setEditPlaceAddress(first.address);
+            }
+            toast.success(`已定位：${first.name || q} (${Number(first.lat).toFixed(4)}, ${Number(first.lng).toFixed(4)})`);
+        } catch (err) {
+            toast.error(`定位搜尋失敗：${err?.message || '請稍後再試'}`);
+        } finally {
+            setIsGeocodingEditPlace(false);
+        }
     };
 
     const handleUploadCustomPhoto = async (e) => {
@@ -517,6 +564,16 @@ export default function DayPlanTimeline({
                 updateTrip({ ...activeTrip, ...next }, { silent: true });
             }
         }
+        const parsedLat = editPlaceLat.trim() === '' ? null : Number(editPlaceLat);
+        const parsedLng = editPlaceLng.trim() === '' ? null : Number(editPlaceLng);
+        const validCoords = parsedLat !== null && parsedLng !== null
+            && Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
+            && Math.abs(parsedLat) <= 90 && Math.abs(parsedLng) <= 180
+            && !(parsedLat === 0 && parsedLng === 0);
+        if ((editPlaceLat.trim() !== '' || editPlaceLng.trim() !== '') && !validCoords) {
+            toast.error('請輸入有效的經緯度（緯度 -90~90、經度 -180~180，不可皆為 0）');
+            return;
+        }
         const updated = {
             ...editingPlace,
             name: editPlaceName.trim(),
@@ -524,6 +581,8 @@ export default function DayPlanTimeline({
             durationMin: parsedDuration,
             openingHours: openingHoursObj,
             address: editPlaceAddress.trim(),
+            lat: validCoords ? parsedLat : null,
+            lng: validCoords ? parsedLng : null,
             rating: Number(editPlaceRating) || 0,
             linkedReservationIds: editLinkedReservationIds,
             linkedMediaIds: editLinkedMediaIds,
@@ -1640,6 +1699,12 @@ export default function DayPlanTimeline({
                 setEditPlaceName={setEditPlaceName}
                 editPlaceAddress={editPlaceAddress}
                 setEditPlaceAddress={setEditPlaceAddress}
+                editPlaceLat={editPlaceLat}
+                setEditPlaceLat={setEditPlaceLat}
+                editPlaceLng={editPlaceLng}
+                setEditPlaceLng={setEditPlaceLng}
+                isGeocodingEditPlace={isGeocodingEditPlace}
+                onRegeocodePlace={handleRegeocodeEditPlace}
                 showOhSection={showOhSection}
                 setShowOhSection={setShowOhSection}
                 editOhIs24h={editOhIs24h}

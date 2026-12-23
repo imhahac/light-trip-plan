@@ -7,7 +7,7 @@
  * - 自動平移日期對齊新出發日，並重跑本地 0 成本 runTripHealthCheck 偵測新日期公休日衝突
  */
 
-import { tripRepo, dayPlanRepo, placeItemRepo, packingRepo, todoRepo } from '../db';
+import { getDB, STORES, tripRepo, dayPlanRepo, placeItemRepo, packingRepo, todoRepo, emitLocalMutation } from '../db';
 import { calculateDayDifference, shiftDateString } from './tripShiftService';
 import { runTripHealthCheck } from './tripHealthCheckService';
 
@@ -15,10 +15,22 @@ function genId(prefix) {
     return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 }
 
+// 剝除常見個資與敏感憑證行（Email、PNR、門鎖密碼、電話），保留公開旅遊提示（如公休日）
+const SENSITIVE_NOTE_RE = /(?:[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|PNR|確認碼|訂位代[號碼]|預約編號|門鎖|密碼|password|pin\s*code|passcode|door\s*code|\+?\d[\d\s-]{7,})/i;
+function redactPrivateNotes(raw = '') {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    return s
+        .split(/\r?\n/)
+        .filter((line) => !SENSITIVE_NOTE_RE.test(line))
+        .join('\n')
+        .trim();
+}
+
 /**
  * 純函式：從分享快照或既有旅程產出全新獨立範本資料包（不含個資與舊 ID）
  */
-export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '' }) {
+export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '', stripPrivateNotes = true }) {
     const srcTrip = sourceBundle?.trip || sourceBundle || {};
     const origStart = String(srcTrip.startDate || '').slice(0, 10) || new Date().toISOString().slice(0, 10);
     const targetStart = String(newStartDate || origStart).slice(0, 10);
@@ -74,8 +86,9 @@ export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '
             tripId: newTripId,
             dayIndex: i,
             date: shiftDateString(targetStart, i),
-            title: origPlan?.title || `Day ${i + 1}`,
-            notes: origPlan?.notes || '',
+            title: origPlan?.title || origPlan?.theme || `Day ${i + 1}`,
+            theme: origPlan?.theme || origPlan?.title || '',
+            notes: stripPrivateNotes ? redactPrivateNotes(origPlan?.notes) : (origPlan?.notes || ''),
         });
     }
 
@@ -98,7 +111,7 @@ export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '
             time: p?.time || p?.startTime || '',
             durationMin: p?.durationMin ?? null,
             category: p?.category || '',
-            notes: p?.notes || '',
+            notes: stripPrivateNotes ? redactPrivateNotes(p?.notes) : (p?.notes || ''),
             openingHours: p?.openingHours || null,
             alternatives: Array.isArray(p?.alternatives)
                 ? p.alternatives.map((a) => ({ ...a, id: genId('alt'), votes: [] }))
@@ -114,14 +127,16 @@ export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '
         };
     });
 
-    // 複製通用行李清單（重設 isPacked = false）
-    const rawPacking = Array.isArray(sourceBundle?.packing) ? sourceBundle.packing : [];
+    // 複製通用行李清單（相容 packingItems / packing，重設 isPacked = false）
+    const rawPacking = Array.isArray(sourceBundle?.packingItems)
+        ? sourceBundle.packingItems
+        : (Array.isArray(sourceBundle?.packing) ? sourceBundle.packing : []);
     const newPacking = rawPacking.map((item) => ({
         id: genId('pack'),
         tripId: newTripId,
         category: item.category || 'essential',
         itemName: item.itemName || item.name || '',
-        notes: item.notes || '',
+        notes: stripPrivateNotes ? redactPrivateNotes(item.notes) : (item.notes || ''),
         isPacked: false,
         assignee: '全體',
         visibilityTier: 'all',
@@ -170,8 +185,31 @@ export function buildForkedTripBundle({ sourceBundle, newStartDate, newTitle = '
 /**
  * 寫入 IndexedDB 建立全新範本旅程並回傳結果與公休衝突摘要
  */
-export async function forkSharedTripAsTemplate({ sourceBundle, newStartDate, newTitle }) {
-    const bundle = buildForkedTripBundle({ sourceBundle, newStartDate, newTitle });
+export async function forkSharedTripAsTemplate({ sourceBundle, newStartDate, newTitle, stripPrivateNotes = true }) {
+    const bundle = buildForkedTripBundle({ sourceBundle, newStartDate, newTitle, stripPrivateNotes });
+    try {
+        if (typeof getDB === 'function' && STORES?.TRIPS) {
+            const db = await getDB();
+            const tx = db.transaction(
+                [STORES.TRIPS, STORES.DAY_PLANS, STORES.PLACE_ITEMS, STORES.PACKING, STORES.TODOS],
+                'readwrite'
+            );
+            await tx.objectStore(STORES.TRIPS).put(bundle.trip);
+            for (const dp of bundle.dayPlans) await tx.objectStore(STORES.DAY_PLANS).put(dp);
+            for (const pl of bundle.places) await tx.objectStore(STORES.PLACE_ITEMS).put(pl);
+            for (const pk of bundle.packing) await tx.objectStore(STORES.PACKING).put(pk);
+            for (const td of bundle.todos) await tx.objectStore(STORES.TODOS).put(td);
+            await tx.done;
+            emitLocalMutation(STORES.TRIPS, 'upsert', bundle.trip.id, bundle.trip);
+            for (const dp of bundle.dayPlans) emitLocalMutation(STORES.DAY_PLANS, 'upsert', dp.id, dp);
+            for (const pl of bundle.places) emitLocalMutation(STORES.PLACE_ITEMS, 'upsert', pl.id, pl);
+            for (const pk of bundle.packing) emitLocalMutation(STORES.PACKING, 'upsert', pk.id, pk);
+            for (const td of bundle.todos) emitLocalMutation(STORES.TODOS, 'upsert', td.id, td);
+            return bundle;
+        }
+    } catch {
+        // 單元測試 mock 或舊環境優雅回退至 repo 寫入
+    }
     await tripRepo.save(bundle.trip);
     if (bundle.dayPlans.length > 0) await dayPlanRepo.saveBatch(bundle.dayPlans);
     if (bundle.places.length > 0) await placeItemRepo.saveBatch(bundle.places);

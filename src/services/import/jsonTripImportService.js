@@ -356,6 +356,15 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
     const hasTicketsKey = Array.isArray(data.tickets);
     const hasHotelsKey = Array.isArray(data.hotels);
     const hasActivitiesKey = Array.isArray(data.activities);
+    const hasPlacesKey = Array.isArray(data.places);
+    const hasDayPlansKey = Array.isArray(data.dayPlans) || Array.isArray(data.days);
+    const hasReservationsKey = Array.isArray(data.reservations);
+    const hasExpensesKey = Array.isArray(data.expenses);
+    const hasPackingKey = Array.isArray(data.packingItems) || Array.isArray(data.packing);
+    const hasTodosKey = Array.isArray(data.todos);
+    const hasCollabKey = Array.isArray(data.collabItems);
+    const hasJournalsKey = Array.isArray(data.journalEntries) || Array.isArray(data.journals);
+    const hasSettlementLogsKey = Array.isArray(data.settlementLogs);
     const hasLabelsKey = data.tripLabels && typeof data.tripLabels === 'object' && !Array.isArray(data.tripLabels);
     const hasBudgetsKey = data.tripBudgets && typeof data.tripBudgets === 'object' && !Array.isArray(data.tripBudgets);
     const hasOverridesKey = data.tripOverrides && typeof data.tripOverrides === 'object' && !Array.isArray(data.tripOverrides);
@@ -666,15 +675,24 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         ? data.journalEntries
         : (Array.isArray(data.journals) ? data.journals : []);
     const journalEntries = rawJournals
-        .filter((item) => item && typeof item === 'object' && (item.title || item.content || (Array.isArray(item.photos) && item.photos.length > 0)))
-        .map((item, idx) => ({
-            ...item,
-            id: item.id || makeId('jrn', idx),
-            title: String(item.title || '').trim(),
-            content: String(item.content || '').trim(),
-            date: toDateOnly(item.date || '') || '',
-            createdAt: item.createdAt || Date.now(),
-        }));
+        .filter((item) => item && typeof item === 'object' && (
+            item.title
+            || item.bodyMarkdown
+            || item.content
+            || (Array.isArray(item.photos) && item.photos.length > 0)
+        ))
+        .map((item, idx) => {
+            const text = String(item.bodyMarkdown ?? item.content ?? '').trim();
+            return {
+                ...item,
+                id: item.id || makeId('jrn', idx),
+                title: String(item.title || '').trim(),
+                bodyMarkdown: text,
+                content: text,
+                date: toDateOnly(item.date || '') || '',
+                createdAt: item.createdAt || Date.now(),
+            };
+        });
     const settlementLogs = Array.isArray(data.settlementLogs)
         ? data.settlementLogs
             .filter((item) => item && typeof item === 'object' && (item.from || item.to || Number(item.amount) > 0))
@@ -748,6 +766,17 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             tripLabels,
             tripBudgets,
             tripOverrides,
+        },
+        explicitKeys: {
+            dayPlans: hasDayPlansKey,
+            places: hasPlacesKey,
+            reservations: hasReservationsKey,
+            expenses: hasExpensesKey,
+            packingItems: hasPackingKey,
+            todos: hasTodosKey,
+            collabItems: hasCollabKey,
+            journalEntries: hasJournalsKey,
+            settlementLogs: hasSettlementLogsKey,
         },
         summary: {
             hasTripMeta,
@@ -934,38 +963,39 @@ export async function executeUnifiedJsonImport({
             } catch {
                 // 備份失敗不阻斷匯入，但盡力保留還原點
             }
-            if (normalized.dayPlans.length > 0) {
+            const explicitKeys = parsed?.explicitKeys || {};
+            if (normalized.dayPlans.length > 0 || explicitKeys.dayPlans) {
                 const oldPlans = await repos.dayPlanRepo.getByTrip(targetTripId);
                 await Promise.all(oldPlans.map((p) => repos.dayPlanRepo.delete(p.id)));
             }
-            if (normalized.places.length > 0 && priorPlaces.length > 0) {
+            if ((normalized.places.length > 0 || explicitKeys.places) && priorPlaces.length > 0) {
                 await Promise.all(priorPlaces.map((p) => repos.placeItemRepo.delete(p.id)));
             }
-            if (normalized.reservations.length > 0) {
+            if (normalized.reservations.length > 0 || explicitKeys.reservations) {
                 const oldRes = await repos.reservationRepo.getByTrip(targetTripId);
                 await Promise.all(oldRes.map((r) => repos.reservationRepo.delete(r.id)));
             }
-            if (normalized.expenses.length > 0) {
+            if (normalized.expenses.length > 0 || explicitKeys.expenses) {
                 const oldExp = await repos.expenseRepo.getByTrip(targetTripId);
                 await Promise.all(oldExp.map((e) => repos.expenseRepo.delete(e.id)));
             }
-            if (normalized.packingItems.length > 0) {
+            if (normalized.packingItems.length > 0 || explicitKeys.packingItems) {
                 const oldPack = await repos.packingRepo.getByTrip(targetTripId);
                 await Promise.all(oldPack.map((p) => repos.packingRepo.delete(p.id)));
             }
-            if (normalized.todos.length > 0) {
+            if (normalized.todos.length > 0 || explicitKeys.todos) {
                 const oldTodos = await repos.todoRepo.getByTrip(targetTripId);
                 await Promise.all(oldTodos.map((t) => repos.todoRepo.delete(t.id)));
             }
-            if ((normalized.collabItems || []).length > 0 && repos.collabItemRepo) {
+            if (((normalized.collabItems || []).length > 0 || explicitKeys.collabItems) && repos.collabItemRepo) {
                 const oldCollab = await repos.collabItemRepo.getByTrip(targetTripId);
                 await Promise.all(oldCollab.map((c) => repos.collabItemRepo.delete(c.id)));
             }
-            if ((normalized.journalEntries || []).length > 0 && repos.journalRepo) {
+            if (((normalized.journalEntries || []).length > 0 || explicitKeys.journalEntries) && repos.journalRepo) {
                 const oldJournals = await repos.journalRepo.getByTrip(targetTripId);
                 await Promise.all(oldJournals.map((j) => repos.journalRepo.delete(j.id)));
             }
-            if ((normalized.settlementLogs || []).length > 0 && repos.settlementLogRepo) {
+            if (((normalized.settlementLogs || []).length > 0 || explicitKeys.settlementLogs) && repos.settlementLogRepo) {
                 const oldLogs = await repos.settlementLogRepo.getByTrip(targetTripId);
                 await Promise.all(oldLogs.map((l) => repos.settlementLogRepo.delete(l.id)));
             }
@@ -1056,30 +1086,25 @@ export async function executeUnifiedJsonImport({
             }
         }
 
-        // 共用去重寫入器：首次匯入保留雲端原始 id 避免下次合併重複 2 份；合併時依內容鍵自癒既有重複列
-        const saveWithContentDedup = async ({ repo, incoming, prefix, getKey }) => {
+        // 共用去重寫入器：僅在 allowKeyReplace=true 時以雲端原 id 取代舊版改名重複列；
+        // 對 expenses / journalEntries 設 allowKeyReplace=false，絕不誤刪同日同額或無標題之合法紀錄
+        const saveWithContentDedup = async ({ repo, incoming, prefix, getKey, allowKeyReplace = true }) => {
             if (!Array.isArray(incoming) || incoming.length === 0) return;
             const prepared = incoming.map((item, idx) => ({
                 ...item,
                 id: item.id || makeId(prefix, idx),
                 tripId: targetTripId,
             }));
-            if (tripTarget !== 'new' && typeof repo.getByTrip === 'function' && typeof repo.delete === 'function') {
+            if (allowKeyReplace && tripTarget !== 'new' && typeof repo.getByTrip === 'function' && typeof repo.delete === 'function') {
                 const existingList = await repo.getByTrip(targetTripId).catch(() => []);
                 const incomingIds = new Set(prepared.map((it) => it.id));
                 const incomingKeys = new Set(prepared.map((it) => getKey(it)).filter(Boolean));
-                const seenExistingKeys = new Set();
                 const idsToDelete = [];
                 for (const ex of existingList || []) {
-                    if (!ex?.id) continue;
+                    if (!ex?.id || incomingIds.has(ex.id)) continue;
                     const k = getKey(ex);
-                    if (k && incomingKeys.has(k) && !incomingIds.has(ex.id)) {
-                        // 舊版匯入改名產生的同內容不同 id 重複列 → 移除並由雲端原 id 取代
+                    if (k && incomingKeys.has(k)) {
                         idsToDelete.push(ex.id);
-                    } else if (k && seenExistingKeys.has(k) && !incomingIds.has(ex.id)) {
-                        idsToDelete.push(ex.id);
-                    } else if (k) {
-                        seenExistingKeys.add(k);
                     }
                 }
                 if (idsToDelete.length > 0) {
@@ -1097,12 +1122,13 @@ export async function executeUnifiedJsonImport({
             getKey: (r) => `${String(r.title || '').trim().toLowerCase()}|${String(r.startDate || '').slice(0, 10)}|${String(r.type || '').toLowerCase()}`,
         });
 
-        // 5. 寫入 Expenses
+        // 5. 寫入 Expenses（關閉內容鍵覆寫刪除，保留同日同額多筆合法消費）
         await saveWithContentDedup({
             repo: repos.expenseRepo,
             incoming: normalized.expenses,
             prefix: 'exp',
             getKey: (e) => `${String(e.title || '').trim().toLowerCase()}|${String(e.date || '').slice(0, 10)}|${Number(e.amount) || 0}`,
+            allowKeyReplace: false,
         });
 
         // 6. 寫入 PackingItems
@@ -1121,13 +1147,14 @@ export async function executeUnifiedJsonImport({
             getKey: (t) => `${String(t.title || '').trim().toLowerCase()}|${String(t.dueDate || '').slice(0, 10)}`,
         });
 
-        // 7.5 寫入 JournalEntries（由 normalized.journalEntries 正式接入，修補原 parsed.raw 永遠為空的遺失漏洞）
+        // 7.5 寫入 JournalEntries（由 normalized.journalEntries 正式接入；關閉內容鍵覆寫刪除，保護同日多篇無標題日誌）
         if ((normalized.journalEntries || []).length > 0 && repos.journalRepo) {
             await saveWithContentDedup({
                 repo: repos.journalRepo,
                 incoming: normalized.journalEntries.map((j) => ({ ...j, tripId: targetTripId })),
                 prefix: 'journal',
-                getKey: (j) => `${String(j.date || '').slice(0, 10)}|${String(j.title || '').trim().toLowerCase()}`,
+                getKey: (j) => `${String(j.date || '').slice(0, 10)}|${String(j.title || '').trim().toLowerCase()}|${String(j.bodyMarkdown || j.content || '').trim().slice(0, 40)}`,
+                allowKeyReplace: false,
             });
         }
 
@@ -1242,6 +1269,12 @@ export function buildFullJsonExport({
                 ...(p.googleMapsUri ? { googleMapsUri: p.googleMapsUri } : {}),
                 ...(Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
                 ...(Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
+                ...(p.travelModeToNext ? { travelModeToNext: p.travelModeToNext } : {}),
+                ...(p.customPhotoUrl ? { customPhotoUrl: p.customPhotoUrl } : {}),
+                ...(p.enrichment ? { enrichment: p.enrichment } : {}),
+                ...(p.rating ? { rating: p.rating } : {}),
+                ...(p.activityId ? { activityId: p.activityId } : {}),
+                ...(p.sourceDate ? { sourceDate: p.sourceDate } : {}),
                 category: p.category || '',
                 isLocked: Boolean(p.isLocked),
                 orderIndex: p.orderIndex ?? 0,

@@ -35,6 +35,7 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             expect(box).not.toBeNull();
             expect(box.width).toBeGreaterThan(200);
             expect(box.height).toBeGreaterThan(200);
+            await expect(page.locator('.maplibregl-marker').first()).toBeVisible({ timeout: 10000 });
 
             // 2. 開啟「更多」抽屜 -> 切換「月曆」驗證點陣月曆與單日詳情卡
             const moreBtn = bottomNav.locator('button', { hasText: /更多|More|その他/i }).first();
@@ -51,7 +52,13 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             );
             expect(hasCalOverflow).toBe(false);
         } else {
-            // 桌面端：強制斷言頂部導覽列與 Vacay 切換真實渲染（絕不用 if (count) 假綠燈）
+            // 桌面端：先載入精選範本驗證 Timeline + Split Map，再驗證頂部導覽列與 Vacay 切換
+            const starterBtn = page.getByRole('button', { name: /東京經典/i }).first();
+            await expect(starterBtn).toBeVisible({ timeout: 10000 });
+            await starterBtn.click();
+            await expect(page.getByText(/淺草寺|東京經典 5 日自由行/i).first()).toBeVisible({ timeout: 10000 });
+            await expect(page.locator('.maplibregl-canvas').first()).toBeVisible({ timeout: 10000 });
+
             const header = page.locator('header').first();
             await expect(header).toBeVisible();
             const vacayBtn = header.locator('button', { hasText: /Vacay|特休/i }).first();

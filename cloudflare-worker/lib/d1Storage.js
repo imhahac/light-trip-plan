@@ -163,6 +163,10 @@ async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt, act
   }
 
   const nowIso = deletedAt || new Date().toISOString();
+  const targetStr = String(targetId);
+  const existingTarget = await env.TRIPS_DB.prepare(
+    "SELECT item_id FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ? AND deleted = 0"
+  ).bind(channel, itemType, targetStr).first().catch(() => null);
   const revUpdate = await env.TRIPS_DB.prepare(
     "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision"
   ).bind(nowIso, channel).first();
@@ -178,9 +182,9 @@ async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt, act
          deleted = 1,
          updated_by = excluded.updated_by,
          updated_at = excluded.updated_at`
-    ).bind(channel, itemType, String(targetId), nextRevision, actor, nowIso),
+    ).bind(channel, itemType, targetStr, nextRevision, actor, nowIso),
   ];
-  const appliedOps = [{ op: "delete", type: itemType, id: String(targetId), tripRevision: nextRevision }];
+  const appliedOps = [{ op: "delete", type: itemType, id: targetStr, tripRevision: nextRevision, existed: Boolean(existingTarget?.item_id) }];
 
   // 若刪除活動，同步軟刪除關聯的 place_<actId> 或 activityId = targetId 之景點（若存在）
   if (itemType === "activities") {
@@ -215,16 +219,7 @@ async function d1ClearChannel(env, channel) {
     env.TRIPS_DB.prepare("DELETE FROM tombstones WHERE channel = ?").bind(channel),
     env.TRIPS_DB.prepare("DELETE FROM idempotency_keys WHERE channel = ?").bind(channel),
   ]);
-  // 雙表同步清理：同步刪除正規化 trips / trip_items，避免已清空頻道於 /ops 或 /channels 復活
-  try {
-    await env.TRIPS_DB.batch([
-      env.TRIPS_DB.prepare("DELETE FROM trip_items WHERE trip_id = ?").bind(channel),
-      env.TRIPS_DB.prepare("DELETE FROM trips WHERE id = ? OR legacy_channel = ?").bind(channel, channel),
-    ]);
-  } catch {
-    // 尚未套用 0004 migration 時安全略過
-  }
-  // CR-P2-4：清除媒體前先按 owner_id 扣回 users.storage_used_bytes，防空間配額永久虛胖
+  // CR-P2-4：清除媒體與 trips 前先按 owner_id 讀取並扣回 users.storage_used_bytes，防空間配額永久虛胖
   try {
     const tripOwner = await env.TRIPS_DB.prepare("SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?").bind(channel, channel).first();
     const mediaSum = await env.TRIPS_DB.prepare("SELECT COALESCE(SUM(size_bytes), 0) AS total_bytes FROM media_files WHERE channel = ?").bind(channel).first();
@@ -236,6 +231,15 @@ async function d1ClearChannel(env, channel) {
     }
   } catch {
     // 忽略舊 schema 或欄位缺漏
+  }
+  // 雙表同步清理：同步刪除正規化 trips / trip_items，避免已清空頻道於 /ops 或 /channels 復活
+  try {
+    await env.TRIPS_DB.batch([
+      env.TRIPS_DB.prepare("DELETE FROM trip_items WHERE trip_id = ?").bind(channel),
+      env.TRIPS_DB.prepare("DELETE FROM trips WHERE id = ? OR legacy_channel = ?").bind(channel, channel),
+    ]);
+  } catch {
+    // 尚未套用 0004 migration 時安全略過
   }
   // P1-5：多租戶完整級聯清除，防範頻道名稱重用時殘留舊成員權限、邀請碼、公開回顧與 R2 媒體
   const cascadeDeletes = [
@@ -345,81 +349,130 @@ async function d1ListChannels(env) {
  * R-05 + R-06：以 SQLite 原生 json_extract 一次取出 channels 與 trips 兩表的輕量旅程摘要
  * （零 JS 大檔 JSON.parse，確保 Workers Free 10ms CPU 充裕）
  */
-async function d1ListChannelsWithMeta(env) {
+async function d1ListChannelsWithMeta(env, onlyChannels = null) {
   const byChannel = new Map();
+  const scopedList = Array.isArray(onlyChannels)
+    ? Array.from(new Set(onlyChannels.map((c) => String(c || "").trim()).filter((c) => c && !c.startsWith("_"))))
+    : null;
+  if (scopedList && scopedList.length === 0) return [];
 
-  // 1. 讀取 channels 表（以 SQLite json_extract 抽輕量欄位）
-  const chRes = await env.TRIPS_DB.prepare(
-    `SELECT channel, revision, updated_at,
-            json_extract(payload_json, '$.trip.title') AS title,
-            json_extract(payload_json, '$.trip.startDate') AS start_date,
-            json_extract(payload_json, '$.trip.endDate') AS end_date
-     FROM channels
-     ORDER BY channel ASC`
-  ).all();
-  for (const row of chRes?.results || []) {
-    const ch = String(row?.channel || "").trim();
-    if (!ch || ch.startsWith("_")) continue;
-    byChannel.set(ch, {
-      channel: ch,
-      title: String(row?.title || "").trim(),
-      startDate: String(row?.start_date || "").trim(),
-      endDate: String(row?.end_date || "").trim(),
-      revision: Number(row?.revision) || 0,
-      updatedAt: row?.updated_at || null,
-    });
+  // 1. 讀取 channels 表（若指定租戶白名單則僅查詢該用戶頻道，避免跨租戶全表掃描）
+  const chChunks = scopedList ? [] : [null];
+  if (scopedList) {
+    for (let i = 0; i < scopedList.length; i += 80) chChunks.push(scopedList.slice(i, i + 80));
+  }
+  for (const chunk of chChunks) {
+    const stmt = chunk
+      ? env.TRIPS_DB.prepare(
+          `SELECT channel, revision, updated_at,
+                  json_extract(payload_json, '$.trip.title') AS title,
+                  json_extract(payload_json, '$.trip.startDate') AS start_date,
+                  json_extract(payload_json, '$.trip.endDate') AS end_date
+           FROM channels
+           WHERE channel IN (${chunk.map(() => "?").join(",")})
+           ORDER BY channel ASC`
+        ).bind(...chunk)
+      : env.TRIPS_DB.prepare(
+          `SELECT channel, revision, updated_at,
+                  json_extract(payload_json, '$.trip.title') AS title,
+                  json_extract(payload_json, '$.trip.startDate') AS start_date,
+                  json_extract(payload_json, '$.trip.endDate') AS end_date
+           FROM channels
+           ORDER BY channel ASC`
+        );
+    const chRes = await stmt.all();
+    for (const row of chRes?.results || []) {
+      const ch = String(row?.channel || "").trim();
+      if (!ch || ch.startsWith("_")) continue;
+      byChannel.set(ch, {
+        channel: ch,
+        title: String(row?.title || "").trim(),
+        startDate: String(row?.start_date || "").trim(),
+        endDate: String(row?.end_date || "").trim(),
+        revision: Number(row?.revision) || 0,
+        updatedAt: row?.updated_at || null,
+      });
+    }
   }
 
   // 2. 合併 v0.4.0+ 唯一主庫 trips 表（並從 trip_items[item_type='trips'] 取出 startDate / endDate 摘要）
   try {
-    const tripRes = await env.TRIPS_DB.prepare(
-      `SELECT COALESCE(t.legacy_channel, t.id) AS channel,
-              t.title,
-              t.revision,
-              t.updated_at,
-              t.owner_id,
-              (SELECT json_extract(ti.data_json, '$.startDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS start_date,
-              (SELECT json_extract(ti.data_json, '$.endDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS end_date
-       FROM trips t
-       ORDER BY channel ASC`
-    ).all();
-    for (const row of tripRes?.results || []) {
-      const ch = String(row?.channel || "").trim();
-      if (!ch || ch.startsWith("_")) continue;
-      const prev = byChannel.get(ch);
-      const rev = Number(row?.revision) || 0;
-      const ownerId = String(row?.owner_id || prev?.ownerId || "").trim();
-      if (!prev || rev >= prev.revision) {
-        byChannel.set(ch, {
-          channel: ch,
-          title: String(row?.title || prev?.title || "").trim(),
-          startDate: String(row?.start_date || prev?.startDate || "").trim(),
-          endDate: String(row?.end_date || prev?.endDate || "").trim(),
-          revision: Math.max(rev, prev?.revision || 0),
-          updatedAt: row?.updated_at || prev?.updatedAt || null,
-          ownerId,
-        });
-      } else if (ownerId && !prev.ownerId) {
-        prev.ownerId = ownerId;
+    for (const chunk of chChunks) {
+      const stmt = chunk
+        ? env.TRIPS_DB.prepare(
+            `SELECT COALESCE(t.legacy_channel, t.id) AS channel,
+                    t.title,
+                    t.revision,
+                    t.updated_at,
+                    t.owner_id,
+                    (SELECT json_extract(ti.data_json, '$.startDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS start_date,
+                    (SELECT json_extract(ti.data_json, '$.endDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS end_date
+             FROM trips t
+             WHERE t.id IN (${chunk.map(() => "?").join(",")}) OR t.legacy_channel IN (${chunk.map(() => "?").join(",")})
+             ORDER BY channel ASC`
+          ).bind(...chunk, ...chunk)
+        : env.TRIPS_DB.prepare(
+            `SELECT COALESCE(t.legacy_channel, t.id) AS channel,
+                    t.title,
+                    t.revision,
+                    t.updated_at,
+                    t.owner_id,
+                    (SELECT json_extract(ti.data_json, '$.startDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS start_date,
+                    (SELECT json_extract(ti.data_json, '$.endDate') FROM trip_items ti WHERE ti.trip_id = t.id AND ti.item_type = 'trips' AND ti.deleted = 0 ORDER BY ti.updated_at DESC LIMIT 1) AS end_date
+             FROM trips t
+             ORDER BY channel ASC`
+          );
+      const tripRes = await stmt.all();
+      for (const row of tripRes?.results || []) {
+        const ch = String(row?.channel || "").trim();
+        if (!ch || ch.startsWith("_")) continue;
+        const prev = byChannel.get(ch);
+        const rev = Number(row?.revision) || 0;
+        const ownerId = String(row?.owner_id || prev?.ownerId || "").trim();
+        if (!prev || rev >= prev.revision) {
+          byChannel.set(ch, {
+            channel: ch,
+            title: String(row?.title || prev?.title || "").trim(),
+            startDate: String(row?.start_date || prev?.startDate || "").trim(),
+            endDate: String(row?.end_date || prev?.endDate || "").trim(),
+            revision: Math.max(rev, prev?.revision || 0),
+            updatedAt: row?.updated_at || prev?.updatedAt || null,
+            ownerId,
+          });
+        } else if (ownerId && !prev.ownerId) {
+          prev.ownerId = ownerId;
+        }
       }
     }
   } catch {
     // 尚未套用 0004 migration 時安全略過
   }
 
-  // 3. 補上尚未懶遷移至 D1 的 KV 頻道
-  const allNames = await d1ListChannels(env);
-  for (const ch of allNames) {
-    if (!byChannel.has(ch)) {
-      byChannel.set(ch, {
-        channel: ch,
-        title: "",
-        startDate: "",
-        endDate: "",
-        revision: 0,
-        updatedAt: null,
-        ownerId: "",
-      });
+  // 3. 僅非租戶受限查詢且 KV 有綁定時才補上尚未遷移之 KV 頻道（避免重複掃描 D1 channels/trips）
+  if (!scopedList && env.SHARED_TRIPS && typeof env.SHARED_TRIPS.list === "function") {
+    for (const prefix of ["api_sync:", "api_inbox:"]) {
+      let cursor;
+      do {
+        const page = await env.SHARED_TRIPS.list({ prefix, cursor });
+        for (const k of page?.keys || []) {
+          const name = k.name || "";
+          const ch = name.startsWith("api_sync:")
+            ? name.slice("api_sync:".length)
+            : (name.startsWith("api_inbox:") ? name.slice("api_inbox:".length).split(":")[0] : "");
+          if (ch && !ch.startsWith("_") && !byChannel.has(ch)) {
+            byChannel.set(ch, {
+              channel: ch,
+              title: "",
+              startDate: "",
+              endDate: "",
+              revision: 0,
+              updatedAt: null,
+              ownerId: "",
+            });
+          }
+        }
+        cursor = page?.list_complete ? undefined : page?.cursor;
+      } while (cursor);
     }
   }
 
@@ -773,13 +826,13 @@ async function writePayloadToTripItems(
       }
       return { conflict: false, appliedOps };
     }
-    // 超過 79 句大匯入：先寫完 trip_items（不預先推版號），最後再原子推進 revision
-    for (let i = 0; i < stmts.length; i += 80) {
-      await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
-    }
+    // 超過 79 句大匯入：先以原子 CAS 搶占並驗證 expectedRevision，衝突即中止避免污染 trip_items
     const casRes = await casStmt.run();
     if (Number(casRes?.meta?.changes || 0) === 0) {
       return { conflict: true, appliedOps: [] };
+    }
+    for (let i = 0; i < stmts.length; i += 80) {
+      await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
     }
     return { conflict: false, appliedOps };
   }
@@ -1268,6 +1321,29 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
 
   if (stmts.length > 0) {
     await env.TRIPS_DB.batch(stmts);
+  }
+  // 並發安全：若本次包含無 baseVersion 的寫入，重新讀取實際持久化之 version 避免廣播過期版號
+  if (nonCasItems.length > 0) {
+    try {
+      const ncKeys = nonCasItems.map((it) => `${it.type}:${it.id}`);
+      const actualVerMap = new Map();
+      for (let i = 0; i < ncKeys.length; i += 60) {
+        const chunk = ncKeys.slice(i, i + 60);
+        const ph = chunk.map(() => "?").join(",");
+        const res = await env.TRIPS_DB.prepare(
+          `SELECT item_type, item_id, version FROM trip_items WHERE trip_id = ? AND (item_type || ':' || item_id) IN (${ph})`
+        ).bind(channel, ...chunk).all();
+        for (const row of (Array.isArray(res?.results) ? res.results : [])) {
+          actualVerMap.set(`${row.item_type}:${row.item_id}`, Number(row.version || 0));
+        }
+      }
+      for (const op of appliedOps) {
+        const actual = actualVerMap.get(`${op.type}:${op.id}`);
+        if (actual && actual > 0) op.version = actual;
+      }
+    } catch {
+      // 讀回失敗不中斷主流程
+    }
   }
 
   return {

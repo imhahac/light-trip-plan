@@ -43,6 +43,7 @@ import {
     PieChart, Pie, Cell, Tooltip, ResponsiveContainer,
     BarChart, Bar, XAxis, YAxis, CartesianGrid
 } from 'recharts';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
@@ -97,6 +98,7 @@ const CustomTooltip = ({ active, payload }) => {
 
 export default function CostManager() {
     const { lang } = useI18n();
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip } = useTrek();
     const { activeTab, activeMemberFilter } = useUIContext();
     const [expenseMemberFilter, setExpenseMemberFilter] = useState(ALL_MEMBERS_VALUE);
@@ -274,6 +276,10 @@ export default function CostManager() {
     const { dialogProps: addExpenseDialogProps } = useAccessibleDialog({
         isOpen: isAddModalOpen,
         onClose: () => { setIsAddModalOpen(false); setEditingExpense(null); },
+    });
+    const { dialogProps: settleDialogProps } = useAccessibleDialog({
+        isOpen: isSettleModalOpen,
+        onClose: () => setIsSettleModalOpen(false),
     });
 
     // 2. 當幣別變動時，即時獲取預估匯率與離線快取狀態
@@ -737,6 +743,8 @@ export default function CostManager() {
         setFormCategory(exp.category || 'other');
         setFormAmount(String(exp.amount || exp.baseAmount || ''));
         setFormCurrency(exp.currency || baseCurrency || 'TWD');
+        setFormPaymentMethod(exp.paymentMethod || 'cash');
+        setFormCustomRate(exp.rateSource === 'custom' && exp.rateToTripBase ? String(exp.rateToTripBase) : '');
         setFormDate(exp.date || (exp.createdAt ? new Date(exp.createdAt).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)));
         setFormPaidBy(exp.paidBy || '我');
         if (Array.isArray(exp.payers) && exp.payers.length > 0) {
@@ -789,7 +797,11 @@ export default function CostManager() {
     const handleDeleteExpense = async (exp) => {
         if (exp.isSystemLinked) {
             if (exp.hasCustomSplit) {
-                if (confirm(`確定要清除「${exp.title}」的自訂分帳設定，恢復為預設狀態嗎？`)) {
+                const ok = await requestConfirm({
+                    message: `確定要清除「${exp.title}」的自訂分帳設定，恢復為預設狀態嗎？`,
+                    danger: true,
+                });
+                if (ok) {
                     await expenseRepo.delete(exp.id);
                     await loadCustomExpenses();
                     toast.info('已恢復為預設狀態');
@@ -799,7 +811,11 @@ export default function CostManager() {
             }
             return;
         }
-        if (confirm(`確定要刪除支出「${exp.title}」嗎？`)) {
+        const ok = await requestConfirm({
+            message: `確定要刪除支出「${exp.title}」嗎？`,
+            danger: true,
+        });
+        if (ok) {
             await expenseRepo.delete(exp.id);
             await loadCustomExpenses();
             toast.info('支出已刪除');
@@ -808,7 +824,10 @@ export default function CostManager() {
 
     // ── 一鍵結清所有債務 (改採單一 IndexedDB saveBatch 原子交易 + 寫入 Settlement Log) ──
     const handleSettleAll = async () => {
-        if (confirm('確定要將當前所有未結清支出標記為已結清並寫入結算日誌嗎？')) {
+        const ok = await requestConfirm({
+            message: '確定要將當前所有未結清支出標記為已結清並寫入結算日誌嗎？',
+        });
+        if (ok) {
             const unsettled = customExpenses
                 .filter((exp) => !exp.settled)
                 .map((exp) => ({ ...exp, settled: true }));
@@ -925,28 +944,28 @@ export default function CostManager() {
                 const taxFree = calculateJapanTaxFreeProgress(customExpenses, { taxIncluded: true });
                 if (taxFree.groups.length === 0) return null;
                 return (
-                    <div className="bg-amber-50/70 border border-amber-200 rounded-2xl p-3.5 space-y-2.5">
+                    <div className="bg-amber-50/70 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-2xl p-3.5 space-y-2.5">
                         <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-amber-900">
+                            <span className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
                                 🏷️ 日本免稅門檻湊單計算機（¥5,500 含稅 · 僅計 JPY 購物）
                             </span>
                             {taxFree.totalEligibleRefundJpy > 0 && (
-                                <span className="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-200">
+                                <span className="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
                                     預估可退稅 ≈ ¥{taxFree.totalEligibleRefundJpy.toLocaleString()}
                                 </span>
                             )}
                         </div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
                             {taxFree.groups.slice(0, 6).map((g) => (
-                                <div key={g.key} className="bg-white rounded-xl p-2.5 border border-amber-100 space-y-1 text-xs">
+                                <div key={g.key} className="bg-white dark:bg-slate-900 rounded-xl p-2.5 border border-amber-100 dark:border-amber-900/60 space-y-1 text-xs">
                                     <div className="flex items-center justify-between gap-2">
-                                        <span className="font-bold text-slate-800 truncate">{g.storeName}</span>
-                                        <span className="font-mono font-extrabold text-slate-900 shrink-0">¥{g.totalJpy.toLocaleString()}</span>
+                                        <span className="font-bold text-slate-800 dark:text-slate-100 truncate">{g.storeName}</span>
+                                        <span className="font-mono font-extrabold text-slate-900 dark:text-slate-100 shrink-0">¥{g.totalJpy.toLocaleString()}</span>
                                     </div>
-                                    <div className="w-full h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                                    <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
                                         <div className={`h-full rounded-full ${g.reached ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${g.progressPct}%` }} />
                                     </div>
-                                    <div className={`text-[10px] font-bold ${g.reached ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                    <div className={`text-[10px] font-bold ${g.reached ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
                                         {g.reached
                                             ? `✅ 已達門檻 · 預估退稅 ¥${g.estimatedRefundJpy.toLocaleString()}（僅供參考）`
                                             : `還差 ¥${g.remainingJpy.toLocaleString()} 達免稅門檻`}
@@ -1393,8 +1412,13 @@ export default function CostManager() {
                                                             🔗 {exp.sourceLabel}
                                                         </span>
                                                     )}
+                                                    {exp.paymentMethod && exp.paymentMethod !== 'cash' && (
+                                                        <span className="text-[10px] bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-bold px-1.5 py-0.5 rounded border border-sky-200/60 dark:border-sky-800/60">
+                                                            {exp.paymentMethod === 'card' ? '💳 刷卡' : exp.paymentMethod === 'ic' ? '🚃 IC' : exp.paymentMethod === 'mobile' ? '📱 行動支付' : exp.paymentMethod}
+                                                        </span>
+                                                    )}
                                                     {exp.hasCustomSplit && (
-                                                        <span className="text-[10px] bg-emerald-50 text-emerald-700 font-bold px-1.5 py-0.5 rounded border border-emerald-200/60 flex items-center gap-0.5">
+                                                        <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-200/60 dark:border-emerald-800/60 flex items-center gap-0.5">
                                                             ✨ 自訂分帳
                                                         </span>
                                                     )}
@@ -1493,12 +1517,12 @@ export default function CostManager() {
                         </div>
                         <form onSubmit={handleAddExpenseSubmit} className="space-y-3.5">
                             {/* BYOK AI 收據拍照自動填表 */}
-                            <div className="bg-indigo-50/70 border border-indigo-100 rounded-xl p-2.5 space-y-2">
+                            <div className="bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/70 rounded-xl p-2.5 space-y-2">
                                 <div className="flex items-center justify-between gap-2">
                                     <button
                                         type="button"
                                         onClick={() => setShowByokPanel((v) => !v)}
-                                        className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 flex items-center gap-1"
+                                        className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-900 dark:hover:text-indigo-200 flex items-center gap-1"
                                     >
                                         <Camera className="w-3.5 h-3.5" />
                                         <span>AI 拍收據自動填表 (BYOK，金鑰僅存本次分頁)</span>
@@ -1854,8 +1878,8 @@ export default function CostManager() {
 
                                 {/* 個人自付提示 */}
                                 {splitMode === 'personal' && (
-                                    <div className="p-2.5 bg-indigo-50/70 border border-indigo-100 rounded-lg text-xs text-indigo-800 flex items-center gap-2">
-                                        <Info className="w-4 h-4 text-indigo-600 shrink-0" />
+                                    <div className="p-2.5 bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/70 rounded-lg text-xs text-indigo-800 dark:text-indigo-200 flex items-center gap-2">
+                                        <Info className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
                                         <span>此筆費用將全額計為【{formPaidBy || '我'}】的個人開銷，不計入其他旅伴的結算拆帳中。</span>
                                     </div>
                                 )}
@@ -1901,20 +1925,23 @@ export default function CostManager() {
 
             {/* ── Modal 2: Settle-up 還款結算方案 ────────────────────────────── */}
             {isSettleModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
+                <div
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onClick={(e) => { if (e.target === e.currentTarget) setIsSettleModalOpen(false); }}
+                >
+                    <div {...settleDialogProps} aria-label="旅伴清帳與還款建議方案" className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="font-bold text-base flex items-center gap-2">
-                                <Split className="w-5 h-5 text-indigo-600" />
+                                <Split className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
                                 <span>旅伴清帳與還款建議方案</span>
                             </h3>
-                            <span className="text-[10px] bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded font-bold">
+                            <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded font-bold">
                                 債務路徑最小化演算法
                             </span>
                         </div>
 
                         {settleReport.hasUnresolvedImbalance && (
-                            <div className="mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+                            <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 font-medium">
                                 ⚠️ 偵測到帳務不平衡差額（{settleReport.imbalance > 0 ? `+${settleReport.imbalance}` : settleReport.imbalance} {baseCurrency}），系統已略過靜默吸收，請檢查各筆消費的「實付」與「分攤總額」是否一致。
                             </div>
                         )}
@@ -1993,6 +2020,7 @@ export default function CostManager() {
                     </div>
                 </div>
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

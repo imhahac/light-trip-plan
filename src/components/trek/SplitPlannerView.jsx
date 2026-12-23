@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
@@ -74,6 +75,7 @@ import { useI18n } from '../../i18n';
 
 export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const { t, lang } = useI18n();
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { 
         activeTrip, reservations, expenses = [], dayPlans, dataVersion = 0, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips, selectTrip
@@ -93,6 +95,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const [isHeroExpanded, setIsHeroExpanded] = useState(false);
     const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
     const [focusedMapPlaceId, setFocusedMapPlaceId] = useState(null);
+    const [externalEditPlaceId, setExternalEditPlaceId] = useState(null);
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
 
     useEffect(() => {
@@ -192,7 +195,11 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     const handleDeleteCurrentTrip = async () => {
         if (!activeTrip) return;
-        if (confirm(`確定要刪除旅程「${activeTrip.title}」及其所有預訂與日程嗎？此操作無法復原。`)) {
+        const ok = await requestConfirm({
+            message: `確定要刪除旅程「${activeTrip.title}」及其所有預訂與日程嗎？此操作無法復原。`,
+            danger: true,
+        });
+        if (ok) {
             await deleteTrip(activeTrip.id);
         }
     };
@@ -612,6 +619,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         const res = await createTripFromStarterTemplate(tpl.id);
                                         await refreshTrips();
                                         if (res?.trip?.id) selectTrip(res.trip.id);
+                                        setActiveTab('planner');
+                                        setMobilePlannerPane('planner');
                                         toast.success(`✨ 已建立「${tpl.title}」（${res.counts.days} 天 · ${res.counts.places} 景點）`);
                                     } catch (err) {
                                         toast.error(err?.message || '建立範本旅程失敗');
@@ -1090,6 +1099,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 onRouteCalculated={setRouteGeometry} 
                                 unifiedReservations={unifiedReservations}
                                 availableMembers={availableMembers}
+                                externalEditPlaceId={externalEditPlaceId}
+                                onExternalEditPlaceHandled={() => setExternalEditPlaceId(null)}
                             />
                         )}
 
@@ -1209,6 +1220,13 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         places={selectedPlaces}
                                         activePlaceId={focusedMapPlaceId}
                                         onPlaceClick={(pl) => setFocusedMapPlaceId(pl?.id || null)}
+                                        onMissingPlaceClick={(mp) => {
+                                            if (mp?.id) {
+                                                setFocusedMapPlaceId(mp.id);
+                                                setMobilePlannerPane('planner');
+                                                setExternalEditPlaceId(mp.id);
+                                            }
+                                        }}
                                         routeGeometry={routeGeometry}
                                         gpxTrackPoints={gpxTrack?.points || null}
                                         isFullTripMode={isFullTripMode}
@@ -1355,6 +1373,13 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             if (target?.tab) setActiveTab(target.tab);
                             if (typeof target?.dayIndex === 'number' && activeTrip?.id) {
                                 setSelectedDayByTrip((prev) => ({ ...prev, [activeTrip.id]: target.dayIndex }));
+                            }
+                            if (target?.placeId) {
+                                setMobilePlannerPane('planner');
+                                setFocusedMapPlaceId(target.placeId);
+                                setExternalEditPlaceId(target.placeId);
+                            } else if (target?.tab === 'planner' || typeof target?.dayIndex === 'number') {
+                                setMobilePlannerPane('planner');
                             }
                         }}
                     />
@@ -1519,6 +1544,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                     />
                 </Suspense>
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

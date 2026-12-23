@@ -1,6 +1,6 @@
 import React from 'react';
 import { describe, expect, it, beforeEach } from 'vitest';
-import { render, fireEvent, cleanup } from '@testing-library/react';
+import { render, fireEvent, cleanup, act } from '@testing-library/react';
 import { UIProvider, useUIContext } from '../UIContext';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 
@@ -36,7 +36,7 @@ describe('UIProvider layout & view persistence across page reloads', () => {
         cleanup();
     });
 
-    it('remembers activeTab, workspaceTabs, ticketScope, and filterStatus after unmount and remount', () => {
+    it('remembers activeTab, workspaceTabs, ticketScope, and filterStatus after unmount and remount', async () => {
         const firstRender = render(
             <UIProvider>
                 <UIProbe />
@@ -62,7 +62,10 @@ describe('UIProvider layout & view persistence across page reloads', () => {
             tickets: 'hotels',
         });
 
-        // Simulate page refresh by unmounting and remounting fresh provider
+        // Flush queued ls-sync microtasks inside act() before simulating page refresh
+        await act(async () => {
+            await Promise.resolve();
+        });
         firstRender.unmount();
 
         const secondRender = render(

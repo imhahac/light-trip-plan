@@ -10,10 +10,18 @@ import { isEffectivelyOffline } from '../sync/offlineModeService';
 const TRANSITOUS_API = 'https://api.transitous.org/api/v1/plan';
 const TIMEOUT_MS = 8000;
 
+export function isValidRouteCoord(place) {
+    if (!place || place.lat === null || place.lat === undefined || place.lat === '') return false;
+    if (place.lng === null || place.lng === undefined || place.lng === '') return false;
+    const lat = Number(place.lat);
+    const lng = Number(place.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
+}
+
 function formatGoogleEndpoint(place) {
     if (!place) return '';
-    if (Number.isFinite(Number(place.lat)) && Number.isFinite(Number(place.lng)) && !(Number(place.lat) === 0 && Number(place.lng) === 0)) {
-        return `${place.lat},${place.lng}`;
+    if (isValidRouteCoord(place)) {
+        return `${Number(place.lat)},${Number(place.lng)}`;
     }
     return encodeURIComponent(place.address || place.name || '');
 }
@@ -33,7 +41,7 @@ export function getGoogleMapsTransitUrl(from, to) {
  */
 export async function queryPublicTransitRoute(from, to, departureIso = null) {
     const fallbackUrl = getGoogleMapsTransitUrl(from, to);
-    if (!from || !to || !Number.isFinite(Number(from.lat)) || !Number.isFinite(Number(to.lat))) {
+    if (!isValidRouteCoord(from) || !isValidRouteCoord(to)) {
         return { ok: false, itineraries: [], fallbackUrl, error: '無效的起訖座標' };
     }
     if (isEffectivelyOffline()) {

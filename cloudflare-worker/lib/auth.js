@@ -392,6 +392,30 @@ async function applyInviteTripMembership(
   }
   const targetRole = ["editor", "viewer"].includes(inv.trip_role) ? inv.trip_role : "editor";
 
+  // 先檢核行程擁有者身份，避免 owner 誤兌換自己的邀請碼時被降級並消耗名額
+  const tripRow = await env.TRIPS_DB.prepare(
+    "SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?"
+  ).bind(channel, channel).first().catch(() => null);
+  if (tripRow?.owner_id && String(tripRow.owner_id) === String(userId)) {
+    return {
+      ok: true,
+      joinedTrip: { channel, role: "owner", alreadyMember: true },
+    };
+  }
+
+  // 先驗證邀請碼有效性（revoked / 過期 / 名額已滿），避免無效邀請碼回傳 200 OK
+  if (!alreadyConsumed) {
+    if (Number(inv.revoked) === 1) {
+      return { ok: false, status: 403, error: "此邀請碼已被撤銷 (403)" };
+    }
+    if (inv.expires_at && String(inv.expires_at) <= nowIso) {
+      return { ok: false, status: 403, error: "此邀請碼已過期 (403)" };
+    }
+    if (Number(inv.used_count || 0) >= Number(inv.max_uses || 1)) {
+      return { ok: false, status: 403, error: "此邀請碼名額已滿 (403)" };
+    }
+  }
+
   const existingMember = await env.TRIPS_DB.prepare(
     "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ?"
   ).bind(channel, userId).first();

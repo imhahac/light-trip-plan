@@ -8,7 +8,7 @@ import { reportClientError } from './services/telemetry/errorReporter';
 export class ErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null, errorInfo: null, isRecovering: false };
+    this.state = { hasError: false, error: null, errorInfo: null, isRecovering: false, confirmReset: false };
   }
 
   static getDerivedStateFromError(error) {
@@ -27,16 +27,14 @@ export class ErrorBoundary extends React.Component {
   };
 
   handleReset = async () => {
-    if (confirm('確定要徹底清除所有本地資料嗎？這將刪除 IndexedDB 資料庫、清除快取並重設設定（無法復原，除非有雲端備份）。\n\n建議先點擊上方按鈕下載「除錯診斷包」以保全證據。')) {
-      try {
-        localStorage.clear();
-        sessionStorage.clear();
-        await closeAndDeleteDB();
-      } catch (err) {
-        logger.error('Failed to clean local storage/database:', err);
-      }
-      window.location.reload();
+    try {
+      localStorage.clear();
+      sessionStorage.clear();
+      await closeAndDeleteDB();
+    } catch (err) {
+      logger.error('Failed to clean local storage/database:', err);
     }
+    window.location.reload();
   };
 
   render() {
@@ -110,13 +108,38 @@ export class ErrorBoundary extends React.Component {
                     >
                         重新整理網頁
                     </button>
-                    <button 
-                        onClick={this.handleReset} 
-                        className="w-full py-3 bg-white border border-red-200 text-red-600 font-bold rounded-lg hover:bg-red-50 transition"
-                        style={{ padding: '12px', backgroundColor: 'white', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: '8px', cursor: 'pointer' }}
-                    >
-                        ⚠️ 強制清除資料並重設
-                    </button>
+                    {this.state.confirmReset ? (
+                        <div className="p-3 rounded-lg bg-red-50 border border-red-200 text-left space-y-2">
+                            <p className="text-xs font-bold text-red-700 leading-relaxed">
+                                確定要徹底清除所有本地資料嗎？這將刪除 IndexedDB 資料庫、清除快取並重設設定（無法復原）。建議先下載「除錯診斷包」。
+                            </p>
+                            <div className="flex gap-2">
+                                <button
+                                    type="button"
+                                    onClick={this.handleReset}
+                                    className="flex-1 py-2 bg-red-600 text-white text-xs font-bold rounded-lg hover:bg-red-700 transition"
+                                >
+                                    確認徹底清除
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => this.setState({ confirmReset: false })}
+                                    className="flex-1 py-2 bg-white border border-slate-300 text-slate-700 text-xs font-bold rounded-lg hover:bg-slate-50 transition"
+                                >
+                                    取消
+                                </button>
+                            </div>
+                        </div>
+                    ) : (
+                        <button
+                            type="button"
+                            onClick={() => this.setState({ confirmReset: true })}
+                            className="w-full py-3 bg-white border border-red-200 text-red-600 font-bold rounded-lg hover:bg-red-50 transition"
+                            style={{ padding: '12px', backgroundColor: 'white', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: '8px', cursor: 'pointer' }}
+                        >
+                            ⚠️ 強制清除資料並重設
+                        </button>
+                    )}
                 </div>
             </div>
         </div>

@@ -18,6 +18,7 @@ import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus } from '../../services/trips/tripStatusService';
 import { sanitizeSafeHref } from '../../utils/imageSafety';
 import { useI18n } from '../../i18n';
+import { useConfirmDialog } from '../common/ConfirmDialog';
 
 const MOODS = [
     { id: 'amazing', labelKey: 'journey.moodAmazing' },
@@ -76,6 +77,7 @@ export default function JourneyView() {
     );
 
     const defaultDate = studioTrip?.startDate || new Date().toISOString().slice(0, 10);
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const [draft, setDraft] = useState({
         date: defaultDate,
         title: '',
@@ -238,7 +240,11 @@ export default function JourneyView() {
     };
 
     const handleDeleteEntry = async (id) => {
-        if (!confirm('確定要刪除這篇旅途日誌嗎？')) return;
+        const ok = await requestConfirm({
+            message: '確定要刪除這篇旅途日誌嗎？',
+            danger: true,
+        });
+        if (!ok) return;
         await journalRepo.delete(id);
         toast.success('已刪除日誌');
         await loadAllData();
@@ -594,6 +600,7 @@ export default function JourneyView() {
                     })}
                 </div>
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

@@ -31,9 +31,12 @@ export function generateTripGpx(trip, dayPlans = []) {
     dayPlans.forEach((plan, pIdx) => {
         const places = plan.places || [];
         places.forEach((place, plIdx) => {
+            const hasLat = place.lat !== null && place.lat !== undefined && place.lat !== '';
+            const hasLng = place.lng !== null && place.lng !== undefined && place.lng !== '';
+            if (!hasLat || !hasLng) return;
             const lat = Number(place.lat);
             const lng = Number(place.lng);
-            if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+            if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180 || (lat === 0 && lng === 0)) return;
 
             const name = place.name || `Day ${pIdx + 1} - 點位 ${plIdx + 1}`;
             const desc = place.notes || place.address || '';
@@ -83,5 +86,5 @@ export function downloadGpxFile(filename = 'itinerary.gpx', gpxContent = '') {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

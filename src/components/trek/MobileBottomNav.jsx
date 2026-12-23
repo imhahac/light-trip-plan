@@ -4,17 +4,25 @@
  * 5 格快切：⚡ 今日行程 / 🗺️ 地圖 / 🎟️ 票券 / 💰 記帳 / ☰ 更多（整備 / 口袋庫 / 協作）
  */
 
-import React, { useState } from 'react';
-import { CalendarDays, Map, Ticket, Wallet, Menu, Backpack, Bookmark, X } from 'lucide-react';
+import React, { useState, Suspense } from 'react';
+import { CalendarDays, Map, Ticket, Wallet, Menu, Backpack, Bookmark, X, ShieldAlert } from 'lucide-react';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
+import { useAccessibleDialog } from '../common/AccessibleModal';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+const OfflineEmergencyCardModal = lazyWithRetry(() => import('./companion/OfflineEmergencyCardModal'));
 
 export default function MobileBottomNav() {
     const { activeTab, setActiveTab, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
-    const { isSharedView } = useTrek();
+    const { activeTrip, isSharedView } = useTrek();
     const { t } = useI18n();
     const [moreOpen, setMoreOpen] = useState(false);
+    const [sosOpen, setSosOpen] = useState(false);
+    const { dialogProps: moreDialogProps } = useAccessibleDialog({
+        isOpen: moreOpen,
+        onClose: () => setMoreOpen(false),
+    });
 
     const go = (tab) => {
         setActiveTab(tab);
@@ -75,13 +83,15 @@ export default function MobileBottomNav() {
                     onClick={() => setMoreOpen(false)}
                 >
                     <div
+                        {...moreDialogProps}
+                        aria-label={t('mobileNav.moreTitle')}
                         data-testid="mobile-more-drawer"
                         className="absolute bottom-[calc(4.25rem+env(safe-area-inset-bottom,0px))] left-3 right-3 bg-white dark:bg-slate-900 rounded-2xl shadow-2xl border border-slate-200 dark:border-slate-700 p-3 space-y-2 animate-in slide-in-from-bottom-4 duration-150"
                         onClick={(e) => e.stopPropagation()}
                     >
                         <div className="flex items-center justify-between px-1 pb-1 border-b border-slate-100 dark:border-slate-800">
                             <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200">{t('mobileNav.moreTitle')}</span>
-                            <button type="button" onClick={() => setMoreOpen(false)} className="touch-target inline-flex items-center justify-center p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+                            <button type="button" onClick={() => setMoreOpen(false)} aria-label={t('common.close')} className="touch-target inline-flex items-center justify-center p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
@@ -154,9 +164,30 @@ export default function MobileBottomNav() {
                             >
                                 <span>✈️ {t('mobileNav.flightMap')}</span>
                             </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setMoreOpen(false);
+                                    setSosOpen(true);
+                                }}
+                                className="col-span-2 min-h-[44px] flex items-center justify-center gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs font-extrabold text-rose-700 dark:text-rose-200"
+                            >
+                                <ShieldAlert className="w-4 h-4" />
+                                <span>{t('sos.quickBtn')}</span>
+                            </button>
                         </div>
                     </div>
                 </div>
+            )}
+
+            {sosOpen && (
+                <Suspense fallback={null}>
+                    <OfflineEmergencyCardModal
+                        isOpen={sosOpen}
+                        onClose={() => setSosOpen(false)}
+                        activeTrip={activeTrip}
+                    />
+                </Suspense>
             )}
 
             <nav

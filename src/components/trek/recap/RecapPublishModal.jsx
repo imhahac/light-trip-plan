@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { resolveSyncAuthContext } from '../../../services/auth/teamAuthService';
 import { downloadRecapStoryPoster } from '../../../services/export/recapPosterService';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { useAccessibleDialog } from '../../common/AccessibleModal';
 
 export default function RecapPublishModal({
     isOpen,
@@ -31,6 +32,7 @@ export default function RecapPublishModal({
     const [isExportingPoster, setIsExportingPoster] = useState(false);
     const [publishedToken, setPublishedToken] = useState('');
 
+    const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const syncChannel = String(trip?.syncChannel || '').trim();
     const tokenStorageKey = syncChannel ? `ltp_recap_token_${syncChannel}` : '';
 
@@ -85,6 +87,7 @@ export default function RecapPublishModal({
                     allowedMediaIds: selectedMediaIds,
                     showFlightMap,
                     showPlaceTimeline,
+                    replacePrevious: true,
                 }),
             });
             const data = await res.json().catch(() => ({}));
@@ -165,6 +168,8 @@ export default function RecapPublishModal({
             onClick={onClose}
         >
             <div
+                {...dialogProps}
+                aria-label="互動式旅途回顧與 9:16 限動海報"
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100"
                 onClick={(e) => e.stopPropagation()}
             >
@@ -173,7 +178,7 @@ export default function RecapPublishModal({
                         <Sparkles className="w-5 h-5 text-indigo-600" />
                         <span>互動式旅途回顧與 9:16 限動海報</span>
                     </h3>
-                    <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+                    <button type="button" onClick={onClose} aria-label="關閉" className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                         <X className="w-5 h-5" />
                     </button>
                 </div>

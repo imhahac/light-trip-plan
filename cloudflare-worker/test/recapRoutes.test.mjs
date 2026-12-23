@@ -141,4 +141,47 @@ describe("Phase C ⭐4 Recap Whitelist Routes (IDOR / PDF / PII / 410 Revocation
     const afterRevRes = await req(`/api/v1/recap/${created.token}`, { method: "GET" });
     expect(afterRevRes.status).toBe(410);
   });
+
+  it("Wave 4B: extracts parenthesized IATA without NEW/SAN false positives, reads reservations flights, lists links, and revokes previous on replacePrevious", async () => {
+    const db = createSqliteD1Mock();
+    const env = { API_SECRET_TOKEN: "master-secret-token", TRIPS_DB: db };
+    const req = (pathname, opts = {}) =>
+      worker.fetch(
+        new Request(`https://worker.test${pathname}`, {
+          ...opts,
+          headers: { "Content-Type": "application/json", Authorization: "Bearer master-secret-token", ...(opts.headers || {}) },
+        }),
+        env,
+        { waitUntil: () => {} }
+      );
+
+    await req("/api/v1/ingest?channel=ny-recap&mode=replace", {
+      method: "POST",
+      body: JSON.stringify({
+        trip: { title: "NY Trip", startDate: "2026-12-23", endDate: "2026-12-25" },
+        tickets: [{ id: "t1", departRegion: "New York (JFK)", returnRegion: "Los Angeles (LAX)" }],
+        reservations: [{ id: "r1", type: "flight", flightDetails: { from: "San Francisco (SFO)", to: "Tokyo (HND)" } }],
+      }),
+    });
+
+    const c1 = await (await req("/api/v1/trips/ny-recap/recap", {
+      method: "POST",
+      body: JSON.stringify({ title: "NY v1", showFlightMap: true }),
+    })).json();
+    const pub1 = await (await req(`/api/v1/recap/${c1.token}`, { method: "GET" })).json();
+    expect(pub1.recap.flightRoutes).toEqual([
+      { from: "JFK", to: "LAX" },
+      { from: "SFO", to: "HND" },
+    ]);
+
+    const c2 = await (await req("/api/v1/trips/ny-recap/recap", {
+      method: "POST",
+      body: JSON.stringify({ title: "NY v2", replacePrevious: true }),
+    })).json();
+    expect((await req(`/api/v1/recap/${c1.token}`, { method: "GET" })).status).toBe(410);
+    expect((await req(`/api/v1/recap/${c2.token}`, { method: "GET" })).status).toBe(200);
+
+    const listBody = await (await req("/api/v1/trips/ny-recap/recap", { method: "GET" })).json();
+    expect(listBody.links.length).toBe(2);
+  });
 });

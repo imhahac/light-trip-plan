@@ -45,7 +45,7 @@ describe('Booking Import Parsers', () => {
         expect(result.flightDetails.flightNumber).toBe('BR198');
         expect(result.flightDetails.from).toBe('TPE');
         expect(result.flightDetails.to).toBe('NRT');
-        expect(result.flightDetails.departureTime).toBe('2026-12-23 08:50');
+        expect(result.flightDetails.departureTime).toBe('2026-12-23T08:50');
         expect(result.cost).toBe(18500);
         expect(result.currency).toBe('TWD');
         expect(result.notes).toContain('BR197');
@@ -122,7 +122,7 @@ describe('Booking Import Parsers', () => {
         expect(aiResult.title).toBe('JX800 (TPE → NRT)');
         expect(aiResult.confirmationCode).toBe('ABC123');
         expect(aiResult.cost).toBe(19200);
-        expect(aiResult.flightDetails.departureTime).toBe('2026-12-23 08:30');
+        expect(aiResult.flightDetails.departureTime).toBe('2026-12-23T08:30');
         expect(aiResult.notes).toContain('JX801');
     });
 });

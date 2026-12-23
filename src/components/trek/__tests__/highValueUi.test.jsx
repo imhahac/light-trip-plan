@@ -91,6 +91,9 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         const savedArg = expenseRepo.save.mock.calls[0][0];
         expect(savedArg.amount).toBe(1200);
         expect(savedArg.currency).toBe('JPY');
+        expect(savedArg.rateToTripBase).toBe(0.21);
+        expect(savedArg.shares).toEqual({ '我': 252 });
+        expect(['food', 'transport', 'shopping', 'ticket', 'lodging', 'other']).toContain(savedArg.category);
 
         // 驗證延誤順延按鈕 (+30m) 與 SOS 離線緊急小卡按鈕
         const delayBtn = screen.getByRole('button', { name: /\+30\s*分|\+30m/i });

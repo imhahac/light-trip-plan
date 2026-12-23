@@ -38,9 +38,13 @@ import { resolveSyncAuthContext, getStoredTeamUser } from '../../services/auth/t
 import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { parseUnifiedJsonInput, executeUnifiedJsonImport, buildFullJsonExport } from '../../services/import/jsonTripImportService';
 import { tripRepo, withRemoteSyncGuard } from '../../services/db';
+import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
+import { useConfirmDialog } from '../common/ConfirmDialog';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 
 export default function TripSwitcher() {
     const { lang, t } = useI18n();
+    const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const {
         trips,
         activeTrip,
@@ -62,6 +66,10 @@ export default function TripSwitcher() {
 
     const [isDropdownOpen, setIsDropdownOpen] = useState(false);
     const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
+    const { dialogProps: createDialogProps } = useAccessibleDialog({
+        isOpen: isCreateModalOpen,
+        onClose: () => setIsCreateModalOpen(false),
+    });
     const [isArchivedExpanded, setIsArchivedExpanded] = useState(true);
     const dropdownRef = useRef(null);
 
@@ -494,9 +502,13 @@ export default function TripSwitcher() {
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={(e) => {
+                                                    onClick={async (e) => {
                                                         e.stopPropagation();
-                                                        if (confirm(`確定要刪除旅程「${trip.title}」及其所有預訂與日程嗎？此操作無法復原。`)) {
+                                                        const ok = await requestConfirm({
+                                                            message: `確定要刪除旅程「${trip.title}」及其所有預訂與日程嗎？此操作無法復原。`,
+                                                            danger: true,
+                                                        });
+                                                        if (ok) {
                                                             deleteTrip(trip.id);
                                                         }
                                                     }}
@@ -573,9 +585,13 @@ export default function TripSwitcher() {
                                                         </button>
                                                         <button
                                                             type="button"
-                                                            onClick={(e) => {
+                                                            onClick={async (e) => {
                                                                 e.stopPropagation();
-                                                                if (confirm(`確定要刪除旅程「${trip.title}」及其所有預訂與日程嗎？此操作無法復原。`)) {
+                                                                const ok = await requestConfirm({
+                                                                    message: `確定要刪除旅程「${trip.title}」及其所有預訂與日程嗎？此操作無法復原。`,
+                                                                    danger: true,
+                                                                });
+                                                                if (ok) {
                                                                     deleteTrip(trip.id);
                                                                 }
                                                             }}
@@ -660,10 +676,38 @@ export default function TripSwitcher() {
             {/* Create Trip Modal */}
             {isCreateModalOpen && typeof document !== 'undefined' && document.body && createPortal(
                 <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[60] flex items-center justify-center p-4">
-                    <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-900 animate-in fade-in zoom-in-95 duration-150">
-                        <h3 className="text-lg font-extrabold mb-4 flex items-center gap-2">
-                            <Calendar className="w-5 h-5 text-indigo-600" /> 建立新旅程
+                    <div {...createDialogProps} aria-label={t('tripSwitcher.createTitle')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-900 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
+                        <h3 className="text-lg font-extrabold mb-3 flex items-center gap-2">
+                            <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" /> {t('tripSwitcher.createTitle')}
                         </h3>
+                        {/* 從精選範本快速建立 */}
+                        <div className="mb-4 p-2.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-800/70 space-y-2">
+                            <div className="text-[11px] font-extrabold text-indigo-800 dark:text-indigo-200">
+                                ✨ {t('tripSwitcher.starterStripTitle')}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {STARTER_TEMPLATES.map((tpl) => (
+                                    <button
+                                        key={tpl.id}
+                                        type="button"
+                                        onClick={async () => {
+                                            try {
+                                                const res = await createTripFromStarterTemplate(tpl.id);
+                                                await refreshTrips();
+                                                selectTrip(res.trip.id);
+                                                setIsCreateModalOpen(false);
+                                                toast.success(tpl.title);
+                                            } catch (err) {
+                                                toast.error(err?.message || '建立範本失敗');
+                                            }
+                                        }}
+                                        className="px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-slate-700 border border-indigo-200 dark:border-indigo-700 text-[11px] font-bold text-indigo-700 dark:text-indigo-200 transition"
+                                    >
+                                        {tpl.emoji} {tpl.title}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
                         <form onSubmit={handleCreateSubmit} className="space-y-4">
                             <div>
                                 <label className="block text-xs font-bold text-slate-500 mb-1">旅程名稱</label>
@@ -975,6 +1019,7 @@ export default function TripSwitcher() {
                 </div>,
                 document.body
             )}
+            {ConfirmDialogElement}
         </div>
     );
 }

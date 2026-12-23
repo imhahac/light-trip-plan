@@ -135,20 +135,20 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
     };
 
     return (
-        <div className="p-4 rounded-2xl border border-teal-200 bg-teal-50/60 space-y-3">
+        <div className="p-4 rounded-2xl border border-teal-200 dark:border-teal-800/80 bg-teal-50/60 dark:bg-teal-950/35 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 text-teal-800 font-bold text-xs">
-                    <WifiOff className="w-4 h-4 text-teal-600" />
+                <div className="flex items-center gap-2 text-teal-800 dark:text-teal-200 font-bold text-xs">
+                    <WifiOff className="w-4 h-4 text-teal-600 dark:text-teal-400" />
                     <span>{t('offlinePack.title')}</span>
                     {manifest && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 text-teal-700 text-[10px] font-bold">
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-teal-100 dark:bg-teal-900/70 text-teal-700 dark:text-teal-200 text-[10px] font-bold">
                             <CheckCircle2 className="w-3 h-3" />
                             <span>{formatBytesReadable(manifest.totalBytes)}</span>
                         </span>
                     )}
                 </div>
                 {manifest && (
-                    <span className="text-[10px] text-teal-700/80 font-mono">
+                    <span className="text-[10px] text-teal-700/80 dark:text-teal-300/90 font-mono">
                         {t('offlinePack.summaryStats', {
                             media: manifest.mediaCount,
                             cards: manifest.taxiCards?.length || 0,
@@ -156,7 +156,7 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
                     </span>
                 )}
             </div>
-            <p className="text-[11px] text-slate-600 leading-relaxed">
+            <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
                 {t('offlinePack.desc')}
             </p>
             <div className="flex flex-wrap items-center gap-2">
@@ -179,7 +179,7 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
                     <button
                         type="button"
                         onClick={() => setShowTaxiCards((v) => !v)}
-                        className="py-2 px-3 bg-white hover:bg-teal-50 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
+                        className="py-2 px-3 bg-white dark:bg-slate-900 hover:bg-teal-50 dark:hover:bg-teal-950/60 text-teal-800 dark:text-teal-200 border border-teal-200 dark:border-teal-800 rounded-xl text-xs font-bold transition flex items-center gap-1.5"
                     >
                         <Car className="w-3.5 h-3.5" />
                         <span>{t('offlinePack.taxiCardsBtn', { count: manifest.taxiCards.length })}</span>
@@ -190,7 +190,8 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
                         type="button"
                         onClick={handleClear}
                         title={t('offlinePack.clearBtn')}
-                        className="p-2 bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 rounded-xl transition"
+                        aria-label={t('offlinePack.clearBtn')}
+                        className="p-2 bg-white dark:bg-slate-900 hover:bg-rose-50 dark:hover:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-800 rounded-xl transition"
                     >
                         <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -204,7 +205,7 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
                             key={entry.mediaId}
                             type="button"
                             onClick={() => handleOpenCachedMedia(entry)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white border border-teal-200 hover:bg-teal-100/60 text-[11px] font-semibold text-teal-800 transition"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white dark:bg-slate-900 border border-teal-200 dark:border-teal-800 hover:bg-teal-100/60 dark:hover:bg-teal-900/50 text-[11px] font-semibold text-teal-800 dark:text-teal-200 transition"
                         >
                             <FileText className="w-3 h-3" />
                             <span className="truncate max-w-[140px]">{entry.filename}</span>
@@ -214,18 +215,18 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
             )}
 
             {showTaxiCards && manifest?.taxiCards?.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-teal-200/80 max-h-60 overflow-y-auto">
+                <div className="space-y-2 pt-2 border-t border-teal-200/80 dark:border-teal-800/70 max-h-60 overflow-y-auto">
                     {manifest.taxiCards.map((card) => (
-                        <div key={card.id} className="p-3 rounded-xl bg-white border border-teal-200/80 space-y-1">
-                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900">
+                        <div key={card.id} className="p-3 rounded-xl bg-white dark:bg-slate-900 border border-teal-200/80 dark:border-teal-800/70 space-y-1">
+                            <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-900 dark:text-slate-100">
                                 <span>{card.type === 'hotel' ? '🏨' : '📍'}</span>
                                 <span>{card.name}</span>
                             </div>
-                            <div className="text-sm font-bold text-teal-900 select-all leading-snug">
+                            <div className="text-sm font-bold text-teal-900 dark:text-teal-200 select-all leading-snug">
                                 {card.address}
                             </div>
                             {card.extra && (
-                                <div className="text-[11px] text-slate-500 font-mono">{card.extra}</div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">{card.extra}</div>
                             )}
                         </div>
                     ))}

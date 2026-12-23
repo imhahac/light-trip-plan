@@ -78,10 +78,29 @@ async function filterWhitelistedChannelImages(env, channel, candidateIds) {
   return (res?.results || []).map((r) => String(r.id));
 }
 
+const IATA_STOPWORDS = new Set(["NEW", "SAN", "LOS", "THE", "AND", "FOR", "AIR", "INT", "ONE", "WAY", "DAY", "EST", "UTC", "GMT"]);
+
+function safeParseJsonArray(raw) {
+  try {
+    const parsed = JSON.parse(raw || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
 function extractIataCode(raw) {
   const s = String(raw || "").trim().toUpperCase();
-  const m = s.match(/\b([A-Z]{3})\b/);
-  return m ? m[1] : "";
+  if (!s) return "";
+  // 優先擷取括號內機場代碼，如 "New York (JFK)" -> "JFK"
+  const paren = s.match(/\(([A-Z]{3})\)/);
+  if (paren && !IATA_STOPWORDS.has(paren[1])) return paren[1];
+  // 其次掃描單詞邊界 3 碼並排除英文常見詞（如 NEW / SAN / LOS）
+  const matches = s.matchAll(/\b([A-Z]{3})\b/g);
+  for (const m of matches) {
+    if (!IATA_STOPWORDS.has(m[1])) return m[1];
+  }
+  return "";
 }
 
 export async function handleRecapRoutes({ request, env, url, json }) {
@@ -110,15 +129,16 @@ export async function handleRecapRoutes({ request, env, url, json }) {
       return json({ error: "此旅途回顧連結已被擁有者撤銷", revoked: true }, 410);
     }
 
-    const allowedJournalIds = new Set(JSON.parse(link.allowed_journal_ids || "[]"));
-    const requestedMediaIds = safeParseIdList(JSON.parse(link.allowed_media_ids || "[]"));
+    const allowedJournalIds = new Set(safeParseJsonArray(link.allowed_journal_ids));
+    const requestedMediaIds = safeParseIdList(safeParseJsonArray(link.allowed_media_ids), 90);
     // 讀取時再次 SQL 雙重校驗 channel 歸屬與 image/* 類型（A-01）
     const verifiedImageIds = await filterWhitelistedChannelImages(env, link.channel, requestedMediaIds);
     const verifiedImageSet = new Set(verifiedImageIds);
 
     const signedMediaMap = {};
     for (const mid of verifiedImageIds) {
-      const signed = await signMediaUrl(url.origin, mid, env);
+      // 縮短公開回顧圖片 HMAC 效期為 1 小時，降低撤銷後殘留暴露視窗
+      const signed = await signMediaUrl(url.origin, mid, env, 3600);
       if (signed?.signedUrl) {
         signedMediaMap[mid] = signed.signedUrl;
       }
@@ -212,17 +232,29 @@ export async function handleRecapRoutes({ request, env, url, json }) {
 
     // 清洗飛行航線（僅起訖 IATA 代碼供畫弧線，絕不含 PNR／訂位代號／乘客姓名）
     const flightRoutes = [];
-    if (Number(link.show_flight_map) === 1 && Array.isArray(payload.tickets)) {
+    if (Number(link.show_flight_map) === 1) {
       const seenPairs = new Set();
-      for (const tk of payload.tickets) {
-        const from = extractIataCode(tk?.departRegion || tk?.originIata);
-        const to = extractIataCode(tk?.returnRegion || tk?.destIata);
+      const pushPair = (rawFrom, rawTo) => {
+        const from = extractIataCode(rawFrom);
+        const to = extractIataCode(rawTo);
         if (from && to && from !== to) {
           const pairKey = `${from}-${to}`;
           if (!seenPairs.has(pairKey)) {
             seenPairs.add(pairKey);
             flightRoutes.push({ from, to });
           }
+        }
+      };
+      if (Array.isArray(payload.tickets)) {
+        for (const tk of payload.tickets) {
+          pushPair(tk?.departAirport || tk?.originIata || tk?.departRegion, tk?.returnAirport || tk?.destIata || tk?.returnRegion);
+        }
+      }
+      if (Array.isArray(payload.reservations)) {
+        for (const r of payload.reservations) {
+          if (String(r?.type || "").toLowerCase() !== "flight") continue;
+          const fd = r.flightDetails || {};
+          pushPair(fd.from || r.departureAirport, fd.to || r.arrivalAirport);
         }
       }
     }
@@ -247,16 +279,43 @@ export async function handleRecapRoutes({ request, env, url, json }) {
           daysCount: computedDaysCount || 0,
           placesCount: publicPlaces.length,
           journalsCount: publicJournals.length,
-          photosCount: verifiedImageIds.length,
+          photosCount: Object.keys(signedMediaMap).length,
           flightsCount: flightRoutes.length,
         },
       },
     });
   }
 
+  // ── 1.5 GET /api/v1/trips/:channel/recap (列出頻道公開回顧連結) ──────────
+  const listMatch = pathname.match(/^\/api\/v1\/trips\/([^/]+)\/recap$/);
+  if (listMatch && request.method === "GET") {
+    const auth = await authenticateApiRequest(request, env);
+    if (!auth.ok) {
+      if (auth.status === 401) recordAuthFailure(request);
+      return json({ error: auth.error }, auth.status);
+    }
+    const channel = sanitizeChannel(decodeURIComponent(listMatch[1]));
+    const access = await checkTripMemberAccess(env, auth, channel, "admin");
+    if (!access.allowed) {
+      return json({ error: access.error || "僅旅程擁有者或管理員可檢視公開回顧連結" }, access.status || 403);
+    }
+    if (!env?.TRIPS_DB) {
+      return json({ error: "伺服器未啟用 D1 儲存引擎" }, 503);
+    }
+    await ensureRecapTable(env);
+    const res = await env.TRIPS_DB.prepare(
+      "SELECT token, title, show_flight_map, show_place_timeline, revoked, created_at, updated_at FROM trip_recap_links WHERE channel = ? ORDER BY created_at DESC LIMIT 20"
+    ).bind(channel).all();
+    return json({ success: true, channel, links: res?.results || [] });
+  }
+
   // ── 2. POST /api/v1/trips/:channel/recap (建立／更新白名單回顧) ──────────
   const createMatch = pathname.match(/^\/api\/v1\/trips\/([^/]+)\/recap$/);
   if (createMatch && request.method === "POST") {
+    const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `recap-create:${getClientIp(request)}`);
+    if (!rl.allowed) {
+      return json({ error: "請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+    }
     const auth = await authenticateApiRequest(request, env);
     if (!auth.ok) {
       if (auth.status === 401) recordAuthFailure(request);
@@ -290,6 +349,20 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     const nowIso = new Date().toISOString();
     const token = generateRecapToken();
     const ownerUserId = String(auth.userId || auth.keyId || "master");
+
+    // 防止重複發佈孤兒化舊連結：預設檢查單頻道活躍數上限並支援 replacePrevious 自動撤銷舊連結
+    if (body.replacePrevious === true) {
+      await env.TRIPS_DB.prepare(
+        "UPDATE trip_recap_links SET revoked = 1, updated_at = ? WHERE channel = ? AND revoked = 0"
+      ).bind(nowIso, channel).run();
+    } else {
+      const cntRow = await env.TRIPS_DB.prepare(
+        "SELECT COUNT(*) AS cnt FROM trip_recap_links WHERE channel = ? AND revoked = 0"
+      ).bind(channel).first().catch(() => null);
+      if (Number(cntRow?.cnt || 0) >= 10) {
+        return json({ error: "單一行程最多保留 10 個活躍回顧連結，請先撤銷舊連結 (429)" }, 429);
+      }
+    }
 
     await env.TRIPS_DB.prepare(
       `INSERT INTO trip_recap_links
@@ -328,6 +401,10 @@ export async function handleRecapRoutes({ request, env, url, json }) {
   // ── 3. DELETE /api/v1/trips/:channel/recap/:token (即時撤銷) ─────────────
   const revokeMatch = pathname.match(/^\/api\/v1\/trips\/([^/]+)\/recap\/([a-f0-9]{16,96})$/i);
   if (revokeMatch && request.method === "DELETE") {
+    const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `recap-revoke:${getClientIp(request)}`);
+    if (!rl.allowed) {
+      return json({ error: "請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+    }
     const auth = await authenticateApiRequest(request, env);
     if (!auth.ok) {
       if (auth.status === 401) recordAuthFailure(request);

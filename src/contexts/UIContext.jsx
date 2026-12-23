@@ -59,21 +59,22 @@ export function UIProvider({ children }) {
     const fileInputRef = useRef(null);
 
     const activeTab = VALID_TABS.has(storedActiveTab) ? storedActiveTab : 'timeline';
+    const activeTabRef = useRef(activeTab);
+    activeTabRef.current = activeTab;
 
     const setActiveTab = useCallback((nextTabOrUpdater) => {
-        setStoredActiveTab((prev) => {
-            const current = VALID_TABS.has(prev) ? prev : 'timeline';
-            const resolved = typeof nextTabOrUpdater === 'function' ? nextTabOrUpdater(current) : nextTabOrUpdater;
-            const validNext = VALID_TABS.has(resolved) ? resolved : 'timeline';
-            const wsId = WORKSPACE_BY_TAB[validNext];
-            if (wsId) {
-                setWorkspaceTabs((prevWs) => ({
-                    ...(prevWs || {}),
-                    [wsId]: validNext,
-                }));
-            }
-            return validNext;
-        });
+        const current = activeTabRef.current;
+        const resolved = typeof nextTabOrUpdater === 'function' ? nextTabOrUpdater(current) : nextTabOrUpdater;
+        const validNext = VALID_TABS.has(resolved) ? resolved : 'timeline';
+        activeTabRef.current = validNext;
+        setStoredActiveTab(validNext);
+        const wsId = WORKSPACE_BY_TAB[validNext];
+        if (wsId) {
+            setWorkspaceTabs((prevWs) => ({
+                ...(prevWs || {}),
+                [wsId]: validNext,
+            }));
+        }
     }, [setStoredActiveTab, setWorkspaceTabs]);
 
     React.useEffect(() => {

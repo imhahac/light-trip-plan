@@ -76,8 +76,12 @@ export async function replayChannelInbox(kv, channel, { forceCompact = false } =
     }
   }
 
-  // 批次讀取所有 Inbox 事件
-  const rawEvents = await Promise.all(eventKeys.map((k) => kv.get(k)));
+  // 分批讀取所有 Inbox 事件（每批 10 筆，防止超過 Workers 50 subrequest 上限）
+  const rawEvents = [];
+  for (let i = 0; i < eventKeys.length; i += 10) {
+    const chunk = await Promise.all(eventKeys.slice(i, i + 10).map((k) => kv.get(k)));
+    rawEvents.push(...chunk);
+  }
   const events = rawEvents
     .map((raw) => {
       if (!raw) return null;

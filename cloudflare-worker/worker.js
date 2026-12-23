@@ -285,8 +285,12 @@ export default {
         return json({ error: "Too many error reports (429)" }, 429, { "Retry-After": "60" });
       }
       try {
+        const contentLen = Number(request.headers.get("Content-Length") || 0);
+        if (contentLen > 4096) {
+          return json({ error: "Payload Too Large (max 4KB)" }, 413);
+        }
         const raw = await request.text();
-        if (raw.length > 4096) {
+        if (new TextEncoder().encode(raw).length > 4096) {
           return json({ error: "Payload Too Large (max 4KB)" }, 413);
         }
         const body = JSON.parse(raw);

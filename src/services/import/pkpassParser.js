@@ -21,15 +21,66 @@ export async function parsePKPass(file) {
             throw new Error('無效的 pkpass 檔案：未找到 pass.json');
         }
 
-        const passJsonText = await passJsonFile.async('text');
-        if (passJsonText.length > MAX_PASS_JSON_CHARS) {
+        const declaredSize = Number(passJsonFile?._data?.uncompressedSize || 0);
+        if (declaredSize > MAX_PASS_JSON_CHARS) {
             throw new Error('pass.json 解壓後超過安全大小上限（1MB）');
+        }
+        let passJsonText = '';
+        if (typeof passJsonFile.internalStream === 'function') {
+            passJsonText = await new Promise((resolve, reject) => {
+                const chunks = [];
+                let totalBytes = 0;
+                let failed = false;
+                const stream = passJsonFile.internalStream('uint8array');
+                stream.on('data', (chunk) => {
+                    if (failed) return;
+                    const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+                    totalBytes += u8.byteLength;
+                    if (totalBytes > MAX_PASS_JSON_CHARS) {
+                        failed = true;
+                        if (typeof stream.pause === 'function') stream.pause();
+                        reject(new Error('pass.json 解壓後超過安全大小上限（1MB）'));
+                        return;
+                    }
+                    chunks.push(u8);
+                });
+                stream.on('error', (err) => {
+                    if (!failed) {
+                        failed = true;
+                        reject(err);
+                    }
+                });
+                stream.on('end', () => {
+                    if (failed) return;
+                    const merged = new Uint8Array(totalBytes);
+                    let offset = 0;
+                    for (const c of chunks) {
+                        merged.set(c, offset);
+                        offset += c.byteLength;
+                    }
+                    resolve(new TextDecoder('utf-8').decode(merged));
+                });
+                stream.resume();
+            });
+        } else {
+            passJsonText = await passJsonFile.async('text');
+            if (passJsonText.length > MAX_PASS_JSON_CHARS) {
+                throw new Error('pass.json 解壓後超過安全大小上限（1MB）');
+            }
         }
         const pass = JSON.parse(passJsonText);
 
         const orgName = pass.organizationName || pass.logoText || '票券';
         const description = pass.description || '';
-        const barcodeValue = pass.barcode?.message || pass.barcodes?.[0]?.message || '';
+        const barcodeValue = String(pass.barcode?.message || pass.barcodes?.[0]?.message || '');
+        const extractBarcodePnr = (val, fallbackLen = 6) => {
+            if (!val) return '';
+            // IATA BCBP 登機證條碼格式：chars 23..30 為 PNR（前段為乘客姓名 M1LAST/FIRST）
+            if (val.startsWith('M1') && val.length >= 30) {
+                return val.slice(23, 30).trim();
+            }
+            return val.slice(0, fallbackLen).trim();
+        };
 
         // 1. 判斷是否為登機證 (boardingPass)
         if (pass.boardingPass) {
@@ -57,7 +108,7 @@ export async function parsePKPass(file) {
                 success: true,
                 type: resType,
                 title: `${orgName} ${fromField?.value || ''} → ${toField?.value || ''}`,
-                confirmationCode: pnrField?.value || barcodeValue.slice(0, 6) || '',
+                confirmationCode: pnrField?.value || extractBarcodePnr(barcodeValue, 6) || '',
                 travellers: passengerField?.value ? [passengerField.value] : [],
                 flightDetails: resType === 'flight' ? {
                     airline: orgName,
@@ -85,10 +136,10 @@ export async function parsePKPass(file) {
             success: true,
             type: 'activity',
             title: description || orgName,
-            confirmationCode: barcodeValue.slice(0, 8) || '',
+            confirmationCode: extractBarcodePnr(barcodeValue, 8) || '',
             activityDetails: {
                 title: description || orgName,
-                date: pass.relevantDate ? pass.relevantDate.slice(0, 10) : ''
+                date: pass.relevantDate ? String(pass.relevantDate).slice(0, 10) : ''
             }
         };
     } catch (err) {

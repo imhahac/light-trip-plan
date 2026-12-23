@@ -8,7 +8,7 @@
 
 import { logger } from '../../utils/logger';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
-import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from './transitousService';
+import { queryPublicTransitRoute, getGoogleMapsTransitUrl, isValidRouteCoord } from './transitousService';
 
 const OSRM_TIMEOUT_MS = 8000;
 const FALLBACK_SPEED_KMH = {
@@ -87,12 +87,7 @@ export function buildOsrmEndpointUrl(coordString, profile = 'driving') {
  * @returns {Promise<{distanceKm: number, durationMinutes: number, geometry: Object, estimated?: boolean, profile: string}|null>}
  */
 export async function getOSRMRoute(coordinates, profile = 'driving') {
-    const valid = (coordinates || []).filter(
-        (c) => c && c.lat !== null && c.lat !== undefined && c.lat !== '' &&
-               c.lng !== null && c.lng !== undefined && c.lng !== '' &&
-               Number.isFinite(Number(c.lat)) && Number.isFinite(Number(c.lng)) &&
-               !(Math.abs(Number(c.lat)) < 0.0001 && Math.abs(Number(c.lng)) < 0.0001)
-    );
+    const valid = (coordinates || []).filter(isValidRouteCoord);
     if (valid.length < 2) return null;
 
     if (isEffectivelyOffline()) {
@@ -151,9 +146,7 @@ export async function getOSRMRoute(coordinates, profile = 'driving') {
  * @param {Array<{ id: string, lat: number, lng: number, travelModeToNext?: string }>} places
  */
 export async function getMultiLegRoute(places = []) {
-    const valid = places.filter(
-        (p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng)) && !(Number(p.lat) === 0 && Number(p.lng) === 0)
-    );
+    const valid = (Array.isArray(places) ? places : []).filter(isValidRouteCoord);
     if (valid.length < 2) return null;
 
     const legTasks = [];
@@ -241,12 +234,7 @@ export async function getMultiLegRoute(places = []) {
  * 產生 Google Maps 外部路徑規劃 URL (支援多中途點 waypoints)
  */
 export function getGoogleMapsRouteUrl(places) {
-    const valid = (Array.isArray(places) ? places : []).filter(
-        (p) => p && p.lat !== null && p.lat !== undefined && p.lat !== '' &&
-            p.lng !== null && p.lng !== undefined && p.lng !== '' &&
-            Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng)) &&
-            !(Number(p.lat) === 0 && Number(p.lng) === 0)
-    );
+    const valid = (Array.isArray(places) ? places : []).filter(isValidRouteCoord);
     if (valid.length === 0) return 'https://www.google.com/maps';
     if (valid.length === 1) {
         return `https://www.google.com/maps/search/?api=1&query=${valid[0].lat},${valid[0].lng}`;
@@ -273,24 +261,16 @@ export function getGoogleMapsRouteUrl(places) {
  * 產生 CoMaps / Organic Maps 外部連結
  */
 export function getCoMapsRouteUrl(places) {
-    if (!places || places.length === 0) return 'https://comaps.app';
-    const first = places[0];
-    return `https://comaps.app/#map=14/${first.lat}/${first.lng}`;
+    const first = (Array.isArray(places) ? places : []).find(isValidRouteCoord);
+    if (!first) return 'https://comaps.app';
+    return `https://comaps.app/#map=14/${Number(first.lat)}/${Number(first.lng)}`;
 }
 
 /**
- * Transitous 大眾運輸行程查詢 (開放公車/鐵路/捷運)
+ * Transitous 大眾運輸行程查詢 (統一委派至 MOTIS v1 queryPublicTransitRoute)
  */
 export async function getTransitousItinerary(fromCoord, toCoord, departureTime = null) {
-    if (!fromCoord || !toCoord) return null;
-    try {
-        const timeParam = departureTime ? `&time=${encodeURIComponent(departureTime)}` : '';
-        const url = `https://api.transitous.org/routing?from=${fromCoord.lat},${fromCoord.lng}&to=${toCoord.lat},${toCoord.lng}${timeParam}`;
-        const res = await fetch(url);
-        if (!res.ok) return null;
-        return await res.json();
-    } catch (e) {
-        logger.warn('Transitous API unavailable, falling back:', e);
-        return null;
-    }
+    if (!isValidRouteCoord(fromCoord) || !isValidRouteCoord(toCoord)) return null;
+    const res = await queryPublicTransitRoute(fromCoord, toCoord, departureTime);
+    return res?.ok ? res : null;
 }

@@ -541,11 +541,17 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if (auth.role !== "admin") return json({ error: "僅管理員可建立通用邀請碼 (403)" }, 403);
       let body = {};
       try { body = await request.json(); } catch { body = {}; }
-      const code = String(body.code || `LTP-${uuid().replace(/-/g, "").slice(0, 8).toUpperCase()}`).trim().slice(0, 40);
+      const code = String(body.code || `LTP-${uuid().replace(/-/g, "").toUpperCase()}`).trim().slice(0, 40);
       const maxUses = Math.max(1, Math.min(500, Number(body.maxUses) || 10));
-      const expiresAt = body.expiresInDays
-        ? new Date(Date.now() + Number(body.expiresInDays) * 86400000).toISOString()
-        : null;
+      let expiresAt = null;
+      if (body.expiresInDays !== undefined && body.expiresInDays !== null && body.expiresInDays !== "") {
+        const parsedDays = Number(body.expiresInDays);
+        if (!Number.isFinite(parsedDays) || parsedDays <= 0) {
+          return json({ error: "expiresInDays 必須為正數" }, 400);
+        }
+        const clampedDays = Math.min(365, parsedDays);
+        expiresAt = new Date(Date.now() + clampedDays * 86400000).toISOString();
+      }
       const tripChannel = body.tripChannel ? sanitizeChannel(String(body.tripChannel)) : "";
       const tripRole = ["editor", "viewer"].includes(body.tripRole) ? body.tripRole : "editor";
       const nowIso = new Date().toISOString();
@@ -651,11 +657,11 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         let row = null;
         try {
           row = await env.TRIPS_DB.prepare(
-            "SELECT created_by, trip_channel FROM invite_codes WHERE code = ?"
+            "SELECT created_by, trip_channel FROM invite_codes WHERE UPPER(code) = UPPER(?)"
           ).bind(code).first();
         } catch {
           row = await env.TRIPS_DB.prepare(
-            "SELECT created_by FROM invite_codes WHERE code = ?"
+            "SELECT created_by FROM invite_codes WHERE UPPER(code) = UPPER(?)"
           ).bind(code).first();
         }
         if (!row) return json({ error: "找不到該邀請碼 (404)" }, 404);
@@ -668,7 +674,12 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
           return json({ error: "權限不足：僅管理員或該邀請碼建立者／行程擁有者可撤銷 (403)" }, 403);
         }
       }
-      await env.TRIPS_DB.prepare("UPDATE invite_codes SET revoked = 1 WHERE code = ?").bind(code).run();
+      const revokeRes = await env.TRIPS_DB.prepare(
+        "UPDATE invite_codes SET revoked = 1 WHERE UPPER(code) = UPPER(?)"
+      ).bind(code).run();
+      if (Number(revokeRes?.meta?.changes || 0) === 0) {
+        return json({ error: "找不到該邀請碼 (404)" }, 404);
+      }
       return json({ success: true, revokedCode: code });
     }
 
@@ -689,7 +700,22 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
            FROM trip_members tm LEFT JOIN users u ON tm.user_id = u.id
            WHERE tm.trip_id = ?`
         ).bind(channel).all();
-        return json({ success: true, channel, members: rows?.results || [] });
+        // 僅擁有者／管理員可見完整成員 Email，避免 viewer 窺視其他旅伴個資
+        let isPrivileged = auth.role === "admin";
+        if (!isPrivileged && auth.userId) {
+          const adminCheck = await checkTripMemberAccess(env, auth, channel, "admin");
+          isPrivileged = Boolean(adminCheck.allowed);
+        }
+        const safeMembers = (rows?.results || []).map((m) => (
+          isPrivileged || (auth.userId && m.user_id === auth.userId)
+            ? m
+            : { user_id: m.user_id, role: m.role, joined_at: m.joined_at, display_name: m.display_name, avatar_url: m.avatar_url }
+        ));
+        return json({ success: true, channel, members: safeMembers });
+      }
+      const memberRl = await checkNativeRateLimit(env, "AUTH_RATE_LIMITER", `members-mut:${auth.userId || getClientIp(request)}`);
+      if (!memberRl.allowed) {
+        return json({ error: "成員管理請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
@@ -715,10 +741,19 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
           return json({ error: "無法降級行程原始擁有者角色 (400)" }, 400);
         }
       }
+      const prevMember = await env.TRIPS_DB.prepare(
+        "SELECT role FROM trip_members WHERE trip_id = ? AND user_id = ?"
+      ).bind(channel, targetUser.id).first();
+      const roleRank = { viewer: 1, editor: 2, owner: 3 };
+      const isDowngrade = Boolean(prevMember?.role && (roleRank[role] || 0) < (roleRank[prevMember.role] || 0));
       await env.TRIPS_DB.prepare(
         `INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)
          ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`
       ).bind(channel, targetUser.id, role, new Date().toISOString()).run();
+      if (isDowngrade) {
+        await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id);
+        auditLog("trip_member_downgraded", { channel, targetUserId: targetUser.id, from: prevMember.role, to: role });
+      }
       return json({ success: true, channel, member: { userId: targetUser.id, email: targetUser.email, role } });
     }
 
@@ -875,18 +910,21 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       const rotate = body.rotate === true;
       const includeCosts = body.includeCosts === true ? 1 : 0;
       let existingToken = null;
+      let prevIncludeCosts = 0;
+      const curRow = await env.TRIPS_DB.prepare(
+        "SELECT live_share_token, live_share_include_costs FROM trips WHERE id = ?"
+      ).bind(channel).first();
+      prevIncludeCosts = Number(curRow?.live_share_include_costs || 0);
       if (enabled && !rotate) {
-        const curRow = await env.TRIPS_DB.prepare(
-          "SELECT live_share_token FROM trips WHERE id = ?"
-        ).bind(channel).first();
         existingToken = curRow?.live_share_token || null;
       }
       const nextToken = enabled ? (existingToken || `live_${uuid().replace(/-/g, "")}`) : null;
       await env.TRIPS_DB.prepare(
         "UPDATE trips SET live_share_token = ?, live_share_include_costs = ?, updated_at = ? WHERE id = ?"
       ).bind(nextToken, includeCosts, new Date().toISOString(), channel).run();
-      // P1-4：停用或輪換 live_share_token 時，立即通知 TripRoomDO 斷開所有在線 viewer WebSocket
-      if ((!enabled || rotate) && env.TRIP_ROOMS) {
+      // P1-4 + Wave 4B：停用、輪換 token 或關閉費用顯示 (1→0) 時，立即踢除所有在線 viewer WebSocket
+      const revokedCosts = prevIncludeCosts === 1 && includeCosts === 0;
+      if ((!enabled || rotate || revokedCosts) && env.TRIP_ROOMS) {
         try {
           const stub = env.TRIP_ROOMS.get(env.TRIP_ROOMS.idFromName(channel));
           await stub.fetch("https://trip-room.internal/kick-viewers", { method: "POST" });
@@ -910,12 +948,14 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       const channel = sanitizeChannel(decodeURIComponent(liveOpsMatch[1]));
       const liveToken = String(url.searchParams.get("token") || "").trim();
       if (!liveToken || liveToken.length < 16) {
+        recordAuthFailure(request);
         return json({ error: "缺少有效的 Live 觀看金鑰 (401)" }, 401);
       }
       const tripRow = await env.TRIPS_DB.prepare(
         "SELECT id, live_share_token, live_share_include_costs FROM trips WHERE id = ?"
       ).bind(channel).first();
       if (!tripRow?.live_share_token || !timingSafeEqualStr(tripRow.live_share_token, liveToken)) {
+        recordAuthFailure(request);
         return json({ error: "Live 觀看連結無效或已撤銷 (403)" }, 403);
       }
       const sinceRevision = Number(url.searchParams.get("sinceRevision") || 0);
@@ -935,6 +975,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         : readRes.items
             .filter((it) => it.type !== "expenses" && it.type !== "settlementLogs")
             .map((it) => stripProfile({ ...it, data: stripSensitivePricesFromObject(it.data) }));
+      const safeDeletedItems = includeCosts
+        ? readRes.deletedItems
+        : (readRes.deletedItems || []).filter((it) => it.type !== "expenses" && it.type !== "settlementLogs");
       return json({
         success: true,
         channel,
@@ -943,7 +986,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         revision: readRes.revision,
         incremental: readRes.incremental,
         items: safeItems,
-        deletedItems: readRes.deletedItems,
+        deletedItems: safeDeletedItems,
       });
     }
 
@@ -1031,8 +1074,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       };
 
       if (env.TRIPS_DB) {
+        const onlyChannels = auth.role === "user" ? Array.from(userAllowedSet || []) : null;
         if (includeMeta) {
-          const rawItems = await d1ListChannelsWithMeta(env);
+          const rawItems = await d1ListChannelsWithMeta(env, onlyChannels);
           const items = rawItems
             .filter((it) => isChannelAllowed(it.channel))
             .map((it) => ({
@@ -1047,7 +1091,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
             items,
           });
         }
-        const list = (await d1ListChannels(env)).filter(isChannelAllowed);
+        const list = (auth.role === "user"
+          ? Array.from(userAllowedSet || []).sort()
+          : await d1ListChannels(env)).filter(isChannelAllowed);
         return json({ success: true, storageEngine: "d1-hybrid", authRole: auth.role, channels: list });
       }
 

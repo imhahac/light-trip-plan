@@ -320,6 +320,20 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
             `INSERT INTO media_files (id, channel, r2_key, content_type, size_bytes, created_at)
              VALUES (?, ?, ?, ?, ?, ?)`
           ).bind(id, channel, r2Key, contentType, bytes.byteLength, createdAt).run();
+          // 同步累加旅程擁有者（或上傳者）之 storage_used_bytes 配額
+          try {
+            const tripOwner = await env.TRIPS_DB.prepare(
+              "SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?"
+            ).bind(channel, channel).first();
+            const quotaUserId = tripOwner?.owner_id || auth.userId || null;
+            if (quotaUserId && quotaUserId !== "master") {
+              await env.TRIPS_DB.prepare(
+                "UPDATE users SET storage_used_bytes = COALESCE(storage_used_bytes, 0) + ? WHERE id = ?"
+              ).bind(bytes.byteLength, quotaUserId).run();
+            }
+          } catch {
+            // 舊 schema 無 storage_used_bytes 時略過
+          }
         } catch (dbErr) {
           const msg = String(dbErr?.message || "");
           // 若非「表不存在」而是實質寫入失敗，主動刪除 R2 物件防止產生孤兒檔 (TD-08)
@@ -513,7 +527,7 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       let row = null;
       if (env.TRIPS_DB) {
         try {
-          row = await env.TRIPS_DB.prepare("SELECT channel, r2_key FROM media_files WHERE id = ?").bind(mediaId).first();
+          row = await env.TRIPS_DB.prepare("SELECT channel, r2_key, size_bytes FROM media_files WHERE id = ?").bind(mediaId).first();
         } catch {
           row = null;
         }
@@ -527,6 +541,22 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
       await env.TRIP_MEDIA.delete(row.r2_key);
       if (env.TRIPS_DB) {
         await env.TRIPS_DB.prepare("DELETE FROM media_files WHERE id = ?").bind(mediaId).run();
+        const freed = Number(row.size_bytes || 0);
+        if (freed > 0) {
+          try {
+            const tripOwner = await env.TRIPS_DB.prepare(
+              "SELECT owner_id FROM trips WHERE id = ? OR legacy_channel = ?"
+            ).bind(row.channel, row.channel).first();
+            const quotaUserId = tripOwner?.owner_id || auth.userId || null;
+            if (quotaUserId && quotaUserId !== "master") {
+              await env.TRIPS_DB.prepare(
+                "UPDATE users SET storage_used_bytes = MAX(0, COALESCE(storage_used_bytes, 0) - ?) WHERE id = ?"
+              ).bind(freed, quotaUserId).run();
+            }
+          } catch {
+            // 舊 schema 安全略過
+          }
+        }
       }
       auditLog("media_deleted", { id: mediaId, channel: row.channel, keyId: auth.keyId });
       return json({ success: true, deletedId: mediaId });

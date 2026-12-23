@@ -296,38 +296,47 @@ export async function extractTextFromPDF(file) {
         const arrayBuffer = await file.arrayBuffer();
         const pdfjs = await import('pdfjs-dist');
 
-        // 優先使用 Vite 本地打包的 Worker URL，徹底避免跨網域 CDN ES Module Worker 被瀏覽器封鎖
+        // 優先使用 Vite 本地打包的 Worker URL，徹底避免跨網域 CDN ES Module Worker 被瀏覽器/CSP 封鎖
         if (!pdfjs.GlobalWorkerOptions.workerSrc) {
-            try {
-                const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
-                if (workerMod?.default) {
-                    pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
-                }
-            } catch {
-                // 非 Vite 環境（例如單元測試）才回退 CDN
-                pdfjs.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjs.version}/pdf.worker.min.mjs`;
+            const workerMod = await import('pdfjs-dist/build/pdf.worker.min.mjs?url');
+            if (workerMod?.default) {
+                pdfjs.GlobalWorkerOptions.workerSrc = workerMod.default;
+            } else {
+                throw new Error('PDF Worker 模組載入失敗，請重新整理頁面後再試');
             }
         }
 
         const loadingTask = pdfjs.getDocument({ data: arrayBuffer });
         const pdfDoc = await loadingTask.promise;
 
-        const maxPages = Math.min(pdfDoc.numPages, 10);
-        const pages = [];
-        for (let i = 1; i <= maxPages; i++) {
-            const page = await pdfDoc.getPage(i);
-            const textContent = await page.getTextContent();
-            let pageStr = '';
-            for (const item of textContent.items) {
-                const str = item.str || '';
-                pageStr += str + (item.hasEOL ? '\n' : ' ');
+        let fullText = '';
+        let pageCount = 0;
+        try {
+            pageCount = pdfDoc.numPages;
+            const maxPages = Math.min(pageCount, 10);
+            const pages = [];
+            for (let i = 1; i <= maxPages; i++) {
+                const page = await pdfDoc.getPage(i);
+                try {
+                    const textContent = await page.getTextContent();
+                    let pageStr = '';
+                    for (const item of textContent.items) {
+                        const str = item.str || '';
+                        pageStr += str + (item.hasEOL ? '\n' : ' ');
+                    }
+                    pages.push(pageStr.trim());
+                } finally {
+                    if (typeof page.cleanup === 'function') page.cleanup();
+                }
             }
-            pages.push(pageStr.trim());
+            fullText = pages.join('\n\n').trim();
+            logger.info(`Extracted ${fullText.length} characters from PDF (${maxPages}/${pageCount} pages)`);
+        } finally {
+            if (typeof pdfDoc.destroy === 'function') {
+                await pdfDoc.destroy().catch(() => {});
+            }
         }
-
-        const fullText = pages.join('\n\n').trim();
-        logger.info(`Extracted ${fullText.length} characters from PDF (${maxPages}/${pdfDoc.numPages} pages)`);
-        return { ok: true, text: fullText, pageCount: pdfDoc.numPages };
+        return { ok: true, text: fullText, pageCount };
     } catch (err) {
         logger.error('PDF text extraction failed:', err);
         const msg = err?.name === 'PasswordException'
@@ -378,9 +387,13 @@ export function normalizeAiBookingResult(parsed, fallbackFileName = '') {
         const notes = [baseNotes, legNotes].filter(Boolean).join('\n');
 
         const departureDate = parseFlexibleDate(primary.departureDate) || String(primary.departureDate || '').trim();
-        const depTimeStr = [departureDate, primary.departureTime].filter(Boolean).join(' ').trim();
+        const depTimeStr = departureDate && primary.departureTime
+            ? `${departureDate}T${String(primary.departureTime).trim()}`
+            : (departureDate || String(primary.departureTime || '').trim());
         const arrDate = parseFlexibleDate(primary.arrivalDate) || String(primary.arrivalDate || '').trim();
-        const arrTimeStr = [arrDate, primary.arrivalTime].filter(Boolean).join(' ').trim();
+        const arrTimeStr = arrDate && primary.arrivalTime
+            ? `${arrDate}T${String(primary.arrivalTime).trim()}`
+            : (arrDate || String(primary.arrivalTime || '').trim());
 
         const title = isTrain
             ? ([primary.airline || '鐵路票券', routeStr].filter(Boolean).join(' ') || cleanName || '鐵路預訂')
@@ -556,11 +569,13 @@ export function extractReservationFromText(text, fallbackFileName = '') {
     const fromIata = airports[0] || '';
     const toIata = airports[1] || '';
 
-    // 擷取起飛時間 HH:mm
-    const timeMatch = cleanText.match(/(?:Dep(?:arture)?|起飛|出發)[^\n\r0-9]{0,20}(\b[0-2]\d:[0-5]\d\b)/i)
-        || cleanText.match(/\b([0-2]\d:[0-5]\d)\b/);
+    // 擷取起飛時間 HH:mm（嚴格限制 00:00–23:59 並輸出 ISO T 分隔符）
+    const timeMatch = cleanText.match(/(?:Dep(?:arture)?|起飛|出發)[^\n\r0-9]{0,20}(\b(?:[01]\d|2[0-3]):[0-5]\d\b)/i)
+        || cleanText.match(/\b((?:[01]\d|2[0-3]):[0-5]\d)\b/);
     const depDate = allDates[0] || '';
-    const departureTime = [depDate, timeMatch?.[1]].filter(Boolean).join(' ').trim();
+    const departureTime = depDate && timeMatch?.[1]
+        ? `${depDate}T${timeMatch[1]}`
+        : (depDate || timeMatch?.[1] || '');
 
     const extraLegs = flights.slice(1).map((f) => f.flightNumber);
     const notes = extraLegs.length > 0 ? `偵測到其他航段：${extraLegs.join(', ')}` : '';

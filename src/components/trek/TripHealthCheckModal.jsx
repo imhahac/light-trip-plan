@@ -93,28 +93,28 @@ export default function TripHealthCheckModal({
                     ) : (
                         <>
                             {/* Score Summary */}
-                            <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 border border-slate-200">
+                            <div className="flex items-center justify-between p-4 rounded-xl bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700">
                                 <div>
-                                    <div className="text-[11px] font-bold text-slate-500">{t('healthCheck.scoreLabel')}</div>
-                                    <div className="text-2xl font-black text-slate-900 font-mono">
+                                    <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400">{t('healthCheck.scoreLabel')}</div>
+                                    <div className="text-2xl font-black text-slate-900 dark:text-slate-100 font-mono">
                                         {report.score} <span className="text-xs font-bold text-slate-400">/ 100</span>
                                     </div>
                                 </div>
                                 <div className="flex items-center gap-2 text-xs font-bold">
-                                    <span className="px-2.5 py-1 rounded-lg bg-rose-100 text-rose-700">
+                                    <span className="px-2.5 py-1 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200">
                                         🔴 {report.redCount}
                                     </span>
-                                    <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-800">
+                                    <span className="px-2.5 py-1 rounded-lg bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200">
                                         🟡 {report.yellowCount}
                                     </span>
                                 </div>
                             </div>
 
                             {report.issues.length === 0 ? (
-                                <div className="py-8 text-center space-y-2 bg-emerald-50/70 rounded-xl border border-emerald-200">
+                                <div className="py-8 text-center space-y-2 bg-emerald-50/70 dark:bg-emerald-950/40 rounded-xl border border-emerald-200 dark:border-emerald-800/70">
                                     <ShieldCheck className="w-10 h-10 text-emerald-500 mx-auto" />
-                                    <p className="text-sm font-extrabold text-emerald-800">{t('healthCheck.allGoodTitle')}</p>
-                                    <p className="text-xs text-emerald-700">{t('healthCheck.allGoodDesc')}</p>
+                                    <p className="text-sm font-extrabold text-emerald-800 dark:text-emerald-200">{t('healthCheck.allGoodTitle')}</p>
+                                    <p className="text-xs text-emerald-700 dark:text-emerald-300">{t('healthCheck.allGoodDesc')}</p>
                                 </div>
                             ) : (
                                 <div className="space-y-2.5">
@@ -123,19 +123,19 @@ export default function TripHealthCheckModal({
                                             key={issue.id}
                                             className={`p-3 rounded-xl border flex items-start justify-between gap-3 ${
                                                 issue.severity === 'red'
-                                                    ? 'bg-rose-50/70 border-rose-200'
-                                                    : 'bg-amber-50/70 border-amber-200'
+                                                    ? 'bg-rose-50/70 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800/70'
+                                                    : 'bg-amber-50/70 dark:bg-amber-950/50 border-amber-200 dark:border-amber-800/70'
                                             }`}
                                         >
                                             <div className="flex items-start gap-2.5 min-w-0">
                                                 {issue.severity === 'red' ? (
-                                                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                                                    <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                                                 ) : (
-                                                    <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                                    <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                                                 )}
                                                 <div className="min-w-0">
-                                                    <div className="text-xs font-extrabold text-slate-900">{issue.title}</div>
-                                                    <div className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">{issue.detail}</div>
+                                                    <div className="text-xs font-extrabold text-slate-900 dark:text-slate-100">{issue.title}</div>
+                                                    <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-relaxed">{issue.detail}</div>
                                                 </div>
                                             </div>
                                             {issue.fixTarget && onJumpToFix && (
@@ -145,7 +145,7 @@ export default function TripHealthCheckModal({
                                                         onJumpToFix(issue.fixTarget);
                                                         onClose();
                                                     }}
-                                                    className="shrink-0 px-2.5 py-1 rounded-lg bg-white hover:bg-indigo-50 border border-slate-200 text-[11px] font-bold text-indigo-700 flex items-center gap-1 transition"
+                                                    className="shrink-0 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 flex items-center gap-1 transition"
                                                 >
                                                     <span>{t('healthCheck.jumpToFix')}</span>
                                                     <ArrowRight className="w-3 h-3" />

@@ -6,7 +6,7 @@
  * 避免旅客重新逐筆修改數十個項目的繁瑣工作。
  */
 
-import { getDB, STORES, tripRepo, dayPlanRepo, reservationRepo, todoRepo, emitLocalMutation } from '../db';
+import { getDB, STORES, tripRepo, dayPlanRepo, placeItemRepo, reservationRepo, todoRepo, emitLocalMutation } from '../db';
 import { isDateOverlap } from '../reservations/unifiedReservationService';
 
 /**
@@ -30,20 +30,22 @@ export function calculateDayDifference(dateA, dateB) {
  * @returns {string}
  */
 export function shiftDateString(dateStr, dayDiff) {
-    if (!dateStr || dayDiff === 0) return dateStr;
+    if (!dateStr || dayDiff === 0 || typeof dateStr !== 'string') return dateStr;
 
     // 格式 1: 純日期 YYYY-MM-DD
     if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
         const d = new Date(dateStr + 'T00:00:00Z');
+        if (Number.isNaN(d.getTime())) return dateStr;
         d.setUTCDate(d.getUTCDate() + dayDiff);
         return d.toISOString().slice(0, 10);
     }
 
-    // 格式 2: 含時間 ISO (例如 2026-04-01T08:30:00)
-    if (/^\d{4}-\d{2}-\d{2}T/.test(dateStr)) {
+    // 格式 2: 含時間 ISO 或空白分隔 (例如 2026-04-01T08:30:00 或 2026-04-01 08:30)
+    if (/^\d{4}-\d{2}-\d{2}[T ]/.test(dateStr)) {
         const datePart = dateStr.slice(0, 10);
         const timePart = dateStr.slice(10);
         const d = new Date(datePart + 'T00:00:00Z');
+        if (Number.isNaN(d.getTime())) return dateStr;
         d.setUTCDate(d.getUTCDate() + dayDiff);
         return `${d.toISOString().slice(0, 10)}${timePart}`;
     }
@@ -75,6 +77,10 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
 
     // ── 階段一：在記憶體中預先讀取所有資料 ───────────────────────────────────
     const dayPlans = await dayPlanRepo.getByTrip(tripId);
+    const rawPlaceItems = typeof placeItemRepo?.getByTrip === 'function'
+        ? await Promise.resolve(placeItemRepo.getByTrip(tripId)).catch(() => [])
+        : [];
+    const placeItems = Array.isArray(rawPlaceItems) ? rawPlaceItems : [];
     const reservations = await reservationRepo.getByTrip(tripId);
     const todos = await todoRepo.getByTrip(tripId);
 
@@ -92,13 +98,50 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
         updatedAt: Date.now()
     }));
 
+    const shiftedPlaces = placeItems
+        .filter((p) => p && p.sourceDate)
+        .map((p) => ({
+            ...p,
+            sourceDate: shiftDateString(p.sourceDate, dayDiff),
+            updatedAt: Date.now()
+        }));
+
     const shiftedReservations = reservations.map(res => {
         const updated = { ...res, updatedAt: Date.now() };
         if (updated.date) updated.date = shiftDateString(updated.date, dayDiff);
+        if (updated.startDate) updated.startDate = shiftDateString(updated.startDate, dayDiff);
+        if (updated.endDate) updated.endDate = shiftDateString(updated.endDate, dayDiff);
         if (updated.departureTime) updated.departureTime = shiftDateString(updated.departureTime, dayDiff);
         if (updated.arrivalTime) updated.arrivalTime = shiftDateString(updated.arrivalTime, dayDiff);
         if (updated.checkInDate) updated.checkInDate = shiftDateString(updated.checkInDate, dayDiff);
         if (updated.checkOutDate) updated.checkOutDate = shiftDateString(updated.checkOutDate, dayDiff);
+        if (updated.flightDetails && typeof updated.flightDetails === 'object') {
+            updated.flightDetails = {
+                ...updated.flightDetails,
+                ...(updated.flightDetails.departureTime ? { departureTime: shiftDateString(updated.flightDetails.departureTime, dayDiff) } : {}),
+                ...(updated.flightDetails.arrivalTime ? { arrivalTime: shiftDateString(updated.flightDetails.arrivalTime, dayDiff) } : {}),
+            };
+        }
+        if (updated.trainDetails && typeof updated.trainDetails === 'object') {
+            updated.trainDetails = {
+                ...updated.trainDetails,
+                ...(updated.trainDetails.departureTime ? { departureTime: shiftDateString(updated.trainDetails.departureTime, dayDiff) } : {}),
+                ...(updated.trainDetails.arrivalTime ? { arrivalTime: shiftDateString(updated.trainDetails.arrivalTime, dayDiff) } : {}),
+            };
+        }
+        if (updated.accommodationDetails && typeof updated.accommodationDetails === 'object') {
+            updated.accommodationDetails = {
+                ...updated.accommodationDetails,
+                ...(updated.accommodationDetails.checkInDate ? { checkInDate: shiftDateString(updated.accommodationDetails.checkInDate, dayDiff) } : {}),
+                ...(updated.accommodationDetails.checkOutDate ? { checkOutDate: shiftDateString(updated.accommodationDetails.checkOutDate, dayDiff) } : {}),
+            };
+        }
+        if (updated.activityDetails && typeof updated.activityDetails === 'object' && updated.activityDetails.date) {
+            updated.activityDetails = {
+                ...updated.activityDetails,
+                date: shiftDateString(updated.activityDetails.date, dayDiff),
+            };
+        }
 
         if (Array.isArray(updated.segments)) {
             updated.segments = updated.segments.map(seg => ({
@@ -118,10 +161,10 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
 
     // ── 階段三：啟動單一跨 Store 原子交易，瞬間一次性 Commit ──────────────────
     const db = await getDB();
-    const tx = db.transaction(
-        [STORES.TRIPS, STORES.DAY_PLANS, STORES.RESERVATIONS, STORES.TODOS],
-        'readwrite'
-    );
+    const storesToLock = shiftedPlaces.length > 0
+        ? [STORES.TRIPS, STORES.DAY_PLANS, STORES.PLACE_ITEMS, STORES.RESERVATIONS, STORES.TODOS]
+        : [STORES.TRIPS, STORES.DAY_PLANS, STORES.RESERVATIONS, STORES.TODOS];
+    const tx = db.transaction(storesToLock, 'readwrite');
 
     // 1. 寫入 Trip
     await tx.objectStore(STORES.TRIPS).put(shiftedTrip);
@@ -130,6 +173,14 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
     const planStore = tx.objectStore(STORES.DAY_PLANS);
     for (const plan of shiftedPlans) {
         await planStore.put(plan);
+    }
+
+    // 2.5 寫入 PlaceItems（同步平移 sourceDate，避免下次合併覆蓋 dayIndex）
+    if (shiftedPlaces.length > 0) {
+        const placeStore = tx.objectStore(STORES.PLACE_ITEMS);
+        for (const pl of shiftedPlaces) {
+            await placeStore.put(pl);
+        }
     }
 
     // 3. 寫入 Reservations
@@ -151,6 +202,9 @@ export async function shiftTripDates(tripId, newStartDate, externalData = null) 
     emitLocalMutation(STORES.TRIPS, 'upsert', shiftedTrip.id, shiftedTrip);
     for (const plan of shiftedPlans) {
         emitLocalMutation(STORES.DAY_PLANS, 'upsert', plan.id, plan);
+    }
+    for (const pl of shiftedPlaces) {
+        emitLocalMutation(STORES.PLACE_ITEMS, 'upsert', pl.id, pl);
     }
     for (const res of shiftedReservations) {
         emitLocalMutation(STORES.RESERVATIONS, 'upsert', res.id, res);
