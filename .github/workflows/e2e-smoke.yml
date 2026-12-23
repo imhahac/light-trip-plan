@@ -13,11 +13,13 @@ env:
 jobs:
   e2e-smoke:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v6
         with:
-          node-version: 24
+          # Pin Node 22 for E2E to avoid Playwright 1.52.0 + Node 24.16+ CI stream/startup hang
+          node-version: 22
           cache: npm
 
       - name: Install dependencies
@@ -32,13 +34,16 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          sudo npx playwright install-deps chromium
+          sudo ./node_modules/.bin/playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install chromium
+            ./node_modules/.bin/playwright install chromium
           fi
 
       - name: Build production bundle
         run: npm run build
 
       - name: Run Playwright E2E smoke tests
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+        timeout-minutes: 6
+        env:
+          DEBUG: pw:webserver
+        run: ./node_modules/.bin/playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel

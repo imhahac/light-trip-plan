@@ -70,6 +70,7 @@ jobs:
   e2e:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -77,7 +78,8 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 24
+          # Pin Node 22 for E2E to avoid Playwright 1.52.0 + Node 24.16+ CI stream/startup hang
+          node-version: 22
           cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
@@ -92,9 +94,9 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          sudo npx playwright install-deps chromium
+          sudo ./node_modules/.bin/playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install chromium
+            ./node_modules/.bin/playwright install chromium
           fi
 
       - name: Build project for E2E
@@ -103,14 +105,18 @@ jobs:
         run: npm run build
 
       - name: Run Blocking E2E Matrix (Desktop + iPhone 390px + Pixel 412px)
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+        timeout-minutes: 6
+        env:
+          DEBUG: pw:webserver
+        run: ./node_modules/.bin/playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
 
       - name: Run WebKit iPhone E2E Check (Non-Blocking)
         continue-on-error: true
+        timeout-minutes: 4
         run: |
-          sudo npx playwright install-deps webkit
-          npx playwright install webkit
-          npx playwright test --project=webkit-iphone
+          sudo ./node_modules/.bin/playwright install-deps webkit
+          ./node_modules/.bin/playwright install webkit
+          ./node_modules/.bin/playwright test --project=webkit-iphone
 
       - name: Upload Playwright Report on Failure
         if: failure()

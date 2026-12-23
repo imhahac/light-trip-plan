@@ -8,3 +8,5 @@ cloudflare-worker/.dev.vars
 cloudflare-worker/.dev.vars.*
 !cloudflare-worker/.dev.vars.example
 cloudflare-worker/.wrangler/
+playwright-report/
+test-results/

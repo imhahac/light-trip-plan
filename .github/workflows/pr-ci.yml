@@ -44,15 +44,17 @@ jobs:
 
   e2e-blocking:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     needs: verify
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v7
 
-      - name: Setup Node.js 24
+      - name: Setup Node.js 22
         uses: actions/setup-node@v6
         with:
-          node-version: '24'
+          # Pin Node 22 for E2E to avoid Playwright 1.52.0 + Node 24.16+ CI stream/startup hang
+          node-version: '22'
           cache: 'npm'
 
       - name: Install Dependencies
@@ -67,16 +69,19 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          sudo npx playwright install-deps chromium
+          sudo ./node_modules/.bin/playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
-            npx playwright install chromium
+            ./node_modules/.bin/playwright install chromium
           fi
 
       - name: Build Production Bundle
         run: npm run build
 
       - name: Run Blocking Desktop, Mobile 390px & Pixel 412px E2E Suite
-        run: npx playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
+        timeout-minutes: 6
+        env:
+          DEBUG: pw:webserver
+        run: ./node_modules/.bin/playwright test --project=chromium-desktop --project=chromium-mobile-390 --project=chromium-mobile-pixel
 
       - name: Upload Playwright Report on Failure
         if: failure()
