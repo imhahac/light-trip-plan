@@ -8,6 +8,7 @@
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
 import { getStoredTeamJwt, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { searchPlaces } from '../places/placeSearchService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 
 const geocodeCache = new Map();
 
@@ -102,10 +103,11 @@ export async function geocodeExtractedPlaces(rawPlaces = [], { signal, onProgres
             try {
                 const matches = await searchPlaces(query);
                 const first = matches?.[0] || null;
+                const firstCoords = first ? parseValidCoordPair(first.lat, first.lng) : null;
                 hit = first
                     ? {
-                        lat: Number.isFinite(Number(first.lat)) ? Number(first.lat) : null,
-                        lng: Number.isFinite(Number(first.lng)) ? Number(first.lng) : null,
+                        lat: firstCoords ? firstCoords.lat : null,
+                        lng: firstCoords ? firstCoords.lng : null,
                         address: first.address || item.city || '',
                     }
                     : null;

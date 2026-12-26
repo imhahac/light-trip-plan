@@ -4,6 +4,8 @@
  * Computes arrival (ETA), departure (ETD), driving leg minutes, and warns when stops exceed the daily driving window.
  */
 
+import { parseValidCoordPair } from '../../utils/geoUtils';
+
 function haversineDistance(lat1, lng1, lat2, lng2) {
     const toRad = (deg) => (deg * Math.PI) / 180;
     const R = 6371;
@@ -71,14 +73,11 @@ export function computeRoadTripSchedule(places = [], options = {}) {
 
         if (i > 0) {
             const prev = places[i - 1];
-            if (
-                Number.isFinite(Number(prev?.lat)) &&
-                Number.isFinite(Number(prev?.lng)) &&
-                Number.isFinite(Number(stop?.lat)) &&
-                Number.isFinite(Number(stop?.lng))
-            ) {
+            const prevCoords = parseValidCoordPair(prev?.lat, prev?.lng);
+            const stopCoords = parseValidCoordPair(stop?.lat, stop?.lng);
+            if (prevCoords && stopCoords) {
                 // Road detour factor ~1.25x over straight-line Haversine when OSRM leg duration isn't provided
-                legDistanceKm = Number((haversineDistance(Number(prev.lat), Number(prev.lng), Number(stop.lat), Number(stop.lng)) * 1.25).toFixed(1));
+                legDistanceKm = Number((haversineDistance(prevCoords.lat, prevCoords.lng, stopCoords.lat, stopCoords.lng) * 1.25).toFixed(1));
             }
             if (legDurations && Number.isFinite(legDurations[i - 1])) {
                 legDriveMin = Math.max(1, Math.round(legDurations[i - 1]));

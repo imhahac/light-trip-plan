@@ -8,6 +8,7 @@
  */
 
 import React, { useState, useEffect, useCallback } from 'react';
+import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { 
     Plus, 
     UploadCloud, 
@@ -65,6 +66,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
     useEffect(() => {
         loadTrash();
     }, [loadTrash]);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onFabAdd = (e) => {
+            if (e?.detail?.tab === 'reservations') setIsAddModalOpen(true);
+        };
+        window.addEventListener('treklite:mobile-fab-add', onFabAdd);
+        return () => window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
+    }, []);
 
     // 新增表單狀態
     const [formData, setFormData] = useState({
@@ -316,7 +326,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
     return (
         <div className="space-y-4">
             {/* 1. 拖曳/上傳票券自動辨識橫幅 */}
-            <div className="relative border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 hover:bg-indigo-50/80 rounded-2xl p-6 text-center transition-all cursor-pointer">
+            <div className="relative border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 hover:bg-indigo-50/80 rounded-2xl p-3.5 sm:p-6 text-center transition-all cursor-pointer">
                 <input
                     type="file"
                     accept=".pkpass,.pdf,.eml,.html,.txt"
@@ -342,7 +352,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                 <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none max-w-full">
                     <button
                         onClick={() => setSelectedCategory('all')}
-                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                        className={`min-h-[38px] sm:min-h-0 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap shrink-0 ${
                             selectedCategory === 'all'
                                 ? 'bg-slate-900 text-white shadow-sm'
                                 : 'bg-white text-slate-600 hover:bg-slate-100 border border-gray-200'
@@ -356,7 +366,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                             <button
                                 key={typeKey}
                                 onClick={() => setSelectedCategory(typeKey)}
-                                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 whitespace-nowrap ${
+                                className={`min-h-[38px] sm:min-h-0 px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 whitespace-nowrap shrink-0 ${
                                     selectedCategory === typeKey
                                         ? 'bg-indigo-600 text-white shadow-sm'
                                         : 'bg-white text-slate-600 hover:bg-slate-100 border border-gray-200'
@@ -468,6 +478,26 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                                         )}
                                                     </span>
                                                 );
+                                            })()}
+
+                                            {res.accommodationDetails?.address && (() => {
+                                                const addrUrl = getGoogleMapsPlaceUrl({
+                                                    address: res.accommodationDetails.address,
+                                                    name: res.accommodationDetails.name || res.title,
+                                                    lat: res.accommodationDetails.lat ?? res.lat,
+                                                    lng: res.accommodationDetails.lng ?? res.lng,
+                                                });
+                                                return addrUrl ? (
+                                                    <a
+                                                        href={addrUrl}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        className="text-slate-500 hover:text-indigo-600 hover:underline truncate max-w-[260px]"
+                                                        title={t('map.openInGoogleMaps', '在 Google Maps 開啟')}
+                                                    >
+                                                        📍 {res.accommodationDetails.address}
+                                                    </a>
+                                                ) : null;
                                             })()}
 
                                             {res.notes && (

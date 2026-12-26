@@ -129,7 +129,14 @@ ReactDOM.createRoot(document.getElementById('root')).render(
                         </ErrorBoundary>
                     </I18nProvider>
                 </ThemeProvider>
-                <Toaster position="top-right" richColors closeButton duration={4000} />
+                <Toaster
+                    position="top-right"
+                    offset={{ top: 72, right: 16 }}
+                    mobileOffset={{ top: 68, right: 12, left: 12 }}
+                    richColors
+                    closeButton
+                    duration={4000}
+                />
             </GoogleOAuthProvider>
         )}
     </React.StrictMode>,

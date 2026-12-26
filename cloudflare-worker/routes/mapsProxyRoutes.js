@@ -408,6 +408,45 @@ export function convertGoogleOpeningHours(regularOpeningHours) {
   };
 }
 
+function parseStrictCoord(latVal, lngVal) {
+  if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return null;
+  if (typeof latVal === "string" && latVal.trim() === "") return null;
+  if (typeof lngVal === "string" && lngVal.trim() === "") return null;
+  if (typeof latVal === "boolean" || typeof lngVal === "boolean") return null;
+  const lat = Number(latVal);
+  const lng = Number(lngVal);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
+  return { lat, lng };
+}
+
+function buildGoogleTransitWaypoint(point) {
+  if (!point || typeof point !== "object") return null;
+  const coords = parseStrictCoord(point.lat, point.lng);
+  if (coords) {
+    return {
+      waypoint: { location: { latLng: { latitude: coords.lat, longitude: coords.lng } } },
+      cacheTag: `${coords.lat.toFixed(4)},${coords.lng.toFixed(4)}`,
+    };
+  }
+  const pid = String(point.placeId || "").trim().replace(/^places\//, "");
+  if (pid && /^[a-zA-Z0-9_-]{8,128}$/.test(pid)) {
+    return {
+      waypoint: { placeId: pid },
+      cacheTag: `pid:${pid}`,
+    };
+  }
+  const addr = String(point.address || point.name || "").trim().slice(0, 160);
+  if (addr.length >= 2) {
+    return {
+      waypoint: { address: addr },
+      cacheTag: `addr:${addr.toLowerCase().slice(0, 80)}`,
+    };
+  }
+  return null;
+}
+
 function normalizeLanguageCode(raw) {
   const s = String(raw || "").trim();
   if (/^ja/i.test(s)) return "ja";
@@ -514,6 +553,7 @@ function normalizeGoogleTransitRoutes(data) {
     });
   }
 
+  itineraries.sort((a, b) => a.durationMin - b.durationMin);
   return itineraries;
 }
 
@@ -614,9 +654,10 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     }
     const languageCode = normalizeLanguageCode(body.languageCode);
     const maxResultCount = Math.min(8, Math.max(1, Math.floor(Number(body.maxResultCount) || 5)));
-    const lat = Number(body.lat);
-    const lng = Number(body.lng);
-    const hasBias = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+    const biasCoords = parseStrictCoord(body.lat, body.lng);
+    const hasBias = Boolean(biasCoords);
+    const lat = biasCoords?.lat;
+    const lng = biasCoords?.lng;
     const radiusMeters = Math.min(50000, Math.max(500, Math.floor(Number(body.radiusMeters) || 15000)));
 
     const normQ = query.toLowerCase();
@@ -683,9 +724,10 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     const name = String(body.name || "").trim();
     const address = String(body.address || "").trim();
     const languageCode = normalizeLanguageCode(body.languageCode);
-    const lat = Number(body.lat);
-    const lng = Number(body.lng);
-    const hasCoords = Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+    const enrichCoords = parseStrictCoord(body.lat, body.lng);
+    const hasCoords = Boolean(enrichCoords);
+    const lat = enrichCoords?.lat;
+    const lng = enrichCoords?.lng;
 
     if (!googlePlaceId && !name) {
       return json({ error: "請提供 googlePlaceId 或景點名稱 (name)" }, 400);
@@ -785,16 +827,10 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
 
   // ── 3. POST /api/v1/maps/routes/transit (Routes Transit · 月上限 8,000) ──
   if (url.pathname === "/api/v1/maps/routes/transit") {
-    const oLat = Number(body?.origin?.lat);
-    const oLng = Number(body?.origin?.lng);
-    const dLat = Number(body?.destination?.lat);
-    const dLng = Number(body?.destination?.lng);
-    if (
-      !Number.isFinite(oLat) || !Number.isFinite(oLng) ||
-      !Number.isFinite(dLat) || !Number.isFinite(dLng) ||
-      (oLat === 0 && oLng === 0) || (dLat === 0 && dLng === 0)
-    ) {
-      return json({ error: "起點或終點經緯度無效" }, 400);
+    const originWp = buildGoogleTransitWaypoint(body?.origin);
+    const destWp = buildGoogleTransitWaypoint(body?.destination);
+    if (!originWp || !destWp) {
+      return json({ error: "起點或終點缺少有效座標或地址名稱" }, 400);
     }
 
     const languageCode = normalizeLanguageCode(body.languageCode);
@@ -810,7 +846,7 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     const depBucket = validDepartureTime ? validDepartureTime.slice(0, 15) : "now";
     const cacheKey = edgeCache
       ? new Request(
-          `${url.origin}/__edge_cache/gmaps/transit?o=${oLat.toFixed(4)},${oLng.toFixed(4)}&d=${dLat.toFixed(4)},${dLng.toFixed(4)}&t=${encodeURIComponent(depBucket)}&lang=${languageCode}`,
+          `${url.origin}/__edge_cache/gmaps/transit?o=${encodeURIComponent(originWp.cacheTag)}&d=${encodeURIComponent(destWp.cacheTag)}&t=${encodeURIComponent(depBucket)}&lang=${languageCode}`,
           { method: "GET" }
         )
       : null;
@@ -826,8 +862,8 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     }
 
     const upstreamBody = {
-      origin: { location: { latLng: { latitude: oLat, longitude: oLng } } },
-      destination: { location: { latLng: { latitude: dLat, longitude: dLng } } },
+      origin: originWp.waypoint,
+      destination: destWp.waypoint,
       travelMode: "TRANSIT",
       computeAlternativeRoutes: true,
       languageCode,

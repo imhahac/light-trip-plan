@@ -269,8 +269,18 @@ export default function CostManager() {
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onExpenseUpdated = () => { loadCustomExpenses(); };
+        const onFabAdd = (e) => {
+            if (e?.detail?.tab === 'costs') {
+                setEditingExpense(null);
+                setIsAddModalOpen(true);
+            }
+        };
         window.addEventListener('treklite:expense-updated', onExpenseUpdated);
-        return () => window.removeEventListener('treklite:expense-updated', onExpenseUpdated);
+        window.addEventListener('treklite:mobile-fab-add', onFabAdd);
+        return () => {
+            window.removeEventListener('treklite:expense-updated', onExpenseUpdated);
+            window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
+        };
     }, [loadCustomExpenses]);
 
     const { dialogProps: addExpenseDialogProps } = useAccessibleDialog({
@@ -1650,12 +1660,13 @@ export default function CostManager() {
                                     <label className="block text-xs font-bold text-slate-500 mb-1">金額</label>
                                     <input
                                         type="number"
+                                        inputMode="decimal"
                                         step="any"
                                         required
                                         placeholder="0.00"
                                         value={formAmount}
                                         onChange={(e) => setFormAmount(e.target.value)}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm font-mono focus:outline-none focus:border-indigo-500"
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl px-3 py-2.5 text-base sm:text-sm font-mono focus:outline-none focus:border-indigo-500"
                                     />
                                 </div>
                                 <div>

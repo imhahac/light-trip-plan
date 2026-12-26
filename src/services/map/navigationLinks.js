@@ -3,8 +3,42 @@
  * Multi-navigation-app deep links for single places (7 apps) and full-day routes (Google Maps & CoMaps).
  */
 
+import { isValidCoordPair, parseValidCoordPair } from '../../utils/geoUtils';
+import { cleanPlaceQueryText } from './transitousService';
+
 function isValidCoord(lat, lng) {
-    return Number.isFinite(Number(lat)) && Number.isFinite(Number(lng)) && !(Number(lat) === 0 && Number(lng) === 0);
+    return isValidCoordPair(lat, lng);
+}
+
+const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
+
+/**
+ * 產生單一地點的 Google Maps 開啟連結：
+ * 優先順序：安全 googleMapsUri → googlePlaceId → 精準經緯度座標 → 清洗後地址／名稱搜尋
+ * @param {{ name?: string, address?: string, lat?: number|string|null, lng?: number|string|null, googlePlaceId?: string, googleMapsUri?: string }} place
+ * @returns {string | null}
+ */
+export function getGoogleMapsPlaceUrl(place) {
+    if (!place) return null;
+    const rawUri = String(place.googleMapsUri || '').trim();
+    if (rawUri && SAFE_GOOGLE_MAPS_URI_RE.test(rawUri)) {
+        return rawUri;
+    }
+    const coords = parseValidCoordPair(place.lat, place.lng);
+    const placeId = String(place.googlePlaceId || '').trim().replace(/^places\//, '');
+    const queryText = cleanPlaceQueryText(place.address || place.name || '');
+
+    if (placeId && /^[a-zA-Z0-9_-]{8,128}$/.test(placeId)) {
+        const q = coords ? `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}` : (queryText || placeId);
+        return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}&query_place_id=${encodeURIComponent(placeId)}`;
+    }
+    if (coords) {
+        return `https://www.google.com/maps/search/?api=1&query=${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`;
+    }
+    if (queryText) {
+        return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(queryText)}`;
+    }
+    return null;
 }
 
 /**

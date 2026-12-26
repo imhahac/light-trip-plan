@@ -11,7 +11,13 @@ import { placeItemRepo, packingRepo } from '../services/db';
 import { optimizeRouteWith2Opt } from '../services/map/tspService';
 import { getOSRMRoute, getMultiLegRoute } from '../services/map/routeService';
 import { loadTransitCache } from '../services/map/googleMapsProxyService';
-import { queryPublicTransitRoute } from '../services/map/transitousService';
+import {
+    queryPublicTransitRoute,
+    isValidRouteCoord,
+    isCancelledPlace,
+    isNonStopTransportNote,
+    resolvePlannedDepartureIso,
+} from '../services/map/transitousService';
 import { isPackingItemDuplicate } from '../services/weather/outfitAdvisorService';
 import { hasTimeInversion, sortPlacesByTime } from '../utils/placeTimeSort';
 import { recalculateDayTimeline } from '../utils/placeDurationCascade';
@@ -30,6 +36,7 @@ import { logger } from '../utils/logger';
 
 export function useDayTimelineActions({
     activeTrip,
+    tripDays = [],
     selectedDayIndex,
     dayPlacesMap,
     setDayPlacesMap,
@@ -363,30 +370,48 @@ export function useDayTimelineActions({
     };
 
     const handleQueryTransit = async () => {
-        if (activeDayPlaces.length < 2) {
-            toast.info('至少需要 2 個景點才能查詢大眾運輸路線');
+        let skippedCancelledCount = 0;
+        let skippedTransportNotesCount = 0;
+        const routablePlaces = [];
+        for (const p of activeDayPlaces) {
+            if (isCancelledPlace(p)) {
+                skippedCancelledCount += 1;
+                continue;
+            }
+            if (isNonStopTransportNote(p)) {
+                skippedTransportNotesCount += 1;
+                continue;
+            }
+            routablePlaces.push(p);
+        }
+        if (routablePlaces.length < 2) {
+            toast.info('至少需要 2 個有效景點才能查詢大眾運輸路線');
             return;
         }
         setIsQueryingTransit(true);
         try {
-            const maxLegs = Math.min(activeDayPlaces.length - 1, 10);
+            const dayDate = tripDays[selectedDayIndex]?.date || activeTrip?.startDate || null;
+            const maxLegs = Math.min(routablePlaces.length - 1, 10);
             const legPairs = [];
             for (let i = 0; i < maxLegs; i++) {
                 legPairs.push({
                     legIndex: i + 1,
-                    from: activeDayPlaces[i],
-                    to: activeDayPlaces[i + 1],
+                    from: routablePlaces[i],
+                    to: routablePlaces[i + 1],
                 });
             }
             const results = await Promise.all(
                 legPairs.map(async ({ legIndex, from, to }) => {
-                    const res = await queryPublicTransitRoute(from, to);
+                    const departureIso = resolvePlannedDepartureIso(dayDate, from.time, { requireFuture: false });
+                    const res = await queryPublicTransitRoute(from, to, departureIso);
                     return {
                         legIndex,
                         fromName: from.name || `站點 ${legIndex}`,
                         toName: to.name || `站點 ${legIndex + 1}`,
                         fromPlace: from,
                         toPlace: to,
+                        missingCoordsFrom: !isValidRouteCoord(from),
+                        missingCoordsTo: !isValidRouteCoord(to),
                         ...res,
                     };
                 })
@@ -400,7 +425,9 @@ export function useDayTimelineActions({
             });
             setTransitResult({
                 totalLegs: hydratedLegs.length,
-                truncated: activeDayPlaces.length - 1 > maxLegs,
+                truncated: routablePlaces.length - 1 > maxLegs,
+                skippedCancelledCount,
+                skippedTransportNotesCount,
                 legs: hydratedLegs,
             });
             // 將實測大眾運輸耗時同步回寫 legStatsMap 與上方總耗時，避免頂部仍顯示開車 17 分鐘的誤導數據

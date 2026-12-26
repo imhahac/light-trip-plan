@@ -3,7 +3,7 @@
  * U4 模組化拆分：自 DayPlanTimeline.jsx 抽離的單站景點卡片與段間交通連接器
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import {
     GripVertical,
     Compass,
@@ -16,9 +16,12 @@ import {
     ArrowDown,
     Edit2,
     Trash2,
+    MoreHorizontal,
+    X,
 } from 'lucide-react';
-import { getPlaceNavigationLinks } from '../../services/map/navigationLinks';
+import { getPlaceNavigationLinks, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getGoogleMapsTransitUrl } from '../../services/map/transitousService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 import { getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
 import { evaluateOpeningHours } from '../../services/places/openingHoursService';
 import { areDisjointMemberGroups } from '../../utils/memberFilter';
@@ -71,8 +74,13 @@ export default function DayPlaceCard({
     onSetLegMode,
 }) {
     const { t, lang } = useI18n();
+    const [mobileActionOpen, setMobileActionOpen] = useState(false);
+    const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
     const navLinks = getPlaceNavigationLinks(place);
+    const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
+    const validCoords = parseValidCoordPair(place.lat, place.lng);
+    const locationLabel = place.address || (validCoords ? `${validCoords.lat.toFixed(5)}, ${validCoords.lng.toFixed(5)}` : '');
     const legMode = place.travelModeToNext || 'driving';
     const isDisjointNext = Boolean(nextPlace && areDisjointMemberGroups(place, nextPlace));
     const curMin = parseTimeToMinutes(place.time);
@@ -116,9 +124,9 @@ export default function DayPlaceCard({
                 }`}
             >
                 <div className="flex items-start gap-2.5 flex-1 min-w-0">
-                    {/* 拖曳把手 + 景點序號 */}
+                    {/* 拖曳把手 (僅桌面/平板顯示；手機觸控不支援 HTML5 draggable) + 景點序號 */}
                     <div className="flex items-center gap-1 shrink-0 mt-0.5">
-                        <GripVertical className="w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
+                        <GripVertical className="hidden sm:block w-3.5 h-3.5 text-slate-300 dark:text-slate-600" aria-hidden="true" />
                         <div className="w-6 h-6 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center text-xs font-black">
                             {idx + 1}
                         </div>
@@ -131,7 +139,7 @@ export default function DayPlaceCard({
                                 </span>
                             )}
                             {navLinks.length > 0 && (
-                                <div className="relative inline-block">
+                                <div className="hidden sm:inline-block relative">
                                     <button
                                         type="button"
                                         onClick={() => onToggleNavMenu(place.id)}
@@ -264,25 +272,40 @@ export default function DayPlaceCard({
                                 </span>
                             )}
                         </div>
-                        {place.address && (
+                        {locationLabel && (
                             <div className="flex items-center gap-1.5 mt-0.5 min-w-0">
-                                <p className="text-xs text-slate-500 dark:text-slate-400 truncate">📍 {place.address}</p>
+                                {googleMapsPlaceUrl ? (
+                                    <a
+                                        href={googleMapsPlaceUrl}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        onClick={(e) => e.stopPropagation()}
+                                        className="min-h-[36px] sm:min-h-0 inline-flex items-center text-xs text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline truncate transition cursor-pointer"
+                                        title={t('map.openInGoogleMaps', '在 Google Maps 開啟')}
+                                    >
+                                        <span className="truncate">📍 {locationLabel}</span>
+                                    </a>
+                                ) : (
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 truncate">📍 {locationLabel}</p>
+                                )}
                                 <button
                                     type="button"
-                                    onClick={() => copyToClipboard(place.address, '地點地址')}
-                                    className="shrink-0 p-0.5 rounded text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 transition"
-                                    title="複製地址"
+                                    onClick={() => copyToClipboard(locationLabel, place.address ? '地點地址' : '地點座標')}
+                                    className="shrink-0 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:p-0.5 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+                                    title={place.address ? '複製地址' : '複製座標'}
                                 >
-                                    <Copy className="w-3 h-3" />
+                                    <Copy className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                                 </button>
-                                <button
-                                    type="button"
-                                    onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
-                                    className="shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
-                                    title="放大顯示給計程車司機看"
-                                >
-                                    🚕
-                                </button>
+                                {place.address && (
+                                    <button
+                                        type="button"
+                                        onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
+                                        className="hidden sm:inline-flex shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
+                                        title="放大顯示給計程車司機看"
+                                    >
+                                        🚕
+                                    </button>
+                                )}
                             </div>
                         )}
                         {place.notes && (
@@ -325,8 +348,59 @@ export default function DayPlaceCard({
                     </div>
                 </div>
 
-                {/* 景點操作列 */}
-                <div className="flex items-center flex-wrap sm:flex-nowrap justify-between sm:justify-end gap-1.5 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100 dark:border-slate-800/80">
+                {/* 手機版：現場高頻大按鈕列（導航 / 大字卡 / 亮票 / ⋯ 更多操作表，徹底杜絕 28px 誤觸） */}
+                <div className="flex sm:hidden items-center gap-1.5 pt-2 border-t border-slate-100 dark:border-slate-800/80">
+                    {navLinks.length > 0 ? (
+                        <button
+                            type="button"
+                            onClick={() => setMobileNavOpen(true)}
+                            className="flex-1 min-h-[40px] px-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-200 text-xs font-bold flex items-center justify-center gap-1"
+                        >
+                            <Compass className="w-4 h-4" />
+                            <span>{t('map.openInNav', '導航')}</span>
+                        </button>
+                    ) : googleMapsPlaceUrl ? (
+                        <a
+                            href={googleMapsPlaceUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex-1 min-h-[40px] px-2.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-indigo-700 dark:text-indigo-200 text-xs font-bold flex items-center justify-center gap-1"
+                        >
+                            <Compass className="w-4 h-4" />
+                            <span>Google Maps</span>
+                        </a>
+                    ) : null}
+                    {place.address && (
+                        <button
+                            type="button"
+                            onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
+                            className="min-h-[40px] px-3 rounded-xl bg-amber-100/90 dark:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-center gap-1 shrink-0"
+                        >
+                            <span>🚕 大字卡</span>
+                        </button>
+                    )}
+                    {((Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.length : 0) +
+                        (Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.length : 0)) > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => onOpenTicketDrawer?.(place)}
+                            className="min-h-[40px] px-3 rounded-xl bg-emerald-100 dark:bg-emerald-950/70 border border-emerald-300 dark:border-emerald-700 text-emerald-800 dark:text-emerald-200 text-xs font-bold flex items-center justify-center gap-1 shrink-0"
+                        >
+                            <span>🎟️ 亮票</span>
+                        </button>
+                    )}
+                    <button
+                        type="button"
+                        onClick={() => setMobileActionOpen(true)}
+                        aria-label="更多景點操作"
+                        className="ml-auto min-h-[40px] min-w-[44px] inline-flex items-center justify-center rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200 shrink-0"
+                    >
+                        <MoreHorizontal className="w-5 h-5" />
+                    </button>
+                </div>
+
+                {/* 桌面版：景點操作列 */}
+                <div className="hidden sm:flex items-center flex-nowrap justify-end gap-1.5 shrink-0">
                     <button
                         type="button"
                         onClick={() => {
@@ -412,7 +486,7 @@ export default function DayPlaceCard({
                         <button
                             type="button"
                             onClick={() => onToggleLegPicker(place.id)}
-                            className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold transition flex items-center gap-1.5 ${
+                            className={`min-h-[36px] sm:min-h-0 px-3 py-1.5 sm:px-2.5 sm:py-0.5 rounded-full border text-[11px] sm:text-[10px] font-bold transition flex items-center gap-1.5 ${
                                 legMode === 'transit'
                                     ? 'bg-sky-50 dark:bg-sky-950/60 hover:bg-sky-100 border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300'
                                     : 'bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 border-slate-200 dark:border-slate-700 hover:border-indigo-200 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300'
@@ -480,6 +554,144 @@ export default function DayPlaceCard({
                             ))}
                         </div>
                     )}
+                </div>
+            )}
+            {/* 手機版 7 款導航 App Bottom Sheet */}
+            {mobileNavOpen && navLinks.length > 0 && (
+                <div
+                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end"
+                    onClick={() => setMobileNavOpen(false)}
+                >
+                    <div
+                        className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 shadow-2xl border-t border-slate-200 dark:border-slate-700"
+                        style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-1" />
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <span className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">{t('map.openInNav', '開啟導航')}：{place.name}</span>
+                            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2">
+                            {navLinks.map((lnk) => (
+                                <a
+                                    key={lnk.id}
+                                    href={lnk.url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    onClick={() => setMobileNavOpen(false)}
+                                    className="min-h-[46px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-800 dark:text-slate-100 flex items-center justify-center gap-1.5"
+                                >
+                                    <Compass className="w-4 h-4 text-indigo-500" />
+                                    <span>{lnk.label}</span>
+                                </a>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* 手機版單站 Action Sheet（每列 48px 大按鈕，刪除置底隔離杜絕誤觸） */}
+            {mobileActionOpen && (
+                <div
+                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end"
+                    onClick={() => setMobileActionOpen(false)}
+                >
+                    <div
+                        className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 shadow-2xl border-t border-slate-200 dark:border-slate-700 max-h-[82dvh] overflow-y-auto"
+                        style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-1" />
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <span className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">{place.name}</span>
+                            <button type="button" onClick={() => setMobileActionOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500">
+                                <X className="w-4 h-4" />
+                            </button>
+                        </div>
+
+                        <button
+                            type="button"
+                            onClick={() => { setMobileActionOpen(false); onOpenEditPlace(place); }}
+                            className="w-full min-h-[48px] px-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 text-indigo-800 dark:text-indigo-200 text-sm font-bold flex items-center gap-2.5"
+                        >
+                            <Edit2 className="w-4 h-4" />
+                            <span>修改景點與時間</span>
+                        </button>
+
+                        <div className="grid grid-cols-2 gap-2">
+                            <button
+                                type="button"
+                                disabled={idx === 0}
+                                onClick={() => { setMobileActionOpen(false); onMoveOrder(idx, -1); }}
+                                className="min-h-[48px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40"
+                            >
+                                <ArrowUp className="w-4 h-4" />
+                                <span>向上移</span>
+                            </button>
+                            <button
+                                type="button"
+                                disabled={idx === totalPlaces - 1}
+                                onClick={() => { setMobileActionOpen(false); onMoveOrder(idx, 1); }}
+                                className="min-h-[48px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold flex items-center justify-center gap-1.5 disabled:opacity-40"
+                            >
+                                <ArrowDown className="w-4 h-4" />
+                                <span>向下移</span>
+                            </button>
+                        </div>
+
+                        {tripDays.length > 1 && (
+                            <select
+                                value={place.dayIndex ?? selectedDayIndex}
+                                onChange={(e) => { setMobileActionOpen(false); onQuickMoveDay(place, Number(e.target.value)); }}
+                                className="w-full min-h-[48px] px-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-base font-bold text-slate-800 dark:text-slate-100"
+                            >
+                                {tripDays.map((d, dIdx) => {
+                                    const m = getWeekdayMeta(d.date, lang);
+                                    return (
+                                        <option key={d.date} value={dIdx}>
+                                            {t('timeline.moveToDay', { day: d.dayIndex, date: m ? `${m.shortDate} ${m.label}` : d.date.slice(5) })}
+                                        </option>
+                                    );
+                                })}
+                            </select>
+                        )}
+
+                        <button
+                            type="button"
+                            onClick={() => { setMobileActionOpen(false); onToggleLock(place); }}
+                            className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-sm font-bold flex items-center gap-2.5"
+                        >
+                            {place.isLocked ? <Unlock className="w-4 h-4 text-amber-600" /> : <Lock className="w-4 h-4 text-amber-600" />}
+                            <span>{place.isLocked ? '解鎖順序' : '鎖定此位置 (最佳化時不調動)'}</span>
+                        </button>
+
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setMobileActionOpen(false);
+                                if (placeAlts.length === 0) onToggleAddAltForm(place.id);
+                                else onToggleAltsExpand(place.id);
+                            }}
+                            className="w-full min-h-[48px] px-3.5 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 text-sm font-bold flex items-center gap-2.5"
+                        >
+                            <Umbrella className="w-4 h-4 text-sky-600" />
+                            <span>{placeAlts.length > 0 ? `展開/收合 Plan B (${placeAlts.length})` : '新增雨天／臨時備案 (Plan B)'}</span>
+                        </button>
+
+                        <div className="pt-1 border-t border-slate-100 dark:border-slate-800">
+                            <button
+                                type="button"
+                                onClick={() => { setMobileActionOpen(false); onDeletePlace(place.id); }}
+                                className="w-full min-h-[48px] px-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-200 text-sm font-extrabold flex items-center justify-center gap-2"
+                            >
+                                <Trash2 className="w-4 h-4" />
+                                <span>刪除此景點</span>
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
         </>

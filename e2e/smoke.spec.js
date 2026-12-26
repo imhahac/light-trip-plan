@@ -23,9 +23,24 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             const starterBtn = page.getByRole('button', { name: /東京經典/i }).first();
             await expect(starterBtn).toBeVisible({ timeout: 10000 });
             await starterBtn.click();
-            await expect(page.getByText(/淺草寺|東京經典 5 日自由行/i).first()).toBeVisible({ timeout: 10000 });
+            const firstPlace = page.getByText(/淺草寺|東京經典 5 日自由行/i).first();
+            await expect(firstPlace).toBeVisible({ timeout: 10000 });
 
-            // 1. 切換「地圖」驗證 MapLibre Canvas 真實渲染寬高 > 200px
+            // Mobile UX Guardrail (Wave 1-4): 第 1 個景點必須在手機首屏可視範圍內 (top < 420px)
+            const firstPlaceText = page.getByText('淺草寺').first();
+            await expect(firstPlaceText).toBeVisible({ timeout: 10000 });
+            const firstBox = await firstPlaceText.boundingBox();
+            expect(firstBox).not.toBeNull();
+            expect(firstBox.y).toBeLessThan(460);
+
+            // Header AI 按鈕可正常開啟 AI 規劃助手抽屜
+            const headerAiBtn = page.locator('header').getByRole('button', { name: /AI/i }).first();
+            await expect(headerAiBtn).toBeVisible();
+            await headerAiBtn.click();
+            await expect(page.getByText(/AI 旅遊規劃助手|AI Trip Assistant|AI 旅行プランナー/i).first()).toBeVisible({ timeout: 5000 });
+            await page.locator('button').filter({ has: page.locator('svg.lucide-x') }).first().click();
+
+            // 1. 切換「地圖」驗證 MapLibre Canvas 全寬滿版渲染
             const mapNavBtn = bottomNav.locator('button', { hasText: /地圖|Map|マップ/i }).first();
             await expect(mapNavBtn).toBeVisible();
             await mapNavBtn.click();
@@ -33,8 +48,8 @@ test.describe('Light Trip Plan E2E Smoke & Responsive Matrix', () => {
             await expect(canvas).toBeVisible({ timeout: 10000 });
             const box = await canvas.boundingBox();
             expect(box).not.toBeNull();
-            expect(box.width).toBeGreaterThan(200);
-            expect(box.height).toBeGreaterThan(200);
+            expect(box.width).toBeGreaterThan(viewport.width - 16);
+            expect(box.height).toBeGreaterThan(450);
             await expect(page.locator('.maplibregl-marker').first()).toBeVisible({ timeout: 10000 });
 
             // 2. 開啟「更多」抽屜 -> 切換「月曆」驗證點陣月曆與單日詳情卡

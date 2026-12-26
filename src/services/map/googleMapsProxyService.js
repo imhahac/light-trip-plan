@@ -7,6 +7,8 @@
 
 import { resolveSyncAuthContext, fetchWithTeamAuthRetry, getStoredTeamJwt } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
+import { cleanPlaceQueryText } from './transitousService';
 
 const HEALTH_CACHE_TTL_MS = 5 * 60 * 1000;
 let healthCache = { endpoint: '', ts: 0, configured: false };
@@ -94,10 +96,10 @@ export async function searchPlacesWithGoogle({
 } = {}) {
     const q = String(query || '').trim();
     if (q.length < 2) return { places: [], quota: null };
+    const bias = parseValidCoordPair(biasLat, biasLng);
     const data = await postMapsProxy('/api/v1/maps/places/search', {
         query: q,
-        lat: Number.isFinite(Number(biasLat)) ? Number(biasLat) : undefined,
-        lng: Number.isFinite(Number(biasLng)) ? Number(biasLng) : undefined,
+        ...(bias ? { lat: bias.lat, lng: bias.lng } : {}),
         languageCode: lang,
         maxResultCount,
     });
@@ -119,11 +121,11 @@ export async function enrichPlaceWithGoogle({
     address = '',
     lang = 'zh-TW',
 } = {}) {
+    const coords = parseValidCoordPair(lat, lng);
     const data = await postMapsProxy('/api/v1/maps/places/enrich', {
         googlePlaceId: googlePlaceId || undefined,
         name: String(name || '').trim() || undefined,
-        lat: Number.isFinite(Number(lat)) ? Number(lat) : undefined,
-        lng: Number.isFinite(Number(lng)) ? Number(lng) : undefined,
+        ...(coords ? { lat: coords.lat, lng: coords.lng } : {}),
         address: String(address || '').trim() || undefined,
         languageCode: lang,
     });
@@ -138,22 +140,37 @@ export async function enrichPlaceWithGoogle({
 /**
  * 按需呼叫 Google Routes API (Transit) 單段日本／全球大眾運輸轉乘估算（10,000 次/月免費，Worker 月硬上限 8,000）
  */
+function buildEndpointPayload(place) {
+    if (!place) return null;
+    const coords = parseValidCoordPair(place.lat, place.lng);
+    if (coords) {
+        return { lat: coords.lat, lng: coords.lng };
+    }
+    const placeId = String(place.googlePlaceId || '').trim().replace(/^places\//, '');
+    const address = cleanPlaceQueryText(place.address || place.name || '');
+    if (placeId || address) {
+        return {
+            ...(placeId ? { placeId } : {}),
+            ...(address ? { address } : {}),
+        };
+    }
+    return null;
+}
+
 export async function queryGoogleTransitRoute({
     from,
     to,
     departureIso = null,
     lang = 'zh-TW',
 } = {}) {
-    const oLat = Number(from?.lat);
-    const oLng = Number(from?.lng);
-    const dLat = Number(to?.lat);
-    const dLng = Number(to?.lng);
-    if (!Number.isFinite(oLat) || !Number.isFinite(oLng) || !Number.isFinite(dLat) || !Number.isFinite(dLng)) {
-        throw new Error('起點或終點缺少有效座標，無法查詢 Google 轉乘路線');
+    const origin = buildEndpointPayload(from);
+    const destination = buildEndpointPayload(to);
+    if (!origin || !destination) {
+        throw new Error('起點或終點缺少有效座標或地點名稱，無法查詢 Google 轉乘路線');
     }
     const data = await postMapsProxy('/api/v1/maps/routes/transit', {
-        origin: { lat: oLat, lng: oLng },
-        destination: { lat: dLat, lng: dLng },
+        origin,
+        destination,
         ...(departureIso ? { departureTime: departureIso } : {}),
         languageCode: lang,
     });

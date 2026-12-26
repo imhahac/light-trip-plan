@@ -5,7 +5,7 @@
  */
 
 import React, { useState, Suspense } from 'react';
-import { CalendarDays, Map, Ticket, Wallet, Menu, Backpack, Bookmark, X, ShieldAlert } from 'lucide-react';
+import { CalendarDays, Map, Ticket, Wallet, Menu, Backpack, Bookmark, X, ShieldAlert, Plus } from 'lucide-react';
 import { useUIContext } from '../../contexts/UIContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
@@ -189,6 +189,31 @@ export default function MobileBottomNav() {
                     />
                 </Suspense>
             )}
+
+            {/* 情境感知主動作 FAB（黃金拇指區 48px 高，AI 已移至頂部 Header 釋放此處） */}
+            {!isSharedView && !isMobileMapActive && !moreOpen && (() => {
+                let fabConfig = null;
+                if (activeTab === 'planner' || activeTab === 'timeline') {
+                    fabConfig = { tab: 'planner', label: t('timeline.addPlace', '加入景點') };
+                } else if (activeTab === 'costs') {
+                    fabConfig = { tab: 'costs', label: '記一筆支出' };
+                } else if (activeTab === 'reservations') {
+                    fabConfig = { tab: 'reservations', label: t('reservations.addManualBtn', '新增預訂') };
+                } else if (activeTab === 'packing') {
+                    fabConfig = { tab: 'packing', label: '新增項目' };
+                }
+                if (!fabConfig) return null;
+                return (
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('treklite:mobile-fab-add', { detail: { tab: fabConfig.tab } }))}
+                        className="md:hidden fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom,0px))] right-3.5 z-[60] h-12 px-4 rounded-full bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg shadow-indigo-600/35 flex items-center gap-1.5 text-xs font-extrabold active:scale-95 transition"
+                    >
+                        <Plus className="w-4 h-4 stroke-[2.6]" />
+                        <span>{fabConfig.label}</span>
+                    </button>
+                );
+            })()}
 
             <nav
                 aria-label="行動端底部導覽列"

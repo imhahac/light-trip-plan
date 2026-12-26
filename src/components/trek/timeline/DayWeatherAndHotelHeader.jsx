@@ -3,7 +3,7 @@
  * 當日頂部卡片：日期含星期、天氣預報徽章、點擊展開的穿搭建議＋一鍵加入行李面板，以及當晚住宿／換宿日提示條（純 UI 元件）
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { MapPin, Shirt, ChevronUp, ChevronDown, Check, Plus, Copy } from 'lucide-react';
 import { getOutfitAdvice, isPackingItemDuplicate } from '../../../services/weather/outfitAdvisorService';
 import { copyToClipboard } from '../../../utils/clipboard';
@@ -25,9 +25,47 @@ export default function DayWeatherAndHotelHeader({
     onOpenTaxiCard,
     t,
 }) {
+    const [mobileExpanded, setMobileExpanded] = useState(false);
+    const targetHotelHeader = hotelSwitchInfo
+        ? (hotelSwitchInfo.type === 'switch' ? hotelSwitchInfo.checkinHotel : hotelSwitchInfo.hotel)
+        : null;
+
     return (
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-4 border border-gray-200 dark:border-slate-700/80 shadow-sm space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="bg-white dark:bg-slate-900 rounded-xl p-2 sm:p-4 border border-gray-200 dark:border-slate-700/80 shadow-sm space-y-2 sm:space-y-3">
+            {/* 手機精簡單行天氣＋住宿條（預設收合省 90px 首屏空間，點擊展開詳情） */}
+            <button
+                type="button"
+                onClick={() => setMobileExpanded((v) => !v)}
+                className="sm:hidden w-full min-h-[38px] flex items-center justify-between gap-2 text-left"
+                aria-expanded={mobileExpanded}
+            >
+                <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
+                    {currentWeather && (
+                        <span className="shrink-0 flex items-center gap-1 font-mono font-bold text-slate-700 dark:text-slate-200 bg-sky-50 dark:bg-sky-950/50 border border-sky-200/70 dark:border-sky-800/60 px-2 py-1 rounded-lg">
+                            <span>{currentWeather.icon}</span>
+                            <span>{currentWeather.tempMin}°~{currentWeather.tempMax}°</span>
+                            {currentWeather.rainProb >= 30 && (
+                                <span className="text-sky-600 dark:text-sky-400">💧{currentWeather.rainProb}%</span>
+                            )}
+                        </span>
+                    )}
+                    {targetHotelHeader?.title ? (
+                        <span className="truncate text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                            🏨 {targetHotelHeader.title}
+                        </span>
+                    ) : (
+                        <span className="truncate font-bold text-slate-700 dark:text-slate-200">
+                            {t('dayHeader.stopsCount', { count: placesCount })}
+                            {routeStats ? ` · ${routeStats.durationMinutes}m` : ''}
+                        </span>
+                    )}
+                </div>
+                <span className="shrink-0 text-slate-400 flex items-center gap-0.5 text-[10px] font-bold">
+                    {mobileExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                </span>
+            </button>
+
+            <div className={`${mobileExpanded ? 'flex' : 'hidden sm:flex'} flex-wrap items-center justify-between gap-3`}>
                 <div>
                     <h3 className="text-base font-black text-slate-800 dark:text-slate-100 flex items-center gap-2 flex-wrap">
                         <span>{t('dayHeader.dayTitle', { day: activeDayInfo.dayIndex })}</span>
@@ -184,7 +222,7 @@ export default function DayWeatherAndHotelHeader({
                 const hotelAddr = targetHotel?.accommodationDetails?.address || targetHotel?.address || '';
                 const hotelConf = targetHotel?.confirmationCode || targetHotel?.confirmationNo || '';
                 return (
-                    <div className={`rounded-xl px-3 py-2 border flex flex-wrap items-center justify-between gap-2 text-xs ${
+                    <div className={`${mobileExpanded ? 'flex' : 'hidden sm:flex'} rounded-xl px-3 py-2 border flex-wrap items-center justify-between gap-2 text-xs ${
                         hotelSwitchInfo.type === 'switch'
                             ? 'bg-amber-50/90 dark:bg-amber-950/40 border-amber-200 dark:border-amber-800/60 text-amber-900 dark:text-amber-200'
                             : hotelSwitchInfo.type === 'checkout'

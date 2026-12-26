@@ -75,6 +75,23 @@ export default function PackingAndTodoManager() {
     const [newPackingBag, setNewPackingBag] = useState('隨身背包');
     const [newPackingVisibility, setNewPackingVisibility] = useState('all');
     const [newPackingAssignee, setNewPackingAssignee] = useState('全體');
+    const [mobileWeightExpanded, setMobileWeightExpanded] = useState(false);
+    const packingInputRef = useRef(null);
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onFabAdd = (e) => {
+            if (e?.detail?.tab === 'packing') {
+                setActiveSubTab('packing');
+                setTimeout(() => {
+                    packingInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                    packingInputRef.current?.focus?.();
+                }, 60);
+            }
+        };
+        window.addEventListener('treklite:mobile-fab-add', onFabAdd);
+        return () => window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
+    }, []);
 
     // ── 待辦狀態 ──────────────────────────────────────────────────────────
     const [todos, setTodos] = useState([]);
@@ -594,11 +611,13 @@ export default function PackingAndTodoManager() {
 
                     {/* 快速套用範本與分類篩選 */}
                     <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none max-w-full w-full sm:w-auto">
                             <button
                                 onClick={() => setSelectedCategory('all')}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap ${
-                                    selectedCategory === 'all' ? 'bg-slate-900 text-white' : 'bg-white border text-slate-600'
+                                className={`min-h-[38px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 ${
+                                    selectedCategory === 'all'
+                                        ? 'bg-slate-900 dark:bg-indigo-600 text-white'
+                                        : 'bg-white dark:bg-slate-800 border dark:border-slate-700 text-slate-600 dark:text-slate-300'
                                 }`}
                             >
                                 全部
@@ -607,8 +626,10 @@ export default function PackingAndTodoManager() {
                                 <button
                                     key={cat.key}
                                     onClick={() => setSelectedCategory(cat.key)}
-                                    className={`px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap flex items-center gap-1 ${
-                                        selectedCategory === cat.key ? 'bg-indigo-600 text-white' : 'bg-white border text-slate-600'
+                                    className={`min-h-[38px] sm:min-h-0 px-2.5 py-1 rounded-lg text-xs font-bold whitespace-nowrap shrink-0 flex items-center gap-1 ${
+                                        selectedCategory === cat.key
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-white dark:bg-slate-800 border dark:border-slate-700 text-slate-600 dark:text-slate-300'
                                     }`}
                                 >
                                     <span>{cat.emoji}</span>
@@ -618,13 +639,13 @@ export default function PackingAndTodoManager() {
                         </div>
 
                         {/* 範本選擇器 */}
-                        <div className="flex items-center gap-2">
-                            <span className="text-xs text-slate-400 font-bold hidden sm:inline">快速套用範本:</span>
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap max-w-full w-full scrollbar-none">
+                            <span className="text-xs text-slate-400 font-bold shrink-0 whitespace-nowrap">快速套用範本:</span>
                             {PACKING_TEMPLATES.map(tpl => (
                                 <button
                                     key={tpl.id}
                                     onClick={() => handleApplyTemplate(tpl.id)}
-                                    className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-bold transition border border-indigo-100"
+                                    className="px-2.5 py-1 bg-indigo-50 hover:bg-indigo-100 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 rounded-lg text-xs font-bold transition border border-indigo-100 dark:border-indigo-800/70 whitespace-nowrap shrink-0"
                                 >
                                     {tpl.title}
                                 </button>
@@ -633,8 +654,8 @@ export default function PackingAndTodoManager() {
                     </div>
 
                     {/* 權限能見度篩選與標籤 */}
-                    <div className="flex items-center gap-2 text-xs">
-                        <span className="text-slate-400 font-bold">能見度篩選:</span>
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                        <span className="text-slate-400 font-bold whitespace-nowrap">能見度篩選:</span>
                         {[
                             { key: 'all', label: '所有項目' },
                             { key: 'travellers', label: '👥 僅同伴' },
@@ -643,10 +664,10 @@ export default function PackingAndTodoManager() {
                             <button
                                 key={t.key}
                                 onClick={() => setSelectedVisibility(t.key)}
-                                className={`px-2 py-0.5 rounded text-[11px] font-medium transition ${
+                                className={`px-2 py-0.5 rounded text-[11px] font-medium transition whitespace-nowrap ${
                                     selectedVisibility === t.key
-                                        ? 'bg-slate-800 text-white'
-                                        : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                                        ? 'bg-slate-800 dark:bg-indigo-600 text-white'
+                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700'
                                 }`}
                             >
                                 {t.label}
@@ -654,7 +675,7 @@ export default function PackingAndTodoManager() {
                         ))}
                     </div>
 
-                    {/* 分袋重量統計列 ＋ ⭐6.3 行李限重配額分配器 */}
+                    {/* 分袋重量統計列 ＋ ⭐6.3 行李限重配額分配器（手機預設收合為單行進度條，點擊展開編輯） */}
                     {showWeightRollup && packingItems.length > 0 && (() => {
                         const bagTotals = packingItems.reduce((acc, item) => {
                             const bag = item.bagName || '未分袋';
@@ -676,17 +697,28 @@ export default function PackingAndTodoManager() {
                         };
                         return (
                             <div className="space-y-2">
-                                <div className="flex flex-wrap items-center gap-2 text-[11px] bg-indigo-50/60 border border-indigo-100 rounded-xl px-3 py-2">
-                                    <span className="font-extrabold text-indigo-800 flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    onClick={() => setMobileWeightExpanded((v) => !v)}
+                                    className="sm:hidden w-full min-h-[40px] flex items-center justify-between gap-2 rounded-xl px-3 py-2 bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-800/60 text-xs font-bold text-indigo-900 dark:text-indigo-200"
+                                >
+                                    <span className="flex items-center gap-1.5 font-mono">
+                                        <Scale className="w-3.5 h-3.5" />
+                                        <span>託運 {allowance.checkedKg}/{allowance.checkedLimitKg}kg · 手提 {allowance.carryOnKg}/{allowance.carryOnLimitKg}kg</span>
+                                    </span>
+                                    <span className="text-[10px]">{mobileWeightExpanded ? '▲' : '▼'}</span>
+                                </button>
+                                <div className={`${mobileWeightExpanded ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-2 text-[11px] bg-indigo-50/60 dark:bg-indigo-950/30 border border-indigo-100 dark:border-indigo-800/60 rounded-xl px-3 py-2`}>
+                                    <span className="font-extrabold text-indigo-800 dark:text-indigo-300 flex items-center gap-1">
                                         <Scale className="w-3.5 h-3.5" /> 行李袋配重：
                                     </span>
                                     {Object.entries(bagTotals).map(([bag, grams]) => (
-                                        <span key={bag} className="bg-white border border-indigo-200/80 text-slate-700 font-bold px-2 py-0.5 rounded-lg">
+                                        <span key={bag} className="bg-white dark:bg-slate-800 border border-indigo-200/80 dark:border-indigo-800/70 text-slate-700 dark:text-slate-200 font-bold px-2 py-0.5 rounded-lg">
                                             {bag}: {(grams / 1000).toFixed(2)} kg
                                         </span>
                                     ))}
                                 </div>
-                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]">
+                                <div className={`${mobileWeightExpanded ? 'grid' : 'hidden sm:grid'} grid-cols-1 sm:grid-cols-2 gap-2 text-[11px]`}>
                                     <div className={`p-2.5 rounded-xl border space-y-1 ${allowance.checkedOverweight ? 'bg-rose-50 dark:bg-rose-950/45 border-rose-300 dark:border-rose-800' : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700'}`}>
                                         <div className="flex items-center justify-between gap-2">
                                             <span className="font-extrabold text-slate-700 dark:text-slate-200">🧳 託運行李配額</span>
@@ -747,11 +779,12 @@ export default function PackingAndTodoManager() {
                     {/* 新增行李項目輸入行 */}
                     <form onSubmit={handleAddPackingItem} className="bg-white p-3 rounded-xl border border-gray-200 shadow-sm flex flex-wrap gap-2">
                         <input
+                            ref={packingInputRef}
                             type="text"
                             placeholder="輸入行李物品名稱 (例如: 護照、行動電源、防曬乳)"
                             value={newPackingName}
                             onChange={(e) => setNewPackingName(e.target.value)}
-                            className="flex-1 min-w-[160px] border border-gray-300 rounded-lg px-3 py-1.5 text-xs focus:outline-none focus:border-indigo-500"
+                            className="flex-1 min-w-[160px] border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-3 py-2 sm:py-1.5 text-base sm:text-xs focus:outline-none focus:border-indigo-500"
                         />
                         <select
                             value={newPackingCategory}
@@ -825,7 +858,7 @@ export default function PackingAndTodoManager() {
                                 <div
                                     key={item.id}
                                     onClick={() => handleTogglePacked(item)}
-                                    className={`p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
+                                    className={`min-h-[48px] p-3 rounded-xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
                                         item.isPacked
                                             ? 'bg-slate-50 dark:bg-slate-900/60 border-gray-200 dark:border-slate-800 opacity-60'
                                             : 'bg-white dark:bg-slate-900 border-gray-200 dark:border-slate-800 hover:border-indigo-300 dark:hover:border-indigo-700 shadow-sm'

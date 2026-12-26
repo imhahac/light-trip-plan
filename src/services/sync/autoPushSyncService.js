@@ -23,6 +23,7 @@ import {
 } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from './offlineModeService';
 import { enqueueOfflineWrite } from './offlineOutboxService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 
 export const STORE_TO_OP_TYPE = {
     [STORES.TRIPS]: 'trips',
@@ -333,6 +334,8 @@ export function createAutoPushController({
                                 };
                                 if (existingPlace) {
                                     const nextDayIdx = calcNextDayIndex(existingPlace.dayIndex ?? 0);
+                                    const actCoords = parseValidCoordPair(act.lat, act.lng);
+                                    const existingCoords = parseValidCoordPair(existingPlace.lat, existingPlace.lng);
                                     await db.put(STORES.PLACE_ITEMS, {
                                         ...existingPlace,
                                         tripId: boundTripId,
@@ -344,9 +347,12 @@ export function createAutoPushController({
                                         notes: act.notes !== undefined && act.notes !== '' ? act.notes : existingPlace.notes,
                                         address: act.location || act.address || existingPlace.address,
                                         category: act.category || existingPlace.category,
+                                        lat: actCoords ? actCoords.lat : (existingCoords ? existingCoords.lat : null),
+                                        lng: actCoords ? actCoords.lng : (existingCoords ? existingCoords.lng : null),
                                     });
                                 } else if (act.startDate && activeTripRecord?.startDate) {
                                     const dayIndex = calcNextDayIndex(0);
+                                    const actCoords = parseValidCoordPair(act.lat, act.lng);
                                     await db.put(STORES.PLACE_ITEMS, {
                                         id: linkedPlaceId,
                                         tripId: boundTripId,
@@ -358,8 +364,8 @@ export function createAutoPushController({
                                         notes: act.notes || '',
                                         address: act.location || act.address || '',
                                         category: act.category || 'attraction',
-                                        lat: Number.isFinite(Number(act.lat)) ? Number(act.lat) : null,
-                                        lng: Number.isFinite(Number(act.lng)) ? Number(act.lng) : null,
+                                        lat: actCoords ? actCoords.lat : null,
+                                        lng: actCoords ? actCoords.lng : null,
                                         orderIndex: 999,
                                         createdAt: Date.now(),
                                     });

@@ -63,6 +63,7 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { formatDateRangeWithWeekday, getTripCountdown } from '../../utils/dateHelpers';
 import { parseIsoDateUtc, formatIsoDateUtc } from '../../hooks/useTripSchedule';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import {
     ALL_MEMBERS_VALUE,
     normalizeMembers,
@@ -451,7 +452,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                 (rawHotels || []).find((h) => h.id === targetId) ||
                 (typeof hotelOrId === 'object' ? hotelOrId : null);
 
-            if (hotel && Number.isFinite(Number(hotel.lat)) && Number.isFinite(Number(hotel.lng))) {
+            if (hotel && isValidCoordPair(hotel)) {
                 setSelectedPlaces([
                     {
                         id: hotel.id,
@@ -487,12 +488,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             const seenIds = new Set();
 
             (targetTrip.matchedHotels || []).forEach((h) => {
-                if (
-                    h &&
-                    !seenIds.has(h.id) &&
-                    Number.isFinite(Number(h.lat)) &&
-                    Number.isFinite(Number(h.lng))
-                ) {
+                if (h && !seenIds.has(h.id) && isValidCoordPair(h)) {
                     seenIds.add(h.id);
                     points.push({
                         id: h.id,
@@ -522,12 +518,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                     Object.entries(placesByDateMap).forEach(([dateStr, entry]) => {
                         if (dateStr >= minD && dateStr <= maxD) {
                             (entry.places || []).forEach((p) => {
-                                if (
-                                    p &&
-                                    !seenIds.has(p.id) &&
-                                    Number.isFinite(Number(p.lat)) &&
-                                    Number.isFinite(Number(p.lng))
-                                ) {
+                                if (p && !seenIds.has(p.id) && isValidCoordPair(p)) {
                                     seenIds.add(p.id);
                                     points.push(p);
                                 }
@@ -555,9 +546,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     const handleSelectDayPlacesForMap = useCallback(
         (dayPlaces, dateStr) => {
-            const valid = (dayPlaces || []).filter(
-                (p) => Number.isFinite(Number(p.lat)) && Number.isFinite(Number(p.lng))
-            );
+            const valid = (dayPlaces || []).filter((p) => isValidCoordPair(p));
             if (valid.length > 0) {
                 setSelectedPlaces(valid);
                 setRouteGeometry(null);
@@ -816,9 +805,39 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             {/* Desktop & Tablet Split View Grid */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
                 {/* ── Left Column: Master Timeline / Planner (手機無視 viewMode 杜絕白屏死鎖) ── */}
-                <div className={`space-y-3 sm:space-y-4 min-w-0 w-full ${!showPlanner ? 'lg:hidden' : (showMap ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12')} ${mobileActiveView !== 'planner' ? 'hidden lg:block' : 'block'}`}>
-                    {/* Trip Summary Card（手機預設精簡單行省 160px 首屏空間，點擊展開詳情＋底部 Action Sheet） */}
-                    <div className="bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-950 rounded-2xl p-3 sm:p-5 text-white shadow-md relative overflow-hidden">
+                <div className={`space-y-2 sm:space-y-4 min-w-0 w-full ${!showPlanner ? 'lg:hidden' : (showMap ? 'lg:col-span-7 xl:col-span-6' : 'lg:col-span-12')} ${mobileActiveView !== 'planner' ? 'hidden lg:block' : 'block'}`}>
+                    {/* 手機超精簡 1 行旅程摘要列（省 110px 首屏高度；完整深藍卡保留給 sm+ 桌面/平板） */}
+                    <div className="sm:hidden flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] shadow-xs">
+                        <span className="truncate font-semibold text-indigo-100">
+                            {formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang, true)}
+                        </span>
+                        <div className="flex items-center gap-1 shrink-0">
+                            <ShareButton variant="header" />
+                            {!isSharedView && (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsMembersModalOpen(true)}
+                                    className="min-h-[36px] px-2 rounded-lg bg-white/10 text-white text-[11px] font-bold flex items-center gap-1 border border-white/20"
+                                >
+                                    <Users className="w-3.5 h-3.5 text-indigo-300" />
+                                    <span>{officialMembers.length || 1}</span>
+                                </button>
+                            )}
+                            {!isSharedView && (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsMobileActionsOpen(true)}
+                                    className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20"
+                                    title={t('splitPlanner.moreActions')}
+                                >
+                                    <MoreHorizontal className="w-4 h-4" />
+                                </button>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Trip Summary Card（桌面與平板維持完整深藍 Hero 摘要卡） */}
+                    <div className="hidden sm:block bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-950 rounded-2xl p-3 sm:p-5 text-white shadow-md relative overflow-hidden">
                         <div className="relative z-10">
                             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
                                 <div className="flex items-center justify-between gap-2 min-w-0">
@@ -1171,8 +1190,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             : 'block'
                     }`}
                 >
-                    <div className="bg-white rounded-2xl border border-gray-200 shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-11.5rem)] lg:h-[calc(100vh-6rem)]">
-                        <div className="p-2.5 sm:p-3 border-b border-gray-100 flex items-center justify-between gap-2 bg-slate-50/70 text-xs font-bold text-slate-700 shrink-0">
+                    <div className="bg-white rounded-none lg:rounded-2xl border-0 lg:border border-gray-200 shadow-none lg:shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-110px)] lg:h-[calc(100vh-6rem)]">
+                        <div className="hidden lg:flex p-2.5 sm:p-3 border-b border-gray-100 items-center justify-between gap-2 bg-slate-50/70 text-xs font-bold text-slate-700 shrink-0">
                             <span className="flex items-center gap-1.5 min-w-0">
                                 <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
                                 <span className="truncate">互動地圖視窗</span>
@@ -1260,16 +1279,32 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                         </span>
                                                         <span className="text-xs font-extrabold text-slate-800 truncate">{pl.name}</span>
                                                     </div>
-                                                    <a
-                                                        href={navUrl}
-                                                        target="_blank"
-                                                        rel="noopener noreferrer"
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 text-[10px] font-bold flex items-center gap-0.5 shrink-0"
-                                                    >
-                                                        <Navigation className="w-2.5 h-2.5" />
-                                                        <span>導航</span>
-                                                    </a>
+                                                    <div className="flex items-center gap-1 shrink-0">
+                                                        {!isSharedView && pl.id && (
+                                                            <button
+                                                                type="button"
+                                                                onClick={(e) => {
+                                                                    e.stopPropagation();
+                                                                    setMobilePlannerPane('planner');
+                                                                    setExternalEditPlaceId(pl.id);
+                                                                }}
+                                                                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                                                title={t('editPlace.title', '編輯')}
+                                                            >
+                                                                <Edit2 className="w-3.5 h-3.5" />
+                                                            </button>
+                                                        )}
+                                                        <a
+                                                            href={navUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            onClick={(e) => e.stopPropagation()}
+                                                            className="min-h-[34px] px-2.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+                                                        >
+                                                            <Navigation className="w-3 h-3" />
+                                                            <span>導航</span>
+                                                        </a>
+                                                    </div>
                                                 </div>
                                                 <div className="text-[10px] text-slate-500 truncate mt-1">
                                                     {pl.time ? `${pl.time} · ` : ''}{pl.address || '點擊地圖查看位置'}

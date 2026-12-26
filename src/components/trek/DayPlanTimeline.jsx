@@ -37,6 +37,7 @@ import {
     parseFareText,
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
+import { resolvePlannedDepartureIso } from '../../services/map/transitousService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
@@ -226,6 +227,47 @@ export default function DayPlanTimeline({
     const [editOhWeekdayDescriptions, setEditOhWeekdayDescriptions] = useState([]);
     const [editOhRanges, setEditOhRanges] = useState([]);
     const [editOhSource, setEditOhSource] = useState('');
+
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onFabAdd = (e) => {
+            if (e?.detail?.tab === 'planner' && !isSharedView) {
+                setAddPlaceTargetDayIndex(selectedDayIndex);
+                setIsAddModalOpen(true);
+            }
+        };
+        window.addEventListener('treklite:mobile-fab-add', onFabAdd);
+        return () => window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
+    }, [selectedDayIndex, isSharedView]);
+
+    const swipeTouchStartRef = useRef(null);
+    const handleTimelineTouchStart = (e) => {
+        if (tripDays.length <= 1 || !e.touches?.[0]) return;
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.closest?.('.overflow-x-auto')) {
+            swipeTouchStartRef.current = null;
+            return;
+        }
+        swipeTouchStartRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
+    const handleTimelineTouchEnd = (e) => {
+        const start = swipeTouchStartRef.current;
+        swipeTouchStartRef.current = null;
+        if (!start || !e.changedTouches?.[0]) return;
+        const dx = e.changedTouches[0].clientX - start.x;
+        const dy = e.changedTouches[0].clientY - start.y;
+        if (Math.abs(dx) > 72 && Math.abs(dx) > Math.abs(dy) * 1.8) {
+            const nextIdx = dx < 0
+                ? Math.min(tripDays.length - 1, selectedDayIndex + 1)
+                : Math.max(0, selectedDayIndex - 1);
+            if (nextIdx !== selectedDayIndex) {
+                setSelectedDayIndex(nextIdx);
+                setRouteStats(null);
+                setLegStatsMap({});
+                setOpenLegPickerId(null);
+            }
+        }
+    };
 
     useEffect(() => {
         if (isSharedView || (!editingPlace && !transitResult)) return undefined;
@@ -418,15 +460,8 @@ export default function DayPlanTimeline({
         if (!legRes?.fromPlace || !legRes?.toPlace || queryingGoogleLegIndex !== null) return;
         setQueryingGoogleLegIndex(legRes.legIndex);
         try {
-            let departureIso = null;
-            const dayDate = tripDays[selectedDayIndex]?.date;
-            if (dayDate && legRes.fromPlace.time && /^\d{1,2}:\d{2}/.test(String(legRes.fromPlace.time))) {
-                const hhmm = String(legRes.fromPlace.time).slice(0, 5).padStart(5, '0');
-                const cand = new Date(`${dayDate}T${hhmm}:00`);
-                if (!Number.isNaN(cand.getTime()) && cand.getTime() > Date.now() + 60_000) {
-                    departureIso = cand.toISOString();
-                }
-            }
+            const dayDate = tripDays[selectedDayIndex]?.date || activeTrip?.startDate || null;
+            const departureIso = resolvePlannedDepartureIso(dayDate, legRes.fromPlace.time, { requireFuture: true });
             const gRes = await queryGoogleTransitRoute({
                 from: legRes.fromPlace,
                 to: legRes.toPlace,
@@ -1090,6 +1125,7 @@ export default function DayPlanTimeline({
         handleSetLegMode,
     } = useDayTimelineActions({
         activeTrip,
+        tripDays,
         selectedDayIndex,
         dayPlacesMap,
         setDayPlacesMap,
@@ -1437,10 +1473,10 @@ export default function DayPlanTimeline({
     }
 
     return (
-        <div className="space-y-4">
-            {/* ⭐1 旅途進行中自動置頂「隨身模式」快捷條（規劃期亦提供隨身預演按鈕） */}
+        <div className="space-y-2.5 sm:space-y-4">
+            {/* ⭐1 旅途進行中自動置頂「隨身模式」快捷條（手機端收斂至 Sticky 日期條內以省首屏高度） */}
             {!isSharedView && activeTrip && (
-                <div className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                <div className={`hidden sm:flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
                     tripIsOngoing
                         ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-indigo-500 shadow-sm'
                         : 'bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-200 border-indigo-200/70 dark:border-indigo-800/60'
@@ -1485,6 +1521,14 @@ export default function DayPlanTimeline({
                 onDragOverDay={setDragOverDayIdx}
                 onDragLeaveDay={() => setDragOverDayIdx(null)}
                 onDropOnDay={handleDropOnDayTab}
+                onOpenCompanion={!isSharedView && activeTrip ? () => {
+                    if (tripIsOngoing) {
+                        setSelectedDayIndex(resolveTodayDayIndex(tripDays));
+                    }
+                    setIsCompanionMode(true);
+                } : null}
+                companionBtnLabel={tripIsOngoing ? t('companion.enterLiveBtn') : t('companion.enterPreviewBtn')}
+                tripIsOngoing={tripIsOngoing}
             />
 
             {/* 2. 當日頂部卡片：日期含星期、天氣預報、穿搭建議與住宿提示 */}
@@ -1553,6 +1597,7 @@ export default function DayPlanTimeline({
                 queryingGoogleLegIndex={queryingGoogleLegIndex}
                 onQueryGoogleLeg={handleQueryGoogleTransitLeg}
                 onLogFare={handleLogTransitFare}
+                onEditPlace={handleOpenEditPlace}
             />
 
             {/* F2：雨天 Plan B 預覽勾選與批次切換橫幅（U4 抽離為獨立子元件） */}
@@ -1572,8 +1617,12 @@ export default function DayPlanTimeline({
                 onConfirmSwap={handleConfirmBatchRainySwap}
             />
 
-            {/* 4. 景點列表 (依 orderIndex 排序；手機版底部預留空間避免被底部導覽列與 AI 浮動鈕遮擋) */}
-            <div className="space-y-2.5 pb-24 md:pb-4">
+            {/* 4. 景點列表 (依 orderIndex 排序；手機支援左右滑動切換天數，底部預留空間避免被導覽列與 FAB 遮擋) */}
+            <div
+                className="space-y-2.5 pb-24 md:pb-4"
+                onTouchStart={handleTimelineTouchStart}
+                onTouchEnd={handleTimelineTouchEnd}
+            >
                 {activeDayPlaces.length === 0 ? (
                     <div className="bg-white dark:bg-slate-900 rounded-xl p-8 text-center text-slate-400 border border-gray-200 dark:border-slate-700 border-dashed">
                         <MapPin className="w-10 h-10 mx-auto mb-2 text-slate-300 dark:text-slate-600" />

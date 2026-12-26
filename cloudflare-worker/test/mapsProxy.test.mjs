@@ -259,4 +259,48 @@ describe("Cloudflare Worker Google Maps Pay-as-you-go Proxy", () => {
     });
     expect(oh24).toMatchObject({ is24h: true, closedDays: [], source: "google" });
   });
+
+  it("routes transit accepts address waypoints, rejects empty/null/zero endpoints, and sorts fastest-first", async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          routes: [
+            { duration: "5400s", distanceMeters: 42000, legs: [{ steps: [] }] },
+            { duration: "2100s", distanceMeters: 31000, legs: [{ steps: [] }] },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      )
+    );
+    globalThis.fetch = fetchSpy;
+
+    const env = {
+      API_SECRET_TOKEN: MASTER,
+      SHARED_TRIPS: createMockKv(),
+      GOOGLE_MAPS_SERVER_KEY: "AIza-fake-server-key",
+    };
+
+    const badRes = await makeReq("/api/v1/maps/routes/transit", env, {
+      body: {
+        origin: { lat: null, lng: null },
+        destination: { lat: 0, lng: 0 },
+      },
+    });
+    expect(badRes.status).toBe(400);
+
+    const addrRes = await makeReq("/api/v1/maps/routes/transit", env, {
+      body: {
+        origin: { address: "橫濱中華街" },
+        destination: { address: "熱海駅" },
+        languageCode: "zh-TW",
+      },
+    });
+    expect(addrRes.status).toBe(200);
+    const addrData = await addrRes.json();
+    expect(addrData.ok).toBe(true);
+    expect(addrData.itineraries.map((i) => i.durationMin)).toEqual([35, 90]);
+    const sentBody = JSON.parse(fetchSpy.mock.calls[0][1].body);
+    expect(sentBody.origin).toEqual({ address: "橫濱中華街" });
+    expect(sentBody.destination).toEqual({ address: "熱海駅" });
+  });
 });

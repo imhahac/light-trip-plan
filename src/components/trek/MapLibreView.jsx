@@ -17,6 +17,7 @@ import { collectionRepo } from '../../services/db';
 import { buildGradedTrackGeoJson } from '../../services/import/geoImportService';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
 import { classifyMapPlaces, applyOverlapMicroOffsets } from '../../utils/mapMarkerLayout';
+import { isValidCoordPair } from '../../utils/geoUtils';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
 
@@ -151,6 +152,7 @@ export default function MapLibreView({
     defaultZoom = 12
 }) {
     const { t } = useI18n();
+    const [showMobileMapFilters, setShowMobileMapFilters] = useState(false);
     const mapContainerRef = useRef(null);
     const mapRef = useRef(null);
     const markersRef = useRef([]);
@@ -501,7 +503,7 @@ export default function MapLibreView({
         poiMarkersRef.current = [];
 
         pois.forEach((poi) => {
-            if (!Number.isFinite(Number(poi.lat)) || !Number.isFinite(Number(poi.lng))) return;
+            if (!isValidCoordPair(poi)) return;
             const el = document.createElement('div');
             el.className = 'cursor-pointer select-none';
             const catMeta = {
@@ -695,7 +697,7 @@ export default function MapLibreView({
 
     const handleSelectSearchPlace = (place) => {
         const map = mapRef.current;
-        if (!map || !Number.isFinite(Number(place?.lat)) || !Number.isFinite(Number(place?.lng))) return;
+        if (!map || !isValidCoordPair(place)) return;
         const lng = Number(place.lng);
         const lat = Number(place.lat);
         clearSearchMarker();
@@ -730,9 +732,9 @@ export default function MapLibreView({
             {/* MapLibre DOM 容器 */}
             <div ref={mapContainerRef} className="w-full h-full absolute inset-0" />
 
-            {/* 視角與 POI 探索浮動工具列 */}
+            {/* 視角與 POI 探索浮動工具列（手機預設折疊 12 顆篩選鈕為單一圖層圓鈕，最大化地圖可視面積） */}
             <div className="absolute top-3 left-3 right-12 z-10 flex flex-col gap-2 pointer-events-none">
-                <div className="pointer-events-auto max-w-xs">
+                <div className="pointer-events-auto flex items-center gap-1.5 max-w-md w-full">
                     <MapPlaceSearchBox
                         onSelectPlace={handleSelectSearchPlace}
                         onClear={clearSearchMarker}
@@ -755,10 +757,23 @@ export default function MapLibreView({
                             const c = mapRef.current?.getCenter?.();
                             return c ? { lat: c.lat, lng: c.lng } : null;
                         })()}
-                        className="w-full"
+                        className="flex-1 min-w-0"
                     />
+                    <button
+                        type="button"
+                        onClick={() => setShowMobileMapFilters((v) => !v)}
+                        aria-expanded={showMobileMapFilters}
+                        aria-label="圖層與周邊探索"
+                        className={`md:hidden shrink-0 min-h-[40px] px-2.5 rounded-xl text-xs font-bold shadow-md backdrop-blur-md border flex items-center gap-1 transition ${
+                            showMobileMapFilters || poiCategory
+                                ? 'bg-indigo-600 text-white border-indigo-500'
+                                : 'bg-white/95 text-slate-700 border-gray-200'
+                        }`}
+                    >
+                        <Layers className="w-4 h-4" />
+                    </button>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
+                <div className={`${showMobileMapFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-1.5 pointer-events-auto bg-white/85 md:bg-transparent p-2 md:p-0 rounded-xl md:rounded-none shadow-lg md:shadow-none backdrop-blur-md md:backdrop-blur-none border border-slate-200/80 md:border-0`}>
                 <button
                     onClick={() => handleTogglePOI('sights')}
                     className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
@@ -896,7 +911,7 @@ export default function MapLibreView({
 
             {/* 地圖標記狀態、缺座標預警與跨區縮放提示膠囊 */}
             {places.length > 0 && pois.length === 0 && (
-                <div className="absolute bottom-3 left-3 z-10 flex flex-col items-start gap-1.5 max-w-[calc(100%-5rem)]">
+                <div className="absolute bottom-24 lg:bottom-3 left-3 z-10 flex flex-col items-start gap-1.5 max-w-[calc(100%-5rem)]">
                     {showMissingCoords && missingCoordPlaces.length > 0 && (
                         <div className="bg-white/95 dark:bg-slate-900/95 border border-amber-300 dark:border-amber-700 rounded-xl shadow-xl p-2.5 text-[11px] space-y-1 max-w-xs backdrop-blur-md">
                             <div className="font-extrabold text-amber-800 dark:text-amber-200 flex items-center justify-between gap-2">
@@ -948,7 +963,7 @@ export default function MapLibreView({
 
             {/* POI 結果小計提示 */}
             {pois.length > 0 && (
-                <div className="absolute bottom-3 left-3 z-10 bg-slate-900/90 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg shadow-lg backdrop-blur-md flex items-center gap-2">
+                <div className="absolute bottom-24 lg:bottom-3 left-3 z-10 bg-slate-900/90 text-white text-[11px] font-semibold px-3 py-1.5 rounded-lg shadow-lg backdrop-blur-md flex items-center gap-2">
                     <span>已探索到 {pois.length} 個周邊點位（點擊圖標可加入當日行程）</span>
                     <button onClick={() => { setPois([]); setPoiCategory(null); }} className="text-slate-400 hover:text-white">&times;</button>
                 </div>

@@ -43,6 +43,41 @@ export const AIRPORT_COORDINATES = {
 };
 
 /**
+ * 嚴格驗證並解析一組經緯度（拒絕 null / undefined / 空字串 / 非數字 / 越界 / (0, 0) Null Island）
+ * 注意：JS 中 Number(null) === 0、Number('') === 0，呼叫端必須優先使用此函式而非 Number.isFinite(Number(x))。
+ * @param {unknown} latVal
+ * @param {unknown} lngVal
+ * @returns {{ lat: number, lng: number } | null}
+ */
+export function parseValidCoordPair(latVal, lngVal) {
+    if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) {
+        return null;
+    }
+    if (typeof latVal === 'string' && latVal.trim() === '') return null;
+    if (typeof lngVal === 'string' && lngVal.trim() === '') return null;
+    if (typeof latVal === 'boolean' || typeof lngVal === 'boolean') return null;
+    const lat = Number(latVal);
+    const lng = Number(lngVal);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+    if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
+    return { lat, lng };
+}
+
+/**
+ * 檢查物件 ({ lat, lng }) 或成對參數 (lat, lng) 是否具備有效經緯度
+ * @param {unknown} placeOrLat
+ * @param {unknown} [maybeLng]
+ * @returns {boolean}
+ */
+export function isValidCoordPair(placeOrLat, maybeLng) {
+    if (maybeLng === undefined && placeOrLat && typeof placeOrLat === 'object') {
+        return Boolean(parseValidCoordPair(placeOrLat.lat, placeOrLat.lng));
+    }
+    return Boolean(parseValidCoordPair(placeOrLat, maybeLng));
+}
+
+/**
  * 計算兩組經緯度之間的球面距離 (Haversine formula)
  * 
  * 🎨 業務規則解釋:

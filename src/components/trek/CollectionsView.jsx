@@ -21,6 +21,8 @@ import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
 import { enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
+import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 
 const COLLECTIONS_MAP_STYLE = {
@@ -461,6 +463,7 @@ export default function CollectionsView() {
         }
         const day = dayPlans.find((d) => d.id === targetDayId) || dayPlans[0];
         const existing = await placeItemRepo.getByDayPlan(day.id).catch(() => []);
+        const coords = parseValidCoordPair(item.lat, item.lng);
         await placeItemRepo.save({
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
@@ -468,8 +471,8 @@ export default function CollectionsView() {
             dayIndex: day.dayIndex ?? 0,
             name: item.name,
             address: item.address || '',
-            lat: Number.isFinite(Number(item.lat)) ? Number(item.lat) : undefined,
-            lng: Number.isFinite(Number(item.lng)) ? Number(item.lng) : undefined,
+            lat: coords ? coords.lat : undefined,
+            lng: coords ? coords.lng : undefined,
             category: item.category || 'attraction',
             rating: item.rating || 0,
             notes: item.notes || '',
@@ -790,12 +793,30 @@ export default function CollectionsView() {
                                                         <div className="font-extrabold text-sm text-slate-900 truncate">
                                                             {item.name}
                                                         </div>
-                                                        {item.address && (
-                                                            <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
-                                                                <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
-                                                                <span className="truncate">{item.address}</span>
-                                                            </div>
-                                                        )}
+                                                        {(() => {
+                                                            const itemCoords = parseValidCoordPair(item.lat, item.lng);
+                                                            const locLabel = item.address || (itemCoords ? `${itemCoords.lat.toFixed(5)}, ${itemCoords.lng.toFixed(5)}` : '');
+                                                            const gmapsUrl = getGoogleMapsPlaceUrl(item);
+                                                            if (!locLabel) return null;
+                                                            return gmapsUrl ? (
+                                                                <a
+                                                                    href={gmapsUrl}
+                                                                    target="_blank"
+                                                                    rel="noopener noreferrer"
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    className="text-[11px] text-slate-500 hover:text-indigo-600 hover:underline flex items-center gap-1 mt-0.5 truncate transition"
+                                                                    title={t('map.openInGoogleMaps', '在 Google Maps 開啟')}
+                                                                >
+                                                                    <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                                                                    <span className="truncate">{locLabel}</span>
+                                                                </a>
+                                                            ) : (
+                                                                <div className="text-[11px] text-slate-500 flex items-center gap-1 mt-0.5 truncate">
+                                                                    <MapPin className="w-3 h-3 shrink-0 text-slate-400" />
+                                                                    <span className="truncate">{locLabel}</span>
+                                                                </div>
+                                                            );
+                                                        })()}
                                                         <div className="flex flex-wrap items-center gap-1.5 mt-2">
                                                             <span className={`px-2 py-0.5 rounded-full border text-[10px] font-bold ${meta.pill}`}>
                                                                 {t(meta.labelKey)}

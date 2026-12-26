@@ -19,9 +19,25 @@ export default function DayTabsStrip({
     onDragOverDay,
     onDragLeaveDay,
     onDropOnDay,
+    onOpenCompanion = null,
+    companionBtnLabel = '',
+    tripIsOngoing = false,
 }) {
     return (
-        <div className="flex items-center gap-2 overflow-x-auto pb-2 scrollbar-none">
+        <div className="sticky top-[52px] md:static z-30 -mx-2 px-2 py-1.5 md:mx-0 md:px-0 md:py-0 bg-white/95 dark:bg-slate-900/95 md:bg-transparent backdrop-blur-md border-b border-slate-100 dark:border-slate-800 md:border-0 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+            {onOpenCompanion && companionBtnLabel && (
+                <button
+                    type="button"
+                    onClick={onOpenCompanion}
+                    className={`sm:hidden shrink-0 min-h-[40px] px-3 rounded-xl text-xs font-extrabold whitespace-nowrap flex items-center gap-1 transition shadow-xs ${
+                        tripIsOngoing
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800'
+                    }`}
+                >
+                    <span>🧭 {companionBtnLabel}</span>
+                </button>
+            )}
             {tripDays.map((day, idx) => {
                 const meta = getWeekdayMeta(day.date, lang);
                 const isSelected = selectedDayIndex === idx;
@@ -38,7 +54,7 @@ export default function DayTabsStrip({
                         onDragOver={(e) => { e.preventDefault(); onDragOverDay(idx); }}
                         onDragLeave={() => onDragLeaveDay()}
                         onDrop={(e) => { e.preventDefault(); onDropOnDay(idx); }}
-                        className={`px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition flex items-center gap-1.5 ${
+                        className={`min-h-[40px] px-3.5 py-2 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition flex items-center gap-1.5 ${
                             dragOverDayIdx === idx
                                 ? 'bg-emerald-600 text-white ring-2 ring-emerald-300 scale-105'
                                 : isSelected

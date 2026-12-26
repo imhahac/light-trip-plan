@@ -107,9 +107,10 @@ export default function EditPlaceModal({
     };
 
     return (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <div {...dialogProps} aria-label={t('editPlace.title', '修改景點資訊')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
-                <div className="flex items-center justify-between px-6 pt-5 pb-3 border-b border-gray-100 dark:border-slate-800 shrink-0">
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain">
+            <div {...dialogProps} aria-label={t('editPlace.title', '修改景點資訊')} className="bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-700 rounded-t-2xl sm:rounded-2xl max-w-md w-full max-h-[90dvh] sm:max-h-[90vh] flex flex-col shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in slide-in-from-bottom-4 sm:zoom-in-95 duration-150">
+                <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mt-2.5 shrink-0" />
+                <div className="flex items-center justify-between px-5 sm:px-6 pt-3 sm:pt-5 pb-3 border-b border-gray-100 dark:border-slate-800 shrink-0">
                     <h3 className="font-bold text-base flex items-center gap-2">
                         <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                         <span>{t('editPlace.title', '修改景點資訊')}</span>
@@ -570,17 +571,17 @@ export default function EditPlaceModal({
                             />
                         </div>
                     </div>
-                    <div className="flex justify-end gap-2 px-6 py-3.5 border-t border-gray-100 dark:border-slate-800 shrink-0">
+                    <div className="flex justify-end gap-2 px-5 sm:px-6 py-3.5 pb-safe border-t border-gray-100 dark:border-slate-800 shrink-0 bg-white dark:bg-slate-900">
                         <button
                             type="button"
                             onClick={onClose}
-                            className="px-4 py-2 text-xs font-bold text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
+                            className="min-h-[44px] sm:min-h-0 px-4 py-2 text-xs font-bold text-slate-500 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl transition"
                         >
                             取消
                         </button>
                         <button
                             type="submit"
-                            className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-sm transition"
+                            className="min-h-[44px] sm:min-h-0 px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-sm transition"
                         >
                             儲存修改
                         </button>

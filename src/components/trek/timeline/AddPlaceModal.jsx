@@ -255,12 +255,13 @@ export default function AddPlaceModal({
 
     return (
         <div
-            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+            className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-end sm:items-center justify-center p-0 sm:p-4 overscroll-contain"
             onClick={(e) => {
                 if (e.target === e.currentTarget) onClose?.();
             }}
         >
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-2xl max-w-lg w-full p-5 sm:p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150 flex flex-col max-h-[88vh]">
+            <div className="bg-white dark:bg-slate-900 border-t sm:border border-slate-200 dark:border-slate-700/80 rounded-t-2xl sm:rounded-2xl max-w-lg w-full p-4 sm:p-6 pb-safe shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in slide-in-from-bottom-4 sm:zoom-in-95 duration-150 flex flex-col max-h-[90dvh] sm:max-h-[88vh]">
+                <div className="sm:hidden w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-2 shrink-0" />
                 {/* 標題列 */}
                 <div className="flex items-center justify-between mb-3">
                     <h3 className="font-black text-base flex items-center gap-2 text-slate-900 dark:text-white">
@@ -695,7 +696,7 @@ export default function AddPlaceModal({
                         </div>
                         <button
                             type="submit"
-                            className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-sm transition"
+                            className="w-full min-h-[44px] py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-bold shadow-sm transition"
                         >
                             + 手動加入至行程
                         </button>
@@ -703,14 +704,14 @@ export default function AddPlaceModal({
                 )}
 
                 {/* 底部完成列 */}
-                <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+                <div className="mt-4 pt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs shrink-0">
                     <span className="text-slate-400 dark:text-slate-500">
                         提示：可連續加入多站，按 Esc 隨時關閉
                     </span>
                     <button
                         type="button"
                         onClick={onClose}
-                        className="px-3.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold transition"
+                        className="min-h-[40px] sm:min-h-0 px-4 sm:px-3.5 py-2 sm:py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-bold transition"
                     >
                         完成
                     </button>

@@ -33,6 +33,7 @@ import {
     Users,
     CheckSquare,
     History,
+    Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -770,8 +771,8 @@ export default function TrekHeader() {
     const isTrekHub = TREK_HUB_TABS.has(activeTab);
 
     return (
-        <header className="bg-white/95 backdrop-blur-md border-b border-slate-200/80 text-slate-900 sticky top-0 z-40 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
-            <div className="max-w-[1600px] mx-auto px-4 md:px-6 py-2.5 flex items-center justify-between gap-3">
+        <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 sticky top-0 z-40 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
+            <div className="max-w-[1600px] mx-auto px-3 md:px-6 py-1.5 md:py-2.5 flex items-center justify-between gap-2 md:gap-3">
                 {/* 1. Brand Logo & Title & System Status */}
                 <div className="flex items-center gap-2.5 shrink-0">
                     <button
@@ -842,12 +843,23 @@ export default function TrekHeader() {
 
                 {/* 3. Right Toolbar: Compact Light-Theme Utilities */}
                 <div className="flex items-center gap-1.5 shrink-0">
-                    {/* 手動離線模式開關 */}
+                    {/* 手機版：AI 規劃助手移至頂欄（釋放右下角黃金拇指區給情境主動作 FAB） */}
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-ai-assistant'))}
+                        title={t('ai.openTitle')}
+                        aria-label={t('ai.fabLabel')}
+                        className="md:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm active:scale-95 transition"
+                    >
+                        <Sparkles className="w-4 h-4 shrink-0" />
+                    </button>
+
+                    {/* 手動離線模式開關（手機版收進右上帳號選單以釋放頂欄空間） */}
                     <button
                         type="button"
                         onClick={handleToggleOfflineMode}
                         title={manualOffline ? '目前為手動離線模式，點擊恢復連線' : '點擊切換為全 App 離線模式'}
-                        className={`flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-bold border transition ${
+                        className={`hidden md:flex items-center gap-1 px-2 py-1.5 rounded-xl text-xs font-bold border transition ${
                             manualOffline
                                 ? 'bg-amber-50 text-amber-700 border-amber-300 hover:bg-amber-100'
                                 : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
@@ -857,12 +869,12 @@ export default function TrekHeader() {
                         <span className="hidden 2xl:inline">{manualOffline ? t('header.offline', '離線') : t('header.online', '線上')}</span>
                     </button>
 
-                    {/* 外觀主題與語系設定 */}
+                    {/* 外觀主題與語系設定（手機版收進右上帳號選單） */}
                     <button
                         type="button"
                         onClick={() => setIsAppearanceOpen(true)}
                         title={t('appearance.title', '外觀主題與語系設定')}
-                        className="p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-500 hover:text-slate-900 transition"
+                        className="hidden md:inline-flex p-1.5 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-500 hover:text-slate-900 transition"
                     >
                         <Palette className="w-3.5 h-3.5" />
                     </button>
@@ -889,7 +901,7 @@ export default function TrekHeader() {
                                         ? `雲端同步頻道：${boundChannel}（${kvSyncMeta.storageEngine === 'd1-hybrid' ? 'D1 強一致' : 'KV'} · 點擊展開拉取 / 推送選單）`
                                         : t('header.localOnlyTitle')
                                 }
-                                className={`flex items-center gap-1.5 px-2.5 py-1.5 border rounded-xl text-xs font-bold transition disabled:opacity-60 ${
+                                className={`flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 px-2 md:px-2.5 py-1.5 border rounded-xl text-xs font-bold transition disabled:opacity-60 ${
                                     boundChannel
                                         ? 'bg-emerald-50/80 hover:bg-emerald-100/80 border-emerald-200 text-emerald-800'
                                         : 'bg-slate-100/90 hover:bg-slate-200/80 border-slate-200 text-slate-600'
@@ -1196,18 +1208,18 @@ export default function TrekHeader() {
                         onClick={() => setIsSosModalOpen(true)}
                         title={t('sos.quickBtn')}
                         aria-label="SOS"
-                        className="flex items-center gap-1 px-2 py-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 rounded-xl text-[11px] font-extrabold text-rose-700 dark:text-rose-200 transition shadow-xs"
+                        className="flex items-center justify-center gap-1 min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 px-2 py-1.5 bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/60 dark:hover:bg-rose-900/70 border border-rose-200 dark:border-rose-800 rounded-xl text-[11px] font-extrabold text-rose-700 dark:text-rose-200 transition shadow-xs"
                     >
-                        <ShieldAlert className="w-3.5 h-3.5 shrink-0" />
+                        <ShieldAlert className="w-4 h-4 md:w-3.5 md:h-3.5 shrink-0" />
                         <span className="hidden lg:inline">SOS</span>
                     </button>
 
-                    {/* 匯入匯出與手冊按鈕 */}
+                    {/* 匯入匯出與手冊按鈕（手機版收進右上帳號選單） */}
                     <button
                         type="button"
                         onClick={() => setIsExportModalOpen(true)}
                         title={t('header.exportImportTitle')}
-                        className="flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-bold text-white transition shadow-xs"
+                        className="hidden md:flex items-center gap-1.5 px-2.5 py-1.5 bg-indigo-600 hover:bg-indigo-700 rounded-xl text-xs font-bold text-white transition shadow-xs"
                     >
                         <Share2 className="w-3.5 h-3.5" />
                         <span className="hidden xl:inline">{t('header.exportImport')}</span>
@@ -1251,7 +1263,7 @@ export default function TrekHeader() {
                                                 ? t('header.googleConnectedTitle')
                                                 : t('header.accountMenuTitle')
                                     }
-                                    className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
+                                    className={`flex items-center justify-center gap-1.5 min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 px-2 md:px-2.5 py-1.5 rounded-xl text-xs font-bold transition shadow-2xs border ${
                                         isAnyConnected
                                             ? 'bg-emerald-50/80 hover:bg-emerald-100/80 border-emerald-200 text-emerald-900'
                                             : 'bg-white hover:bg-slate-50 border-slate-200 text-slate-700'
@@ -1277,6 +1289,44 @@ export default function TrekHeader() {
 
                                 {isUserMenuOpen && (
                                     <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-100">
+                                        {/* 手機快捷設定區（離線開關 / 主題語系 / 匯入匯出 / 說明，收斂頂欄 3 顆小圓鈕） */}
+                                        <div className="md:hidden px-2 pb-2 mb-1 border-b border-slate-700/80 grid grid-cols-2 gap-1.5">
+                                            <button
+                                                type="button"
+                                                onClick={() => { handleToggleOfflineMode(); setIsUserMenuOpen(false); }}
+                                                className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
+                                                    manualOffline ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40' : 'bg-slate-700/70 text-slate-200'
+                                                }`}
+                                            >
+                                                {manualOffline ? <WifiOff className="w-3.5 h-3.5 shrink-0" /> : <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                                <span className="truncate">{manualOffline ? t('header.offline', 'Offline') : t('header.online', 'Online')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsUserMenuOpen(false); setIsAppearanceOpen(true); }}
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-700/70 text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
+                                            >
+                                                <Palette className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                                                <span className="truncate">{t('appearance.title', 'Theme')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsUserMenuOpen(false); setIsExportModalOpen(true); }}
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-indigo-600/80 text-white text-[11px] font-bold flex items-center gap-1.5 transition"
+                                            >
+                                                <Share2 className="w-3.5 h-3.5 shrink-0" />
+                                                <span className="truncate">{t('header.exportImport')}</span>
+                                            </button>
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsUserMenuOpen(false); setIsHelpOpen(true); }}
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-700/70 text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
+                                            >
+                                                <HelpCircle className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                                                <span className="truncate">{t('help.title', 'Help')}</span>
+                                            </button>
+                                        </div>
+
                                         {/* 區塊 1：團隊帳號與權限 (Worker Multi-Tenant Auth) */}
                                         <div className="px-3.5 py-2 border-b border-slate-700/80">
                                             <div className="flex items-center justify-between gap-2">

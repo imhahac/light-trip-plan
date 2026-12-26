@@ -10,7 +10,7 @@ import { placeItemRepo, todoRepo, expenseRepo, collectionRepo } from '../db';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
 import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
-import { getDistanceFromLatLonInKm, getCityDefaultCoordinates } from '../../utils/geoUtils';
+import { getDistanceFromLatLonInKm, getCityDefaultCoordinates, parseValidCoordPair, isValidCoordPair } from '../../utils/geoUtils';
 import { queryPublicTransitRoute, getGoogleMapsTransitUrl } from '../map/transitousService';
 import { searchPlaces } from '../places/placeSearchService';
 import {
@@ -21,9 +21,7 @@ import {
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
 function isValidCoord(p) {
-    const lat = Number(p?.lat);
-    const lng = Number(p?.lng);
-    return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+    return isValidCoordPair(p);
 }
 
 /**
@@ -527,6 +525,7 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
         const existing = allTripPlaces.filter((p) => (p.dayIndex ?? -1) === idx || p.dayPlanId === day.id);
         const beforeSnapshot = existing.map((p, i) => ({ ...p, orderIndex: p.orderIndex ?? i }));
         const id = `place_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const coords = parseValidCoordPair(payload.lat, payload.lng);
         const newPlace = {
             id,
             tripId: activeTrip.id,
@@ -536,8 +535,8 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
             address: String(payload.address || '').trim(),
             time: String(payload.time || '').trim(),
             notes: String(payload.notes || '').trim(),
-            lat: Number.isFinite(Number(payload.lat)) ? Number(payload.lat) : null,
-            lng: Number.isFinite(Number(payload.lng)) ? Number(payload.lng) : null,
+            lat: coords ? coords.lat : null,
+            lng: coords ? coords.lng : null,
             orderIndex: existing.length,
             isLocked: false,
         };
@@ -587,14 +586,13 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
     }
 
     if (action === 'add_collection') {
+        const colCoords = parseValidCoordPair(payload.lat, payload.lng);
         const saved = await collectionRepo.save({
             name: String(payload.name).trim(),
             listName: String(payload.listName || 'AI 推薦口袋名單').trim(),
             address: String(payload.address || '').trim(),
             notes: String(payload.notes || '').trim(),
-            ...(Number.isFinite(Number(payload.lat)) && Number.isFinite(Number(payload.lng))
-                ? { lat: Number(payload.lat), lng: Number(payload.lng) }
-                : {}),
+            ...(colCoords ? { lat: colCoords.lat, lng: colCoords.lng } : {}),
             status: 'want',
         });
         return async () => {

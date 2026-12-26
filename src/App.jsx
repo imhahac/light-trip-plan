@@ -144,7 +144,7 @@ const TREK_HUB_TABS = new Set(['vacay', 'atlas', 'collections', 'journal']);
 
 function AppContent() {
     const { t } = useI18n();
-    const { activeTab, setActiveTab, workspaceTabs = {}, ticketScope = 'trip', setTicketScope } = useUIContext();
+    const { activeTab, setActiveTab, workspaceTabs = {}, ticketScope = 'trip', setTicketScope, mobilePlannerPane = 'planner' } = useUIContext();
     const { activeTrip, viewMode = 'split', setViewMode, isLoading, isSharedView, sharedScopes, refreshTrips } = useTrek();
     const { renderError } = useFilterContext();
     const ticketContext = useTicketDataContext?.() || {};
@@ -693,14 +693,15 @@ function AppContent() {
     const effectiveTab = isSharedView && TREK_HUB_TABS.has(activeTab) ? 'planner' : activeTab;
     const isTrekHub = !isSharedView && TREK_HUB_TABS.has(effectiveTab);
     const isModernTab = ['planner', 'timeline', 'reservations', 'costs', 'packing', 'journal', 'vacay', 'atlas', 'collections'].includes(effectiveTab);
+    const isMobileMapMode = !isTrekHub && ['planner', 'timeline', 'reservations'].includes(effectiveTab) && mobilePlannerPane === 'map';
     const ActiveForm = FORM_COMPONENT_BY_TAB[effectiveTab] || null;
     const ActiveContent = CONTENT_COMPONENT_BY_TAB[effectiveTab] || TabContent;
 
     return (
-        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 pb-28 md:pb-10">
+        <div className="min-h-screen bg-slate-50 dark:bg-slate-950 font-sans text-slate-900 dark:text-slate-100 pb-20 md:pb-10">
             <TrekHeader />
 
-            <div className="mx-auto p-4 md:p-6 max-w-[1600px] w-full">
+            <div className={`mx-auto max-w-[1600px] w-full ${isMobileMapMode ? 'p-0 md:p-6' : 'p-2 sm:p-4 md:p-6'}`}>
                 {liveViewerState && (
                     <div className="mb-4 rounded-xl border border-emerald-200 bg-emerald-50/90 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-900 shadow-2xs">
                         <div className="flex items-center gap-2 font-bold">
@@ -722,9 +723,9 @@ function AppContent() {
                         <ActiveContent />
                     </Suspense>
                 ) : (
-                <div className="bg-white rounded-2xl shadow-sm border border-slate-200/80 overflow-hidden">
-                    {/* My Trips 單一情境列：左側旅程切換器 ＋ 右側 4 大工作台分組 */}
-                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white px-4 py-2.5">
+                <div className={`bg-white dark:bg-slate-900 shadow-sm overflow-hidden ${isMobileMapMode ? 'rounded-none md:rounded-2xl border-0 md:border md:border-slate-200/80' : 'rounded-xl sm:rounded-2xl border border-slate-200/80 dark:border-slate-800'}`}>
+                    {/* My Trips 單一情境列：左側旅程切換器 ＋ 右側 4 大工作台分組（手機地圖滿版時隱藏） */}
+                    <div className={`${isMobileMapMode ? 'hidden md:flex' : 'flex'} flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 sm:px-4 sm:py-2.5`}>
                         <TripSwitcher />
 
                         <div className="hidden md:flex items-center gap-1 bg-slate-100/90 p-1 rounded-xl border border-slate-200/60">
@@ -755,9 +756,9 @@ function AppContent() {
                         </div>
                     </div>
 
-                    {/* Secondary Sub-tab Navigation Bar (若當前工作區包含多個視圖) */}
+                    {/* Secondary Sub-tab Navigation Bar（手機 planning 工作區由底部導覽列單一控制，消除雙重導覽列） */}
                     {currentWorkspace.tabs.length > 1 && (
-                        <div className="flex flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-200/90 bg-slate-50/80">
+                        <div className={`${currentWorkspace.id === 'planning' ? 'hidden md:flex' : 'flex'} flex-wrap lg:flex-nowrap items-center justify-between gap-2 px-3 sm:px-4 py-2 border-b border-slate-200/90 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/80`}>
                             <div className="flex items-center gap-1.5 overflow-x-auto max-w-full pb-0.5 sm:pb-0">
                                 <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mr-2 hidden sm:inline shrink-0">
                                     {t('app.viewSwitch')}
@@ -851,7 +852,7 @@ function AppContent() {
                         </div>
                     )}
 
-                    <div className="p-2.5 sm:p-4 md:p-6 bg-white min-h-[400px]">
+                    <div className={`${isMobileMapMode ? 'p-0 md:p-6' : 'p-2 sm:p-4 md:p-6'} bg-white dark:bg-slate-900 min-h-[400px]`}>
                         {!isModernTab && (
                             <Suspense fallback={<div className="mb-6 h-16 rounded-xl bg-slate-100 animate-pulse" />}>
                                 <div className="mb-6 space-y-4">

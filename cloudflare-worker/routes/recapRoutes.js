@@ -152,19 +152,32 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     const rawDays = Array.isArray(payload.days) ? payload.days : [];
     const rawTopPlaces = Array.isArray(payload.places) ? payload.places : [];
     const publicPlaces = [];
+    const parseWorkerCoordPair = (latVal, lngVal) => {
+      if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return null;
+      if (typeof latVal === "string" && latVal.trim() === "") return null;
+      if (typeof lngVal === "string" && lngVal.trim() === "") return null;
+      if (typeof latVal === "boolean" || typeof lngVal === "boolean") return null;
+      const lat = Number(latVal);
+      const lng = Number(lngVal);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+      if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+      if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
+      return { lat, lng };
+    };
     const seenPlaceIds = new Set();
     if (Number(link.show_place_timeline) === 1) {
       for (const p of rawTopPlaces) {
         if (!p?.name) continue;
         const pid = String(p.id || "");
         if (pid) seenPlaceIds.add(pid);
+        const coords = parseWorkerCoordPair(p.lat, p.lng);
         publicPlaces.push({
           id: pid,
           dayIndex: Number.isFinite(Number(p.dayIndex)) ? Number(p.dayIndex) : 0,
           date: p.sourceDate || p.date || "",
           name: String(p.name),
-          lat: Number.isFinite(Number(p.lat)) ? Number(p.lat) : null,
-          lng: Number.isFinite(Number(p.lng)) ? Number(p.lng) : null,
+          lat: coords ? coords.lat : null,
+          lng: coords ? coords.lng : null,
           category: p.category || "",
           // P1-13：公開回顧預設不輸出 place.notes，避免同步過來的訂位代號／門鎖密碼等私密備註外洩
           notes: "",
@@ -177,13 +190,14 @@ export async function handleRecapRoutes({ request, env, url, json }) {
           const pid = String(p.id || "");
           if (pid && seenPlaceIds.has(pid)) return;
           if (pid) seenPlaceIds.add(pid);
+          const coords = parseWorkerCoordPair(p.lat, p.lng);
           publicPlaces.push({
             id: pid,
             dayIndex: dIdx,
             date: d?.date || "",
             name: String(p.name),
-            lat: Number.isFinite(Number(p.lat)) ? Number(p.lat) : null,
-            lng: Number.isFinite(Number(p.lng)) ? Number(p.lng) : null,
+            lat: coords ? coords.lat : null,
+            lng: coords ? coords.lng : null,
             category: p.category || "",
             notes: "",
           });

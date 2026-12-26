@@ -80,6 +80,13 @@ export default function AiAssistantDrawer() {
     const isScrollingRef = useRef(false);
     const scrollIdleTimerRef = useRef(null);
 
+    useEffect(() => {
+        if (typeof window === 'undefined') return undefined;
+        const onOpen = () => setIsOpen(true);
+        window.addEventListener('treklite:open-ai-assistant', onOpen);
+        return () => window.removeEventListener('treklite:open-ai-assistant', onOpen);
+    }, []);
+
     // RM-04：以 capture 捕獲全站（含內嵌容器）捲動；僅在行動端 (< 768px) 啟用並防重複觸發重渲染
     useEffect(() => {
         if (isOpen || typeof window === 'undefined') {
@@ -330,19 +337,19 @@ export default function AiAssistantDrawer() {
 
     return (
         <>
-            {/* 懸浮開啟按鈕（手機捲動自動半透明縮小避讓，桌面維持膠囊展開） */}
+            {/* 懸浮開啟按鈕（僅桌面版顯示；手機版已整合至頂部 TrekHeader 釋放右下角黃金拇指區） */}
             {!isOpen && (
                 <button
                     type="button"
                     onClick={() => setIsOpen(true)}
                     title={t('ai.openTitle')}
                     aria-label={t('ai.fabLabel')}
-                    className={`fixed bottom-[calc(4.75rem+env(safe-area-inset-bottom,0px))] md:bottom-6 right-3 md:right-6 z-[60] flex items-center justify-center md:gap-1.5 w-11 h-11 md:w-auto md:h-auto md:px-3.5 md:py-2.5 rounded-full bg-gradient-to-r from-violet-600/95 to-indigo-600/95 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-lg shadow-indigo-600/30 transition-all duration-200 active:scale-95 ${
+                    className={`hidden md:flex fixed bottom-6 right-6 z-[60] items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-full bg-gradient-to-r from-violet-600/95 to-indigo-600/95 hover:from-violet-500 hover:to-indigo-500 text-white text-xs font-extrabold shadow-lg shadow-indigo-600/30 transition-all duration-200 active:scale-95 ${
                         isScrolling ? 'opacity-40 scale-90 pointer-events-none md:opacity-100 md:scale-100 md:pointer-events-auto' : 'opacity-100 scale-100'
                     }`}
                 >
                     <Sparkles className="w-4 h-4 shrink-0" />
-                    <span className="hidden md:inline">{t('ai.fabLabel')}</span>
+                    <span>{t('ai.fabLabel')}</span>
                 </button>
             )}
 
