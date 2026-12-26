@@ -56,7 +56,7 @@ import { generateTripIcs, downloadIcsFile } from '../../services/export/icsExpor
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
 import { runTripHealthCheck } from '../../services/trips/tripHealthCheckService';
-import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collabItemRepo, settlementLogRepo, collectionRepo } from '../../services/db';
+import { tripRepo, dayPlanRepo, reservationRepo, placeItemRepo, packingRepo, expenseRepo, todoRepo, journalRepo, collabItemRepo, settlementLogRepo, collectionRepo, withRemoteSyncGuard } from '../../services/db';
 import AiPlaceExtractorPanel from './AiPlaceExtractorPanel';
 import { downloadDiagnosticDump } from '../../utils/diagnosticDump';
 import {
@@ -80,7 +80,7 @@ function triggerJsonDownload(filename, payload) {
         href: url,
         download: filename,
     }).click();
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export default function ExportImportModal({ isOpen, onClose }) {
@@ -591,7 +591,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
             }
 
             const parsed = parseUnifiedJsonInput(JSON.stringify(res.data), { activeTrip });
-            const importRes = await executeUnifiedJsonImport({
+            const importRes = await withRemoteSyncGuard(() => executeUnifiedJsonImport({
                 parsed,
                 activeTrip,
                 mode: saved.importMode || 'replace',
@@ -604,7 +604,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                     setActivities: activityContext.setActivities,
                     setOverrides: overrideContext.setOverrides,
                 },
-            });
+            }));
 
             setLastSyncedRevision(saved.channel, res.revision || 1);
             await refreshTrips(importRes.targetTripId || activeTrip?.id || null);

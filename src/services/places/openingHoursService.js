@@ -8,6 +8,7 @@
  */
 
 import { parseTimeToMinutes, getWeekdayMeta } from '../../utils/dateHelpers';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
 
 const OSM_DAY_MAP = {
@@ -266,9 +267,9 @@ export function evaluateOpeningHours(place, dateStr) {
  * 具備 7 天 localStorage 快取與 3.5 秒逾時保護
  */
 export async function fetchOsmOpeningHours(lat, lng, placeName = '') {
-    const numLat = Number(lat);
-    const numLng = Number(lng);
-    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) return null;
+    const coords = parseValidCoordPair(lat, lng);
+    if (!coords) return null;
+    const { lat: numLat, lng: numLng } = coords;
 
     const cacheKey = `${CACHE_KEY_PREFIX}${numLat.toFixed(4)},${numLng.toFixed(4)}`;
     try {

@@ -12,6 +12,40 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 const MANIFEST_STORAGE_KEY = STORAGE_KEYS.OFFLINE_PACK_MANIFEST;
 const MAX_OFFLINE_PACK_BYTES = 30 * 1024 * 1024; // 30 MB 上限保護
 
+// 僅允許不可執行腳本的 MIME 類型直接以 blob: URL 內嵌或新分頁開啟，阻斷 HTML/SVG 同源 XSS
+export const SAFE_INLINE_MEDIA_MIMES = new Set([
+    'image/jpeg',
+    'image/jpg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+    'application/pdf',
+]);
+
+export function normalizeMediaMime(mime) {
+    return String(mime || '').split(';')[0].trim().toLowerCase();
+}
+
+export function isSafeInlineMediaMime(mime) {
+    return SAFE_INLINE_MEDIA_MIMES.has(normalizeMediaMime(mime));
+}
+
+function isTrustedOfflineDownloadUrl(rawUrl) {
+    const s = String(rawUrl || '').trim();
+    if (!s) return false;
+    if (s.startsWith('/') && !s.startsWith('//')) return true;
+    try {
+        const parsed = new URL(s);
+        if (parsed.protocol === 'https:') return true;
+        if (parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1')) {
+            return true;
+        }
+        return false;
+    } catch {
+        return false;
+    }
+}
+
 /**
  * R3：產生不受簽名參數 (exp/sig) 影響的穩定 Cache Storage Key
  */
@@ -127,7 +161,7 @@ export async function downloadOfflinePack({
     });
 
     const validMedia = (mediaItems || [])
-        .filter((m) => m?.id && m?.signedUrl)
+        .filter((m) => m?.id && m?.signedUrl && isTrustedOfflineDownloadUrl(m.signedUrl))
         .sort((a, b) => {
             const aLinked = linkedMediaIdSet.has(String(a.id)) ? 1 : 0;
             const bLinked = linkedMediaIdSet.has(String(b.id)) ? 1 : 0;
@@ -153,18 +187,21 @@ export async function downloadOfflinePack({
                 skippedCount += 1;
                 continue;
             }
+            const rawMime = normalizeMediaMime(blob.type || item.mimeType || res.headers?.get?.('Content-Type'));
+            const safeMime = isSafeInlineMediaMime(rawMime) ? rawMime : 'application/octet-stream';
+            const safeBlob = safeMime === normalizeMediaMime(blob.type)
+                ? blob
+                : new Blob([blob], { type: safeMime });
             const stableKey = buildStableMediaCacheKey(item.id);
             const headers = new Headers();
-            if (blob.type || item.mimeType) {
-                headers.set('Content-Type', blob.type || item.mimeType);
-            }
+            headers.set('Content-Type', safeMime);
             headers.set('X-Offline-Media-Id', String(item.id));
-            await cache.put(stableKey, new Response(blob, { status: 200, headers }));
+            await cache.put(stableKey, new Response(safeBlob, { status: 200, headers }));
             totalBytes += size;
             cachedEntries.push({
                 mediaId: item.id,
                 filename: item.filename || item.id,
-                mimeType: blob.type || item.mimeType || 'application/octet-stream',
+                mimeType: safeMime,
                 bytes: size,
             });
         } catch {
@@ -223,10 +260,17 @@ export async function readOfflineCachedMediaUrl(
     try {
         const blob = await res.blob();
         if (!blob || blob.size === 0) return null;
+        const rawMime = normalizeMediaMime(blob.type || res.headers.get('Content-Type'));
+        const isInlineSafe = isSafeInlineMediaMime(rawMime);
+        const safeMime = isInlineSafe ? rawMime : 'application/octet-stream';
+        const safeBlob = normalizeMediaMime(blob.type) === safeMime
+            ? blob
+            : new Blob([blob], { type: safeMime });
         return {
-            url: URL.createObjectURL(blob),
-            mimeType: blob.type || res.headers.get('Content-Type') || 'application/octet-stream',
-            size: blob.size,
+            url: URL.createObjectURL(safeBlob),
+            mimeType: safeMime,
+            isInlineSafe,
+            size: safeBlob.size,
         };
     } catch {
         return null;

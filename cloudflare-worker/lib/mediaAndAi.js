@@ -252,30 +252,43 @@ async function consumeAiDailyQuota(env, subjectId = "master", isAdmin = true) {
       hasPerUserTable = false;
     }
 
-    const stmts = [
-      env.TRIPS_DB.prepare(
+    if (!isAdmin && hasPerUserTable) {
+      // 先原子驗證／遞增個人配額，避免單一用戶超限併發耗盡全站每日 AI 配額
+      const userRes = await env.TRIPS_DB.prepare(
+        `INSERT INTO ai_user_daily_usage (usage_date, subject_id, count) VALUES (?, ?, 1)
+         ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1
+         WHERE count < ?`
+      ).bind(today, safeSubject, perUserLimit).run();
+      if (Number(userRes?.meta?.changes ?? 1) === 0) {
+        return { allowed: false, used: perUserLimit, limit: perUserLimit, remaining: 0, scope: "user" };
+      }
+      const globalRes = await env.TRIPS_DB.prepare(
         `INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, 1)
          ON CONFLICT(usage_date) DO UPDATE SET count = count + 1
          WHERE count < ?`
-      ).bind(today, globalLimit),
-    ];
-    if (hasPerUserTable) {
-      stmts.push(
-        env.TRIPS_DB.prepare(
+      ).bind(today, globalLimit).run();
+      if (Number(globalRes?.meta?.changes ?? 1) === 0) {
+        // 全站已達上限時回補剛扣的個人配額
+        await env.TRIPS_DB.prepare(
+          "UPDATE ai_user_daily_usage SET count = MAX(0, count - 1) WHERE usage_date = ? AND subject_id = ?"
+        ).bind(today, safeSubject).run().catch(() => {});
+        return { allowed: false, used: globalLimit, limit: globalLimit, remaining: 0, scope: "global" };
+      }
+    } else {
+      const globalRes = await env.TRIPS_DB.prepare(
+        `INSERT INTO ai_daily_usage (usage_date, count) VALUES (?, 1)
+         ON CONFLICT(usage_date) DO UPDATE SET count = count + 1
+         WHERE count < ?`
+      ).bind(today, globalLimit).run();
+      if (Number(globalRes?.meta?.changes ?? 1) === 0) {
+        return { allowed: false, used: globalLimit, limit: globalLimit, remaining: 0, scope: "global" };
+      }
+      if (hasPerUserTable) {
+        await env.TRIPS_DB.prepare(
           `INSERT INTO ai_user_daily_usage (usage_date, subject_id, count) VALUES (?, ?, 1)
-           ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1
-           WHERE count < ?`
-        ).bind(today, safeSubject, perUserLimit)
-      );
-    }
-    const batchRes = await env.TRIPS_DB.batch(stmts);
-    const globalChanged = Number(batchRes?.[0]?.meta?.changes ?? 1);
-    const userChanged = hasPerUserTable ? Number(batchRes?.[1]?.meta?.changes ?? 1) : 1;
-    if (globalChanged === 0) {
-      return { allowed: false, used: globalLimit, limit: globalLimit, remaining: 0, scope: "global" };
-    }
-    if (userChanged === 0) {
-      return { allowed: false, used: perUserLimit, limit: perUserLimit, remaining: 0, scope: "user" };
+           ON CONFLICT(usage_date, subject_id) DO UPDATE SET count = count + 1`
+        ).bind(today, safeSubject).run().catch(() => {});
+      }
     }
 
     const nextUser = userCur + 1;
@@ -349,6 +362,7 @@ export {
   importHmacKey,
   hmacSha256HexWithKey,
   hmacSha256Hex,
+  getMediaSigningSecrets,
   signMediaUrl,
   verifyMediaSignature,
   DEFAULT_AI_TEXT_MODELS,

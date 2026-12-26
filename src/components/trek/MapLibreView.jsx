@@ -641,8 +641,16 @@ export default function MapLibreView({
                 },
             });
             const bounds = new maplibregl.LngLatBounds();
-            gpxTrackPoints.forEach((p) => bounds.extend([Number(p.lng), Number(p.lat)]));
-            map.fitBounds(bounds, { padding: 50, maxZoom: 15, duration: 500 });
+            let hasGpxBound = false;
+            gpxTrackPoints.forEach((p) => {
+                if (isValidCoordPair(p)) {
+                    bounds.extend([Number(p.lng), Number(p.lat)]);
+                    hasGpxBound = true;
+                }
+            });
+            if (hasGpxBound) {
+                map.fitBounds(bounds, { padding: 50, maxZoom: 15, duration: 500 });
+            }
         }
     }, [gpxTrackPoints, isMapLoaded, styleVersion]);
 
@@ -715,6 +723,7 @@ export default function MapLibreView({
     };
 
     const handleAddSearchPlaceToDay = (place) => {
+        if (!isValidCoordPair(place)) return;
         handleSelectSearchPlace(place);
         if (onAddPoiToDay) {
             onAddPoiToDay({
@@ -741,13 +750,7 @@ export default function MapLibreView({
                         onActionPlace={onAddPoiToDay ? handleAddSearchPlaceToDay : null}
                         actionLabel={targetDayLabel ? `加入 ${targetDayLabel}` : t('map.addToDay', '加入行程')}
                         biasCenter={(() => {
-                            const valid = (places || []).filter(
-                                (p) =>
-                                    p &&
-                                    Number.isFinite(Number(p.lat)) &&
-                                    Number.isFinite(Number(p.lng)) &&
-                                    !(Number(p.lat) === 0 && Number(p.lng) === 0)
-                            );
+                            const valid = (places || []).filter((p) => isValidCoordPair(p));
                             if (valid.length > 0) {
                                 return {
                                     lat: valid.reduce((s, p) => s + Number(p.lat), 0) / valid.length,
@@ -767,13 +770,13 @@ export default function MapLibreView({
                         className={`md:hidden shrink-0 min-h-[40px] px-2.5 rounded-xl text-xs font-bold shadow-md backdrop-blur-md border flex items-center gap-1 transition ${
                             showMobileMapFilters || poiCategory
                                 ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-white/95 text-slate-700 border-gray-200'
+                                : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 border-gray-200 dark:border-slate-700'
                         }`}
                     >
                         <Layers className="w-4 h-4" />
                     </button>
                 </div>
-                <div className={`${showMobileMapFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-1.5 pointer-events-auto bg-white/85 md:bg-transparent p-2 md:p-0 rounded-xl md:rounded-none shadow-lg md:shadow-none backdrop-blur-md md:backdrop-blur-none border border-slate-200/80 md:border-0`}>
+                <div className={`${showMobileMapFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-1.5 pointer-events-auto bg-white/90 dark:bg-slate-900/90 md:bg-transparent md:dark:bg-transparent p-2 md:p-0 rounded-xl md:rounded-none shadow-lg md:shadow-none backdrop-blur-md md:backdrop-blur-none border border-slate-200/80 dark:border-slate-700/80 md:border-0`}>
                 <button
                     onClick={() => handleTogglePOI('sights')}
                     className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${

@@ -45,14 +45,19 @@ export function decodeRfc2047Header(raw) {
 function parseHeadersBlock(headerText) {
   const unfolded = String(headerText || "").replace(/\r?\n[ \t]+/g, " ");
   const headers = new Map();
+  let firstAuthResults = "";
   for (const line of unfolded.split(/\r?\n/)) {
     const idx = line.indexOf(":");
     if (idx <= 0) continue;
     const key = line.slice(0, idx).trim().toLowerCase();
     const val = line.slice(idx + 1).trim();
+    if (key === "authentication-results" && !firstAuthResults) {
+      firstAuthResults = val;
+    }
     if (!headers.has(key)) headers.set(key, val);
     else headers.set(key, `${headers.get(key)}; ${val}`);
   }
+  headers.set("__first_auth_results", firstAuthResults);
   return headers;
 }
 
@@ -129,8 +134,9 @@ export function parseRawEmail(rawEmail) {
   const extracted = extractBodyFromEntity(raw);
 
   const authResults = headers.get("authentication-results") || "";
-  const dkimPass = /\bdkim=pass\b/i.test(authResults);
-  const spfPass = /\bspf=pass\b/i.test(authResults);
+  const firstAuthResults = headers.get("__first_auth_results") || "";
+  const dkimPass = /\bdkim=pass\b/i.test(firstAuthResults || authResults);
+  const spfPass = /\bspf=pass\b/i.test(firstAuthResults || authResults);
 
   return {
     from: headers.get("from") || "",
@@ -138,6 +144,7 @@ export function parseRawEmail(rawEmail) {
     subject: decodeRfc2047Header(headers.get("subject") || ""),
     date: headers.get("date") || "",
     authResults,
+    firstAuthResults,
     dkimPass,
     spfPass,
     text: (extracted.text || "").trim(),

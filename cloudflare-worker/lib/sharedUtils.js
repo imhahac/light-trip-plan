@@ -98,7 +98,11 @@ export function validateSafePublicUrl(rawUrl) {
     return { safe: false, status: 400, error: "禁止於網址中夾帶帳號密碼憑證" };
   }
 
-  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (parsed.port && parsed.port !== "80" && parsed.port !== "443") {
+    return { safe: false, status: 403, error: "禁止存取非標準連接埠網址" };
+  }
+
+  const hostname = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (
     !hostname ||
     hostname === "localhost" ||
@@ -116,7 +120,12 @@ export function validateSafePublicUrl(rawUrl) {
     hostname.startsWith("0.") ||
     /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(hostname) ||
     /^100\.(6[4-9]|[7-9]\d|1[0-1]\d|12[0-7])\./.test(hostname) ||
+    /^(22[4-9]|23\d|24\d|25[0-5])\./.test(hostname) ||
     /^::ffff:/i.test(hostname) ||
+    /^::[0-9a-f:.]+$/i.test(hostname) ||
+    /^64:ff9b:/i.test(hostname) ||
+    /^100::/i.test(hostname) ||
+    /^2002:/i.test(hostname) ||
     /^(fc|fd|fe[89ab])[0-9a-f]{0,2}:/i.test(hostname) ||
     /^\d+$/.test(hostname) ||
     /^0x[0-9a-f]+$/i.test(hostname) ||
@@ -609,14 +618,17 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
       return fallbackIdx;
     };
     const extractValidLatLng = (obj) => {
-      if (!obj || obj.lat === undefined || obj.lat === null || obj.lat === "" || obj.lng === undefined || obj.lng === null || obj.lng === "") {
+      if (!obj || obj.lat === undefined || obj.lat === null || obj.lng === undefined || obj.lng === null) {
         return null;
       }
+      if (typeof obj.lat === "string" && obj.lat.trim() === "") return null;
+      if (typeof obj.lng === "string" && obj.lng.trim() === "") return null;
+      if (typeof obj.lat === "boolean" || typeof obj.lng === "boolean") return null;
       const lat = Number(obj.lat);
       const lng = Number(obj.lng);
       if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
       if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-      if (lat === 0 && lng === 0) return null;
+      if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
       return { lat, lng };
     };
     const matchedActIds = new Set();

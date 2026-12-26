@@ -5,7 +5,7 @@
  * OSRM 多段路線、Transitous 大眾運輸、Plan B 備案投票與雨天批次切換、穿搭加入行李。
  */
 
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import { placeItemRepo, packingRepo } from '../services/db';
 import { optimizeRouteWith2Opt } from '../services/map/tspService';
@@ -369,6 +369,13 @@ export function useDayTimelineActions({
         toast.info(`景點「${target.name}」已移除（可按 Ctrl+Z 復原）`);
     };
 
+    const transitSeqRef = useRef(0);
+    const routeSeqRef = useRef(0);
+    useEffect(() => {
+        transitSeqRef.current += 1;
+        routeSeqRef.current += 1;
+    }, [selectedDayIndex, activeTrip?.id]);
+
     const handleQueryTransit = async () => {
         let skippedCancelledCount = 0;
         let skippedTransportNotesCount = 0;
@@ -388,6 +395,7 @@ export function useDayTimelineActions({
             toast.info('至少需要 2 個有效景點才能查詢大眾運輸路線');
             return;
         }
+        const reqSeq = ++transitSeqRef.current;
         setIsQueryingTransit(true);
         try {
             const dayDate = tripDays[selectedDayIndex]?.date || activeTrip?.startDate || null;
@@ -416,6 +424,7 @@ export function useDayTimelineActions({
                     };
                 })
             );
+            if (reqSeq !== transitSeqRef.current) return;
             const hydratedLegs = results.map((leg) => {
                 const cachedItins = loadTransitCache(leg?.fromPlace?.id, leg?.toPlace?.id);
                 if (cachedItins && cachedItins.length > 0) {
@@ -430,7 +439,7 @@ export function useDayTimelineActions({
                 skippedTransportNotesCount,
                 legs: hydratedLegs,
             });
-            // 將實測大眾運輸耗時同步回寫 legStatsMap 與上方總耗時，避免頂部仍顯示開車 17 分鐘的誤導數據
+            // 將實測大眾運輸耗時同步回寫 legStatsMap 與上方總耗時（避免於 state updater 內呼叫另一個 setter）
             const transitOverrides = {};
             hydratedLegs.forEach((leg) => {
                 const dur = Number(leg?.itineraries?.[0]?.durationMin);
@@ -445,29 +454,31 @@ export function useDayTimelineActions({
                 }
             });
             if (Object.keys(transitOverrides).length > 0) {
-                setLegStatsMap((prev) => {
-                    const merged = { ...(prev || {}), ...transitOverrides };
-                    const summedMin = Object.values(merged).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
-                    if (summedMin > 0) {
-                        setRouteStats((prevStats) => (prevStats
-                            ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
-                            : prevStats));
-                    }
-                    return merged;
-                });
+                const merged = { ...(legStatsMap || {}), ...transitOverrides };
+                setLegStatsMap(merged);
+                const summedMin = Object.values(merged).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
+                if (summedMin > 0) {
+                    setRouteStats((prevStats) => (prevStats
+                        ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
+                        : prevStats));
+                }
             }
         } finally {
-            setIsQueryingTransit(false);
+            if (reqSeq === transitSeqRef.current) {
+                setIsQueryingTransit(false);
+            }
         }
     };
 
     const handleCalculateOSRM = async (placesToRoute = activeDayPlaces) => {
         if (placesToRoute.length < 2) return;
+        const reqSeq = ++routeSeqRef.current;
         const hasCustomModes = placesToRoute.some((p) => p.travelModeToNext && p.travelModeToNext !== 'driving');
         const osrmResult = hasCustomModes
             ? await getMultiLegRoute(placesToRoute)
             : await getOSRMRoute(placesToRoute.map((p) => ({ id: p.id, lat: p.lat, lng: p.lng })), 'driving');
 
+        if (reqSeq !== routeSeqRef.current) return;
         if (osrmResult) {
             const map = {};
             let usedTransitOverride = false;

@@ -108,7 +108,20 @@ const JA_DAY_CHAR_TO_NUM = { 日: 0, 月: 1, 火: 2, 水: 3, 木: 4, 金: 5, 土
 function detectClosedDayConflict(place, dateStr) {
     const weekday = getWeekdayUtc(dateStr);
     if (weekday === null) return null;
-    const text = [place?.openingHours, place?.notes, place?.description]
+    const oh = place?.openingHours;
+    let ohText = '';
+    if (typeof oh === 'string') {
+        ohText = oh;
+    } else if (oh && typeof oh === 'object') {
+        if (Array.isArray(oh.closedDays) && oh.closedDays.includes(weekday)) {
+            return WEEKDAY_LABELS_ZH[weekday];
+        }
+        ohText = [
+            oh.rawOsm,
+            Array.isArray(oh.weekdayDescriptions) ? oh.weekdayDescriptions.join(' ') : '',
+        ].filter(Boolean).join(' ');
+    }
+    const text = [ohText, place?.notes, place?.description]
         .filter(Boolean)
         .join(' ');
     if (!text) return null;

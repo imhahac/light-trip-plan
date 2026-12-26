@@ -195,6 +195,9 @@ export default function TrekHeader() {
         if (!isExportModalOpen) refreshKvMeta(boundChannel);
     }, [isExportModalOpen, boundChannel, activeTrip?.id, teamUser]);
 
+    const refreshKvMetaRef = useRef(refreshKvMeta);
+    refreshKvMetaRef.current = refreshKvMeta;
+
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onOpenTeamAuth = (e) => {
@@ -310,8 +313,8 @@ export default function TrekHeader() {
     // 即時監聽全站同步版本更新事件（App 自動拉取、切換旅程或 ExportImportModal 推拉後立即同步頂部 vN 徽章）
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
-        const onSyncUpdated = () => refreshKvMeta();
-        const onActiveChannelChanged = (ev) => refreshKvMeta(ev?.detail?.channel ?? '');
+        const onSyncUpdated = () => refreshKvMetaRef.current?.();
+        const onActiveChannelChanged = (ev) => refreshKvMetaRef.current?.(ev?.detail?.channel ?? '');
         const onTeamAuthChanged = (ev) => setTeamUser(ev?.detail?.user ?? getStoredTeamUser());
         window.addEventListener('treklite:sync-revision-updated', onSyncUpdated);
         window.addEventListener('treklite:active-channel-changed', onActiveChannelChanged);
@@ -706,10 +709,8 @@ export default function TrekHeader() {
         return subscribeOfflineMode((effectiveOffline, isManual) => {
             setManualOffline(isManual);
             if (!effectiveOffline) {
-                const cfg = getStoredApiSyncConfig();
-                const endpointUrl = resolveTeamApiBaseUrl(cfg?.endpointUrl || '');
-                const effectiveToken = (cfg?.apiToken || getStoredTeamJwt() || '').trim();
-                if (endpointUrl && effectiveToken) {
+                const { endpointUrl, apiToken: effectiveToken, hasAuth } = resolveSyncAuthContext();
+                if (endpointUrl && hasAuth) {
                     flushOfflineOutbox({ endpointUrl, apiToken: effectiveToken })
                         .then((res) => {
                             if (res.flushed > 0) toast.success(`已自動同步 ${res.flushed} 筆離線變更`);
@@ -843,16 +844,18 @@ export default function TrekHeader() {
 
                 {/* 3. Right Toolbar: Compact Light-Theme Utilities */}
                 <div className="flex items-center gap-1.5 shrink-0">
-                    {/* 手機版：AI 規劃助手移至頂欄（釋放右下角黃金拇指區給情境主動作 FAB） */}
-                    <button
-                        type="button"
-                        onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-ai-assistant'))}
-                        title={t('ai.openTitle')}
-                        aria-label={t('ai.fabLabel')}
-                        className="md:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm active:scale-95 transition"
-                    >
-                        <Sparkles className="w-4 h-4 shrink-0" />
-                    </button>
+                    {/* 手機版：AI 規劃助手移至頂欄（釋放右下角黃金拇指區給情境主動作 FAB；唯讀分享模式隱藏避免無效按鈕） */}
+                    {!isSharedView && (
+                        <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-ai-assistant'))}
+                            title={t('ai.openTitle')}
+                            aria-label={t('ai.fabLabel')}
+                            className="md:hidden inline-flex items-center justify-center min-h-[40px] min-w-[40px] rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 text-white shadow-sm active:scale-95 transition"
+                        >
+                            <Sparkles className="w-4 h-4 shrink-0" />
+                        </button>
+                    )}
 
                     {/* 手動離線模式開關（手機版收進右上帳號選單以釋放頂欄空間） */}
                     <button

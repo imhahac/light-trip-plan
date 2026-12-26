@@ -184,7 +184,15 @@ export async function handleEmail(message, env, ctx) {
       return;
     }
 
-    // 2. 讀取原始 RFC 5322 信件內容
+    // 2. 讀取原始 RFC 5322 信件內容（限制 2MB 防 Workers OOM / CPU 超限）
+    const MAX_EMAIL_RAW_BYTES = 2 * 1024 * 1024;
+    if (Number(message?.rawSize || 0) > MAX_EMAIL_RAW_BYTES) {
+      auditLog("email_rejected_oversize", { senderDomain, rawSize: Number(message.rawSize) });
+      if (typeof message?.setReject === "function") {
+        message.setReject("Email size exceeds 2MB limit");
+      }
+      return;
+    }
     let rawEmail = "";
     try {
       rawEmail = typeof message.raw === "string"
@@ -194,16 +202,33 @@ export async function handleEmail(message, env, ctx) {
       auditLog("email_read_error", { senderDomain, error: err?.message || String(err) });
       return;
     }
+    if (new TextEncoder().encode(rawEmail).byteLength > MAX_EMAIL_RAW_BYTES) {
+      auditLog("email_rejected_oversize", { senderDomain });
+      if (typeof message?.setReject === "function") {
+        message.setReject("Email size exceeds 2MB limit");
+      }
+      return;
+    }
 
     const parsedEmail = parseRawEmail(rawEmail);
 
-    // 3. 防偽驗證：檢查 Cloudflare Email Routing 的 Authentication-Results (dkim=pass 或 spf=pass)
-    const headerAuthResults = typeof message?.headers?.get === "function"
+    // 3. 防偽驗證：僅採信最頂端（Cloudflare Email Routing 附加）的單一 Authentication-Results 標頭，防止偽造下層標頭繞過
+    const headerAuthRaw = typeof message?.headers?.get === "function"
       ? (message.headers.get("authentication-results") || "")
       : "";
-    const combinedAuth = `${headerAuthResults} ${parsedEmail.authResults}`;
-    const passedDkimOrSpf = /\b(dkim=pass|spf=pass)\b/i.test(combinedAuth);
-    if (!passedDkimOrSpf) {
+    const topAuthHeader = String(parsedEmail.firstAuthResults || headerAuthRaw.split(",")[0] || "").trim();
+    const hasHardFail = /\b(dmarc|dkim|spf)=(fail|softfail|temperror|permerror)\b/i.test(topAuthHeader);
+    const hasDmarcPass = /\bdmarc=pass\b/i.test(topAuthHeader);
+    const hasSpfPass = /\bspf=pass\b/i.test(topAuthHeader);
+    const dkimAlignMatch = topAuthHeader.match(/\bdkim=pass\b[^;]*\bheader\.d=([^\s;]+)/i);
+    const dkimDomain = dkimAlignMatch ? dkimAlignMatch[1].toLowerCase().replace(/^@|\.+$/g, "") : "";
+    const dkimAligned = Boolean(
+      dkimDomain &&
+      senderDomain &&
+      (dkimDomain === senderDomain || senderDomain.endsWith(`.${dkimDomain}`) || dkimDomain.endsWith(`.${senderDomain}`))
+    );
+    const passedAuth = Boolean(topAuthHeader) && !hasHardFail && (hasDmarcPass || hasSpfPass || dkimAligned);
+    if (!passedAuth) {
       auditLog("email_rejected_auth", { senderDomain, subjectLen: parsedEmail.subject.length });
       if (typeof message?.setReject === "function") {
         message.setReject("Email failed DKIM/SPF verification");
@@ -321,15 +346,23 @@ export async function handleEmail(message, env, ctx) {
       const updatedAt = new Date().toISOString();
       let newRevision = 1;
       if (env.TRIPS_DB) {
-        const wRes = await d1WriteChannel(env, {
-          channel: targetChannel,
-          normalizedInput: extracted,
-          mode: "merge",
-          idempotencyKey: null,
-          snapshotId: null,
-          updatedAt,
-          baseRevision: null,
-        });
+        let wRes = null;
+        for (let attempt = 0; attempt < 3; attempt++) {
+          wRes = await d1WriteChannel(env, {
+            channel: targetChannel,
+            normalizedInput: extracted,
+            mode: "merge",
+            idempotencyKey: null,
+            snapshotId: null,
+            updatedAt,
+            baseRevision: null,
+          });
+          if (!wRes?.conflict) break;
+        }
+        if (wRes?.conflict) {
+          auditLog("email_ingest_conflict", { senderDomain, targetChannel, currentRevision: wRes.currentRevision });
+          return;
+        }
         newRevision = wRes.nextRevision || 1;
       } else if (env.SHARED_TRIPS) {
         const eventId = uuid();
@@ -362,9 +395,21 @@ export async function handleEmail(message, env, ctx) {
       });
     };
 
+    const safeProcessEmail = async () => {
+      try {
+        await processEmail();
+      } catch (err) {
+        auditLog("email_ingest_error", {
+          senderDomain,
+          targetChannel,
+          error: String(err?.message || err || "").slice(0, 200),
+        });
+      }
+    };
+
     if (ctx && typeof ctx.waitUntil === "function") {
-      ctx.waitUntil(processEmail());
+      ctx.waitUntil(safeProcessEmail());
     } else {
-      await processEmail();
+      await safeProcessEmail();
     }
 }

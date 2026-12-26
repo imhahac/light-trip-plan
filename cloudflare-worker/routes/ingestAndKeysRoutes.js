@@ -120,6 +120,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
 
       const auth = await authenticateApiRequest(request, env);
       if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
         auditLog("auth_failed", { path: url.pathname, method: request.method, status: auth.status });
         return json({ error: auth.error }, auth.status);
       }
@@ -648,7 +649,14 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         hasValidToken = true;
       } else if (rawToken || extractCookie(request, "ltp_session")) {
         const maybeAuth = await authenticateApiRequest(request, env);
-        if (maybeAuth.ok) hasValidToken = true;
+        if (maybeAuth.ok) {
+          if (maybeAuth.role === "subkey") {
+            const perms = Array.isArray(maybeAuth.permissions) ? maybeAuth.permissions : [];
+            if (perms.includes("write")) hasValidToken = true;
+          } else {
+            hasValidToken = true;
+          }
+        }
       }
       if (env.SHARE_SECRET_TOKEN && !hasValidToken) {
         auditLog("share_auth_failed", { path: "/share" });
@@ -799,11 +807,13 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             currentUrl = new URL(location, check.url).toString();
             continue;
           }
+          try { await resp.body?.cancel(); } catch { /* ignore */ }
           return respondUnshorten(resp.url || check.url);
         }
         return json({ error: "轉址次數過多，已中止還原" }, 400);
       } catch (error) {
-        return json({ error: error.message }, 500);
+        auditLog("unshorten_error", { error: String(error?.message || error || "").slice(0, 200) });
+        return json({ error: "短網址還原失敗，請稍後再試 (502)" }, 502);
       }
     }
 
@@ -866,7 +876,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       const response = await fetchWithTimeout(targetUrl, {}, UPSTREAM_TIMEOUT_MS);
       const data = await response.json();
       const bodyStr = JSON.stringify(data);
-      if (response.status === 200 && edgeCache && flightCacheKey) {
+      if (response.status === 200 && !data?.error && edgeCache && flightCacheKey) {
         const putPromise = edgeCache.put(
           flightCacheKey,
           new Response(bodyStr, {
@@ -882,6 +892,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       });
 
     } catch (error) {
-      return json({ error: error.message }, 500);
+      auditLog("flight_proxy_error", { apiType, error: String(error?.message || error || "").slice(0, 200) });
+      return json({ error: "航班查詢服務暫時無法回應，請稍後再試 (502)" }, 502);
     }
 }

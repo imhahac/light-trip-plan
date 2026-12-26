@@ -4,6 +4,8 @@
  */
 
 import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 import {
     GripVertical,
     Compass,
@@ -76,6 +78,14 @@ export default function DayPlaceCard({
     const { t, lang } = useI18n();
     const [mobileActionOpen, setMobileActionOpen] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const { dialogProps: navDialogProps } = useAccessibleDialog({
+        isOpen: mobileNavOpen,
+        onClose: () => setMobileNavOpen(false),
+    });
+    const { dialogProps: actionDialogProps } = useAccessibleDialog({
+        isOpen: mobileActionOpen,
+        onClose: () => setMobileActionOpen(false),
+    });
 
     const navLinks = getPlaceNavigationLinks(place);
     const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
@@ -557,12 +567,14 @@ export default function DayPlaceCard({
                 </div>
             )}
             {/* 手機版 7 款導航 App Bottom Sheet */}
-            {mobileNavOpen && navLinks.length > 0 && (
+            {mobileNavOpen && navLinks.length > 0 && typeof document !== 'undefined' && createPortal(
                 <div
-                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end"
+                    className="sm:hidden fixed inset-0 z-[85] bg-black/45 backdrop-blur-xs flex items-end overscroll-contain"
                     onClick={() => setMobileNavOpen(false)}
                 >
                     <div
+                        {...navDialogProps}
+                        aria-label={t('map.openInNav', '開啟導航')}
                         className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 shadow-2xl border-t border-slate-200 dark:border-slate-700"
                         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
                         onClick={(e) => e.stopPropagation()}
@@ -590,16 +602,19 @@ export default function DayPlaceCard({
                             ))}
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
 
             {/* 手機版單站 Action Sheet（每列 48px 大按鈕，刪除置底隔離杜絕誤觸） */}
-            {mobileActionOpen && (
+            {mobileActionOpen && typeof document !== 'undefined' && createPortal(
                 <div
-                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end"
+                    className="sm:hidden fixed inset-0 z-[85] bg-black/45 backdrop-blur-xs flex items-end overscroll-contain"
                     onClick={() => setMobileActionOpen(false)}
                 >
                     <div
+                        {...actionDialogProps}
+                        aria-label={place.name || '更多景點操作'}
                         className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 shadow-2xl border-t border-slate-200 dark:border-slate-700 max-h-[82dvh] overflow-y-auto"
                         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
                         onClick={(e) => e.stopPropagation()}
@@ -692,7 +707,8 @@ export default function DayPlaceCard({
                             </button>
                         </div>
                     </div>
-                </div>
+                </div>,
+                document.body
             )}
         </>
     );

@@ -16,7 +16,6 @@ import {
 } from "../lib/sharedUtils.js";
 import {
   authenticateApiRequest,
-  getMasterTokens,
 } from "../lib/auth.js";
 import {
   MAX_MEDIA_BYTES,
@@ -26,6 +25,7 @@ import {
   validateMediaMagicBytes,
   importHmacKey,
   hmacSha256HexWithKey,
+  getMediaSigningSecrets,
   signMediaUrl,
   verifyMediaSignature,
 } from "../lib/mediaAndAi.js";
@@ -383,8 +383,8 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
 
       const urls = {};
       if (cleanIds.length > 0) {
-        const masters = getMasterTokens(env);
-        const signingSecret = (env.MEDIA_SIGNING_SECRET && String(env.MEDIA_SIGNING_SECRET).trim()) || masters[0] || "";
+        // M1：與 verifyMediaSignature 共用 getMediaSigningSecrets，強制正式環境密鑰隔離
+        const signingSecret = getMediaSigningSecrets(env)[0] || "";
         if (signingSecret) {
           // Workers Free 優化：以單次 SQL IN (...) 取代 50 次迴圈查詢（50 -> 1 subrequest），並複用單一 HMAC CryptoKey（大幅降低 10ms CPU 消耗）
           const placeholders = cleanIds.map(() => "?").join(", ");

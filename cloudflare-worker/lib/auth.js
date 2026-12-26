@@ -9,6 +9,7 @@ import {
   sha256Hex,
   hasApiStorage,
   resolveAllowedCorsOrigin,
+  fetchWithTimeout,
 } from "./sharedUtils.js";
 import {
   d1FindSubKeyByHash,
@@ -48,7 +49,13 @@ function extractCookie(request, name) {
     const idx = part.indexOf("=");
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return "";
+      }
+    }
   }
   return "";
 }
@@ -166,7 +173,7 @@ function verifyCookieCsrfOrigin(request, env) {
     return { ok: true };
   }
   const allowed = resolveAllowedCorsOrigin(candidateOrigin, env);
-  if (!allowed || allowed === "null") {
+  if (!allowed || allowed === "null" || allowed === "*") {
     return { ok: false, status: 403, error: "CSRF 防護：來源 Origin 不在允許白名單中 (403)" };
   }
   return { ok: true };
@@ -237,9 +244,22 @@ async function rotateRefreshToken(env, rawToken) {
     "UPDATE refresh_tokens SET replaced_by_hash = ?, rotated_at = ? WHERE token_hash = ? AND replaced_by_hash IS NULL AND revoked = 0"
   ).bind(next.tokenHash, nowMs, tokenHash).run();
   if (Number(updateRes?.meta?.changes ?? 1) === 0) {
-    // 並發競態：另一請求剛完成輪換，清理本次多餘新 Token 並轉入寬限視窗處理
+    // 並發競態：清理本次多餘新 Token，並重新確認原 Token 未被登出/撤銷且確實仍在 15 秒輪換寬限視窗內
     await env.TRIPS_DB.prepare("DELETE FROM refresh_tokens WHERE token_hash = ?").bind(next.tokenHash).run().catch(() => {});
-    return { ok: true, graceReuse: true, userId: row.user_id, familyId: row.family_id, newRawToken: null };
+    const latest = await env.TRIPS_DB.prepare(
+      "SELECT revoked, replaced_by_hash, rotated_at FROM refresh_tokens WHERE token_hash = ?"
+    ).bind(tokenHash).first();
+    const latestRotatedAt = Number(latest?.rotated_at || 0);
+    if (
+      latest &&
+      Number(latest.revoked) === 0 &&
+      latest.replaced_by_hash &&
+      latestRotatedAt > 0 &&
+      nowMs - latestRotatedAt <= REFRESH_GRACE_WINDOW_MS
+    ) {
+      return { ok: true, graceReuse: true, userId: row.user_id, familyId: row.family_id, newRawToken: null };
+    }
+    return { ok: false, status: 401, error: "Refresh Token 已撤銷或失效 (401)" };
   }
   return { ok: true, graceReuse: false, userId: row.user_id, familyId: row.family_id, newRawToken: next.rawToken };
 }
@@ -297,31 +317,48 @@ async function verifyGoogleIdToken(env, idToken) {
       return { ok: false, error: "Google 帳號 Email 尚未通過驗證" };
     }
 
-    // 抓取並快取 Google JWKS（6 小時）
+    // 抓取並快取 Google JWKS（6 小時，遇 kid 輪換立即強制重抓一次）
     const jwksUrl = "https://www.googleapis.com/oauth2/v3/certs";
+    const cache = typeof caches !== "undefined" ? caches.default : null;
+    const cacheReq = new Request(jwksUrl);
+    const fetchFreshJwks = async () => {
+      const res = await fetchWithTimeout(jwksUrl, {}, 5000);
+      if (!res.ok) return null;
+      const text = await res.text();
+      const parsed = JSON.parse(text);
+      if (cache) {
+        await cache.put(cacheReq, new Response(text, {
+          headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=21600" },
+        })).catch(() => {});
+      }
+      return parsed;
+    };
     let jwks = null;
+    let fromCache = false;
     try {
-      const cache = typeof caches !== "undefined" ? caches.default : null;
-      const cacheReq = new Request(jwksUrl);
       const cached = cache ? await cache.match(cacheReq) : null;
       if (cached) {
         jwks = await cached.json();
+        fromCache = true;
       } else {
-        const res = await fetch(jwksUrl);
-        if (!res.ok) return { ok: false, error: "無法取得 Google 公鑰 (JWKS)" };
-        const text = await res.text();
-        jwks = JSON.parse(text);
-        if (cache) {
-          await cache.put(cacheReq, new Response(text, {
-            headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=21600" },
-          }));
-        }
+        jwks = await fetchFreshJwks();
+        if (!jwks) return { ok: false, error: "無法取得 Google 公鑰 (JWKS)" };
       }
     } catch {
       return { ok: false, error: "Google 公鑰載入失敗" };
     }
 
-    const jwk = (jwks?.keys || []).find((k) => k.kid === header.kid);
+    let jwk = (jwks?.keys || []).find((k) => k.kid === header.kid);
+    if (!jwk && fromCache) {
+      try {
+        const freshJwks = await fetchFreshJwks();
+        if (freshJwks) {
+          jwk = (freshJwks?.keys || []).find((k) => k.kid === header.kid);
+        }
+      } catch {
+        // ignore refetch error and fail below
+      }
+    }
     if (!jwk) return { ok: false, error: "找不到對應的 Google 公鑰 kid" };
 
     const pubKey = await crypto.subtle.importKey(
@@ -442,7 +479,12 @@ async function applyInviteTripMembership(
 
   await env.TRIPS_DB.prepare(
     `INSERT INTO trip_members (trip_id, user_id, role, joined_at) VALUES (?, ?, ?, ?)
-     ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`
+     ON CONFLICT(trip_id, user_id) DO UPDATE SET role = CASE
+       WHEN (CASE trip_members.role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)
+          >= (CASE excluded.role WHEN 'owner' THEN 3 WHEN 'editor' THEN 2 WHEN 'viewer' THEN 1 ELSE 0 END)
+       THEN trip_members.role
+       ELSE excluded.role
+     END`
   ).bind(channel, userId, targetRole, nowIso).run();
 
   return {

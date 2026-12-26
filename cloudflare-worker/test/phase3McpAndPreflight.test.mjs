@@ -283,4 +283,123 @@ describe("Phase 3: F4 MCP 19 tools (R7 lossless member preservation) & F5 Pre-Fl
       globalThis.fetch = origFetch;
     }
   });
+
+  it("Code review hardening: strict coord/URI validation, sourceDate & missingCoordPlaceIds in MCP API", async () => {
+    const store = {
+      trip: { title: "東京自由行" },
+      places: [
+        { id: "p_src", sourceDate: "2026-12-25", name: "重慶飯店", lat: null, lng: null },
+        { id: "p_cancel", sourceDate: "2026-12-25", name: "已取消：JR Pass", status: "cancelled", lat: null, lng: null },
+        { id: "p_ok", sourceDate: "2026-12-25", name: "橫濱中華街", lat: 35.4437, lng: 139.6380 },
+      ],
+      hotels: [],
+    };
+    const helpers = {
+      sanitizeChannel: (c) => String(c || "default"),
+      checkKeyAuthorization: async () => ({ allowed: true }),
+      readChannel: async () => ({ revision: 1, payload: store }),
+      writeChannel: async (_ch, patch) => {
+        if (Array.isArray(patch.places)) {
+          const map = new Map(store.places.map((p) => [p.id, p]));
+          patch.places.forEach((p) => map.set(p.id, { ...(map.get(p.id) || {}), ...p }));
+          store.places = Array.from(map.values());
+        }
+        if (patch.hotel) {
+          store.hotels.push(patch.hotel);
+        }
+        return { revision: 2, summary: { places: store.places.length } };
+      },
+      deleteItem: async () => ({ revision: 3 }),
+      listChannels: async () => ["tokyo"],
+      allowedItemTypes: new Set(["places", "expenses", "todos", "packingItems", "tickets", "hotels", "activities", "reservations", "trips"]),
+    };
+
+    // 1. get_weather_forecast rejects null/empty/zero coords instead of coercing Number(null)===0
+    const badWeather = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "get_weather_forecast", arguments: { lat: null, lng: null } } },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    expect(badWeather.body.error?.code).toBe(-32602);
+
+    // 2. get_day_plan matches sourceDate even without trip.startDate & reports missingCoordPlaceIds (excluding cancelled)
+    const dayPlanRes = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "get_day_plan", arguments: { channel: "tokyo", date: "2026-12-25" } } },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    const dayData = JSON.parse(dayPlanRes.body.result.content[0].text);
+    expect(dayData.places.map((p) => p.id)).toEqual(["p_src", "p_cancel", "p_ok"]);
+    expect(dayData.missingCoordPlaceIds).toEqual(["p_src"]);
+    expect(dayData.missingCoordCount).toBe(1);
+
+    // 3. patch_item(places) drops (0,0) coords and non-Google/javascript URIs while preserving valid fields
+    await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 12,
+        method: "tools/call",
+        params: {
+          name: "patch_item",
+          arguments: {
+            channel: "tokyo",
+            type: "places",
+            item: { id: "p_ok", lat: 0, lng: 0, googleMapsUri: "javascript:alert(1)", status: "active" },
+          },
+        },
+      },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    const okPlace = store.places.find((p) => p.id === "p_ok");
+    expect(okPlace.lat).toBe(35.4437);
+    expect(okPlace.lng).toBe(139.6380);
+    expect(okPlace.googleMapsUri).toBeUndefined();
+    expect(okPlace.status).toBe("active");
+
+    // 4. add_place supports category/status and strips non-Google URIs
+    await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 13,
+        method: "tools/call",
+        params: {
+          name: "add_place",
+          arguments: {
+            channel: "tokyo",
+            date: "2026-12-25",
+            dayIndex: 0,
+            name: "移動備註",
+            category: "transport",
+            status: "cancelled",
+            googleMapsUri: "https://evil.example.com/phish",
+          },
+        },
+      },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    const addedNote = store.places.find((p) => p.name === "移動備註");
+    expect(addedNote.category).toBe("transport");
+    expect(addedNote.status).toBe("cancelled");
+    expect(addedNote.googleMapsUri).toBeUndefined();
+
+    // 5. add_hotel stores valid lat/lng and ignores (0,0)
+    await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 14,
+        method: "tools/call",
+        params: { name: "add_hotel", arguments: { channel: "tokyo", name: "東橫INN", checkIn: "2026-12-23", checkOut: "2026-12-26", lat: 35.6915, lng: 139.7848 } },
+      },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 15,
+        method: "tools/call",
+        params: { name: "add_hotel", arguments: { channel: "tokyo", name: "零座標飯店", checkIn: "2026-12-23", checkOut: "2026-12-26", lat: 0, lng: 0 } },
+      },
+      { auth: { role: "admin" }, env: {}, helpers }
+    );
+    expect(store.hotels.find((h) => h.name === "東橫INN").lat).toBe(35.6915);
+    expect(store.hotels.find((h) => h.name === "零座標飯店").lat).toBeUndefined();
+  });
 });

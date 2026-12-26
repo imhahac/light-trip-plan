@@ -261,12 +261,24 @@ export async function handleAiRoutes({ request, env, url, json }) {
       }
       const rawChannel = url.searchParams.get("channel");
       const channel = rawChannel ? sanitizeChannel(rawChannel) : "";
-      if (channel && auth.role === "subkey") {
-        const readAccess = checkKeyAuthorization(auth, "read", channel);
-        const writeAccess = checkKeyAuthorization(auth, "write", channel);
-        if (!readAccess.allowed && !writeAccess.allowed) {
-          return json({ error: readAccess.error }, readAccess.status);
+      if (auth.role === "subkey") {
+        if (channel) {
+          const readAccess = checkKeyAuthorization(auth, "read", channel);
+          const writeAccess = checkKeyAuthorization(auth, "write", channel);
+          if (!readAccess.allowed && !writeAccess.allowed) {
+            return json({ error: readAccess.error }, readAccess.status);
+          }
+        } else {
+          const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+          if (!perms.includes("read") && !perms.includes("write")) {
+            return json({ error: "權限不足：子金鑰缺少 read/write 權限 (403)" }, 403);
+          }
         }
+      }
+
+      const declaredAiLen = parseInt(request.headers.get("content-length") || "0", 10);
+      if (declaredAiLen > 2 * 1024 * 1024) {
+        return json({ error: "Payload Too Large (max 2MB)" }, 413);
       }
 
       const aiRlKey = auth.userId || auth.keyId || getClientIp(request);

@@ -102,15 +102,26 @@ export function useGoogleAuth() {
     }, [setAccessTokenState]);
 
     // ── silentLogin：按需靜默更新（不彈窗，best-effort）────────────────────
+    const refreshTimeoutRef = useRef(null);
+    const clearRefreshTimer = useCallback(() => {
+        if (refreshTimeoutRef.current) {
+            clearTimeout(refreshTimeoutRef.current);
+            refreshTimeoutRef.current = null;
+        }
+    }, []);
+    useEffect(() => clearRefreshTimer, [clearRefreshTimer]);
+
     const silentLoginRaw = useGoogleLogin({
         prompt: 'none',
         scope: GOOGLE_SCOPE,
         onSuccess: (codeResponse) => {
+            clearRefreshTimer();
             parseTokenResponse(codeResponse);
             refreshResolverRef.current?.(true);
             refreshResolverRef.current = null;
         },
         onError: (error) => {
+            clearRefreshTimer();
             lastSilentRefreshFailRef.current = Date.now();
             logger.warn('Silent refresh failed:', error);
             refreshResolverRef.current?.(false);
@@ -200,7 +211,9 @@ export function useGoogleAuth() {
                 return;
             }
 
-            setTimeout(() => {
+            clearRefreshTimer();
+            refreshTimeoutRef.current = setTimeout(() => {
+                refreshTimeoutRef.current = null;
                 if (refreshResolverRef.current) {
                     lastSilentRefreshFailRef.current = Date.now();
                     refreshResolverRef.current(false);
@@ -209,7 +222,7 @@ export function useGoogleAuth() {
                 }
             }, TIMING.SILENT_REFRESH_TIMEOUT_MS);
         });
-    }, [silentLogin]);
+    }, [silentLogin, clearRefreshTimer]);
 
     return {
         accessToken,

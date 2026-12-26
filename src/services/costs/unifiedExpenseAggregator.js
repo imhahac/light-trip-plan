@@ -17,6 +17,14 @@ export function appendSystemLinkedExpenses({
 }) {
     const baseCur = String(tripBaseCurrency || 'TWD').toUpperCase();
     const baseToTwd = FALLBACK_RATES_TO_TWD[baseCur] || 1;
+    const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
+    const convertTwdToBase = (twdVal) => {
+        if (baseCur === 'TWD') return twdVal;
+        const converted = twdVal / baseToTwd;
+        return DECIMAL_CURRENCIES.has(baseCur)
+            ? Math.round(converted * 100) / 100
+            : Math.round(converted);
+    };
     // PO-01：針對歷史未含 baseAmount（含 null / 空字串）之快記帳目自動補算基準幣別換算值，杜絕 $0 或 4.8x 誤計
     const list = (baseList || []).map((e) => {
         if (!e) return e;
@@ -34,6 +42,7 @@ export function appendSystemLinkedExpenses({
         };
     });
     const existingIds = new Set(list.map((e) => e.id));
+    const existingReservationIds = new Set(list.map((e) => e?.reservationId).filter(Boolean));
 
     // 整合機票
     scopedTickets.forEach((ticket) => {
@@ -41,6 +50,7 @@ export function appendSystemLinkedExpenses({
         if (existingIds.has(id)) return;
         const amtTWD = ticket.priceTWD || ticket.price || 0;
         if (amtTWD <= 0) return;
+        const amtBase = convertTwdToBase(amtTWD);
         const outboundDate = ticket.outboundDate ? ticket.outboundDate.slice(0, 10) : '';
         const returnDate = ticket.returnDate ? ticket.returnDate.slice(0, 10) : '';
         const dateRange = outboundDate && returnDate && outboundDate !== returnDate ? `${outboundDate} ~ ${returnDate}` : outboundDate;
@@ -51,12 +61,12 @@ export function appendSystemLinkedExpenses({
             category: 'ticket',
             amount: ticket.price || amtTWD,
             currency: ticket.currency || 'TWD',
-            rateToTripBase: ticket.exchangeRate || 1,
-            baseCurrency: 'TWD',
-            baseAmount: amtTWD,
+            rateToTripBase: baseCur === 'TWD' ? (ticket.exchangeRate || 1) : (1 / baseToTwd),
+            baseCurrency: baseCur,
+            baseAmount: amtBase,
             paidBy: '我',
             participants: ['我'],
-            shares: { '我': amtTWD },
+            shares: { '我': amtBase },
             settled: ticket.isPaid ?? true,
             sourceLabel: '機票管理',
             isSystemLinked: true,
@@ -72,6 +82,7 @@ export function appendSystemLinkedExpenses({
         if (existingIds.has(id)) return;
         const amtTWD = hotel.priceTWD || hotel.priceTotal || 0;
         if (amtTWD <= 0) return;
+        const amtBase = convertTwdToBase(amtTWD);
         const checkIn = hotel.checkIn ? hotel.checkIn.slice(0, 10) : '';
         const checkOut = hotel.checkOut ? hotel.checkOut.slice(0, 10) : '';
         const dateRange = checkIn && checkOut ? `${checkIn} ~ ${checkOut}` : checkIn;
@@ -88,12 +99,12 @@ export function appendSystemLinkedExpenses({
             category: 'lodging',
             amount: hotel.priceTotal || amtTWD,
             currency: hotel.currency || 'TWD',
-            rateToTripBase: 1,
-            baseCurrency: 'TWD',
-            baseAmount: amtTWD,
+            rateToTripBase: baseCur === 'TWD' ? 1 : (1 / baseToTwd),
+            baseCurrency: baseCur,
+            baseAmount: amtBase,
             paidBy: '我',
             participants: ['我'],
-            shares: { '我': amtTWD },
+            shares: { '我': amtBase },
             settled: true,
             sourceLabel: '飯店管理',
             isSystemLinked: true,
@@ -109,6 +120,7 @@ export function appendSystemLinkedExpenses({
         if (existingIds.has(id)) return;
         const amtTWD = act.priceTWD || act.cost || 0;
         if (amtTWD <= 0) return;
+        const amtBase = convertTwdToBase(amtTWD);
         const actStart = act.startDate ? act.startDate.slice(0, 10) : '';
         const actEnd = act.endDate ? act.endDate.slice(0, 10) : '';
         const dateRange = actStart && actEnd && actStart !== actEnd ? `${actStart} ~ ${actEnd}` : actStart;
@@ -119,12 +131,12 @@ export function appendSystemLinkedExpenses({
             category: 'ticket',
             amount: act.price || amtTWD,
             currency: act.currency || 'TWD',
-            rateToTripBase: 1,
-            baseCurrency: 'TWD',
-            baseAmount: amtTWD,
+            rateToTripBase: baseCur === 'TWD' ? 1 : (1 / baseToTwd),
+            baseCurrency: baseCur,
+            baseAmount: amtBase,
             paidBy: '我',
             participants: ['我'],
-            shares: { '我': amtTWD },
+            shares: { '我': amtBase },
             settled: true,
             sourceLabel: '票券憑證',
             isSystemLinked: true,
@@ -134,22 +146,26 @@ export function appendSystemLinkedExpenses({
         });
     });
 
-    // 整合其他通用預訂（依匯率換算基準幣別）
+    // 整合其他通用預訂（依匯率換算基準幣別，避免與 exp_res_* / reservationId 重複計帳）
     (reservations || []).forEach((res) => {
         if (res.source) return;
         if (scope === 'trip' && res.tripId && activeTripId && res.tripId !== activeTripId) return;
         const id = `res_${res.id}`;
-        if (existingIds.has(id)) return;
+        if (existingIds.has(id) || existingIds.has(`exp_${id}`) || existingReservationIds.has(res.id)) return;
         const cost = Number(res.cost) || 0;
         if (cost <= 0) return;
         const resDate = res.startDate?.slice(0, 10) || res.flightDetails?.departureTime?.slice(0, 10) || res.accommodationDetails?.checkInDate?.slice(0, 10) || res.activityDetails?.date?.slice(0, 10) || '';
         const resEndDate = res.endDate?.slice(0, 10) || res.accommodationDetails?.checkOutDate?.slice(0, 10) || '';
         const dateRange = resDate && resEndDate && resDate !== resEndDate ? `${resDate} ~ ${resEndDate}` : resDate;
         const resCurrency = String(res.currency || 'TWD').toUpperCase();
-        const resRate = Number(res.rateToTripBase) > 0
-            ? Number(res.rateToTripBase)
-            : (FALLBACK_RATES_TO_TWD[resCurrency] || 1);
-        const resBaseAmount = Math.round(cost * resRate);
+        const resRateToBase = resCurrency === baseCur
+            ? 1
+            : (Number(res.rateToTripBase) > 0 && baseCur === 'TWD'
+                ? Number(res.rateToTripBase)
+                : ((FALLBACK_RATES_TO_TWD[resCurrency] || 1) / baseToTwd));
+        const resBaseAmount = DECIMAL_CURRENCIES.has(baseCur)
+            ? Math.round(cost * resRateToBase * 100) / 100
+            : Math.round(cost * resRateToBase);
         list.push({
             id,
             tripId: res.tripId || activeTripId,
@@ -157,8 +173,8 @@ export function appendSystemLinkedExpenses({
             category: res.type === 'flight' ? 'ticket' : res.type === 'accommodation' ? 'lodging' : 'other',
             amount: cost,
             currency: resCurrency,
-            rateToTripBase: resRate,
-            baseCurrency: 'TWD',
+            rateToTripBase: resRateToBase,
+            baseCurrency: baseCur,
             baseAmount: resBaseAmount,
             paidBy: '我',
             participants: ['我'],

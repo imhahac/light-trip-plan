@@ -132,7 +132,14 @@ export function TrekProvider({ children }) {
 
     // M2：監聽其他分頁透過 BroadcastChannel 發送之 IndexedDB 異動，僅執行唯讀狀態重載（嚴禁回寫）
     useEffect(() => {
-        if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return undefined;
+        if (typeof window === 'undefined') return undefined;
+        const onRemoteSyncApplied = () => {
+            refreshTripsRef.current?.();
+        };
+        window.addEventListener('treklite:remote-sync-applied', onRemoteSyncApplied);
+        if (typeof BroadcastChannel === 'undefined') {
+            return () => window.removeEventListener('treklite:remote-sync-applied', onRemoteSyncApplied);
+        }
         let bc = null;
         let timer = null;
         try {
@@ -144,9 +151,10 @@ export function TrekProvider({ children }) {
                 }, 250);
             };
         } catch {
-            return undefined;
+            return () => window.removeEventListener('treklite:remote-sync-applied', onRemoteSyncApplied);
         }
         return () => {
+            window.removeEventListener('treklite:remote-sync-applied', onRemoteSyncApplied);
             if (timer) clearTimeout(timer);
             try { bc?.close(); } catch { /* ignore */ }
         };

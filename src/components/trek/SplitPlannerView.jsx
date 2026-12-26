@@ -32,6 +32,8 @@ import {
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { useConfirmDialog } from '../common/ConfirmDialog';
+import { useAccessibleDialog } from '../common/AccessibleModal';
+import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
@@ -95,6 +97,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const [hasMountedMap, setHasMountedMap] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
     const [isHeroExpanded, setIsHeroExpanded] = useState(false);
     const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
+    const { dialogProps: mobileActionsDialogProps } = useAccessibleDialog({
+        isOpen: isMobileActionsOpen,
+        onClose: () => setIsMobileActionsOpen(false),
+    });
     const [focusedMapPlaceId, setFocusedMapPlaceId] = useState(null);
     const [externalEditPlaceId, setExternalEditPlaceId] = useState(null);
     const [selectedDayByTrip, setSelectedDayByTrip] = useLocalStorage(STORAGE_KEYS.PLANNER_SELECTED_DAY_BY_TRIP, {});
@@ -1260,10 +1266,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 <div className="lg:hidden absolute bottom-2 left-2 right-2 z-20 flex gap-2 overflow-x-auto snap-x snap-mandatory pb-1">
                                     {selectedPlaces.map((pl, idx) => {
                                         const isFocused = focusedMapPlaceId === pl.id;
-                                        const hasCoords = Number.isFinite(Number(pl.lat)) && Number.isFinite(Number(pl.lng)) && !(Number(pl.lat) === 0 && Number(pl.lng) === 0);
-                                        const navUrl = hasCoords
-                                            ? `https://www.google.com/maps/search/?api=1&query=${pl.lat},${pl.lng}`
-                                            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(pl.name || '')}`;
+                                        const navUrl = getGoogleMapsPlaceUrl(pl);
                                         return (
                                             <div
                                                 key={pl.id || idx}
@@ -1334,17 +1337,20 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             {/* 手機版旅程更多動作底部 Action Sheet（取代橫幅 6 顆擁擠圖示，防誤刪） */}
             {isMobileActionsOpen && !isSharedView && (
                 <div
-                    className="sm:hidden fixed inset-0 z-[75] bg-black/45 backdrop-blur-xs flex items-end"
+                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end overscroll-contain"
                     onClick={() => setIsMobileActionsOpen(false)}
                 >
                     <div
-                        className="w-full bg-white rounded-t-2xl p-4 space-y-2 shadow-2xl animate-in slide-in-from-bottom-4 duration-150"
+                        {...mobileActionsDialogProps}
+                        aria-label={activeTrip.title}
+                        className="w-full bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-700 rounded-t-2xl p-4 space-y-2 shadow-2xl animate-in slide-in-from-bottom-4 duration-150"
                         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
                         onClick={(e) => e.stopPropagation()}
                     >
-                        <div className="flex items-center justify-between pb-2 border-b border-slate-100">
-                            <span className="text-sm font-extrabold text-slate-800 truncate">{activeTrip.title}</span>
-                            <button type="button" onClick={() => setIsMobileActionsOpen(false)} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+                        <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-1" />
+                        <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <span className="text-sm font-extrabold text-slate-800 dark:text-slate-100 truncate">{activeTrip.title}</span>
+                            <button type="button" onClick={() => setIsMobileActionsOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
@@ -1352,31 +1358,31 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             <button
                                 type="button"
                                 onClick={() => { setIsMobileActionsOpen(false); setShowCollabPanel((v) => !v); }}
-                                className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 text-xs font-bold text-slate-800"
+                                className="min-h-[46px] flex items-center gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100"
                             >
-                                <MessageSquare className="w-4 h-4 text-emerald-600" />
+                                <MessageSquare className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                                 <span>{t('splitPlanner.collabBtn')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setIsMobileActionsOpen(false); setShowHealthCheck(true); }}
-                                className="flex items-center gap-2 p-3 rounded-xl bg-emerald-50 text-xs font-bold text-emerald-800"
+                                className="min-h-[46px] flex items-center gap-2 p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-xs font-bold text-emerald-800 dark:text-emerald-200"
                             >
-                                <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                                 <span>{t('healthCheck.openBtn')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setIsMobileActionsOpen(false); handleOpenEditTrip(); }}
-                                className="flex items-center gap-2 p-3 rounded-xl bg-slate-50 text-xs font-bold text-slate-800"
+                                className="min-h-[46px] flex items-center gap-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-800 text-xs font-bold text-slate-800 dark:text-slate-100"
                             >
-                                <Edit2 className="w-4 h-4 text-indigo-600" />
+                                <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                                 <span>{t('splitPlanner.editTripBtn')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={() => { setIsMobileActionsOpen(false); toggleArchiveTrip(activeTrip.id); }}
-                                className="flex items-center gap-2 p-3 rounded-xl bg-amber-50 text-xs font-bold text-amber-800"
+                                className="min-h-[46px] flex items-center gap-2 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-xs font-bold text-amber-800 dark:text-amber-200"
                             >
                                 {isTripArchivedOrEnded(activeTrip) ? <ArchiveRestore className="w-4 h-4" /> : <Archive className="w-4 h-4" />}
                                 <span>{isTripArchivedOrEnded(activeTrip) ? t('splitPlanner.unarchiveBtn') : t('splitPlanner.archiveBtn')}</span>
@@ -1385,7 +1391,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                         <button
                             type="button"
                             onClick={() => { setIsMobileActionsOpen(false); handleDeleteCurrentTrip(); }}
-                            className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl bg-rose-50 text-rose-700 border border-rose-200 text-xs font-bold"
+                            className="w-full min-h-[46px] flex items-center justify-center gap-2 p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200 border border-rose-200 dark:border-rose-800 text-xs font-bold"
                         >
                             <Trash2 className="w-4 h-4" />
                             <span>{t('splitPlanner.deleteTripHint')}</span>

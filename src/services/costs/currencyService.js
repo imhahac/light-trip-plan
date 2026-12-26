@@ -142,21 +142,24 @@ export async function getExchangeRate(fromCurrency = 'TWD', toCurrency = 'TWD') 
  */
 export async function freezeExchangeRate(amount, fromCurrency, baseCurrency = 'TWD', customRate = null) {
     const numAmount = Number(amount) || 0;
+    const fromCur = String(fromCurrency || 'TWD').toUpperCase();
+    const baseCur = String(baseCurrency || 'TWD').toUpperCase();
     const parsedCustom = Number(customRate);
-    const hasCustom = Number.isFinite(parsedCustom) && parsedCustom > 0;
+    // 同幣別時強制忽略自訂匯率，避免殘留匯率污染基準金額
+    const hasCustom = fromCur !== baseCur && Number.isFinite(parsedCustom) && parsedCustom > 0;
     const meta = hasCustom
         ? { rate: parsedCustom, source: 'custom', fetchedAt: Date.now() }
-        : await getExchangeRateWithMeta(fromCurrency, baseCurrency);
+        : await getExchangeRateWithMeta(fromCur, baseCur);
     const rate = meta.rate;
     const baseAmount = Math.round(numAmount * rate * 100) / 100;
 
     return {
         originalAmount: numAmount,
-        currency: fromCurrency,
+        currency: fromCur,
         rateToTripBase: rate,
         frozenRate: rate,
         rateSource: meta.source,
-        baseCurrency,
+        baseCurrency: baseCur,
         baseAmount,
         frozenAt: Date.now()
     };

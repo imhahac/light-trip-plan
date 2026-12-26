@@ -7,7 +7,7 @@
  *   3. 3 秒快記花費（自動帶入站名、當地幣別、分類，直接落盤 expenseRepo 並刷新）
  */
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
     Compass,
     Navigation,
@@ -28,6 +28,7 @@ import { toast } from 'sonner';
 import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
+import { parseValidCoordPair } from '../../../utils/geoUtils';
 import { normalizeMembers } from '../../../utils/memberFilter';
 import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
@@ -97,20 +98,27 @@ export default function LiveTripCompanionView({
         setExpCategory(expenseDefaults.category);
     }, [expenseDefaults.title, expenseDefaults.currency, expenseDefaults.category]);
 
+    const prevDayKeyRef = useRef(`${activeTrip?.id || ''}:${dayDate}`);
+    const prevPlacesLenRef = useRef(places.length);
     useEffect(() => {
-        if (activeIdx >= places.length && places.length > 0) {
+        const dayKey = `${activeTrip?.id || ''}:${dayDate}`;
+        if (dayKey !== prevDayKeyRef.current || (prevPlacesLenRef.current === 0 && places.length > 0)) {
+            setActiveIdx(initial.currentIndex);
+        } else if (activeIdx >= places.length && places.length > 0) {
             setActiveIdx(0);
         }
-    }, [places.length, activeIdx]);
+        prevDayKeyRef.current = dayKey;
+        prevPlacesLenRef.current = places.length;
+    }, [activeTrip?.id, dayDate, places.length, activeIdx, initial.currentIndex]);
 
     useEffect(() => {
-        const lat = Number(currentPlace?.lat);
-        const lng = Number(currentPlace?.lng);
-        if (!dayDate || !Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) {
+        const coords = parseValidCoordPair(currentPlace?.lat, currentPlace?.lng);
+        if (!dayDate || !coords) {
+            setWeather(null);
             return undefined;
         }
         let cancelled = false;
-        getDayWeather(lat, lng, dayDate)
+        getDayWeather(coords.lat, coords.lng, dayDate)
             .then((w) => {
                 if (!cancelled) setWeather(w || null);
             })

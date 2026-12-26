@@ -219,7 +219,7 @@ describe("M1 GA Security 90%+: 30m JWT, Refresh Rotation, Live Revocation, CSRF 
     const fakeEmail = {
       from: "alice@example.com",
       to: "trip+bob-private-trip@trip-in.imcloud.dev",
-      headers: new Headers({ "authentication-results": "dkim=pass" }),
+      headers: new Headers({ "authentication-results": "dkim=pass header.d=example.com" }),
       raw: new Response("Subject: Flight [bob-private-trip]\r\n\r\nJL802").body,
       setReject(reason) { rejectedReason = reason; },
     };

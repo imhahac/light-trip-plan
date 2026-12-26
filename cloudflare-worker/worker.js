@@ -137,92 +137,103 @@ export default {
       return json(buildOpenApiSpec(url.origin));
     }
 
-    // ── 認證失敗速率限制檢查（涵蓋 /api/v1/* 與 /mcp 保護端點） ─────────────────
-    if ((url.pathname.startsWith("/api/v1/") || url.pathname === "/mcp") && isAuthRateLimited(request)) {
-      auditLog("rate_limited", { path: url.pathname, method: request.method });
-      return json(
-        { error: "認證失敗次數過多，請稍後再試 (429 Too Many Requests)" },
-        429,
-        { "Retry-After": "60" }
-      );
-    }
-
-    // ── T2-3 路由：輕量 MCP Server (POST /mcp · Streamable HTTP JSON-RPC 2.0) ───
-    if (url.pathname === "/mcp" && request.method === "POST") {
-      if (!hasApiStorage(env)) {
-        return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
-      }
-      const auth = await authenticateApiRequest(request, env);
-      if (!auth.ok) {
-        if (auth.status === 401) recordAuthFailure(request);
-        auditLog("mcp_auth_failed", { status: auth.status });
-        return json({ error: auth.error }, auth.status);
+    // P2-2：Worker 頂層錯誤邊界 — 統一涵蓋 /mcp、/api/v1/whoami、/telemetry 與所有業務路由，附帶 CORS 標頭與 requestId
+    try {
+      // ── 認證失敗速率限制檢查（涵蓋 /api/v1/* 與 /mcp 保護端點） ─────────────────
+      if ((url.pathname.startsWith("/api/v1/") || url.pathname === "/mcp") && isAuthRateLimited(request)) {
+        auditLog("rate_limited", { path: url.pathname, method: request.method });
+        return json(
+          { error: "認證失敗次數過多，請稍後再試 (429 Too Many Requests)" },
+          429,
+          { "Retry-After": "60" }
+        );
       }
 
-      // P1-14：先驗證速率限制與 Payload 大小上限 (512KB) 再解析 JSON，防範未限流大封包 DoS
-      const mcpRlKey = auth.userId || auth.keyId || getClientIp(request);
-      const mcpRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `mcp:${mcpRlKey}`);
-      if (!mcpRl.allowed) {
-        trackMetric(env, { event: "rate_limited", route: "/mcp", method: "POST", status: 429, subjectId: mcpRlKey });
-        return json({ error: "MCP 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
-      }
-      const mcpMaxBytes = 512 * 1024;
-      const declaredLen = parseInt(request.headers.get("content-length") || "0", 10);
-      if (declaredLen > mcpMaxBytes) {
-        return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large (max 512KB)" } }, 413);
-      }
+      // ── T2-3 路由：輕量 MCP Server (POST /mcp · Streamable HTTP JSON-RPC 2.0) ───
+      if (url.pathname === "/mcp" && request.method === "POST") {
+        if (!hasApiStorage(env)) {
+          return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
+        }
+        const auth = await authenticateApiRequest(request, env);
+        if (!auth.ok) {
+          if (auth.status === 401) recordAuthFailure(request);
+          auditLog("mcp_auth_failed", { status: auth.status });
+          return json({ error: auth.error }, auth.status);
+        }
 
-      let rpcReq;
-      try {
-        const rawText = await request.text();
-        if (new TextEncoder().encode(rawText).byteLength > mcpMaxBytes) {
+        // P1-14：先驗證速率限制與 Payload 大小上限 (512KB) 再解析 JSON，防範未限流大封包 DoS
+        const mcpRlKey = auth.userId || auth.keyId || getClientIp(request);
+        const mcpRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `mcp:${mcpRlKey}`);
+        if (!mcpRl.allowed) {
+          trackMetric(env, { event: "rate_limited", route: "/mcp", method: "POST", status: 429, subjectId: mcpRlKey });
+          return json({ error: "MCP 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+        }
+        const mcpMaxBytes = 512 * 1024;
+        const declaredLen = parseInt(request.headers.get("content-length") || "0", 10);
+        if (declaredLen > mcpMaxBytes) {
           return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large (max 512KB)" } }, 413);
         }
-        rpcReq = JSON.parse(rawText);
-      } catch {
-        return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }, 400);
-      }
 
-      const helpers = {
-        sanitizeChannel,
-        checkKeyAuthorization: (authObj, perm, ch) => checkTripMemberAccess(env, authObj, ch, perm),
-        allowedItemTypes: ALLOWED_ITEM_TYPES,
-        summarizePayload: summarizeIngestPayload,
-        listChannels: async () => {
-          if (!env.TRIPS_DB) return [];
-          // M2：非管理員一般用戶直接走單次租戶 SQL JOIN，避免全表掃描撞 Workers 50 子請求上限
-          if (auth.role === "user" && auth.userId) {
-            return d1ListChannelsForUser(env, auth.userId);
+        let rpcReq;
+        try {
+          const rawText = await request.text();
+          if (new TextEncoder().encode(rawText).byteLength > mcpMaxBytes) {
+            return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Payload Too Large (max 512KB)" } }, 413);
           }
-          return d1ListChannels(env);
-        },
-        listChannelsWithMeta: async () => (env.TRIPS_DB ? d1ListChannelsWithMeta(env) : []),
-        readChannel: async (ch) => {
-          if (env.TRIPS_DB) return d1ReadChannel(env, ch);
-          return replayChannelInbox(env.SHARED_TRIPS, ch);
-        },
-        writeChannel: async (ch, payload) => {
-          const updatedAt = new Date().toISOString();
-          const actor = `mcp:${auth.label || auth.keyId}`;
-          if (env.TRIPS_DB) {
-            const res = await d1WriteChannel(env, {
-              channel: ch,
-              normalizedInput: payload,
-              mode: "merge",
-              idempotencyKey: null,
-              snapshotId: null,
-              updatedAt,
-              baseRevision: null,
-              actor,
-              ownerId: auth.userId || auth.sessionUserId || null,
-            });
-            if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0 && res.appliedOps.length <= 50) {
-              await notifyTripRoomOps(env, ctx, ch, res.nextRevision, res.appliedOps, actor);
-            } else {
-              await notifyTripRoomRevision(env, ctx, ch, res.nextRevision, actor);
+          rpcReq = JSON.parse(rawText);
+        } catch {
+          return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error: invalid JSON" } }, 400);
+        }
+
+        const helpers = {
+          sanitizeChannel,
+          checkKeyAuthorization: (authObj, perm, ch) => checkTripMemberAccess(env, authObj, ch, perm),
+          allowedItemTypes: ALLOWED_ITEM_TYPES,
+          summarizePayload: summarizeIngestPayload,
+          listChannels: async () => {
+            if (!env.TRIPS_DB) return [];
+            // M2：非管理員一般用戶直接走單次租戶 SQL JOIN，避免全表掃描撞 Workers 50 子請求上限
+            if (auth.role === "user" && auth.userId) {
+              return d1ListChannelsForUser(env, auth.userId);
             }
-            return { revision: res.nextRevision, summary: summarizeIngestPayload(res.mergedPayload || {}) };
-          }
+            return d1ListChannels(env);
+          },
+          listChannelsWithMeta: async (onlyChannels = null) => (env.TRIPS_DB ? d1ListChannelsWithMeta(env, onlyChannels) : []),
+          readChannel: async (ch) => {
+            if (env.TRIPS_DB) return d1ReadChannel(env, ch);
+            return replayChannelInbox(env.SHARED_TRIPS, ch);
+          },
+          writeChannel: async (ch, payload) => {
+            const updatedAt = new Date().toISOString();
+            const actor = `mcp:${auth.label || auth.keyId}`;
+            if (env.TRIPS_DB) {
+              let res = null;
+              for (let attempt = 0; attempt < 3; attempt++) {
+                res = await d1WriteChannel(env, {
+                  channel: ch,
+                  normalizedInput: payload,
+                  mode: "merge",
+                  idempotencyKey: null,
+                  snapshotId: null,
+                  updatedAt,
+                  baseRevision: null,
+                  actor,
+                  ownerId: auth.userId || auth.sessionUserId || null,
+                });
+                if (!res?.conflict) break;
+              }
+              if (res?.conflict) {
+                const conflictErr = new Error("資料寫入發生並發衝突，請重試 (409)");
+                conflictErr.status = 409;
+                throw conflictErr;
+              }
+              if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0 && res.appliedOps.length <= 50) {
+                await notifyTripRoomOps(env, ctx, ch, res.nextRevision, res.appliedOps, actor);
+              } else {
+                await notifyTripRoomRevision(env, ctx, ch, res.nextRevision, actor);
+              }
+              return { revision: res.nextRevision, summary: summarizeIngestPayload(res.mergedPayload || {}) };
+            }
           const eventId = uuid();
           await env.SHARED_TRIPS.put(nextMonotonicInboxKey(ch, eventId), JSON.stringify({
             id: eventId, channel: ch, mode: "merge", createdAt: updatedAt, author: `mcp:${auth.keyId}`, payload,
@@ -307,8 +318,6 @@ export default {
 
     const routeCtx = { request, env, ctx, url, corsHeaders, json, apiType, rawFlightNo };
 
-    // P2-2：Worker 頂層錯誤邊界 — 統一攔截未預期異常（含畸形 URL URIError），附帶 CORS 標頭與 requestId 回傳安全 JSON
-    try {
       const realtimeOrMediaRes = await handleRealtimeAndMediaRoutes(routeCtx);
       if (realtimeOrMediaRes) return realtimeOrMediaRes;
 

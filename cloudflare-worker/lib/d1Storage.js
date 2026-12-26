@@ -238,8 +238,11 @@ async function d1ClearChannel(env, channel) {
       env.TRIPS_DB.prepare("DELETE FROM trip_items WHERE trip_id = ?").bind(channel),
       env.TRIPS_DB.prepare("DELETE FROM trips WHERE id = ? OR legacy_channel = ?").bind(channel, channel),
     ]);
-  } catch {
-    // 尚未套用 0004 migration 時安全略過
+  } catch (err) {
+    // 僅忽略尚未套用 0004 migration 之缺表／缺欄錯誤，其餘異常向上拋出以免靜默遺失所有旅程
+    if (!/no such (table|column)/i.test(String(err?.message || err))) {
+      throw err;
+    }
   }
   // P1-5：多租戶完整級聯清除，防範頻道名稱重用時殘留舊成員權限、邀請碼、公開回顧與 R2 媒體
   const cascadeDeletes = [
@@ -269,6 +272,14 @@ async function d1ClearChannel(env, channel) {
       } while (cursor);
     } catch {
       // 忽略 R2 清理異常，不中斷主清除流程
+    }
+  }
+  if (env.TRIP_ROOMS && typeof env.TRIP_ROOMS.idFromName === "function" && typeof env.TRIP_ROOMS.get === "function") {
+    try {
+      const stub = env.TRIP_ROOMS.get(env.TRIP_ROOMS.idFromName(channel));
+      await stub.fetch(`https://trip-room.internal/kick-all?channel=${encodeURIComponent(channel)}`, { method: "POST" });
+    } catch {
+      // 忽略 DO 連線異常，不中斷清除流程
     }
   }
   // 若 KV 仍有同頻道舊鍵一併清除，避免後續懶遷移復活已刪除頻道
@@ -357,9 +368,10 @@ async function d1ListChannelsWithMeta(env, onlyChannels = null) {
   if (scopedList && scopedList.length === 0) return [];
 
   // 1. 讀取 channels 表（若指定租戶白名單則僅查詢該用戶頻道，避免跨租戶全表掃描）
+  // D1 單句綁定參數硬上限為 100，後續 trips 查詢同時綁定 chunk 兩次 (2 * 45 = 90 <= 100)
   const chChunks = scopedList ? [] : [null];
   if (scopedList) {
-    for (let i = 0; i < scopedList.length; i += 80) chChunks.push(scopedList.slice(i, i + 80));
+    for (let i = 0; i < scopedList.length; i += 45) chChunks.push(scopedList.slice(i, i + 45));
   }
   for (const chunk of chChunks) {
     const stmt = chunk
@@ -444,8 +456,11 @@ async function d1ListChannelsWithMeta(env, onlyChannels = null) {
         }
       }
     }
-  } catch {
-    // 尚未套用 0004 migration 時安全略過
+  } catch (err) {
+    // 僅忽略尚未套用 0004 migration 之缺表／缺欄錯誤，其餘異常向上拋出以免靜默遺失所有旅程
+    if (!/no such (table|column)/i.test(String(err?.message || err))) {
+      throw err;
+    }
   }
 
   // 3. 僅非租戶受限查詢且 KV 有綁定時才補上尚未遷移之 KV 頻道（避免重複掃描 D1 channels/trips）
@@ -719,16 +734,8 @@ async function writePayloadToTripItems(
     return tripRevisionCas ? { conflict: false, appliedOps: [] } : [];
   }
   const nowIso = updatedAt || new Date().toISOString();
-  const stmts = [];
+  const upsertEntries = [];
   const appliedOps = [];
-
-  if (isReplace) {
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        "UPDATE trip_items SET deleted = 1, trip_revision = ?, updated_by = ?, updated_at = ? WHERE trip_id = ?"
-      ).bind(targetRevision, actor, nowIso, channel)
-    );
-  }
 
   const queueUpsert = (itemType, itemId, obj) => {
     const dataJson = JSON.stringify(obj);
@@ -745,19 +752,7 @@ async function writePayloadToTripItems(
     if (!isReplace && existingItemJsonMap.get(mapKey) === dataJson) {
       return; // 內容未變動，略過 D1 寫入與廣播雜訊
     }
-    stmts.push(
-      env.TRIPS_DB.prepare(
-        `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
-         VALUES (?, ?, ?, 1, ?, ?, 0, ?, ?)
-         ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
-           data_json = excluded.data_json,
-           version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
-           trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
-           deleted = 0,
-           updated_by = excluded.updated_by,
-           updated_at = excluded.updated_at`
-      ).bind(channel, itemType, itemId, targetRevision, dataJson, actor, nowIso)
-    );
+    upsertEntries.push({ itemType, itemId, dataJson });
     appliedOps.push({ op: "upsert", type: itemType, id: itemId, tripRevision: targetRevision, data: obj });
   };
 
@@ -802,6 +797,70 @@ async function writePayloadToTripItems(
     }
   }
 
+  const totalStmts = (isReplace ? 1 : 0) + upsertEntries.length;
+  const buildStmts = (guardCas) => {
+    const out = [];
+    if (isReplace) {
+      if (guardCas) {
+        out.push(
+          env.TRIPS_DB.prepare(
+            `UPDATE trip_items SET deleted = 1, trip_revision = ?, updated_by = ?, updated_at = ?
+             WHERE trip_id = ? AND EXISTS (SELECT 1 FROM trips WHERE id = ? AND revision = ?)`
+          ).bind(targetRevision, actor, nowIso, channel, tripRevisionCas.channel, tripRevisionCas.expectedRevision)
+        );
+      } else {
+        out.push(
+          env.TRIPS_DB.prepare(
+            "UPDATE trip_items SET deleted = 1, trip_revision = ?, updated_by = ?, updated_at = ? WHERE trip_id = ?"
+          ).bind(targetRevision, actor, nowIso, channel)
+        );
+      }
+    }
+    for (const entry of upsertEntries) {
+      if (guardCas) {
+        out.push(
+          env.TRIPS_DB.prepare(
+            `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+             SELECT ?, ?, ?, 1, ?, ?, 0, ?, ?
+             WHERE EXISTS (SELECT 1 FROM trips WHERE id = ? AND revision = ?)
+             ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+               data_json = excluded.data_json,
+               version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
+               trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
+               deleted = 0,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          ).bind(
+            channel,
+            entry.itemType,
+            entry.itemId,
+            targetRevision,
+            entry.dataJson,
+            actor,
+            nowIso,
+            tripRevisionCas.channel,
+            tripRevisionCas.expectedRevision
+          )
+        );
+      } else {
+        out.push(
+          env.TRIPS_DB.prepare(
+            `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
+             VALUES (?, ?, ?, 1, ?, ?, 0, ?, ?)
+             ON CONFLICT(trip_id, item_type, item_id) DO UPDATE SET
+               data_json = excluded.data_json,
+               version = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN trip_items.version + 1 ELSE trip_items.version END,
+               trip_revision = CASE WHEN trip_items.data_json != excluded.data_json OR trip_items.deleted != 0 THEN excluded.trip_revision ELSE trip_items.trip_revision END,
+               deleted = 0,
+               updated_by = excluded.updated_by,
+               updated_at = excluded.updated_at`
+          ).bind(channel, entry.itemType, entry.itemId, targetRevision, entry.dataJson, actor, nowIso)
+        );
+      }
+    }
+    return out;
+  };
+
   if (tripRevisionCas) {
     const casStmt = env.TRIPS_DB.prepare(
       `UPDATE trips
@@ -817,8 +876,9 @@ async function writePayloadToTripItems(
       tripRevisionCas.channel,
       tripRevisionCas.expectedRevision
     );
-    if (stmts.length <= 79) {
-      // 單批原子交易：trip_items 寫入與 trips.revision 推進同生共死
+    if (totalStmts <= 79) {
+      // 單批原子交易：每句 trip_items 寫入均受 EXISTS(trips.revision = expectedRevision) 守衛，衝突時 0 列異動
+      const stmts = buildStmts(true);
       const batchRes = await env.TRIPS_DB.batch([...stmts, casStmt]);
       const casRes = batchRes[batchRes.length - 1];
       if (Number(casRes?.meta?.changes || 0) === 0) {
@@ -831,12 +891,14 @@ async function writePayloadToTripItems(
     if (Number(casRes?.meta?.changes || 0) === 0) {
       return { conflict: true, appliedOps: [] };
     }
+    const stmts = buildStmts(false);
     for (let i = 0; i < stmts.length; i += 80) {
       await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
     }
     return { conflict: false, appliedOps };
   }
 
+  const stmts = buildStmts(false);
   for (let i = 0; i < stmts.length; i += 80) {
     await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
   }
@@ -953,7 +1015,8 @@ async function ensureTripItemsInitialized(env, channel, { ownerId = null } = {})
      VALUES (?, ?, ?, ?, ?, ?, ?)`
   ).bind(channel, channel, tripTitle, legacyRev, resolvedOwnerId || "master", updatedAt, updatedAt).run();
 
-  if (resolvedOwnerId && Number(insTripRes?.meta?.changes || 0) >= 1) {
+  const didInsertTrip = Number(insTripRes?.meta?.changes || 0) >= 1;
+  if (resolvedOwnerId && didInsertTrip) {
     try {
       await env.TRIPS_DB.prepare(
         `INSERT OR IGNORE INTO trip_members (trip_id, user_id, role, joined_at)
@@ -965,7 +1028,8 @@ async function ensureTripItemsInitialized(env, channel, { ownerId = null } = {})
   }
 
   let migratedCount = 0;
-  if (legacyPayload && typeof legacyPayload === "object") {
+  // 僅由成功建立 trips 主列的唯一勝出者執行懶遷移，避免併發遲到寫入者以舊 legacyPayload 覆寫較新的 trip_items
+  if (didInsertTrip && legacyPayload && typeof legacyPayload === "object") {
     const ops = await writePayloadToTripItems(
       env,
       channel,
@@ -1263,8 +1327,8 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
       opItem.tripRevision = nextRevision;
       stmts.push(
         env.TRIPS_DB.prepare(
-          "UPDATE trip_items SET trip_revision = ? WHERE trip_id = ? AND item_type = ? AND item_id = ?"
-        ).bind(nextRevision, channel, opItem.type, opItem.id)
+          "UPDATE trip_items SET trip_revision = ? WHERE trip_id = ? AND item_type = ? AND item_id = ? AND version = ?"
+        ).bind(nextRevision, channel, opItem.type, opItem.id, opItem.version)
       );
     }
   }

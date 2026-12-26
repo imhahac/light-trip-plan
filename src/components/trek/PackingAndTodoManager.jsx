@@ -77,21 +77,29 @@ export default function PackingAndTodoManager() {
     const [newPackingAssignee, setNewPackingAssignee] = useState('全體');
     const [mobileWeightExpanded, setMobileWeightExpanded] = useState(false);
     const packingInputRef = useRef(null);
+    const todoInputRef = useRef(null);
 
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onFabAdd = (e) => {
             if (e?.detail?.tab === 'packing') {
-                setActiveSubTab('packing');
-                setTimeout(() => {
-                    packingInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-                    packingInputRef.current?.focus?.();
-                }, 60);
+                if (activeSubTab === 'todos') {
+                    setTimeout(() => {
+                        todoInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                        todoInputRef.current?.focus?.();
+                    }, 60);
+                } else {
+                    setActiveSubTab('packing');
+                    setTimeout(() => {
+                        packingInputRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
+                        packingInputRef.current?.focus?.();
+                    }, 60);
+                }
             }
         };
         window.addEventListener('treklite:mobile-fab-add', onFabAdd);
         return () => window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
-    }, []);
+    }, [activeSubTab]);
 
     // ── 待辦狀態 ──────────────────────────────────────────────────────────
     const [todos, setTodos] = useState([]);
@@ -974,11 +982,12 @@ export default function PackingAndTodoManager() {
                     {/* 新增待辦輸入行 */}
                     <form onSubmit={handleAddTodo} className="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm flex flex-wrap gap-2.5">
                         <input
+                            ref={todoInputRef}
                             type="text"
                             placeholder="輸入行前待辦任務 (例如: 辦理國際駕照、購買 eSIM、換日幣)"
                             value={newTodoTitle}
                             onChange={(e) => setNewTodoTitle(e.target.value)}
-                            className="flex-1 min-w-[200px] border border-gray-300 dark:border-slate-700 rounded-lg px-3 py-2 text-xs focus:outline-none focus:border-indigo-500"
+                            className="flex-1 min-w-[200px] border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-3 py-2 text-base sm:text-xs focus:outline-none focus:border-indigo-500"
                         />
                         <select
                             value={newTodoPriority}

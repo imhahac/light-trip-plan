@@ -547,6 +547,7 @@ export class TripRoomDO {
     if (url.pathname === "/kick-viewers" && request.method === "POST") {
       const ch = sanitizeChannel(url.searchParams.get("channel") || "default");
       const sockets = this.ctx.getWebSockets();
+      const kickedSockets = new Set();
       let kicked = 0;
       for (const ws of sockets) {
         const meta = this._getSocketMeta(ws);
@@ -557,12 +558,47 @@ export class TripRoomDO {
         if (meta?.role === "viewer" && isLive) {
           try {
             ws.close(4003, "Live share revoked or rotated");
+            kickedSockets.add(ws);
             kicked += 1;
           } catch { /* ignore */ }
         }
       }
       if (kicked > 0) {
-        this._broadcastPresence(ch);
+        const remaining = sockets.filter((s) => !kickedSockets.has(s));
+        const members = remaining.slice(0, 50).map((s) => {
+          const m = this._getSocketMeta(s) || {};
+          return {
+            label: String(m.label || "member").slice(0, 40),
+            role: m.role === "viewer" ? "viewer" : "editor",
+            activeDay: m.activeDay ?? null,
+            editingKey: m.editingKey || null,
+          };
+        });
+        const presenceJson = JSON.stringify({
+          type: "presence",
+          channel: ch,
+          count: remaining.length,
+          members,
+          ts: new Date().toISOString(),
+        });
+        for (const ws of remaining) {
+          try { ws.send(presenceJson); } catch { /* ignore */ }
+        }
+      }
+      return new Response(JSON.stringify({ ok: true, kicked }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.pathname === "/kick-all" && request.method === "POST") {
+      const sockets = this.ctx.getWebSockets();
+      let kicked = 0;
+      for (const ws of sockets) {
+        try {
+          ws.close(4003, "Channel cleared");
+          kicked += 1;
+        } catch { /* ignore */ }
       }
       return new Response(JSON.stringify({ ok: true, kicked }), {
         status: 200,
@@ -733,6 +769,25 @@ export class DailyDigestWorkflow extends WorkflowEntrypoint {
 }
 
 
+async function notifyTripRoomClear(env, ctx, channel) {
+  if (!env?.TRIP_ROOMS) return;
+  const doCall = (async () => {
+    try {
+      const stub = env.TRIP_ROOMS.get(env.TRIP_ROOMS.idFromName(channel));
+      await stub.fetch(`https://trip-room.internal/kick-all?channel=${encodeURIComponent(channel)}`, {
+        method: "POST",
+      });
+    } catch {
+      // ignore DO error
+    }
+  })();
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(doCall);
+  } else {
+    await doCall;
+  }
+}
+
 export {
   sendLinePushMessage,
   sendResendEmail,
@@ -741,4 +796,5 @@ export {
   notifyTripRoomOps,
   notifyTripRoomRevision,
   notifyTripRoomMemberRevoked,
+  notifyTripRoomClear,
 };

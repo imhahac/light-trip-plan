@@ -5,6 +5,8 @@
  * - Overpass 逾時或限流時自動優雅降級為 Nominatim 搜尋
  */
 
+import { parseValidCoordPair } from '../../utils/geoUtils';
+
 export const EXPLORE_CATEGORIES = [
     { id: 'restaurant', label: '🍽️ 餐廳', osmFilter: '["amenity"~"^(restaurant|fast_food)$"]', nominatimQuery: 'restaurant' },
     { id: 'cafe', label: '☕ 咖啡', osmFilter: '["amenity"="cafe"]', nominatimQuery: 'cafe' },
@@ -40,11 +42,11 @@ async function fetchWithTimeout(url, init = {}, timeoutMs = OVERPASS_TIMEOUT_MS)
  * @returns {Promise<{ source: 'cache'|'overpass'|'nominatim', items: Array<Object> }>}
  */
 export async function searchNearbyPlaces({ lat, lng, radiusMeters = 1200, categoryId = 'restaurant' }) {
-    const numLat = Number(lat);
-    const numLng = Number(lng);
-    if (!Number.isFinite(numLat) || !Number.isFinite(numLng)) {
+    const coords = parseValidCoordPair(lat, lng);
+    if (!coords) {
         throw new Error('無效的地圖座標');
     }
+    const { lat: numLat, lng: numLng } = coords;
     const category = EXPLORE_CATEGORIES.find((c) => c.id === categoryId) || EXPLORE_CATEGORIES[0];
     const safeRadius = Math.max(300, Math.min(MAX_RADIUS_METERS, Number(radiusMeters) || 1200));
     const key = buildCacheKey(numLat, numLng, safeRadius, category.id);
@@ -106,17 +108,21 @@ export async function searchNearbyPlaces({ lat, lng, radiusMeters = 1200, catego
     }
     const nomList = await nomRes.json();
     const items = (Array.isArray(nomList) ? nomList : [])
-        .map((item, idx) => ({
-            id: `nom_${item.place_id || idx}`,
-            name: String(item.display_name || '').split(',')[0].trim() || category.label,
-            category: category.id,
-            lat: Number(item.lat),
-            lng: Number(item.lon),
-            address: String(item.display_name || '').slice(0, 120),
-            openingHours: '',
-            website: '',
-        }))
-        .filter((i) => Number.isFinite(i.lat) && Number.isFinite(i.lng));
+        .map((item, idx) => {
+            const parsed = parseValidCoordPair(item?.lat, item?.lon);
+            if (!parsed) return null;
+            return {
+                id: `nom_${item.place_id || idx}`,
+                name: String(item.display_name || '').split(',')[0].trim() || category.label,
+                category: category.id,
+                lat: parsed.lat,
+                lng: parsed.lng,
+                address: String(item.display_name || '').slice(0, 120),
+                openingHours: '',
+                website: '',
+            };
+        })
+        .filter(Boolean);
 
     cache.set(key, { ts: Date.now(), items });
     return { source: 'nominatim', items };

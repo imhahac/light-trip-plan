@@ -9,9 +9,15 @@
 const TRANSIT_INTENT_RE = /(交通|路線|怎麼去|如何去|搭車|轉乘|地鐵|電車|新幹線|巴士|jr|route|transit|train|subway|metro|->|→|到)/i;
 
 function isValidCoord(item) {
-  const lat = Number(item?.lat);
-  const lng = Number(item?.lng);
-  return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0);
+  if (!item || item.lat === null || item.lat === undefined || item.lng === null || item.lng === undefined) return false;
+  if (typeof item.lat === "string" && item.lat.trim() === "") return false;
+  if (typeof item.lng === "string" && item.lng.trim() === "") return false;
+  if (typeof item.lat === "boolean" || typeof item.lng === "boolean") return false;
+  const lat = Number(item.lat);
+  const lng = Number(item.lng);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return false;
+  return !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
 }
 
 export function haversineKm(lat1, lon1, lat2, lon2) {
@@ -260,7 +266,15 @@ export async function resolveServerTransitGrounding(payload = {}, userMessage = 
     });
     if (res?.ok) {
       const data = await res.json().catch(() => null);
-      const itineraries = Array.isArray(data?.itineraries) ? data.itineraries : [];
+      const rawItineraries = Array.isArray(data?.itineraries) ? data.itineraries : [];
+      const sortedItineraries = [...rawItineraries].sort((a, b) => (Number(a?.duration) || Infinity) - (Number(b?.duration) || Infinity));
+      const fastestSec = Number(sortedItineraries[0]?.duration) || 0;
+      const itineraries = (sortedItineraries.length > 1 && fastestSec > 0 && fastestSec < 7200)
+        ? sortedItineraries.filter((it, idx) => {
+            const d = Number(it?.duration) || 0;
+            return idx === 0 || !(d > fastestSec * 3 && d > fastestSec + 5400);
+          })
+        : sortedItineraries;
       if (itineraries.length > 0) {
         transitousVerified = true;
         itineraries.slice(0, 2).forEach((it, idx) => {

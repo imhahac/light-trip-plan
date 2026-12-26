@@ -41,6 +41,30 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { importBookingFile } from '../../services/import';
 import { useConfirmDialog } from '../common/ConfirmDialog';
+import { useAccessibleDialog } from '../common/AccessibleModal';
+import { copyToClipboard } from '../../utils/clipboard';
+
+const INITIAL_RESERVATION_FORM = {
+    type: 'flight',
+    title: '',
+    confirmationCode: '',
+    status: 'confirmed',
+    cost: '',
+    currency: 'TWD',
+    startDate: '',
+    endDate: '',
+    notes: '',
+    // Flight
+    flightNumber: '',
+    airline: '',
+    from: '',
+    to: '',
+    // Accommodation
+    hotelName: '',
+    checkInDate: '',
+    checkOutDate: '',
+    address: '',
+};
 
 export default function ReservationManager({ unifiedReservations = null }) {
     const { t, lang } = useI18n();
@@ -77,26 +101,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
     }, []);
 
     // 新增表單狀態
-    const [formData, setFormData] = useState({
-        type: 'flight',
-        title: '',
-        confirmationCode: '',
-        status: 'confirmed',
-        cost: '',
-        currency: 'TWD',
-        startDate: '',
-        endDate: '',
-        notes: '',
-        // Flight
-        flightNumber: '',
-        airline: '',
-        from: '',
-        to: '',
-        // Accommodation
-        hotelName: '',
-        checkInDate: '',
-        checkOutDate: '',
-        address: ''
+    const [formData, setFormData] = useState(INITIAL_RESERVATION_FORM);
+
+    const { dialogProps: addResDialogProps } = useAccessibleDialog({
+        isOpen: isAddModalOpen,
+        onClose: () => setIsAddModalOpen(false),
+    });
+    const { dialogProps: reviewDraftDialogProps } = useAccessibleDialog({
+        isOpen: Boolean(reviewDraft),
+        onClose: () => setReviewDraft(null),
     });
 
     if (!activeTrip) return null;
@@ -111,12 +124,13 @@ export default function ReservationManager({ unifiedReservations = null }) {
     });
 
     // ── 複製確認碼 ────────────────────────────────────────────────────────
-    const handleCopyCode = (code, id) => {
+    const handleCopyCode = async (code, id) => {
         if (!code) return;
-        navigator.clipboard.writeText(code);
-        setCopiedId(id);
-        toast.success(`已複製確認代碼：${code}`);
-        setTimeout(() => setCopiedId(null), 2000);
+        const ok = await copyToClipboard(code, '確認代碼');
+        if (ok) {
+            setCopiedId(id);
+            setTimeout(() => setCopiedId(null), 2000);
+        }
     };
 
     // ── 檔案自動辨識匯入 ──────────────────────────────────────────────────
@@ -193,7 +207,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
             restaurant: 'food',
         };
         await expenseRepo.save({
-            id: `exp_res_${resObj.id}`,
+            id: `res_${resObj.id}`,
             tripId: activeTrip.id,
             reservationId: resObj.id,
             title: `預訂：${resObj.title}`,
@@ -205,7 +219,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
             baseAmount: frozen.baseAmount ?? numericCost,
             paidBy: '我',
             participants: ['我'],
-            shares: { '我': numericCost },
+            shares: { '我': frozen.baseAmount ?? numericCost },
             settled: true,
             date: (resObj.flightDetails?.departureTime || resObj.accommodationDetails?.checkInDate || new Date().toISOString()).slice(0, 10),
             createdAt: Date.now(),
@@ -320,6 +334,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
         await reservationRepo.save(newRes);
         await refreshTrips(activeTrip.id);
         toast.success(`已新增預訂：${newRes.title}`);
+        setFormData(INITIAL_RESERVATION_FORM);
         setIsAddModalOpen(false);
     };
 
@@ -554,8 +569,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
 
             {/* 4. 手動新增預訂 Modal */}
             {isAddModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto">
+                <div
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onClick={(e) => { if (e.target === e.currentTarget) setIsAddModalOpen(false); }}
+                >
+                    <div
+                        {...addResDialogProps}
+                        aria-label="手動新增行程預訂"
+                        className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto"
+                    >
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="font-bold text-base flex items-center gap-2">
                                 <Plus className="w-5 h-5 text-indigo-600" /> 手動新增行程預訂
@@ -705,8 +727,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
 
             {/* 預訂匯入預覽審核 Modal (Review Step + Linked Cost) */}
             {reviewDraft && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl text-slate-800 space-y-3">
+                <div
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    onClick={(e) => { if (e.target === e.currentTarget) setReviewDraft(null); }}
+                >
+                    <div
+                        {...reviewDraftDialogProps}
+                        aria-label="憑證匯入審核"
+                        className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl text-slate-800 space-y-3"
+                    >
                         <div className="flex items-center justify-between border-b border-gray-100 pb-2.5">
                             <h3 className="font-extrabold text-sm flex items-center gap-1.5 flex-wrap">
                                 <Sparkles className="w-4 h-4 text-indigo-600" />

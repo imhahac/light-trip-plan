@@ -21,7 +21,11 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { fileRepo } from '../../../services/db';
-import { readOfflineCachedMediaUrl } from '../../../services/offline/offlinePackService';
+import {
+    readOfflineCachedMediaUrl,
+    isSafeInlineMediaMime,
+    normalizeMediaMime,
+} from '../../../services/offline/offlinePackService';
 import { copyToClipboard } from '../../../utils/clipboard';
 import { sanitizeSafeHref } from '../../../utils/imageSafety';
 import { useI18n } from '../../../i18n';
@@ -85,14 +89,25 @@ export default function PlaceTicketDrawer({
                     let mimeType = localItem?.mimeType || remoteItem?.mimeType || remoteItem?.contentType || '';
                     let source = 'remote';
 
+                    let isInlineSafe = true;
                     // 1. 優先讀取純本地 DataURL / Blob
                     if (localItem?.localDataUrl) {
+                        const dataMimeMatch = String(localItem.localDataUrl).match(/^data:([^;,]+)/i);
+                        const dataMime = normalizeMediaMime(dataMimeMatch?.[1] || mimeType);
+                        isInlineSafe = isSafeInlineMediaMime(dataMime);
                         url = localItem.localDataUrl;
+                        mimeType = dataMime || mimeType;
                         source = 'local';
                     } else if (localItem?.blob instanceof Blob) {
-                        url = URL.createObjectURL(localItem.blob);
+                        const rawMime = normalizeMediaMime(localItem.blob.type || mimeType);
+                        isInlineSafe = isSafeInlineMediaMime(rawMime);
+                        const safeMime = isInlineSafe ? rawMime : 'application/octet-stream';
+                        const safeBlob = normalizeMediaMime(localItem.blob.type) === safeMime
+                            ? localItem.blob
+                            : new Blob([localItem.blob], { type: safeMime });
+                        url = URL.createObjectURL(safeBlob);
                         createdObjectUrls.push(url);
-                        mimeType = mimeType || localItem.blob.type;
+                        mimeType = safeMime;
                         source = 'local';
                     } else {
                         // 2. 優先自離線旅遊包 Cache Storage 0ms 秒開
@@ -106,6 +121,7 @@ export default function PlaceTicketDrawer({
                             url = cached.url;
                             createdObjectUrls.push(url);
                             mimeType = cached.mimeType || mimeType;
+                            isInlineSafe = cached.isInlineSafe !== false;
                             source = 'offline_pack';
                         } else if (remoteItem?.signedUrl || remoteItem?.r2SignedUrl || localItem?.r2SignedUrl) {
                             // 3. 退回線上 R2 簽名網址
@@ -114,9 +130,11 @@ export default function PlaceTicketDrawer({
                         }
                     }
 
-                    const isImage = /^image\//i.test(mimeType) || /\.(png|jpe?g|webp|gif)$/i.test(fileName);
-                    const isPdf = /pdf/i.test(mimeType) || /\.pdf$/i.test(fileName);
-                    out.push({ id: key, fileName, url, mimeType, isImage, isPdf, source });
+                    const normMime = normalizeMediaMime(mimeType);
+                    const isSvg = normMime === 'image/svg+xml' || /\.svg$/i.test(fileName);
+                    const isImage = isInlineSafe && !isSvg && (/^image\//i.test(normMime) || /\.(png|jpe?g|webp|gif)$/i.test(fileName));
+                    const isPdf = isInlineSafe && (/pdf/i.test(normMime) || /\.pdf$/i.test(fileName));
+                    out.push({ id: key, fileName, url, mimeType: normMime, isImage, isPdf, isInlineSafe, source });
                 }
 
                 if (!cancelled) {
@@ -313,9 +331,9 @@ export default function PlaceTicketDrawer({
                                     {sanitizeSafeHref(m.url) && (
                                         <a
                                             href={sanitizeSafeHref(m.url)}
-                                            target="_blank"
+                                            target={m.isInlineSafe === false ? undefined : '_blank'}
                                             rel="noopener noreferrer"
-                                            download={m.isPdf ? m.fileName : undefined}
+                                            download={m.isPdf || m.isInlineSafe === false ? m.fileName : undefined}
                                             className="w-full sm:w-auto px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 shrink-0 transition"
                                         >
                                             <ExternalLink className="w-4 h-4" />

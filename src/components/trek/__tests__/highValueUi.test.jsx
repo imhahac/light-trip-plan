@@ -29,13 +29,17 @@ vi.mock('../../../services/weather/weatherService', () => ({
     getDayWeather: vi.fn().mockResolvedValue({ icon: '🌧️', tempMin: 8, tempMax: 15, rainProb: 80 }),
 }));
 
-vi.mock('../../../services/offline/offlinePackService', () => ({
-    readOfflineCachedMediaUrl: vi.fn().mockResolvedValue({
-        url: 'blob:offline-qr-mock',
-        mimeType: 'image/png',
-        size: 1024,
-    }),
-}));
+vi.mock('../../../services/offline/offlinePackService', async (importOriginal) => {
+    const actual = await importOriginal();
+    return {
+        ...actual,
+        readOfflineCachedMediaUrl: vi.fn().mockResolvedValue({
+            url: 'blob:offline-qr-mock',
+            mimeType: 'image/png',
+            size: 1024,
+        }),
+    };
+});
 
 import { expenseRepo, placeItemRepo } from '../../../services/db';
 

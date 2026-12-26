@@ -21,6 +21,7 @@ import {
 import { atlasBucketRepo, reservationRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { searchPlaces } from '../../services/places/placeSearchService';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 import { useTrek } from '../../contexts/TrekContext';
 import { useTicketDataContext, useHotelDataContext } from '../../contexts/DataContext';
 import { useI18n } from '../../i18n';
@@ -205,9 +206,9 @@ export default function AtlasView() {
 
     const flyToPlace = (place) => {
         const map = mapRef.current;
-        const lat = Number(place?.lat);
-        const lng = Number(place?.lng);
-        if (!map || !Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        const coords = parseValidCoordPair(place?.lat, place?.lng);
+        if (!map || !coords) return;
+        const { lat, lng } = coords;
         clearSearchMarker();
         const el = document.createElement('div');
         el.style.cssText = 'width:32px;height:32px;border-radius:999px;background:#4f46e5;color:#fff;border:3px solid #fff;box-shadow:0 6px 16px rgba(79,70,229,0.45);display:flex;align-items:center;justify-content:center;font-size:14px;';

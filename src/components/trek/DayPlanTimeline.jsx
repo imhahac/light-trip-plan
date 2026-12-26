@@ -38,10 +38,11 @@ import {
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
 import { resolvePlannedDepartureIso } from '../../services/map/transitousService';
+import { freezeExchangeRate } from '../../services/costs/currencyService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
-import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES } from '../../utils/geoUtils';
+import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES, parseValidCoordPair, isValidCoordPair } from '../../utils/geoUtils';
 import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
 import { sortPlacesByTime, insertPlaceByTime } from '../../utils/placeTimeSort';
 import { recalculateDayTimeline } from '../../utils/placeDurationCascade';
@@ -228,17 +229,23 @@ export default function DayPlanTimeline({
     const [editOhRanges, setEditOhRanges] = useState([]);
     const [editOhSource, setEditOhSource] = useState('');
 
+    const googleTransitSeqRef = useRef(0);
+    useEffect(() => {
+        googleTransitSeqRef.current += 1;
+        setQueryingGoogleLegIndex(null);
+    }, [selectedDayIndex, activeTrip?.id]);
+
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onFabAdd = (e) => {
-            if (e?.detail?.tab === 'planner' && !isSharedView) {
+            if (e?.detail?.tab === 'planner' && !isSharedView && !isCompanionMode) {
                 setAddPlaceTargetDayIndex(selectedDayIndex);
                 setIsAddModalOpen(true);
             }
         };
         window.addEventListener('treklite:mobile-fab-add', onFabAdd);
         return () => window.removeEventListener('treklite:mobile-fab-add', onFabAdd);
-    }, [selectedDayIndex, isSharedView]);
+    }, [selectedDayIndex, isSharedView, isCompanionMode]);
 
     const swipeTouchStartRef = useRef(null);
     const handleTimelineTouchStart = (e) => {
@@ -458,9 +465,11 @@ export default function DayPlanTimeline({
 
     const handleQueryGoogleTransitLeg = async (legRes) => {
         if (!legRes?.fromPlace || !legRes?.toPlace || queryingGoogleLegIndex !== null) return;
+        const reqSeq = ++googleTransitSeqRef.current;
+        const reqDayIndex = selectedDayIndex;
         setQueryingGoogleLegIndex(legRes.legIndex);
         try {
-            const dayDate = tripDays[selectedDayIndex]?.date || activeTrip?.startDate || null;
+            const dayDate = tripDays[reqDayIndex]?.date || activeTrip?.startDate || null;
             const departureIso = resolvePlannedDepartureIso(dayDate, legRes.fromPlace.time, { requireFuture: true });
             const gRes = await queryGoogleTransitRoute({
                 from: legRes.fromPlace,
@@ -468,6 +477,8 @@ export default function DayPlanTimeline({
                 departureIso,
                 lang,
             });
+            // 切換日期或發起新查詢後丟棄過期回應，避免污染新頁面狀態
+            if (reqSeq !== googleTransitSeqRef.current) return;
             setTransitResult((prev) => {
                 if (!prev || !Array.isArray(prev.legs)) return prev;
                 return {
@@ -488,39 +499,41 @@ export default function DayPlanTimeline({
                     placeItemRepo.save(updatedTarget).catch(() => {});
                     setDayPlacesMap((prev) => ({
                         ...prev,
-                        [selectedDayIndex]: (prev[selectedDayIndex] || []).map((p) =>
+                        [reqDayIndex]: (prev[reqDayIndex] || []).map((p) =>
                             p.id === updatedTarget.id ? updatedTarget : p
                         ),
                     }));
-                    // 即時同步單段實測轉乘分鐘數至 legStatsMap 與頂部總耗時
+                    // 即時同步單段實測轉乘分鐘數至 legStatsMap 與頂部總耗時（避免於 state updater 內呼叫另一個 setter）
                     if (legRes.fromPlace?.id && compact.durationMin > 0) {
-                        setLegStatsMap((prev) => {
-                            const nextMap = {
-                                ...(prev || {}),
-                                [legRes.fromPlace.id]: {
-                                    ...(prev?.[legRes.fromPlace.id] || { fromId: legRes.fromPlace.id, toId: legRes.toPlace.id }),
-                                    durationMinutes: compact.durationMin,
-                                    mode: 'transit',
-                                    source: 'google',
-                                },
-                            };
-                            const summedMin = Object.values(nextMap).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
-                            if (summedMin > 0) {
-                                setRouteStats((prevStats) => (prevStats
-                                    ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
-                                    : prevStats));
-                            }
-                            return nextMap;
-                        });
+                        const nextMap = {
+                            ...(legStatsMap || {}),
+                            [legRes.fromPlace.id]: {
+                                ...(legStatsMap?.[legRes.fromPlace.id] || { fromId: legRes.fromPlace.id, toId: legRes.toPlace.id }),
+                                durationMinutes: compact.durationMin,
+                                mode: 'transit',
+                                source: 'google',
+                            },
+                        };
+                        setLegStatsMap(nextMap);
+                        const summedMin = Object.values(nextMap).reduce((s, l) => s + (Number(l?.durationMinutes) || 0), 0);
+                        if (summedMin > 0) {
+                            setRouteStats((prevStats) => (prevStats
+                                ? { ...prevStats, durationMinutes: summedMin, modeLabel: 'transit' }
+                                : prevStats));
+                        }
                     }
                 }
             } else {
                 toast.info(t('mapsProxy.googleTransitNoResult'));
             }
         } catch (err) {
-            toast.error(err.message || t('mapsProxy.googleTransitFailed'));
+            if (reqSeq === googleTransitSeqRef.current) {
+                toast.error(err.message || t('mapsProxy.googleTransitFailed'));
+            }
         } finally {
-            setQueryingGoogleLegIndex(null);
+            if (reqSeq === googleTransitSeqRef.current) {
+                setQueryingGoogleLegIndex(null);
+            }
         }
     };
 
@@ -532,20 +545,30 @@ export default function DayPlanTimeline({
             return;
         }
         try {
+            const baseCurrency = activeTrip.baseCurrency || 'TWD';
+            const frozen = await freezeExchangeRate(parsed.amount, parsed.currency, baseCurrency);
             const expense = {
                 id: `exp_transit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
                 title: `交通：${legRes.fromName} → ${legRes.toName}`,
                 amount: parsed.amount,
                 currency: parsed.currency,
+                rateToTripBase: frozen.rateToTripBase || 1,
+                rateSource: frozen.rateSource,
+                baseCurrency,
+                baseAmount: frozen.baseAmount ?? parsed.amount,
+                frozenAt: frozen.frozenAt,
                 category: 'transport',
                 date: tripDays[selectedDayIndex]?.date || activeTrip.startDate || new Date().toISOString().slice(0, 10),
-                payer: '我',
-                splitAmong: ['我'],
+                paidBy: '我',
+                participants: ['我'],
+                shares: { '我': frozen.baseAmount ?? parsed.amount },
+                settled: false,
                 notes: `${itinerary.durationMin}分 · 轉乘${itinerary.transfers}次（Google 轉乘估算）`,
                 createdAt: Date.now(),
             };
             await expenseRepo.save(expense);
+            window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
             toast.success(t('transit.logFareSuccess', { fare: itinerary.fareText }));
         } catch (err) {
             toast.error(err?.message || '記帳失敗');
@@ -912,10 +935,9 @@ export default function DayPlanTimeline({
         const beforeSnapshot = currentPlaces.map((p) => ({ ...p }));
 
         const converted = unmergedDayActivities.map((res, idx) => {
-            const rawLat = res.activityDetails?.lat ?? res.lat;
-            const rawLng = res.activityDetails?.lng ?? res.lng;
-            const lat = rawLat !== undefined && rawLat !== null && rawLat !== '' && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
-            const lng = rawLng !== undefined && rawLng !== null && rawLng !== '' && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+            const parsedCoords = parseValidCoordPair(res.activityDetails?.lat ?? res.lat, res.activityDetails?.lng ?? res.lng);
+            const lat = parsedCoords ? parsedCoords.lat : null;
+            const lng = parsedCoords ? parsedCoords.lng : null;
             const actTime = res.activityDetails?.time || res.time || (res.startDate && res.startDate.includes('T') ? res.startDate.slice(11, 16) : '');
             return {
                 id: res.legacyId ? `place_${res.legacyId}` : `place_${res.id || `${Date.now()}_${idx}`}`,
@@ -978,10 +1000,9 @@ export default function DayPlanTimeline({
             ) {
                 return;
             }
-            const rawLat = res.activityDetails?.lat ?? res.lat;
-            const rawLng = res.activityDetails?.lng ?? res.lng;
-            const lat = rawLat !== undefined && rawLat !== null && rawLat !== '' && Number.isFinite(Number(rawLat)) ? Number(rawLat) : null;
-            const lng = rawLng !== undefined && rawLng !== null && rawLng !== '' && Number.isFinite(Number(rawLng)) ? Number(rawLng) : null;
+            const parsedCoords = parseValidCoordPair(res.activityDetails?.lat ?? res.lat, res.activityDetails?.lng ?? res.lng);
+            const lat = parsedCoords ? parsedCoords.lat : null;
+            const lng = parsedCoords ? parsedCoords.lng : null;
             const actTime = res.activityDetails?.time || res.time || (res.startDate && res.startDate.includes('T') ? res.startDate.slice(11, 16) : '');
             const place = {
                 id: res.legacyId ? `place_${res.legacyId}` : `place_${res.id || `${Date.now()}_${idx}`}`,
@@ -1233,14 +1254,7 @@ export default function DayPlanTimeline({
     }, [isAddModalOpen]);
 
     const searchBiasCenter = useMemo(() => {
-        const collectValid = (arr) =>
-            (arr || []).filter(
-                (p) =>
-                    p &&
-                    Number.isFinite(Number(p.lat)) &&
-                    Number.isFinite(Number(p.lng)) &&
-                    !(Number(p.lat) === 0 && Number(p.lng) === 0)
-            );
+        const collectValid = (arr) => (arr || []).filter((p) => isValidCoordPair(p));
         const targetDayValid = collectValid(dayPlacesMap[addPlaceTargetDayIndex]);
         const allTripValid =
             targetDayValid.length > 0
@@ -1253,15 +1267,10 @@ export default function DayPlanTimeline({
                 allTripValid.reduce((s, p) => s + Number(p.lng), 0) / allTripValid.length;
             return { lat, lng };
         }
-        const hotelWithCoord = (unifiedReservations || []).find(
-            (r) =>
-                r &&
-                Number.isFinite(Number(r.lat)) &&
-                Number.isFinite(Number(r.lng)) &&
-                !(Number(r.lat) === 0 && Number(r.lng) === 0)
-        );
+        const hotelWithCoord = (unifiedReservations || []).find((r) => isValidCoordPair(r));
         if (hotelWithCoord) {
-            return { lat: Number(hotelWithCoord.lat), lng: Number(hotelWithCoord.lng) };
+            const hCoords = parseValidCoordPair(hotelWithCoord.lat, hotelWithCoord.lng);
+            if (hCoords) return hCoords;
         }
         const region = extractRegionName(activeTrip?.title || '');
         const fallback = region ? getCityDefaultCoordinates(region) : null;
@@ -1307,18 +1316,19 @@ export default function DayPlanTimeline({
     const handleAddPlace = async (result) => {
         if (!activeTrip?.id || !result?.name) return;
         const targetDay = Number(addPlaceTargetDayIndex);
-        const hasValidLat = result.lat !== null && result.lat !== undefined && Number.isFinite(Number(result.lat));
-        const hasValidLng = result.lng !== null && result.lng !== undefined && Number.isFinite(Number(result.lng));
+        const coords = parseValidCoordPair(result.lat, result.lng);
+        const resolvedTime = String(result.time || result.startTime || '').trim();
 
         const newPlace = {
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
             dayIndex: targetDay,
             name: result.name,
-            lat: hasValidLat ? Number(result.lat) : null,
-            lng: hasValidLng ? Number(result.lng) : null,
+            lat: coords ? coords.lat : null,
+            lng: coords ? coords.lng : null,
             address: result.cleanAddress || result.address || '',
-            startTime: result.startTime || null,
+            time: resolvedTime,
+            startTime: result.startTime || resolvedTime || null,
             notes: result.notes || '',
             openingHours: result.openingHours || null,
             ...(result.googlePlaceId ? { googlePlaceId: result.googlePlaceId } : {}),

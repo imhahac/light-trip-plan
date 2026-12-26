@@ -2,13 +2,36 @@
  * mcpHandler.js
  * T2-3：零依賴 Cloudflare Worker 輕量 MCP Server (Streamable HTTP · JSON-RPC 2.0)
  * - 嚴格沿用既有 Master / Sub-Key Bearer 認證與 checkKeyAuthorization(auth, perm, channel) 頻道隔離
- * - 提供 17 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
+ * - 提供 19 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
  */
 
 import { normalizeMembers, matchesMemberPerspective } from "./sharedPure.js";
 
 export const MCP_PROTOCOL_VERSION = "2024-11-05";
 export { normalizeMembers, matchesMemberPerspective };
+
+const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
+const ALLOWED_PLACE_CATEGORIES = new Set(["attraction", "food", "transport", "lodging", "shopping", "other"]);
+const ALLOWED_PLACE_STATUSES = new Set(["active", "cancelled"]);
+
+function parseStrictCoord(latVal, lngVal) {
+  if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return null;
+  if (typeof latVal === "string" && latVal.trim() === "") return null;
+  if (typeof lngVal === "string" && lngVal.trim() === "") return null;
+  if (typeof latVal === "boolean" || typeof lngVal === "boolean") return null;
+  const lat = Number(latVal);
+  const lng = Number(lngVal);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
+  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
+  return { lat, lng };
+}
+
+function sanitizeGoogleMapsUri(raw) {
+  const s = String(raw || "").trim();
+  if (!s || !SAFE_GOOGLE_MAPS_URI_RE.test(s)) return "";
+  return s.slice(0, 300);
+}
 
 function collectChannelMembers(payload = {}) {
   const all = [];
@@ -135,6 +158,8 @@ export const MCP_TOOLS = [
         checkOut: { type: "string", description: "YYYY-MM-DD" },
         address: { type: "string" },
         confirmationNo: { type: "string" },
+        lat: { type: "number", description: "Optional latitude ((0,0) ignored)" },
+        lng: { type: "number", description: "Optional longitude ((0,0) ignored)" },
         members: {
           type: "array",
           items: { type: "string" },
@@ -212,11 +237,13 @@ export const MCP_TOOLS = [
         lat: { type: "number" },
         lng: { type: "number" },
         durationMin: { type: "number" },
+        category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"], description: "Optional category (use 'transport' for transit-only notes)" },
+        status: { type: "string", enum: ["active", "cancelled"], description: "Optional status ('cancelled' skips stop in transit routing)" },
         members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
         linkedReservationIds: { type: "array", items: { type: "string" }, description: "Optional linked reservation/ticket IDs for One-Tap Ticket Drawer" },
         linkedMediaIds: { type: "array", items: { type: "string" }, description: "Optional linked R2 media IDs (QR code / PDF)" },
         googlePlaceId: { type: "string", description: "Optional Google Place ID for on-demand enrichment" },
-        googleMapsUri: { type: "string", description: "Optional Google Maps URI" },
+        googleMapsUri: { type: "string", description: "Optional Google Maps URI (https://maps.google.com, www.google.com/maps, or maps.app.goo.gl only)" },
       },
       required: ["channel", "name"],
     },
@@ -452,14 +479,21 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       for (const item of (Array.isArray(allChannels) ? allChannels : [])) {
         const chName = typeof item === "string" ? item : String(item?.channel || "");
         if (!chName || chName.startsWith("_")) continue;
+        // 一般登入用戶清單已由 d1ListChannelsForUser 透過 SQL 嚴格篩選，略過重複 N+1 查詢
+        if (auth.role === "user") {
+          allowed.push(item);
+          allowedSet.add(chName);
+          continue;
+        }
         const access = await checkKeyAuthorization(auth, "read", chName);
         if (access?.allowed) {
           allowed.push(item);
           allowedSet.add(chName);
         }
       }
-      const rawMeta = (allowedSet.size > 0 && typeof listChannelsWithMeta === "function")
-        ? await listChannelsWithMeta()
+      const allowedList = Array.from(allowedSet);
+      const rawMeta = (allowedList.length > 0 && typeof listChannelsWithMeta === "function")
+        ? await listChannelsWithMeta(allowedList)
         : [];
       const items = (Array.isArray(rawMeta) ? rawMeta : [])
         .filter((it) => it?.channel && allowedSet.has(String(it.channel)))
@@ -468,11 +502,11 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     if (toolName === "get_weather_forecast") {
-      const lat = Number(args.lat);
-      const lng = Number(args.lng);
-      if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
-        return { status: 200, body: rpcErr(id, -32602, "lat 必須介於 -90~90 且 lng 必須介於 -180~180") };
+      const coords = parseStrictCoord(args.lat, args.lng);
+      if (!coords) {
+        return { status: 200, body: rpcErr(id, -32602, "lat 必須介於 -90~90 且 lng 必須介於 -180~180（不可為空或 (0,0)）") };
       }
+      const { lat, lng } = coords;
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 5000);
       let res;
@@ -543,11 +577,15 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const targetDayIndex = resolveDayIndexForDate(p.trip?.startDate, date);
         const places = (p.places || [])
           .filter((pl) => {
-            const plDate = String(pl?.date || "").slice(0, 10);
+            const plDate = String(pl?.sourceDate || pl?.date || "").slice(0, 10);
             const dateMatch = plDate === date || (targetDayIndex !== null && Number(pl?.dayIndex) === targetDayIndex);
             return dateMatch && matchesMemberPerspective(pl, memberFilter);
           })
           .sort((a, b) => (Number(a?.orderIndex) || 0) - (Number(b?.orderIndex) || 0));
+        const missingCoordPlaceIds = places
+          .filter((pl) => String(pl?.status || "").toLowerCase() !== "cancelled" && !/^(已取消|取消|\[已取消\]|cancelled\b)/i.test(String(pl?.name || "").trim()) && !parseStrictCoord(pl?.lat, pl?.lng))
+          .map((pl) => pl.id)
+          .filter(Boolean);
         const activities = (p.activities || []).filter(
           (a) => String(a.startDate || "").slice(0, 10) === date && matchesMemberPerspective(a, memberFilter)
         );
@@ -563,6 +601,8 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             channel,
             date,
             ...(memberFilter ? { member: memberFilter } : {}),
+            missingCoordCount: missingCoordPlaceIds.length,
+            missingCoordPlaceIds,
             places,
             activities,
             hotels,
@@ -665,11 +705,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 title 或 startDate") };
         }
         const members = normalizeMembers(args.members);
-        const rawLat = args.lat !== undefined && args.lat !== null && args.lat !== "" ? Number(args.lat) : null;
-        const rawLng = args.lng !== undefined && args.lng !== null && args.lng !== "" ? Number(args.lng) : null;
-        const hasValidCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
-          && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
-          && !(rawLat === 0 && rawLng === 0);
+        const actCoords = parseStrictCoord(args.lat, args.lng);
         const randAct = crypto.randomUUID().slice(0, 6);
         payload = {
           activity: {
@@ -679,7 +715,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             time: String(args.time || "").slice(0, 10),
             location: String(args.location || "").slice(0, 160),
             notes: String(args.notes || "").slice(0, 500),
-            ...(hasValidCoords ? { lat: rawLat, lng: rawLng } : {}),
+            ...(actCoords ? { lat: actCoords.lat, lng: actCoords.lng } : {}),
             ...(members.length > 0 ? { members } : {}),
           },
         };
@@ -688,6 +724,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           return { status: 200, body: rpcErr(id, -32602, "缺少必要參數 name / checkIn / checkOut") };
         }
         const members = normalizeMembers(args.members);
+        const hotelCoords = parseStrictCoord(args.lat, args.lng);
         const randHotel = crypto.randomUUID().slice(0, 6);
         payload = {
           hotel: {
@@ -697,6 +734,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             checkOut: String(args.checkOut).slice(0, 10),
             address: String(args.address || "").slice(0, 200),
             confirmationNo: String(args.confirmationNo || "").slice(0, 80),
+            ...(hotelCoords ? { lat: hotelCoords.lat, lng: hotelCoords.lng } : {}),
             ...(members.length > 0 ? { members } : {}),
           },
         };
@@ -734,13 +772,16 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         }
         const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
         const members = normalizeMembers(args.members);
-        const rawLat = args.lat !== null && args.lat !== undefined && args.lat !== "" ? Number(args.lat) : null;
-        const rawLng = args.lng !== null && args.lng !== undefined && args.lng !== "" ? Number(args.lng) : null;
-        const validAddPlaceCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
-          && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
-          && !(rawLat === 0 && rawLng === 0);
-        const lat = validAddPlaceCoords ? rawLat : null;
-        const lng = validAddPlaceCoords ? rawLng : null;
+        const addPlaceCoords = parseStrictCoord(args.lat, args.lng);
+        const lat = addPlaceCoords ? addPlaceCoords.lat : null;
+        const lng = addPlaceCoords ? addPlaceCoords.lng : null;
+        const safeMapsUri = sanitizeGoogleMapsUri(args.googleMapsUri);
+        const cleanCategory = ALLOWED_PLACE_CATEGORIES.has(String(args.category || "").toLowerCase())
+          ? String(args.category).toLowerCase()
+          : "";
+        const cleanStatus = ALLOWED_PLACE_STATUSES.has(String(args.status || "").toLowerCase())
+          ? String(args.status).toLowerCase()
+          : "";
         const durationMin = args.durationMin !== null && args.durationMin !== undefined && args.durationMin !== "" && Number.isFinite(Number(args.durationMin)) && Number(args.durationMin) > 0
           ? Math.round(Number(args.durationMin))
           : null;
@@ -762,6 +803,8 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           lat: lat !== null ? lat : (dupExisting?.lat ?? null),
           lng: lng !== null ? lng : (dupExisting?.lng ?? null),
           ...(durationMin ? { durationMin } : {}),
+          ...(cleanCategory ? { category: cleanCategory } : {}),
+          ...(cleanStatus ? { status: cleanStatus } : {}),
           ...(members.length > 0 ? { members } : {}),
           ...(Array.isArray(args.linkedReservationIds)
             ? { linkedReservationIds: args.linkedReservationIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 20) }
@@ -770,9 +813,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             ? { linkedMediaIds: args.linkedMediaIds.map((x) => String(x || "").trim()).filter(Boolean).slice(0, 20) }
             : {}),
           ...(args.googlePlaceId ? { googlePlaceId: String(args.googlePlaceId).trim().slice(0, 160) } : {}),
-          ...(args.googleMapsUri && /^https:\/\//i.test(String(args.googleMapsUri))
-            ? { googleMapsUri: String(args.googleMapsUri).trim().slice(0, 300) }
-            : {}),
+          ...(safeMapsUri ? { googleMapsUri: safeMapsUri } : {}),
         };
         const remainingDayPlaces = dupExisting
           ? existingDayPlaces.filter((pl) => pl.id !== dupExisting.id)
@@ -898,20 +939,66 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               normalizedItem = { ...normalizedItem, sourceDate: derivedDate };
             }
           }
-          payload = { places: [normalizedItem] };
-        } else if (type === "activities") {
-          const rawLat = normalizedItem.lat !== undefined && normalizedItem.lat !== null && normalizedItem.lat !== "" ? Number(normalizedItem.lat) : null;
-          const rawLng = normalizedItem.lng !== undefined && normalizedItem.lng !== null && normalizedItem.lng !== "" ? Number(normalizedItem.lng) : null;
-          const validCoords = Number.isFinite(rawLat) && Number.isFinite(rawLng)
-            && Math.abs(rawLat) <= 90 && Math.abs(rawLng) <= 180
-            && !(rawLat === 0 && rawLng === 0);
-          if (validCoords) {
-            normalizedItem = { ...normalizedItem, lat: rawLat, lng: rawLng };
-          } else if (normalizedItem.lat !== undefined || normalizedItem.lng !== undefined) {
-            const { lat: _dropLat, lng: _dropLng, ...rest } = normalizedItem;
-            normalizedItem = rest;
+          if (normalizedItem.lat !== undefined || normalizedItem.lng !== undefined) {
+            const coords = parseStrictCoord(normalizedItem.lat, normalizedItem.lng);
+            if (coords) {
+              normalizedItem = { ...normalizedItem, lat: coords.lat, lng: coords.lng };
+            } else if (
+              normalizedItem.lat === null || normalizedItem.lat === "" ||
+              normalizedItem.lng === null || normalizedItem.lng === ""
+            ) {
+              normalizedItem = { ...normalizedItem, lat: null, lng: null };
+            } else {
+              const { lat: _dropLat, lng: _dropLng, ...rest } = normalizedItem;
+              normalizedItem = rest;
+            }
           }
-          payload = { activities: [normalizedItem] };
+          if (normalizedItem.googleMapsUri !== undefined) {
+            const safeUri = sanitizeGoogleMapsUri(normalizedItem.googleMapsUri);
+            if (safeUri) {
+              normalizedItem = { ...normalizedItem, googleMapsUri: safeUri };
+            } else if (normalizedItem.googleMapsUri === null || normalizedItem.googleMapsUri === "") {
+              normalizedItem = { ...normalizedItem, googleMapsUri: "" };
+            } else {
+              const { googleMapsUri: _dropUri, ...rest } = normalizedItem;
+              normalizedItem = rest;
+            }
+          }
+          if (normalizedItem.category !== undefined) {
+            const cat = String(normalizedItem.category || "").toLowerCase();
+            if (ALLOWED_PLACE_CATEGORIES.has(cat)) {
+              normalizedItem = { ...normalizedItem, category: cat };
+            } else {
+              const { category: _dropCat, ...rest } = normalizedItem;
+              normalizedItem = rest;
+            }
+          }
+          if (normalizedItem.status !== undefined) {
+            const st = String(normalizedItem.status || "").toLowerCase();
+            if (ALLOWED_PLACE_STATUSES.has(st)) {
+              normalizedItem = { ...normalizedItem, status: st };
+            } else {
+              const { status: _dropStatus, ...rest } = normalizedItem;
+              normalizedItem = rest;
+            }
+          }
+          payload = { places: [normalizedItem] };
+        } else if (type === "activities" || type === "hotels") {
+          if (normalizedItem.lat !== undefined || normalizedItem.lng !== undefined) {
+            const coords = parseStrictCoord(normalizedItem.lat, normalizedItem.lng);
+            if (coords) {
+              normalizedItem = { ...normalizedItem, lat: coords.lat, lng: coords.lng };
+            } else if (
+              normalizedItem.lat === null || normalizedItem.lat === "" ||
+              normalizedItem.lng === null || normalizedItem.lng === ""
+            ) {
+              normalizedItem = { ...normalizedItem, lat: null, lng: null };
+            } else {
+              const { lat: _dropLat, lng: _dropLng, ...rest } = normalizedItem;
+              normalizedItem = rest;
+            }
+          }
+          payload = { [type]: [normalizedItem] };
         } else {
           payload = { [type]: [normalizedItem] };
         }

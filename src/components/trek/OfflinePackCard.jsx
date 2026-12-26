@@ -15,6 +15,8 @@ import {
     clearOfflinePack,
     matchCachedOfflineMedia,
     formatBytesReadable,
+    isSafeInlineMediaMime,
+    normalizeMediaMime,
 } from '../../services/offline/offlinePackService';
 import { useI18n } from '../../i18n';
 
@@ -129,9 +131,25 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
             return;
         }
         const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        window.open(blobUrl, '_blank', 'noopener,noreferrer');
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+        const rawMime = normalizeMediaMime(blob.type || res.headers?.get?.('Content-Type') || entry.mimeType);
+        if (isSafeInlineMediaMime(rawMime)) {
+            const safeBlob = normalizeMediaMime(blob.type) === rawMime ? blob : new Blob([blob], { type: rawMime });
+            const blobUrl = URL.createObjectURL(safeBlob);
+            window.open(blobUrl, '_blank', 'noopener,noreferrer');
+            setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+            return;
+        }
+        // 非白名單 MIME（如 HTML/SVG）一律降級為 octet-stream 強制下載，阻斷同源 blob: XSS
+        const downloadBlob = new Blob([blob], { type: 'application/octet-stream' });
+        const blobUrl = URL.createObjectURL(downloadBlob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = entry.filename || entry.mediaId || 'attachment';
+        link.rel = 'noopener noreferrer';
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 1000);
     };
 
     return (

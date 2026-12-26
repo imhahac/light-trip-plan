@@ -22,6 +22,7 @@ import {
     X,
 } from 'lucide-react';
 import { getGoogleMapsRouteUrl } from '../../services/map/routeService';
+import { useAccessibleDialog } from '../common/AccessibleModal';
 import { useI18n } from '../../i18n';
 
 export default function DayTimelineToolbar({
@@ -51,6 +52,10 @@ export default function DayTimelineToolbar({
 }) {
     const { t } = useI18n();
     const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+    const { dialogProps: toolsDialogProps } = useAccessibleDialog({
+        isOpen: mobileToolsOpen,
+        onClose: () => setMobileToolsOpen(false),
+    });
 
     return (
         <>
@@ -89,10 +94,12 @@ export default function DayTimelineToolbar({
             {/* 手機版排程工具 Bottom Sheet */}
             {mobileToolsOpen && (
                 <div
-                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end"
+                    className="sm:hidden fixed inset-0 z-[80] bg-black/45 backdrop-blur-xs flex items-end overscroll-contain"
                     onClick={() => setMobileToolsOpen(false)}
                 >
                     <div
+                        {...toolsDialogProps}
+                        aria-label={t('common.tools', '排程工具')}
                         className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-2 shadow-2xl border-t border-slate-200 dark:border-slate-700 max-h-[82dvh] overflow-y-auto"
                         style={{ paddingBottom: 'calc(1rem + env(safe-area-inset-bottom, 0px))' }}
                         onClick={(e) => e.stopPropagation()}

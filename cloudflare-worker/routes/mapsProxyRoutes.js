@@ -252,15 +252,36 @@ async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = tru
       const batchRes = await env.TRIPS_DB.batch(stmts);
       const dayChanged = Number(batchRes?.[0]?.meta?.changes ?? 1);
       const monthChanged = Number(batchRes?.[1]?.meta?.changes ?? 1);
-      if (monthChanged === 0) {
-        return {
-          ok: false,
-          status: 429,
-          error: `本月 Google Maps 免費保護上限已達 (${lim.monthLimit}/${lim.monthLimit})，為避免 Pay-as-you-go 產生費用已暫停呼叫，下月 1 日自動重設`,
-          quota: { bucket, dayUsed, dayLimit: lim.dayLimit, monthUsed: lim.monthLimit, monthLimit: lim.monthLimit },
-        };
-      }
-      if (dayChanged === 0) {
+      if (monthChanged === 0 || dayChanged === 0) {
+        // 回補本次已遞增卻未成交的配額桶，避免月/日/個人配額長期漂移
+        const rollbacks = [];
+        if (dayChanged > 0) {
+          rollbacks.push(
+            env.TRIPS_DB.prepare("UPDATE maps_quota_usage SET count = MAX(0, count - 1) WHERE period = ? AND bucket = ?")
+              .bind(dayKey, bucket).run().catch(() => {})
+          );
+        }
+        if (monthChanged > 0) {
+          rollbacks.push(
+            env.TRIPS_DB.prepare("UPDATE maps_quota_usage SET count = MAX(0, count - 1) WHERE period = ? AND bucket = ?")
+              .bind(monthKey, bucket).run().catch(() => {})
+          );
+        }
+        if (checkUserCap) {
+          rollbacks.push(
+            env.TRIPS_DB.prepare("UPDATE maps_quota_usage SET count = MAX(0, count - 1) WHERE period = ? AND bucket = ?")
+              .bind(dayKey, userBucket).run().catch(() => {})
+          );
+        }
+        await Promise.all(rollbacks);
+        if (monthChanged === 0) {
+          return {
+            ok: false,
+            status: 429,
+            error: `本月 Google Maps 免費保護上限已達 (${lim.monthLimit}/${lim.monthLimit})，為避免 Pay-as-you-go 產生費用已暫停呼叫，下月 1 日自動重設`,
+            quota: { bucket, dayUsed, dayLimit: lim.dayLimit, monthUsed: lim.monthLimit, monthLimit: lim.monthLimit },
+          };
+        }
         return {
           ok: false,
           status: 429,
@@ -297,12 +318,22 @@ async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = tru
     try {
       const dKey = `gmaps_q:${dayKey}:${bucket}`;
       const mKey = `gmaps_q:${monthKey}:${bucket}`;
-      const [dRaw, mRaw] = await Promise.all([
+      const uKey = checkUserCap ? `gmaps_q:${dayKey}:${userBucket}` : null;
+      const [dRaw, mRaw, uRaw] = await Promise.all([
         env.SHARED_TRIPS.get(dKey),
         env.SHARED_TRIPS.get(mKey),
+        uKey ? env.SHARED_TRIPS.get(uKey) : Promise.resolve(null),
       ]);
       const dayUsed = Number(dRaw) || 0;
       const monthUsed = Number(mRaw) || 0;
+      const userDayUsed = Number(uRaw) || 0;
+      if (checkUserCap && userDayUsed >= perUserDayLimit) {
+        return {
+          ok: false,
+          status: 429,
+          error: `您今日的 Google Maps 個人配額已達上限 (${userDayUsed}/${perUserDayLimit})，明日 UTC 00:00 自動重設`,
+        };
+      }
       if (monthUsed >= lim.monthLimit) {
         return {
           ok: false,
@@ -317,10 +348,14 @@ async function consumeQuotaFailClosed(env, bucket, subjectId = "", isAdmin = tru
           error: `今日 Google Maps 配額上限已達 (${dayUsed}/${lim.dayLimit})`,
         };
       }
-      await Promise.all([
+      const puts = [
         env.SHARED_TRIPS.put(dKey, String(dayUsed + 1), { expirationTtl: 60 * 60 * 48 }),
         env.SHARED_TRIPS.put(mKey, String(monthUsed + 1), { expirationTtl: 60 * 60 * 24 * 35 }),
-      ]);
+      ];
+      if (uKey) {
+        puts.push(env.SHARED_TRIPS.put(uKey, String(userDayUsed + 1), { expirationTtl: 60 * 60 * 48 }));
+      }
+      await Promise.all(puts);
       return {
         ok: true,
         quota: {
@@ -439,9 +474,17 @@ function buildGoogleTransitWaypoint(point) {
   }
   const addr = String(point.address || point.name || "").trim().slice(0, 160);
   if (addr.length >= 2) {
+    const lowerAddr = addr.toLowerCase();
+    let hash = 5381;
+    for (let i = 0; i < lowerAddr.length; i++) {
+      hash = ((hash << 5) + hash + lowerAddr.charCodeAt(i)) | 0;
+    }
+    const cacheTag = lowerAddr.length > 80
+      ? `addr:${lowerAddr.slice(0, 70)}#${(hash >>> 0).toString(36)}`
+      : `addr:${lowerAddr}`;
     return {
       waypoint: { address: addr },
-      cacheTag: `addr:${addr.toLowerCase().slice(0, 80)}`,
+      cacheTag,
     };
   }
   return null;
@@ -581,7 +624,7 @@ function writeEdgeCache(edgeCache, ctx, cacheKey, payload, ttlSec) {
           "Cache-Control": `public, max-age=${ttlSec}`,
         },
       })
-    );
+    ).catch(() => {});
     if (ctx && typeof ctx.waitUntil === "function") {
       ctx.waitUntil(putPromise);
     }
@@ -729,13 +772,15 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     const lat = enrichCoords?.lat;
     const lng = enrichCoords?.lng;
 
-    if (!googlePlaceId && !name) {
-      return json({ error: "請提供 googlePlaceId 或景點名稱 (name)" }, 400);
+    const hasValidPlaceId = Boolean(googlePlaceId && /^[a-zA-Z0-9_-]{8,128}$/.test(googlePlaceId));
+    if (!hasValidPlaceId && !name) {
+      return json({ error: "請提供合法的 googlePlaceId 或景點名稱 (name)" }, 400);
     }
 
-    const cacheId = googlePlaceId
+    const addrKey = address.toLowerCase().slice(0, 48);
+    const cacheId = hasValidPlaceId
       ? `pid:${googlePlaceId}`
-      : `q:${name.toLowerCase()}@${hasCoords ? `${lat.toFixed(4)},${lng.toFixed(4)}` : address.toLowerCase().slice(0, 40)}`;
+      : `q:${name.toLowerCase()}@${hasCoords ? `${lat.toFixed(4)},${lng.toFixed(4)}` : ""}|${addrKey}`;
     const cacheKey = edgeCache
       ? new Request(`${url.origin}/__edge_cache/gmaps/enrich?k=${encodeURIComponent(cacheId)}&lang=${languageCode}`, { method: "GET" })
       : null;
@@ -752,7 +797,7 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
 
     try {
       let placeObj = null;
-      if (googlePlaceId && /^[a-zA-Z0-9_-]{8,128}$/.test(googlePlaceId)) {
+      if (hasValidPlaceId) {
         const upstream = await fetchWithTimeout(
           `${PLACES_DETAILS_BASE}/${encodeURIComponent(googlePlaceId)}?languageCode=${encodeURIComponent(languageCode)}`,
           {

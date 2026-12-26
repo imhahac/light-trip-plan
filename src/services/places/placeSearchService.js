@@ -41,6 +41,10 @@ function quickHaversineMeters(lat1, lng1, lat2, lng2) {
 }
 
 function isValidCoord(lat, lng) {
+    if (lat === null || lat === undefined || lng === null || lng === undefined) return false;
+    if (typeof lat === 'string' && lat.trim() === '') return false;
+    if (typeof lng === 'string' && lng.trim() === '') return false;
+    if (typeof lat === 'boolean' || typeof lng === 'boolean') return false;
     const la = Number(lat);
     const ln = Number(lng);
     return (

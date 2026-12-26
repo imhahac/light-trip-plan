@@ -76,10 +76,13 @@ export async function replayChannelInbox(kv, channel, { forceCompact = false } =
     }
   }
 
-  // 分批讀取所有 Inbox 事件（每批 10 筆，防止超過 Workers 50 subrequest 上限）
+  // 分批讀取 Inbox 事件（單次最多壓縮/重播 18 筆，防止超過 Workers 50 subrequest 上限導致半壓縮重播）
+  const MAX_COMPACT_SLICE = 18;
+  const shouldCompact = eventKeys.length >= MAX_COMPACT_SLICE || (forceCompact && eventKeys.length > 0);
+  const processKeys = shouldCompact ? eventKeys.slice(0, MAX_COMPACT_SLICE) : eventKeys;
   const rawEvents = [];
-  for (let i = 0; i < eventKeys.length; i += 10) {
-    const chunk = await Promise.all(eventKeys.slice(i, i + 10).map((k) => kv.get(k)));
+  for (let i = 0; i < processKeys.length; i += 10) {
+    const chunk = await Promise.all(processKeys.slice(i, i + 10).map((k) => kv.get(k)));
     rawEvents.push(...chunk);
   }
   const events = rawEvents
@@ -136,8 +139,8 @@ export async function replayChannelInbox(kv, channel, { forceCompact = false } =
   const finalSnapshotId = latest?.snapshotId || latestSnapshotId;
   const cappedTombstones = tombstones.slice(-200);
 
-  // Auto-Compaction（達 20 筆或手動 forceCompact 時壓縮回單一快照鍵）
-  if (eventKeys.length >= 20 || (forceCompact && eventKeys.length > 0)) {
+  // Auto-Compaction（達 18 筆或手動 forceCompact 時分片壓縮回單一快照鍵，確保單次 <= 50 subrequests）
+  if (shouldCompact) {
     const compacted = {
       revision: totalRevision,
       updatedAt: finalUpdatedAt,
@@ -149,8 +152,8 @@ export async function replayChannelInbox(kv, channel, { forceCompact = false } =
     await kv.put(`api_sync:${channel}`, JSON.stringify(compacted), {
       expirationTtl: API_KV_TTL_SECONDS,
     });
-    await Promise.all(eventKeys.map((k) => kv.delete(k)));
-    auditLog("inbox_compacted", { channel, compactedEvents: eventKeys.length, revision: totalRevision });
+    await Promise.all(processKeys.map((k) => kv.delete(k)));
+    auditLog("inbox_compacted", { channel, compactedEvents: processKeys.length, remainingEvents: eventKeys.length - processKeys.length, revision: totalRevision });
   }
 
   return {
@@ -159,7 +162,7 @@ export async function replayChannelInbox(kv, channel, { forceCompact = false } =
     snapshotId: finalSnapshotId,
     payload: state,
     tombstones: cappedTombstones,
-    compactedCount: eventKeys.length,
+    compactedCount: processKeys.length,
   };
 }
 

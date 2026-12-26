@@ -14,7 +14,7 @@ import { lazyWithRetry } from '../../utils/lazyWithRetry';
 const OfflineEmergencyCardModal = lazyWithRetry(() => import('./companion/OfflineEmergencyCardModal'));
 
 export default function MobileBottomNav() {
-    const { activeTab, setActiveTab, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
+    const { activeTab, setActiveTab, mobilePlannerPane, setMobilePlannerPane, isCompanionMode } = useUIContext();
     const { activeTrip, isSharedView } = useTrek();
     const { t } = useI18n();
     const [moreOpen, setMoreOpen] = useState(false);
@@ -193,14 +193,14 @@ export default function MobileBottomNav() {
             {/* 情境感知主動作 FAB（黃金拇指區 48px 高，AI 已移至頂部 Header 釋放此處） */}
             {!isSharedView && !isMobileMapActive && !moreOpen && (() => {
                 let fabConfig = null;
-                if (activeTab === 'planner' || activeTab === 'timeline') {
+                if (activeTab === 'planner' && !isCompanionMode) {
                     fabConfig = { tab: 'planner', label: t('timeline.addPlace', '加入景點') };
                 } else if (activeTab === 'costs') {
-                    fabConfig = { tab: 'costs', label: '記一筆支出' };
+                    fabConfig = { tab: 'costs', label: t('mobileNav.fabAddExpense', '記一筆支出') };
                 } else if (activeTab === 'reservations') {
                     fabConfig = { tab: 'reservations', label: t('reservations.addManualBtn', '新增預訂') };
                 } else if (activeTab === 'packing') {
-                    fabConfig = { tab: 'packing', label: '新增項目' };
+                    fabConfig = { tab: 'packing', label: t('mobileNav.fabAddItem', '新增項目') };
                 }
                 if (!fabConfig) return null;
                 return (

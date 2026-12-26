@@ -59,7 +59,10 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
     if (url.pathname === "/api/v1/admin/quotas" && request.method === "GET") {
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
       if (auth.role !== "admin") {
         return json({ error: "權限不足：僅系統管理員可檢視全站配額儀表板 (403)" }, 403);
       }
@@ -132,7 +135,10 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ error: "Cloudflare Workflows (DIGEST_WORKFLOW) 尚未綁定啟用" }, 503);
       }
       const auth = await authenticateApiRequest(request, env);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
       if (auth.role !== "admin") return json({ error: "僅管理員可查詢 Workflow 狀態 (403)" }, 403);
       const instanceId = decodeURIComponent(wfMatch[1]);
       try {
@@ -252,6 +258,13 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         // 測試 mockDb 未模擬 users/invite_codes 時安全略過
       }
 
+      const allowDebugToken = env.ALLOW_DEBUG_MAGIC_TOKEN === "true";
+      const hasResend = Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL);
+      if (!hasResend && !allowDebugToken) {
+        // BE-P0-3：正式環境未設定 RESEND_API_KEY 時絕不可輸出 debugToken（且不消耗速率配額）
+        return json({ error: "信件服務尚未設定，目前無法寄送免密碼登入連結 (503)" }, 503);
+      }
+
       await env.TRIPS_DB.prepare(
         `INSERT INTO auth_sessions (token_hash, user_id, email, token_type, invite_code, expires_at, consumed, created_at)
          VALUES (?, '', ?, 'magic_link', ?, ?, 0, ?)`
@@ -275,16 +288,16 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         }
       }
       const verifyUrl = `${appBase}/?magicToken=${encodeURIComponent(rawToken)}`;
-      const allowDebugToken = env.ALLOW_DEBUG_MAGIC_TOKEN === "true";
-      if (env.RESEND_API_KEY && env.RESEND_FROM_EMAIL) {
-        await sendResendEmail(env, {
+      if (hasResend) {
+        const mailRes = await sendResendEmail(env, {
           to: email,
           subject: "🔐 [Light Trip Plan] 您的免密碼登入連結（15 分鐘內有效）",
           html: `<p>您好！請點擊下方連結登入 Light Trip Plan（單次有效，15 分鐘後自動失效）：</p><p><a href="${verifyUrl}">立即登入 Light Trip Plan</a></p>`,
         });
-      } else if (!allowDebugToken) {
-        // BE-P0-3：正式環境未設定 RESEND_API_KEY 時絕不可輸出 debugToken（防帳號接管）
-        return json({ error: "信件服務尚未設定，目前無法寄送免密碼登入連結 (503)" }, 503);
+        if (!mailRes?.ok) {
+          await env.TRIPS_DB.prepare("DELETE FROM auth_sessions WHERE token_hash = ?").bind(tokenHash).run().catch(() => {});
+          return json({ error: "登入連結寄送失敗，請稍後再試 (502)" }, 502);
+        }
       }
       auditLog("auth_magic_link_sent", { emailDomain: email.split("@")[1] || "" });
       return json({
@@ -442,7 +455,10 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
     if (url.pathname === "/api/v1/auth/account" && request.method === "DELETE") {
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
       if (auth.role === "subkey" || !auth.userId) {
         return json({ error: "僅支援登入帳號本人執行刪除帳號操作 (403)" }, 403);
       }
@@ -457,7 +473,18 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       const targetUserId = String(auth.userId);
       const transferredChannels = [];
       const clearedChannels = [];
-      // M3 GDPR：處理本人擁有之旅程 — 若有其他 co-owner 自動移交 owner_id，若為獨享頻道則級聯清除 D1 + R2 + KV
+      const memberChannels = [];
+      // M3 GDPR：收集所有成員頻道、處理本人擁有之旅程（co-owner 自動移交，獨享級聯清除 D1 + R2 + KV + DO WebSocket）
+      try {
+        const memRes = await env.TRIPS_DB.prepare(
+          "SELECT trip_id FROM trip_members WHERE user_id = ?"
+        ).bind(targetUserId).all();
+        for (const row of memRes?.results || []) {
+          if (row?.trip_id) memberChannels.push(String(row.trip_id));
+        }
+      } catch (err) {
+        if (!/no such (table|column)/i.test(String(err?.message || err))) throw err;
+      }
       try {
         const ownedRes = await env.TRIPS_DB.prepare(
           "SELECT id, COALESCE(legacy_channel, id) AS ch FROM trips WHERE owner_id = ?"
@@ -478,8 +505,24 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
             clearedChannels.push(ch);
           }
         }
+      } catch (err) {
+        // 僅忽略尚未套用 0004/0005 之缺表／缺欄錯誤，不可吞掉 d1ClearChannel 失敗以免遺留 GDPR 孤兒資料
+        if (!/no such (table|column)/i.test(String(err?.message || err))) {
+          throw err;
+        }
+      }
+      // 撤銷該用戶所有未過期 ws_tickets 並踢除仍停留在成員/移交頻道的 WebSocket
+      try {
+        await env.TRIPS_DB.prepare(
+          "DELETE FROM ws_tickets WHERE key_id = ? OR key_id = ?"
+        ).bind(targetUserId, `viewer:1:${targetUserId}`).run();
       } catch {
-        // 測試 mockDb 或尚未套用 0004/0005 時安全略過
+        // 忽略舊 schema 缺表
+      }
+      const clearedSet = new Set(clearedChannels);
+      const kickChannels = Array.from(new Set([...transferredChannels, ...memberChannels])).filter((ch) => !clearedSet.has(ch));
+      for (const ch of kickChannels) {
+        await notifyTripRoomMemberRevoked(env, ctx, ch, targetUserId);
       }
 
       const cleanupSqls = [
@@ -730,6 +773,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
           return json({ error: "無法移除行程擁有者 (400)" }, 400);
         }
         await env.TRIPS_DB.prepare("DELETE FROM trip_members WHERE trip_id = ? AND user_id = ?").bind(channel, targetUser.id).run();
+        await env.TRIPS_DB.prepare(
+          "DELETE FROM ws_tickets WHERE channel = ? AND (key_id = ? OR key_id = ?)"
+        ).bind(channel, targetUser.id, `viewer:1:${targetUser.id}`).run().catch(() => {});
         await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id);
         auditLog("trip_member_removed", { channel, removedUserId: targetUser.id, actor: auth.userId || auth.keyId || "master" });
         return json({ success: true, removedUserId: targetUser.id });
@@ -751,6 +797,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
          ON CONFLICT(trip_id, user_id) DO UPDATE SET role = excluded.role`
       ).bind(channel, targetUser.id, role, new Date().toISOString()).run();
       if (isDowngrade) {
+        await env.TRIPS_DB.prepare(
+          "DELETE FROM ws_tickets WHERE channel = ? AND (key_id = ? OR key_id = ?)"
+        ).bind(channel, targetUser.id, `viewer:1:${targetUser.id}`).run().catch(() => {});
         await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id);
         auditLog("trip_member_downgraded", { channel, targetUserId: targetUser.id, from: prevMember.role, to: role });
       }
@@ -761,7 +810,10 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
     if (url.pathname === "/api/v1/user/global" && (request.method === "GET" || request.method === "PATCH")) {
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
       const auth = await authenticateApiRequest(request, env);
-      if (!auth.ok) return json({ error: auth.error }, auth.status);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
       // BE-P0-8：子金鑰存取個人全域資料必須嚴格驗證 read / write 權限
       if (auth.role === "subkey") {
         const requiredPerm = request.method === "GET" ? "read" : "write";
@@ -788,11 +840,22 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ success: true, userId, data: grouped });
       }
 
+      const declaredGlobalLen = parseInt(request.headers.get("content-length") || "0", 10);
+      if (declaredGlobalLen > 1024 * 1024) {
+        return json({ error: "Payload Too Large (max 1MB)" }, 413);
+      }
       let body = {};
       try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
       const ops = Array.isArray(body.ops) ? body.ops : [];
       if (ops.length === 0 || ops.length > MAX_OPS_PER_BATCH) {
         return json({ error: `ops 必須為 1 至 ${MAX_OPS_PER_BATCH} 筆` }, 400);
+      }
+      // 子金鑰若包含 delete 操作，必須額外具備 delete 或 admin 權限
+      if (auth.role === "subkey" && ops.some((o) => o?.op === "delete")) {
+        const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+        if (!perms.includes("delete") && !perms.includes("admin")) {
+          return json({ error: "權限不足：子金鑰缺少 delete 權限 (403)" }, 403);
+        }
       }
       const allowedGlobalTypes = new Set(["collections", "vacayLeaves", "atlasBucket", "journalEntries"]);
       const nowIso = new Date().toISOString();
@@ -861,11 +924,19 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ success: true, ...readRes });
       }
 
+      const declaredOpsLen = parseInt(request.headers.get("content-length") || "0", 10);
+      if (declaredOpsLen > 1024 * 1024) {
+        return json({ error: "Payload Too Large (max 1MB)" }, 413);
+      }
       let body = {};
       try {
         body = await request.json();
       } catch {
         return json({ error: "無效的 JSON 請求內容" }, 400);
+      }
+      if (Array.isArray(body.ops) && body.ops.some((o) => o?.op === "delete")) {
+        const delAccess = await checkTripMemberAccess(env, auth, channel, "delete");
+        if (!delAccess.allowed) return json({ error: delAccess.error }, delAccess.status);
       }
       const actor = auth.label || auth.keyId || "master";
       const applyRes = await d1ApplyTripOps(env, channel, body.ops, actor, {
@@ -927,7 +998,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if ((!enabled || rotate || revokedCosts) && env.TRIP_ROOMS) {
         try {
           const stub = env.TRIP_ROOMS.get(env.TRIP_ROOMS.idFromName(channel));
-          await stub.fetch("https://trip-room.internal/kick-viewers", { method: "POST" });
+          await stub.fetch(`https://trip-room.internal/kick-viewers?channel=${encodeURIComponent(channel)}`, { method: "POST" });
         } catch {
           // 忽略 DO 連線異常
         }

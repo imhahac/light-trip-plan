@@ -269,71 +269,75 @@ export async function dispatchPreFlightReminders(env, nowMs = Date.now(), deps =
 
   for (const chObj of channels) {
     const channel = typeof chObj === "string" ? chObj : chObj?.channel;
-    if (!channel || channel === "_global") continue;
-    const state = await readChannelFn(env, channel);
-    if (!state?.payload) continue;
+    if (!channel || channel.startsWith("_")) continue;
+    try {
+      const state = await readChannelFn(env, channel);
+      if (!state?.payload) continue;
 
-    const alerts = findPreFlightAlertsForPayload(state.payload, channel, nowMs);
-    for (const alert of alerts) {
-      // D1 cron_runs 去重檢查
-      const existing = await env.TRIPS_DB.prepare(
-        "SELECT run_date FROM cron_runs WHERE run_date = ? AND channel = ?"
-      ).bind(alert.depDate, alert.dedupKey).first();
-      if (existing) {
-        deduplicated += 1;
-        continue;
-      }
-
-      const is3h = alert.windowType === "3h";
-      const headline = is3h
-        ? `🛫 登機前 3 小時提醒：${alert.flightNo} (${alert.from} → ${alert.to})`
-        : `✈️ 登機前 24 小時報到提醒：${alert.flightNo} (${alert.from} → ${alert.to})`;
-      const tip = is3h
-        ? "建議立即出發前往機場，確認航廈、護照與登機門資訊。"
-        : "多數航空公司已開放線上報到 (Online Check-in)，請確認護照、簽證與托運行李額度。";
-      const textBody = [
-        headline,
-        `旅程：${alert.tripTitle}`,
-        `起飛時間：${alert.depDate} ${alert.depTime}${alert.terminal ? ` · 航廈 ${alert.terminal}` : ""}`,
-        alert.pnr ? `訂位代號 (PNR)：${alert.pnr}` : "",
-        `💡 ${tip}`,
-      ].filter(Boolean).join("\n");
-
-      const hasLine = Boolean(env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_USER_ID);
-      const hasEmail = Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL && env.NOTIFY_EMAIL_TO);
-      const hasAnyNotifier = hasLine || hasEmail;
-      const sentChannels = [];
-      if (hasLine) {
-        try {
-          const lineRes = await sendLinePushMessage(env, textBody);
-          if (lineRes?.ok) sentChannels.push("line");
-        } catch (err) {
-          auditLog("preflight_line_error", { channel, dedupKey: alert.dedupKey, error: err?.message || String(err) });
+      const alerts = findPreFlightAlertsForPayload(state.payload, channel, nowMs);
+      for (const alert of alerts) {
+        // D1 cron_runs 去重檢查
+        const existing = await env.TRIPS_DB.prepare(
+          "SELECT run_date FROM cron_runs WHERE run_date = ? AND channel = ?"
+        ).bind(alert.depDate, alert.dedupKey).first();
+        if (existing) {
+          deduplicated += 1;
+          continue;
         }
-      }
-      if (hasEmail) {
-        try {
-          const html = `<h3>${escapeHtml(headline)}</h3><p><b>旅程：</b>${escapeHtml(alert.tripTitle)}<br/><b>起飛：</b>${escapeHtml(alert.depDate)} ${escapeHtml(alert.depTime)}${alert.terminal ? ` (${escapeHtml(alert.terminal)})` : ""}${alert.pnr ? `<br/><b>PNR：</b><code>${escapeHtml(alert.pnr)}</code>` : ""}</p><p>${escapeHtml(tip)}</p>`;
-          const emailRes = await sendResendEmail(env, {
-            to: env.NOTIFY_EMAIL_TO,
-            subject: headline,
-            html,
-          });
-          if (emailRes?.ok) sentChannels.push("email");
-        } catch (err) {
-          auditLog("preflight_email_error", { channel, dedupKey: alert.dedupKey, error: err?.message || String(err) });
+
+        const is3h = alert.windowType === "3h";
+        const headline = is3h
+          ? `🛫 登機前 3 小時提醒：${alert.flightNo} (${alert.from} → ${alert.to})`
+          : `✈️ 登機前 24 小時報到提醒：${alert.flightNo} (${alert.from} → ${alert.to})`;
+        const tip = is3h
+          ? "建議立即出發前往機場，確認航廈、護照與登機門資訊。"
+          : "多數航空公司已開放線上報到 (Online Check-in)，請確認護照、簽證與托運行李額度。";
+        const textBody = [
+          headline,
+          `旅程：${alert.tripTitle}`,
+          `起飛時間：${alert.depDate} ${alert.depTime}${alert.terminal ? ` · 航廈 ${alert.terminal}` : ""}`,
+          alert.pnr ? `訂位代號 (PNR)：${alert.pnr}` : "",
+          `💡 ${tip}`,
+        ].filter(Boolean).join("\n");
+
+        const hasLine = Boolean(env.LINE_CHANNEL_ACCESS_TOKEN && env.LINE_USER_ID);
+        const hasEmail = Boolean(env.RESEND_API_KEY && env.RESEND_FROM_EMAIL && env.NOTIFY_EMAIL_TO);
+        const hasAnyNotifier = hasLine || hasEmail;
+        const sentChannels = [];
+        if (hasLine) {
+          try {
+            const lineRes = await sendLinePushMessage(env, textBody);
+            if (lineRes?.ok) sentChannels.push("line");
+          } catch (err) {
+            auditLog("preflight_line_error", { channel, dedupKey: alert.dedupKey, error: err?.message || String(err) });
+          }
         }
-      }
+        if (hasEmail) {
+          try {
+            const html = `<h3>${escapeHtml(headline)}</h3><p><b>旅程：</b>${escapeHtml(alert.tripTitle)}<br/><b>起飛：</b>${escapeHtml(alert.depDate)} ${escapeHtml(alert.depTime)}${alert.terminal ? ` (${escapeHtml(alert.terminal)})` : ""}${alert.pnr ? `<br/><b>PNR：</b><code>${escapeHtml(alert.pnr)}</code>` : ""}</p><p>${escapeHtml(tip)}</p>`;
+            const emailRes = await sendResendEmail(env, {
+              to: env.NOTIFY_EMAIL_TO,
+              subject: headline,
+              html,
+            });
+            if (emailRes?.ok) sentChannels.push("email");
+          } catch (err) {
+            auditLog("preflight_email_error", { channel, dedupKey: alert.dedupKey, error: err?.message || String(err) });
+          }
+        }
 
-      // 若已設定推播通道但當次全數發送失敗，不寫入 cron_runs，保留下一小時 Cron 自動重試機會
-      if (hasAnyNotifier && sentChannels.length === 0) {
-        continue;
-      }
+        // 若已設定推播通道但當次全數發送失敗，不寫入 cron_runs，保留下一小時 Cron 自動重試機會
+        if (hasAnyNotifier && sentChannels.length === 0) {
+          continue;
+        }
 
-      await env.TRIPS_DB.prepare(
-        "INSERT OR REPLACE INTO cron_runs (run_date, channel, sent_at, channels_sent) VALUES (?, ?, ?, ?)"
-      ).bind(alert.depDate, alert.dedupKey, new Date(nowMs).toISOString(), sentChannels.join(",") || "recorded").run();
-      alertsSent += 1;
+        await env.TRIPS_DB.prepare(
+          "INSERT OR REPLACE INTO cron_runs (run_date, channel, sent_at, channels_sent) VALUES (?, ?, ?, ?)"
+        ).bind(alert.depDate, alert.dedupKey, new Date(nowMs).toISOString(), sentChannels.join(",") || "recorded").run();
+        alertsSent += 1;
+      }
+    } catch (err) {
+      auditLog("preflight_channel_error", { channel, error: String(err?.message || err || "").slice(0, 200) });
     }
   }
 

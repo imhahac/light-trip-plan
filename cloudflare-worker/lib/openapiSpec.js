@@ -24,7 +24,15 @@ function buildGpxExport(payload = {}, channel = "default") {
     ...(Array.isArray(payload.places) ? payload.places : []),
     ...(Array.isArray(payload.activities) ? payload.activities : []),
     ...(Array.isArray(payload.hotels) ? payload.hotels : []),
-  ].filter((p) => Number.isFinite(Number(p?.lat)) && Number.isFinite(Number(p?.lng)) && !(Number(p.lat) === 0 && Number(p.lng) === 0));
+  ].filter((p) => {
+    if (!p || p.lat === null || p.lat === undefined || p.lng === null || p.lng === undefined) return false;
+    if (typeof p.lat === "string" && p.lat.trim() === "") return false;
+    if (typeof p.lng === "string" && p.lng.trim() === "") return false;
+    if (typeof p.lat === "boolean" || typeof p.lng === "boolean") return false;
+    const lat = Number(p.lat);
+    const lng = Number(p.lng);
+    return Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180 && !(Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001);
+  });
 
   const wpts = pts.map((p) =>
     `  <wpt lat="${Number(p.lat).toFixed(6)}" lon="${Number(p.lng).toFixed(6)}"><name>${escapeXml(p.name || p.title || "Waypoint")}</name></wpt>`

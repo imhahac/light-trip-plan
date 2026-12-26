@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import PropTypes from 'prop-types';
 import maplibregl from '../utils/maplibreInit';
-import { AIRPORT_COORDINATES, geocodeAddress } from '../utils/geoUtils';
+import { AIRPORT_COORDINATES, geocodeAddress, isValidCoordPair, parseValidCoordPair } from '../utils/geoUtils';
 import { getOSRMRoute } from '../services/map/routeService';
 import { logger } from '../utils/logger';
 import { MAP } from '../constants/config';
@@ -305,40 +305,44 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
         // 2. 飯店標記
         displayHotels.forEach((hotel) => {
-            if (hotel.lat && hotel.lng) {
+            const hCoords = parseValidCoordPair(hotel?.lat, hotel?.lng);
+            if (hCoords) {
                 const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
                     `<div style="padding:4px;max-width:220px;font-family:sans-serif;"><strong style="color:#dc2626;">🏨 ${escapeHtml(hotel.name)}</strong><div style="font-size:12px;margin-top:4px;color:#4b5563;">${escapeHtml(hotel.address)}</div></div>`
                 );
                 const marker = new maplibregl.Marker({ element: createDotMarkerEl('#dc2626', '🏨') })
-                    .setLngLat([hotel.lng, hotel.lat])
+                    .setLngLat([hCoords.lng, hCoords.lat])
                     .setPopup(popup)
                     .addTo(map);
                 markersRef.current.push(marker);
-                bounds.extend([hotel.lng, hotel.lat]);
+                bounds.extend([hCoords.lng, hCoords.lat]);
                 hasPoints = true;
             }
         });
 
         // 3. 活動標記
         displayActivities.forEach((act) => {
-            if (act.lat && act.lng) {
+            const aCoords = parseValidCoordPair(act?.lat, act?.lng);
+            if (aCoords) {
                 const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
                     `<div style="padding:4px;max-width:220px;font-family:sans-serif;"><strong style="color:#ea580c;">🎫 ${escapeHtml(act.title)}</strong><div style="font-size:12px;margin-top:4px;color:#4b5563;">${escapeHtml(act.location)}</div></div>`
                 );
                 const marker = new maplibregl.Marker({ element: createDotMarkerEl('#ea580c', '🎫') })
-                    .setLngLat([act.lng, act.lat])
+                    .setLngLat([aCoords.lng, aCoords.lat])
                     .setPopup(popup)
                     .addTo(map);
                 markersRef.current.push(marker);
-                bounds.extend([act.lng, act.lat]);
+                bounds.extend([aCoords.lng, aCoords.lat]);
                 hasPoints = true;
             }
         });
 
         // 4. 當日免費 OSRM 路線繪製（免 Google Directions Key）
         if (selectedDay !== null) {
-            const hotelLoc = displayHotels.length > 0 && displayHotels[0].lat ? { lat: displayHotels[0].lat, lng: displayHotels[0].lng } : null;
-            const actLocs = displayActivities.filter((a) => a.lat && a.lng).map((a) => ({ lat: a.lat, lng: a.lng }));
+            const hotelLoc = displayHotels.length > 0 ? parseValidCoordPair(displayHotels[0]?.lat, displayHotels[0]?.lng) : null;
+            const actLocs = displayActivities
+                .map((a) => parseValidCoordPair(a?.lat, a?.lng))
+                .filter(Boolean);
             const routeStops = hotelLoc && actLocs.length > 0
                 ? [hotelLoc, ...actLocs, hotelLoc]
                 : actLocs;
@@ -381,8 +385,9 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
         if (hasPoints) {
             if (selectedHotelId) {
                 const targetHotel = hotels.find((h) => h.id === selectedHotelId);
-                if (targetHotel && targetHotel.lat && targetHotel.lng) {
-                    map.flyTo({ center: [targetHotel.lng, targetHotel.lat], zoom: MAP.HOTEL_FOCUS_ZOOM, duration: 500 });
+                const thCoords = targetHotel ? parseValidCoordPair(targetHotel.lat, targetHotel.lng) : null;
+                if (thCoords) {
+                    map.flyTo({ center: [thCoords.lng, thCoords.lat], zoom: MAP.HOTEL_FOCUS_ZOOM, duration: 500 });
                     return () => { cancelled = true; };
                 }
             }
@@ -403,10 +408,8 @@ export default function TripMap({ itinerary, hotels, onClearSelectedTrip, select
 
     const handleSelectSearchPlace = (place) => {
         const map = mapInstanceRef.current;
-        if (!map) return;
-        const lat = Number(place?.lat);
-        const lng = Number(place?.lng);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+        if (!map || !isValidCoordPair(place)) return;
+        const { lat, lng } = parseValidCoordPair(place.lat, place.lng);
         clearSearchMarker();
         const popup = new maplibregl.Popup({ offset: 18 }).setHTML(
             `<div style="font-size:12px;max-width:220px;"><strong>${escapeHtml(place.name)}</strong><div style="color:#64748b;margin-top:2px;">${escapeHtml(place.address)}</div></div>`

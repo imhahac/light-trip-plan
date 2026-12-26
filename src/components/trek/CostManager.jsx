@@ -6,7 +6,7 @@
  * 3. 雙向資料打通：自動聚合全域票券憑證 (機票、飯店、活動) 與手動多幣別日常支出，拒絕空內容
  */
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { 
     DollarSign, 
     Plus, 
@@ -266,13 +266,13 @@ export default function CostManager() {
         loadCustomExpenses();
     }, [loadCustomExpenses, dataVersion]);
 
+    const handleOpenCreateModalRef = useRef(null);
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
         const onExpenseUpdated = () => { loadCustomExpenses(); };
         const onFabAdd = (e) => {
             if (e?.detail?.tab === 'costs') {
-                setEditingExpense(null);
-                setIsAddModalOpen(true);
+                handleOpenCreateModalRef.current?.();
             }
         };
         window.addEventListener('treklite:expense-updated', onExpenseUpdated);
@@ -555,8 +555,11 @@ export default function CostManager() {
         });
     };
 
-    const effectiveRate = (Number(formCustomRate) > 0 ? Number(formCustomRate) : liveRate);
-    const liveEstimatedBase = Math.round((parseFloat(formAmount) || 0) * (formCurrency === baseCurrency ? 1 : effectiveRate));
+    const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
+    const isDecimalBase = DECIMAL_CURRENCIES.has(String(baseCurrency || 'TWD').toUpperCase());
+    const effectiveRate = (formCurrency !== baseCurrency && Number(formCustomRate) > 0 ? Number(formCustomRate) : liveRate);
+    const rawEstimatedBase = (parseFloat(formAmount) || 0) * (formCurrency === baseCurrency ? 1 : effectiveRate);
+    const liveEstimatedBase = isDecimalBase ? Math.round(rawEstimatedBase * 100) / 100 : Math.round(rawEstimatedBase);
 
     const previewShares = useMemo(() => {
         if (liveEstimatedBase <= 0) return {};
@@ -584,7 +587,9 @@ export default function CostManager() {
         return selectedMembers.reduce((sum, m) => sum + (parseFloat(memberExactAmounts[m]) || 0), 0);
     }, [splitMode, selectedMembers, memberExactAmounts]);
 
-    const exactDiff = Math.round(liveEstimatedBase - exactAllocated);
+    const exactDiff = isDecimalBase
+        ? Math.round((liveEstimatedBase - exactAllocated) * 100) / 100
+        : Math.round(liveEstimatedBase - exactAllocated);
 
     // ── 提交新增手動支出 ──────────────────────────────────────────────────
     const handleAddExpenseSubmit = async (e) => {
@@ -665,19 +670,23 @@ export default function CostManager() {
             const rawPayers = Object.entries(multiPayerAmounts)
                 .map(([userId, v]) => ({ userId, rawAmt: parseFloat(v) || 0 }))
                 .filter((p) => p.rawAmt > 0);
-            if (rawPayers.length > 0) {
-                // P1-15：檢核多人墊付總和須與消費總額一致，並保留小數幣別精度
-                const rawPayerSum = rawPayers.reduce((s, p) => s + p.rawAmt, 0);
-                if (Math.abs(rawPayerSum - amt) > 0.02) {
-                    toast.error(`多人墊付總和 (${rawPayerSum}) 與消費總額 (${amt}) 不符，請確認！`);
-                    return;
-                }
-                const rate = frozen.rateToTripBase || 1;
-                payersList = rawPayers.map((p) => ({
-                    userId: p.userId,
-                    amount: scale === 1 ? Math.round(p.rawAmt * rate) : Math.round(p.rawAmt * rate * scale) / scale,
-                }));
+            if (rawPayers.length === 0) {
+                toast.error('請輸入至少一位墊付成員的金額');
+                return;
             }
+            // P1-15：檢核多人墊付總和須與消費總額一致，並以權重分配 scaledTotal 消除四捨五入誤差
+            const rawPayerSum = rawPayers.reduce((s, p) => s + p.rawAmt, 0);
+            if (Math.abs(rawPayerSum - amt) > 0.02) {
+                toast.error(`多人墊付總和 (${rawPayerSum}) 與消費總額 (${amt}) 不符，請確認！`);
+                return;
+            }
+            const payerWeights = {};
+            rawPayers.forEach((p) => { payerWeights[p.userId] = p.rawAmt; });
+            const allocatedPayers = splitByWeights(scaledTotal, payerWeights);
+            payersList = rawPayers.map((p) => ({
+                userId: p.userId,
+                amount: scale === 1 ? allocatedPayers[p.userId] : allocatedPayers[p.userId] / scale,
+            }));
         }
 
         const updatedExpense = {
@@ -728,6 +737,8 @@ export default function CostManager() {
         setFormCategory('food');
         setFormAmount('');
         setFormCurrency(baseCurrency || 'TWD');
+        setFormCustomRate('');
+        setFormPaymentMethod('cash');
         setFormDate(new Date().toISOString().slice(0, 10));
         setFormPaidBy('我');
         setUseMultiPayer(false);
@@ -745,6 +756,7 @@ export default function CostManager() {
         setMemberExactAmounts({});
         setIsAddModalOpen(true);
     };
+    handleOpenCreateModalRef.current = handleOpenCreateModal;
 
     // ── 打開分帳編輯 Modal (支援手動支出與系統自動同步票券) ─────────────────
     const handleOpenSplitModal = (exp) => {

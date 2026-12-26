@@ -14,6 +14,7 @@ describe("Phase 3 GA Compliance, SRE Telemetry & Financial Aggregator", () => {
       prepare: (sql) => ({
         bind: (...args) => ({
           first: async () => (sql.includes("FROM users WHERE id") ? { role: "user", token_version: 1 } : null),
+          all: async () => ({ results: [] }),
           run: async () => {
             executedSqls.push({ sql, args });
             return { meta: { changes: 1 } };
