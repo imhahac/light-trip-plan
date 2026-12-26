@@ -46,7 +46,10 @@ export const test = base.extend({
         };
 
         page.on('pageerror', (err) => {
-            pageErrors.push(err?.message || String(err));
+            const msg = err?.message || String(err);
+            // WebKit emits third-party CORS/network rejections as pageerror even when caught by fetch callers
+            if (/due to access control checks\./i.test(msg) && isBenignExternalUrl(msg)) return;
+            pageErrors.push(msg);
         });
 
         page.on('console', (msg) => {
@@ -64,21 +67,54 @@ export const test = base.extend({
             }
         });
 
-        // Stub 本機與正式預設 Worker URL，確保 E2E 決定性零外部 flake，同時保留真實前端 console/page/same-origin HTTP 斷言
+        // Stub 本機與正式預設 Worker URL，確保 E2E 決定性零外部 flake，同時完整回應 CORS / OPTIONS 預檢供 WebKit 嚴格驗證
         const fulfillStub = async (route) => {
-            const origin = route.request().headers().origin || 'http://127.0.0.1:4173';
+            const req = route.request();
+            const reqHeaders = req.headers();
+            const origin = reqHeaders.origin || 'http://127.0.0.1:4173';
+            const corsHeaders = {
+                'Access-Control-Allow-Origin': origin,
+                'Access-Control-Allow-Credentials': 'true',
+                'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+                'Access-Control-Allow-Headers': reqHeaders['access-control-request-headers'] || 'Content-Type, Authorization, X-Request-Id, If-Match, If-None-Match',
+                'Vary': 'Origin',
+            };
+            if (req.method() === 'OPTIONS') {
+                await route.fulfill({ status: 204, headers: corsHeaders, body: '' });
+                return;
+            }
             await route.fulfill({
                 status: 200,
                 contentType: 'application/json',
-                headers: {
-                    'Access-Control-Allow-Origin': origin,
-                    'Access-Control-Allow-Credentials': 'true',
-                },
+                headers: corsHeaders,
                 body: JSON.stringify({ authenticated: false, user: null, ok: true }),
             });
         };
         await page.route(/^https?:\/\/(127\.0\.0\.1|localhost):8787\//, fulfillStub);
         await page.route(/^https:\/\/flight-api-proxy\.imhahac\.workers\.dev\//, fulfillStub);
+        await page.route(/^https:\/\/trip-api\.imcloud\.dev\//, fulfillStub);
+
+        // Stub external weather APIs with permissive CORS so WebKit/CI never flake on third-party weather checks
+        const fulfillWeatherStub = async (route) => {
+            const req = route.request();
+            const weatherHeaders = {
+                'Access-Control-Allow-Origin': '*',
+                'Access-Control-Allow-Methods': 'GET, OPTIONS',
+                'Access-Control-Allow-Headers': req.headers()['access-control-request-headers'] || 'Content-Type',
+            };
+            if (req.method() === 'OPTIONS') {
+                await route.fulfill({ status: 204, headers: weatherHeaders, body: '' });
+                return;
+            }
+            await route.fulfill({
+                status: 200,
+                contentType: 'application/json',
+                headers: weatherHeaders,
+                body: '{}',
+            });
+        };
+        await page.route(/^https:\/\/api\.met\.no\//, fulfillWeatherStub);
+        await page.route(/^https:\/\/(archive-api|api)\.open-meteo\.com\//, fulfillWeatherStub);
 
         await use(page);
 
