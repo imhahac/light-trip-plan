@@ -812,6 +812,59 @@ async function checkNativeRateLimit(env, bucketName, key) {
   }
 }
 
+// ── API 請求追蹤、統一錯誤碼與 ETag 條件式快取工具 ──
+
+const REQUEST_ID_RE = /^[a-zA-Z0-9._-]{1,64}$/;
+
+function resolveRequestId(request) {
+  const incoming = String(request?.headers?.get?.("X-Request-Id") || "").trim();
+  if (incoming && REQUEST_ID_RE.test(incoming)) return incoming;
+  return `req_${uuid().replace(/-/g, "").slice(0, 12)}`;
+}
+
+const HTTP_STATUS_ERROR_CODES = {
+  400: "BAD_REQUEST",
+  401: "UNAUTHORIZED",
+  403: "FORBIDDEN",
+  404: "NOT_FOUND",
+  405: "METHOD_NOT_ALLOWED",
+  409: "CONFLICT",
+  410: "GONE",
+  413: "PAYLOAD_TOO_LARGE",
+  422: "UNPROCESSABLE_ENTITY",
+  429: "RATE_LIMITED",
+  500: "INTERNAL_ERROR",
+  502: "BAD_GATEWAY",
+  503: "SERVICE_UNAVAILABLE",
+};
+
+function inferErrorCode(status, payload = null) {
+  if (payload && typeof payload === "object" && typeof payload.code === "string" && payload.code.trim()) {
+    return payload.code.trim();
+  }
+  return HTTP_STATUS_ERROR_CODES[Number(status)] || (Number(status) >= 500 ? "INTERNAL_ERROR" : "API_ERROR");
+}
+
+function buildWeakEtag(parts = []) {
+  const cleaned = (Array.isArray(parts) ? parts : [parts])
+    .map((p) => String(p ?? "").replace(/[^a-zA-Z0-9._:-]/g, "_"))
+    .join(":");
+  return `W/"${cleaned}"`;
+}
+
+function normalizeEtagToken(tag) {
+  return String(tag || "").trim().replace(/^W\//i, "");
+}
+
+function isEtagMatch(request, etag) {
+  if (!request || !etag) return false;
+  const inm = String(request.headers?.get?.("If-None-Match") || "").trim();
+  if (!inm) return false;
+  if (inm === "*") return true;
+  const target = normalizeEtagToken(etag);
+  return inm.split(",").some((candidate) => normalizeEtagToken(candidate) === target);
+}
+
 // ── v4.1.0 Cloudflare AI Search（強制鎖定 R2 media/<channel>/ 防跨團資料外洩） ──
 
 export {
@@ -859,4 +912,8 @@ export {
   stripSensitivePricesFromObject,
   sanitizeOpsForViewer,
   checkNativeRateLimit,
+  resolveRequestId,
+  inferErrorCode,
+  buildWeakEtag,
+  isEtagMatch,
 };

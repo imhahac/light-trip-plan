@@ -19,6 +19,8 @@ import {
   verifyTurnstileToken,
   stripSensitivePricesFromObject,
   checkNativeRateLimit,
+  buildWeakEtag,
+  isEtagMatch,
 } from "../lib/sharedUtils.js";
 import {
   replayChannelInbox,
@@ -921,7 +923,11 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
           subjectId: auth.keyId || "master",
           extra: channel,
         });
-        return json({ success: true, ...readRes });
+        const opsEtag = buildWeakEtag(["ops", channel, `r${readRes.revision || 0}`, `s${sinceRevision}`, itemType || "all"]);
+        if (isEtagMatch(request, opsEtag)) {
+          return new Response(null, { status: 304, headers: { "ETag": opsEtag, ...corsHeaders } });
+        }
+        return json({ success: true, ...readRes }, 200, { "ETag": opsEtag });
       }
 
       const declaredOpsLen = parseInt(request.headers.get("content-length") || "0", 10);

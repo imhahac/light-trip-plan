@@ -28,6 +28,8 @@ import {
   mergeIngestPayload,
   verifyTurnstileToken,
   checkNativeRateLimit,
+  buildWeakEtag,
+  isEtagMatch,
 } from "../lib/sharedUtils.js";
 import {
   buildCsvExport,
@@ -71,6 +73,10 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         ? await d1ReadChannel(env, channel)
         : await replayChannelInbox(env.SHARED_TRIPS, channel);
       const payload = replayed.payload || {};
+      const exportEtag = buildWeakEtag(["export", channel, `r${replayed.revision || 0}`, format]);
+      if (isEtagMatch(request, exportEtag)) {
+        return new Response(null, { status: 304, headers: { "ETag": exportEtag, ...corsHeaders } });
+      }
 
       if (format === "csv") {
         return new Response(buildCsvExport(payload), {
@@ -78,6 +84,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           headers: {
             "Content-Type": "text/csv; charset=utf-8",
             "Content-Disposition": `attachment; filename="${channel}-expenses.csv"`,
+            "ETag": exportEtag,
             ...corsHeaders,
           },
         });
@@ -88,6 +95,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           headers: {
             "Content-Type": "application/gpx+xml; charset=utf-8",
             "Content-Disposition": `attachment; filename="${channel}.gpx"`,
+            "ETag": exportEtag,
             ...corsHeaders,
           },
         });
@@ -98,6 +106,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           headers: {
             "Content-Type": "text/calendar; charset=utf-8",
             "Content-Disposition": `attachment; filename="${channel}.ics"`,
+            "ETag": exportEtag,
             ...corsHeaders,
           },
         });
@@ -107,6 +116,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         headers: {
           "Content-Type": "application/json; charset=utf-8",
           "Content-Disposition": `attachment; filename="${channel}.json"`,
+          "ETag": exportEtag,
           ...corsHeaders,
         },
       });
@@ -298,6 +308,22 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
         const currentRevision = replayed.revision;
         const sinceRevParam = url.searchParams.get("sinceRevision");
         const sinceRevision = sinceRevParam !== null && sinceRevParam !== "" ? Number(sinceRevParam) : -1;
+        const summaryOnly = url.searchParams.get("summaryOnly") === "true";
+        const typeParam = (url.searchParams.get("type") || "").trim();
+        const dateParam = (url.searchParams.get("date") || "").trim();
+        const ingestEtag = buildWeakEtag([
+          "ingest",
+          channel,
+          `r${currentRevision}`,
+          summaryOnly ? "sum" : "full",
+          typeParam || "all",
+          dateParam || "any",
+          `s${sinceRevision}`,
+        ]);
+
+        if (isEtagMatch(request, ingestEtag)) {
+          return new Response(null, { status: 304, headers: { "ETag": ingestEtag, ...corsHeaders } });
+        }
 
         if (sinceRevision >= currentRevision) {
           return json({
@@ -307,10 +333,9 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             updatedAt: replayed.updatedAt,
             snapshotId: replayed.snapshotId,
             hasUpdate: false,
-          });
+          }, 200, { "ETag": ingestEtag });
         }
 
-        const summaryOnly = url.searchParams.get("summaryOnly") === "true";
         if (summaryOnly) {
           return json({
             success: true,
@@ -321,11 +346,9 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             hasUpdate: true,
             summary: summarizeIngestPayload(replayed.payload),
             tombstoneCount: replayed.tombstones?.length || 0,
-          });
+          }, 200, { "ETag": ingestEtag });
         }
 
-        const typeParam = (url.searchParams.get("type") || "").trim();
-        const dateParam = (url.searchParams.get("date") || "").trim();
         const requestedTypes = typeParam
           ? typeParam.split(",").map((s) => s.trim()).filter((s) => ALLOWED_ITEM_TYPES.has(s))
           : null;
@@ -344,7 +367,7 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           ...(isFiltered ? { filtered: true, filters: { type: requestedTypes, date: dateParam || null } } : {}),
           data: responseData,
           tombstones: replayed.tombstones || [],
-        });
+        }, 200, { "ETag": ingestEtag });
       }
 
       // 2. POST / PUT / PATCH /api/v1/ingest — Append-Only Inbox 寫入（支援 PATCH 局部更新與 ?dryRun=true 試跑）

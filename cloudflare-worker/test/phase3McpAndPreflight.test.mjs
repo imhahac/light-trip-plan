@@ -7,12 +7,21 @@ import {
   dispatchPreFlightReminders,
 } from "../lib/preFlightReminder.js";
 
-describe("Phase 3: F4 MCP 19 tools (R7 lossless member preservation) & F5 Pre-Flight Reminders", () => {
-  it("F4: exposes 19 MCP tools and preserves members/alternatives during reorder_day_places (R7)", async () => {
-    expect(MCP_TOOLS.length).toBe(19);
+describe("Phase 3: F4 MCP 21 tools (R7 lossless member preservation) & F5 Pre-Flight Reminders", () => {
+  it("F4: exposes 21 MCP tools and preserves members/alternatives during reorder_day_places (R7)", async () => {
+    expect(MCP_TOOLS.length).toBe(21);
     const names = MCP_TOOLS.map((t) => t.name);
     expect(names).toEqual(
-      expect.arrayContaining(["add_place", "reorder_day_places", "add_expense", "get_packing_and_todos", "list_journals", "add_journal"])
+      expect.arrayContaining([
+        "add_place",
+        "batch_upsert_places",
+        "reorder_day_places",
+        "add_expense",
+        "get_packing_and_todos",
+        "list_journals",
+        "add_journal",
+        "get_trip_health",
+      ])
     );
 
     const store = {

@@ -7,7 +7,8 @@
 
 import { normalizeMembers, matchesMemberPerspective } from "./sharedPure.js";
 
-export const MCP_PROTOCOL_VERSION = "2024-11-05";
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+export const MCP_PROTOCOL_VERSION = MCP_SUPPORTED_PROTOCOL_VERSIONS[0];
 export { normalizeMembers, matchesMemberPerspective };
 
 const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
@@ -57,7 +58,7 @@ function resolveDayIndexForDate(tripStartDate, dateStr) {
   return diff >= 0 ? diff : null;
 }
 
-export const MCP_TOOLS = [
+export const MCP_RAW_TOOLS = [
   {
     name: "list_channels",
     description: "List active trip sync channels accessible to the current token (excludes _global).",
@@ -324,7 +325,236 @@ export const MCP_TOOLS = [
       required: ["channel", "title"],
     },
   },
+  {
+    name: "batch_upsert_places",
+    description: "Atomically insert or update up to 50 daily timeline places in a single revision (requires write permission). Auto-resolves date/dayIndex/sourceDate, strips invalid (0,0) coords and non-Google URIs, preserves existing fields on matching id, and sorts chronologically by HH:mm when orderIndex is omitted.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        places: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              date: { type: "string", description: "YYYY-MM-DD" },
+              dayIndex: { type: "integer" },
+              orderIndex: { type: "integer" },
+              name: { type: "string" },
+              time: { type: "string" },
+              address: { type: "string" },
+              notes: { type: "string" },
+              lat: { type: "number" },
+              lng: { type: "number" },
+              durationMin: { type: "number" },
+              category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"] },
+              status: { type: "string", enum: ["active", "cancelled"] },
+              members: { type: "array", items: { type: "string" } },
+              googlePlaceId: { type: "string" },
+              googleMapsUri: { type: "string" },
+            },
+            required: ["name"],
+          },
+        },
+      },
+      required: ["channel", "places"],
+    },
+  },
+  {
+    name: "get_trip_health",
+    description: "Read-only diagnostic health check for a trip channel. Reports missing coordinates (excluding cancelled stops), same-day HH:mm time inversions, trip nights without hotel coverage, unscheduled stops, and an overall 0-100 healthScore.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+      },
+      required: ["channel"],
+    },
+  },
 ];
+
+const TOOL_ANNOTATIONS = {
+  list_channels: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_trip_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_day_plan: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_bookings: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_budget_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_global_collections: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_weather_forecast: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  search_trip_docs: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_packing_and_todos: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_journals: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_trip_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  add_activity: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_hotel: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_todo: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_place: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_expense: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_journal: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  patch_item: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  reorder_day_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  batch_upsert_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  delete_item: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+};
+
+export const MCP_TOOLS = MCP_RAW_TOOLS.map((tool) => ({
+  ...tool,
+  annotations: TOOL_ANNOTATIONS[tool.name] || { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+}));
+
+export const MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "trip://{channel}/summary",
+    name: "Trip Summary",
+    description: "Trip metadata, members roster, revision, and item counts.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/day/{date}",
+    name: "Day Plan",
+    description: "Stops, activities, hotels, and todos for a specific YYYY-MM-DD date.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/bookings",
+    name: "Trip Bookings",
+    description: "Tickets, hotels, and reservations for a trip channel.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/budget",
+    name: "Trip Budget Summary",
+    description: "Budget ceiling, base currency, and expense totals.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/packing",
+    name: "Packing & Todos",
+    description: "Packing checklist and pre-trip todos.",
+    mimeType: "application/json",
+  },
+];
+
+export const MCP_PROMPTS = [
+  {
+    name: "trip_health_audit",
+    description: "Audit a trip channel for missing coordinates, time inversions, missing hotel nights, and unscheduled stops.",
+    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
+  },
+  {
+    name: "optimize_day_route",
+    description: "Suggest and apply an optimal stop order for a single day while preserving locked stops.",
+    arguments: [
+      { name: "channel", description: "Trip sync channel name", required: true },
+      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
+    ],
+  },
+  {
+    name: "rainy_day_plan_b",
+    description: "Generate indoor rainy-day backup plans for outdoor stops on a target date.",
+    arguments: [
+      { name: "channel", description: "Trip sync channel name", required: true },
+      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
+    ],
+  },
+  {
+    name: "budget_review",
+    description: "Review trip budget burn rate, currency exposure, and split fairness.",
+    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
+  },
+];
+
+function computeTripHealth(channel, p = {}) {
+  const places = Array.isArray(p.places) ? p.places : [];
+  const hotels = Array.isArray(p.hotels) ? p.hotels : [];
+  const tripStart = String(p.trip?.startDate || "").slice(0, 10);
+  const tripEnd = String(p.trip?.endDate || "").slice(0, 10);
+
+  const isCancelledPlace = (pl) =>
+    String(pl?.status || "").toLowerCase() === "cancelled" ||
+    /^(已取消|取消|\[已取消\]|cancelled\b)/i.test(String(pl?.name || "").trim());
+
+  const missingCoordPlaces = places
+    .filter((pl) => !isCancelledPlace(pl) && !parseStrictCoord(pl?.lat, pl?.lng))
+    .map((pl) => ({ id: pl.id, name: pl.name || "", dayIndex: pl.dayIndex ?? null, sourceDate: pl.sourceDate || null }));
+
+  const unscheduledPlaces = places
+    .filter((pl) => !isCancelledPlace(pl) && (pl.dayIndex === undefined || pl.dayIndex === null || pl.dayIndex === "") && !pl.sourceDate)
+    .map((pl) => ({ id: pl.id, name: pl.name || "" }));
+
+  const byDay = new Map();
+  for (const pl of places) {
+    if (isCancelledPlace(pl)) continue;
+    const key = pl.dayIndex !== undefined && pl.dayIndex !== null && pl.dayIndex !== ""
+      ? `d:${Number(pl.dayIndex)}`
+      : (pl.sourceDate ? `s:${String(pl.sourceDate).slice(0, 10)}` : null);
+    if (!key) continue;
+    if (!byDay.has(key)) byDay.set(key, []);
+    byDay.get(key).push(pl);
+  }
+  const timeInversions = [];
+  for (const [dayKey, dayList] of byDay.entries()) {
+    const sorted = [...dayList].sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+    let prev = null;
+    let prevMin = null;
+    for (const cur of sorted) {
+      const curMin = parseHHmmMinutes(cur.time);
+      if (curMin !== null) {
+        if (prevMin !== null && curMin < prevMin) {
+          timeInversions.push({
+            dayKey,
+            prevId: prev.id,
+            prevName: prev.name || "",
+            prevTime: prev.time,
+            currId: cur.id,
+            currName: cur.name || "",
+            currTime: cur.time,
+          });
+        }
+        prev = cur;
+        prevMin = curMin;
+      }
+    }
+  }
+
+  const missingHotelNights = [];
+  if (/^\d{4}-\d{2}-\d{2}$/.test(tripStart) && /^\d{4}-\d{2}-\d{2}$/.test(tripEnd) && tripEnd > tripStart) {
+    const startDt = new Date(`${tripStart}T00:00:00Z`);
+    const endDt = new Date(`${tripEnd}T00:00:00Z`);
+    const maxNights = Math.min(60, Math.round((endDt - startDt) / 86400000));
+    for (let i = 0; i < maxNights; i++) {
+      const nightStr = new Date(startDt.getTime() + i * 86400000).toISOString().slice(0, 10);
+      const covered = hotels.some((h) => h?.checkIn && h?.checkOut && nightStr >= String(h.checkIn).slice(0, 10) && nightStr < String(h.checkOut).slice(0, 10));
+      if (!covered) missingHotelNights.push(nightStr);
+    }
+  }
+
+  const penalty =
+    missingCoordPlaces.length * 8 +
+    timeInversions.length * 10 +
+    missingHotelNights.length * 10 +
+    unscheduledPlaces.length * 5;
+  const healthScore = Math.max(0, Math.min(100, 100 - penalty));
+
+  return {
+    channel,
+    healthScore,
+    counts: {
+      totalPlaces: places.length,
+      missingCoords: missingCoordPlaces.length,
+      timeInversions: timeInversions.length,
+      missingHotelNights: missingHotelNights.length,
+      unscheduledPlaces: unscheduledPlaces.length,
+    },
+    missingCoordPlaces,
+    timeInversions,
+    missingHotelNights,
+    unscheduledPlaces,
+  };
+}
 
 function rpcOk(id, result) {
   return { jsonrpc: "2.0", id: id ?? null, result };
@@ -339,8 +569,10 @@ function rpcErr(id, code, message, data = undefined) {
 }
 
 function toolText(payload, isError = false) {
+  const isPlainObj = Boolean(payload) && typeof payload === "object" && !Array.isArray(payload);
   return {
     content: [{ type: "text", text: typeof payload === "string" ? payload : JSON.stringify(payload, null, 2) }],
+    ...(isPlainObj && !isError ? { structuredContent: payload } : {}),
     ...(isError ? { isError: true } : {}),
   };
 }
@@ -412,18 +644,35 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
   const { id, method, params = {} } = rpcReq;
 
   if (method === "initialize") {
+    const requestedProto = String(params?.protocolVersion || "").trim();
+    const negotiatedProto = MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(requestedProto)
+      ? requestedProto
+      : MCP_PROTOCOL_VERSION;
     return {
       status: 200,
+      protocolVersion: negotiatedProto,
       body: rpcOk(id, {
-        protocolVersion: MCP_PROTOCOL_VERSION,
-        capabilities: { tools: {} },
+        protocolVersion: negotiatedProto,
+        capabilities: {
+          tools: { listChanged: false },
+          resources: { subscribe: false, listChanged: false },
+          prompts: { listChanged: false },
+        },
         serverInfo: { name: "light-trip-plan-mcp", version: "0.5.1" },
         instructions: MCP_SERVER_INSTRUCTIONS,
       }),
     };
   }
 
-  if (method === "notifications/initialized" || method === "ping") {
+  // Streamable HTTP: Notification without id returns 202 Accepted (empty body)
+  if (method.startsWith("notifications/")) {
+    if (rpcReq.id === undefined) {
+      return { status: 202, body: null, isNotification: true };
+    }
+    return { status: 200, body: rpcOk(id, {}) };
+  }
+
+  if (method === "ping") {
     return { status: 200, body: rpcOk(id, {}) };
   }
 
@@ -431,12 +680,76 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     return { status: 200, body: rpcOk(id, { tools: MCP_TOOLS }) };
   }
 
-  if (method !== "tools/call") {
-    return { status: 200, body: rpcErr(id, -32601, `Method not found: ${method}`) };
+  if (method === "resources/templates/list") {
+    return { status: 200, body: rpcOk(id, { resourceTemplates: MCP_RESOURCE_TEMPLATES }) };
   }
 
-  const toolName = String(params?.name || "").trim();
-  const args = (params?.arguments && typeof params.arguments === "object") ? params.arguments : {};
+  if (method === "prompts/list") {
+    return { status: 200, body: rpcOk(id, { prompts: MCP_PROMPTS }) };
+  }
+
+  if (method === "prompts/get") {
+    const promptName = String(params?.name || "").trim();
+    const pArgs = (params?.arguments && typeof params.arguments === "object") ? params.arguments : {};
+    const ch = String(pArgs.channel || "").trim() || "<channel>";
+    const dt = String(pArgs.date || "").trim() || "<YYYY-MM-DD>";
+    const promptBuilders = {
+      trip_health_audit: {
+        description: "Audit a trip channel for scheduling and data-quality issues.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Please call get_trip_health(channel="${ch}") and get_trip_summary(channel="${ch}"). Summarize missing coordinates, time inversions, missing hotel nights, and unscheduled stops with prioritized concrete fixes.`,
+            },
+          },
+        ],
+      },
+      optimize_day_route: {
+        description: "Optimize stop order for a single day.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Please call get_day_plan(channel="${ch}", date="${dt}"). Reorder unlocked stops to minimize backtracking while keeping locked stops and timed reservations intact, then apply via reorder_day_places.`,
+            },
+          },
+        ],
+      },
+      rainy_day_plan_b: {
+        description: "Generate indoor rainy-day backup suggestions.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Please call get_day_plan(channel="${ch}", date="${dt}") and check weather if coords exist. For each outdoor stop, propose a nearby indoor Plan B alternative with estimated duration and transit.`,
+            },
+          },
+        ],
+      },
+      budget_review: {
+        description: "Review trip budget burn rate and expense splits.",
+        messages: [
+          {
+            role: "user",
+            content: {
+              type: "text",
+              text: `Please call get_budget_summary(channel="${ch}") and list_bookings(channel="${ch}"). Analyze remaining budget, currency concentration risk, missing bookings, and split fairness.`,
+            },
+          },
+        ],
+      },
+    };
+    const foundPrompt = promptBuilders[promptName];
+    if (!foundPrompt) {
+      return { status: 200, body: rpcErr(id, -32602, `Unknown prompt: ${promptName}`) };
+    }
+    return { status: 200, body: rpcOk(id, foundPrompt) };
+  }
+
   const {
     sanitizeChannel,
     checkKeyAuthorization,
@@ -448,6 +761,92 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     summarizePayload,
     allowedItemTypes,
   } = helpers;
+
+  if (method === "resources/list") {
+    const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
+    if (auth.role === "subkey" && !perms.includes("read")) {
+      return { status: 403, body: rpcErr(id, -32003, "權限不足：此子金鑰未具備 read 權限") };
+    }
+    const allChannels = await listChannels();
+    const resources = [];
+    for (const item of (Array.isArray(allChannels) ? allChannels : [])) {
+      const chName = typeof item === "string" ? item : String(item?.channel || "");
+      if (!chName || chName.startsWith("_")) continue;
+      if (auth.role !== "admin" && auth.role !== "user") {
+        const access = await checkKeyAuthorization(auth, "read", chName);
+        if (!access?.allowed) continue;
+      }
+      resources.push({
+        uri: `trip://${chName}/summary`,
+        name: `${chName} — Summary`,
+        description: `Trip summary and revision metadata for channel ${chName}`,
+        mimeType: "application/json",
+      });
+    }
+    return { status: 200, body: rpcOk(id, { resources }) };
+  }
+
+  if (method === "resources/read") {
+    const uri = String(params?.uri || "").trim();
+    const m = uri.match(/^trip:\/\/([a-zA-Z0-9_-]{1,64})\/(summary|bookings|budget|packing|day\/(\d{4}-\d{2}-\d{2}))$/);
+    if (!m) {
+      return { status: 200, body: rpcErr(id, -32602, "Unsupported resource URI (expected trip://{channel}/summary|bookings|budget|packing|day/{YYYY-MM-DD})") };
+    }
+    const ch = sanitizeChannel(m[1]);
+    const access = await checkKeyAuthorization(auth, "read", ch);
+    if (!access.allowed) {
+      return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
+    }
+    const state = await readChannel(ch);
+    const p = state.payload || {};
+    let payload;
+    if (m[2] === "summary") {
+      payload = { channel: ch, revision: state.revision || 0, updatedAt: state.updatedAt || null, trip: p.trip || null, members: collectChannelMembers(p), summary: summarizePayload(p) };
+    } else if (m[2] === "bookings") {
+      payload = { channel: ch, tickets: p.tickets || [], hotels: p.hotels || [], reservations: p.reservations || [] };
+    } else if (m[2] === "budget") {
+      const expenses = p.expenses || [];
+      payload = {
+        channel: ch,
+        budget: p.trip?.budget || 0,
+        baseCurrency: p.trip?.baseCurrency || "TWD",
+        expenseCount: expenses.length,
+        totalExpenseTWD: expenses.reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount) || 0), 0),
+      };
+    } else if (m[2] === "packing") {
+      payload = { channel: ch, packingItems: p.packingItems || [], todos: p.todos || [] };
+    } else {
+      const date = m[3];
+      const targetDayIndex = resolveDayIndexForDate(p.trip?.startDate, date);
+      const places = (p.places || [])
+        .filter((pl) => {
+          const plDate = String(pl?.sourceDate || pl?.date || "").slice(0, 10);
+          return plDate === date || (targetDayIndex !== null && Number(pl?.dayIndex) === targetDayIndex);
+        })
+        .sort((a, b) => (Number(a?.orderIndex) || 0) - (Number(b?.orderIndex) || 0));
+      payload = {
+        channel: ch,
+        date,
+        places,
+        activities: (p.activities || []).filter((a) => String(a.startDate || "").slice(0, 10) === date),
+        hotels: (p.hotels || []).filter((h) => h.checkIn && h.checkOut && date >= h.checkIn && date <= h.checkOut),
+        todos: (p.todos || []).filter((t) => String(t.dueDate || "").slice(0, 10) === date),
+      };
+    }
+    return {
+      status: 200,
+      body: rpcOk(id, {
+        contents: [{ uri, mimeType: "application/json", text: JSON.stringify(payload, null, 2) }],
+      }),
+    };
+  }
+
+  if (method !== "tools/call") {
+    return { status: 200, body: rpcErr(id, -32601, `Method not found: ${method}`) };
+  }
+
+  const toolName = String(params?.name || "").trim();
+  const args = (params?.arguments && typeof params.arguments === "object") ? params.arguments : {};
 
   try {
     if (toolName === "list_channels") {
@@ -546,7 +945,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     const channel = sanitizeChannel(args.channel);
 
     // ── Read tools ──
-    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos", "list_journals"].includes(toolName)) {
+    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos", "list_journals", "get_trip_health"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -672,6 +1071,13 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           })),
         };
       }
+
+      if (toolName === "get_trip_health") {
+        return {
+          status: 200,
+          body: rpcOk(id, toolText(computeTripHealth(channel, p))),
+        };
+      }
     }
 
     // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
@@ -693,7 +1099,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     // ── Write tools ──
-    if (["add_activity", "add_hotel", "add_todo", "add_place", "reorder_day_places", "add_expense", "add_journal", "patch_item"].includes(toolName)) {
+    if (["add_activity", "add_hotel", "add_todo", "add_place", "batch_upsert_places", "reorder_day_places", "add_expense", "add_journal", "patch_item"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -820,6 +1226,90 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           : existingDayPlaces;
         const orderedDayPlaces = insertDayPlaceChronologically(remainingDayPlaces, newPlace);
         payload = { places: orderedDayPlaces };
+      } else if (toolName === "batch_upsert_places") {
+        const inputPlaces = Array.isArray(args.places) ? args.places : [];
+        if (inputPlaces.length === 0 || inputPlaces.length > 50) {
+          return { status: 200, body: rpcErr(id, -32602, "batch_upsert_places 需要 1 至 50 筆 places 陣列") };
+        }
+        const state = await readChannel(channel);
+        const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
+        const existingAll = Array.isArray(state?.payload?.places) ? state.payload.places : [];
+        const existingById = new Map(existingAll.map((pl) => [String(pl.id), pl]));
+        const upsertedByDay = new Map();
+        const touchedDays = new Set();
+
+        for (const rawPl of inputPlaces) {
+          if (!rawPl || typeof rawPl !== "object") continue;
+          const cleanName = String(rawPl.name || "").trim();
+          if (!cleanName) {
+            return { status: 200, body: rpcErr(id, -32602, "batch_upsert_places 每筆 place 皆需非空 name") };
+          }
+          const existing = rawPl.id ? existingById.get(String(rawPl.id)) || null : null;
+          const cleanDate = String(rawPl.date || rawPl.sourceDate || existing?.sourceDate || "").slice(0, 10);
+          let dayIndex = rawPl.dayIndex !== undefined && rawPl.dayIndex !== null && rawPl.dayIndex !== "" && Number.isInteger(Number(rawPl.dayIndex))
+            ? Number(rawPl.dayIndex)
+            : (existing?.dayIndex !== undefined ? Number(existing.dayIndex) : null);
+          if (cleanDate && /^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+            const fromDate = calcDayIndexFromTripStart(tripStart, cleanDate);
+            if (fromDate !== null) dayIndex = fromDate;
+          }
+          if (!Number.isInteger(dayIndex) || dayIndex < 0) {
+            return { status: 200, body: rpcErr(id, -32602, `batch_upsert_places 項目「${cleanName}」缺少合法 date 或 dayIndex`) };
+          }
+          const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
+          const coords = parseStrictCoord(rawPl.lat, rawPl.lng);
+          const safeUri = sanitizeGoogleMapsUri(rawPl.googleMapsUri);
+          const cat = ALLOWED_PLACE_CATEGORIES.has(String(rawPl.category || "").toLowerCase()) ? String(rawPl.category).toLowerCase() : "";
+          const st = ALLOWED_PLACE_STATUSES.has(String(rawPl.status || "").toLowerCase()) ? String(rawPl.status).toLowerCase() : "";
+          const dur = rawPl.durationMin !== undefined && rawPl.durationMin !== null && rawPl.durationMin !== "" && Number.isFinite(Number(rawPl.durationMin)) && Number(rawPl.durationMin) > 0
+            ? Math.round(Number(rawPl.durationMin))
+            : null;
+          const itemObj = {
+            ...(existing || {}),
+            id: existing?.id || (rawPl.id ? String(rawPl.id).trim().slice(0, 80) : `place_mcp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`),
+            dayIndex,
+            ...(rawPl.orderIndex !== undefined && Number.isInteger(Number(rawPl.orderIndex)) ? { orderIndex: Number(rawPl.orderIndex) } : {}),
+            ...(sourceDate ? { sourceDate } : {}),
+            name: cleanName.slice(0, 120),
+            time: rawPl.time !== undefined ? String(rawPl.time || "").slice(0, 10) : (existing?.time || ""),
+            address: rawPl.address !== undefined ? String(rawPl.address || "").slice(0, 200) : (existing?.address || ""),
+            notes: rawPl.notes !== undefined ? String(rawPl.notes || "").slice(0, 500) : (existing?.notes || ""),
+            lat: coords ? coords.lat : (existing?.lat ?? null),
+            lng: coords ? coords.lng : (existing?.lng ?? null),
+            ...(dur ? { durationMin: dur } : {}),
+            ...(cat ? { category: cat } : {}),
+            ...(st ? { status: st } : {}),
+            ...(rawPl.members !== undefined ? { members: normalizeMembers(rawPl.members) } : {}),
+            ...(rawPl.googlePlaceId ? { googlePlaceId: String(rawPl.googlePlaceId).trim().slice(0, 160) } : {}),
+            ...(safeUri ? { googleMapsUri: safeUri } : {}),
+          };
+          touchedDays.add(dayIndex);
+          if (!upsertedByDay.has(dayIndex)) upsertedByDay.set(dayIndex, []);
+          upsertedByDay.get(dayIndex).push({ item: itemObj, hasExplicitOrder: rawPl.orderIndex !== undefined && Number.isInteger(Number(rawPl.orderIndex)) });
+        }
+
+        const mergedBatch = [];
+        for (const dayIndex of touchedDays) {
+          const dayIncoming = upsertedByDay.get(dayIndex) || [];
+          const incomingIds = new Set(dayIncoming.map((x) => String(x.item.id)));
+          const untouched = existingAll.filter((pl) => Number(pl?.dayIndex) === dayIndex && !incomingIds.has(String(pl.id)));
+          const anyExplicit = dayIncoming.some((x) => x.hasExplicitOrder);
+          const combined = [...untouched, ...dayIncoming.map((x) => x.item)];
+          if (anyExplicit) {
+            combined.sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+          } else {
+            combined.sort((a, b) => {
+              const am = parseHHmmMinutes(a.time);
+              const bm = parseHHmmMinutes(b.time);
+              if (am !== null && bm !== null) return am - bm;
+              if (am !== null) return -1;
+              if (bm !== null) return 1;
+              return (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0);
+            });
+          }
+          combined.forEach((pl, idx) => mergedBatch.push({ ...pl, orderIndex: idx }));
+        }
+        payload = { places: mergedBatch };
       } else if (toolName === "reorder_day_places") {
         const dayIndex = Number(args.dayIndex);
         const orderedIds = Array.isArray(args.orderedPlaceIds)

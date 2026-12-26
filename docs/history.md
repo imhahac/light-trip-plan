@@ -4,7 +4,7 @@
 
 ---
 
-## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、Google 雙向同步、手機 UX v2 與地圖標記修復 · 2026-12-07 ～ 2026-12-22
+## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、Google 雙向同步、手機 UX v2、商業級 UI/UX 與 API/MCP 2025-06-18 強化 · 2026-12-07 ～ 2026-12-26
 
 - **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。
 - **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測、不同成員分組豁免、嚴格經緯度防 `(0,0)` Null Island 誤報、交通轉乘豁免與跨午夜修正）與按需 AI 修正建議。
@@ -51,6 +51,17 @@
     - **Wave 2 (P1)**：`STORES.RESERVATIONS` 全面橋接至 `TripCalendar` 與 `AtlasView`（搭配 `Intl.DisplayNames`）；`CostManager` 支援持久化即時匯率（4 秒逾時保護）、自訂匯率覆寫、`paymentMethod`（`cash`/`card`/`ic`）與 `useAccessibleDialog`；隨身模式新增目的地雙時區時鐘；`openapiSpec.js` 補齊 10 條缺漏端點達 100% 同步；移除死碼 `BottomNav.jsx` 與重複行李進度條。
     - **Wave 3 (P2)**：新增 `delayDominoService.js`（隨身模式 `+30m / +1h / +2h` 延誤骨牌順延與鎖定／打烊衝突警示）、`emergencyInfoService.js` ＋ `OfflineEmergencyCardModal.jsx`（100% 本機不入雲緊急聯絡／保險／護照卡＋一鍵 `tel:` 撥號）、`starterTemplatesService.js`（空白旅程頁 3 套熱門路線一鍵開局）、`activityFeedService.js`（`CollabPanel` 協作活動動態流）。
   - **跨區地圖標記 3 項根治與縮放回彈修復 (`MapLibreView.jsx` / `mapMarkerLayout.js`)**：新增左下角座標覆蓋狀態條（`📍 已標記 X / Y 站`）、可點擊 `⚠️ N 站缺座標` 展開補座標清單與 > 30 km 跨區縮放提示；實作選中標記置頂 (`zIndex: 40`)、重疊座標放射狀微偏移展開 (`0.00018°`)、透過 `lastFitKeyRef` 根治點擊站點地圖縮放回彈 Bug 並自動平滑 `flyTo` 至 `zoom >= 14`；補齊聚合泡泡 (`places-clusters`) 點擊自動展開（新增 `mapMarkerLayout.test.js` 2 tests）。全倉自動化測試擴充至 **80 Suites / 340 Tests** 100% 通過、`npm audit --omit=dev` **0 vulnerabilities**。
+- **2026-12-23 ～ 2026-12-26（40 項前後端深度審查修復、智慧 Google Maps 搜尋、跨區地圖縮放堆疊與 CSP 修正）**：
+  - **深度安全／可靠性與手機體驗修復**：修復 E2E 外部 Wikipedia 404 誤報、補齊 Cloudflare Web Analytics (`static.cloudflareinsights.com`) CSP `script-src` 放行、修正 `mcpHandler.js` 外部 MCP 改座標時自動連動 `places` 與多項前後端邊界／防呆缺陷；移除多餘硬編碼文字與跨分頁同步盲區。
+  - **智慧 Google Maps 搜尋 (`buildPlaceSearchQuery`)**：點擊站點地址或位置座標跳轉 Google Maps 時，優先採用真實 `lat,lng` 或智慧清洗後的地標名稱（避免誤搜「步行約 3 分」等描述性文字）；補齊相關單元測試防回歸。
+  - **Zoom 感知跨區地圖縮放堆疊 (`groupPlacesByScreenProximity` / `clusterGeographicZones`)**：針對東京／湯澤等跨區行程在低縮放層級重疊標記與誤將多站壓縮問題，改採依畫面像素距離與地理群集動態分組渲染數字徽章與點擊自動放大展開。
+- **2026-12-26（商業級網站與高質感 UI/UX `/goal` 全面升級 · commit `0da6eed`）**：
+  - **視覺系統、字體與深色模式拋光**：補齊 Tailwind v3 語意 Token 與微互動動畫，導入 `Plus Jakarta Sans` + `Noto Sans TC` 與 `tabular-nums` 等寬數字；全站 Dark Mode 眩光與低對比邊框清零，升級 SEO/OG metadata 與零閃爍 CSS 啟動骨架屏。
+  - **核心畫面商業級打磨**：Hero 標題滿寬呈現並收斂操作至 `⋯` 選單；擴充 **4 套精選範本開局**（新增首爾 4 日）；地圖升級單排工具列＋`圖層` Popover；每日行程重塑清晰垂直時間軸與 `DayPlaceCard` 階層細節；周遊券面板預設收合並置頂 KPI 摘要；新增頁首信任與合規頁腳。
+  - **高效率快捷操作與 3 語系對齊**：新增 **`⌘K / Ctrl+K` 全域指令面板 (`CommandPaletteModal.jsx`)** 與 **`⌘J / Ctrl+J` AI 助理快問晶片**；繁中／英文／日文 **1,144 個翻譯鍵 100% 對齊**；實機通過 Playwright E2E **27/27 PASS**（Desktop + iPhone 390px + Google Pixel 412px）。
+- **2026-12-26（API & MCP 2025-06-18 商業級強化升級）**：
+  - **REST API 可觀測性、契約與快取**：全站回應統一附加 `X-Request-Id` 並於 CORS `Allow-Headers`/`Expose-Headers` 暴露追蹤與條件標頭（防 Log Injection 消毒）；錯誤格式標準化為 `{ error, code, requestId }`；`/api/v1/ingest`、`/api/v1/trips/:channel/export`、`/api/v1/trips/:channel/ops` 與 `/api/v1/openapi.json` 全面支援 `ETag` / `If-None-Match` → **`304 Not Modified`**；`openapiSpec.js` 補齊 OpenAPI 3.1 `components.schemas`。
+  - **MCP Server 升級 `2025-06-18`（21 Tools + 5 Resources + 4 Prompts）**：支援多版本協定協商（`2025-06-18` / `2025-03-26` / `2024-11-05`）、Streamable HTTP 規範（`GET`/`DELETE /mcp` → `405 Method Not Allowed`、Notification → `202 Accepted`、`MCP-Protocol-Version` 回傳標頭）；工具擴充至 **21 項**（新增 `batch_upsert_places` 與 `get_trip_health`），全工具附帶 `annotations` 與 `structuredContent`；新增 **5 個唯讀 Resources**（`trip://{channel}/...`）與 **4 個 Prompts**（行程規劃、健檢、花費稽核、隨身手冊）；新增 `apiMcpCommercialUpgrade.test.mjs`，全倉驗證達 **100 Suites / 407 Tests PASS（`71.48%` lines）**、`npm run lint` 0/0、`npm run build` clean（88 precache entries）。
 
 ---
 

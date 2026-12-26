@@ -5,7 +5,12 @@
  * - ./routes/* 依領域切分之 HTTP 路由模組與 Cron / Email 處理器
  */
 
-import { handleMcpRpc } from "./lib/mcpHandler.js";
+import {
+  handleMcpRpc,
+  MCP_TOOLS,
+  MCP_PROTOCOL_VERSION,
+  MCP_SUPPORTED_PROTOCOL_VERSIONS,
+} from "./lib/mcpHandler.js";
 import { checkTripMemberAccess } from "./lib/authGuard.js";
 import {
   auditLog,
@@ -24,6 +29,10 @@ import {
   uuid,
   nextMonotonicInboxKey,
   API_KV_TTL_SECONDS,
+  resolveRequestId,
+  inferErrorCode,
+  buildWeakEtag,
+  isEtagMatch,
 } from "./lib/sharedUtils.js";
 import { buildOpenApiSpec } from "./lib/openapiSpec.js";
 import {
@@ -65,18 +74,22 @@ export {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const requestId = resolveRequestId(request);
     const requestOrigin = request.headers.get("Origin");
     const allowedOrigin = resolveAllowedCorsOrigin(requestOrigin, env);
     const apiType = url.searchParams.get("api");
     const rawFlightNo = url.searchParams.get("flight");
 
-    // 嚴格 CORS 與 API 安全標頭控制（R-08 + P1-2：防點擊劫持、防 Referrer 洩漏 URL Token、強制 HSTS）
+    // 嚴格 CORS 與 API 安全標頭控制（R-08 + P1-2：防點擊劫持、防 Referrer 洩漏 URL Token、強制 HSTS、請求追蹤）
     const corsHeaders = {
       "Access-Control-Allow-Origin": allowedOrigin,
       ...(allowedOrigin && allowedOrigin !== "*" && allowedOrigin !== "null" ? { "Access-Control-Allow-Credentials": "true" } : {}),
       "Vary": "Origin",
       "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Share-Token, X-Idempotency-Key, If-Match, CF-Turnstile-Response",
+      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key, X-Share-Token, X-Idempotency-Key, If-Match, If-None-Match, X-Request-Id, MCP-Protocol-Version, Mcp-Session-Id, CF-Turnstile-Response",
+      "Access-Control-Expose-Headers": "ETag, X-Request-Id, Retry-After, MCP-Protocol-Version, X-API-Version",
+      "X-Request-Id": requestId,
+      "X-API-Version": "0.5.1",
       "X-Content-Type-Options": "nosniff",
       "X-Frame-Options": "DENY",
       "Referrer-Policy": "no-referrer",
@@ -90,11 +103,20 @@ export default {
       return new Response(null, { status: 204, headers: corsHeaders });
     }
 
-    const json = (data, status = 200, extraHeaders = {}) =>
-      new Response(JSON.stringify(data), {
+    const json = (data, status = 200, extraHeaders = {}) => {
+      let body = data;
+      if (status >= 400 && data && typeof data === "object" && !Array.isArray(data) && !data.jsonrpc) {
+        body = {
+          ...data,
+          code: data.code || inferErrorCode(status, data),
+          requestId: data.requestId || requestId,
+        };
+      }
+      return new Response(JSON.stringify(body), {
         status,
-        headers: { "Content-Type": "application/json", ...corsHeaders, ...extraHeaders }
+        headers: { "Content-Type": "application/json", ...corsHeaders, ...extraHeaders },
       });
+    };
 
     // ── 公開診斷與規格端點 (零 KV 寫入) ──────────────────────────────────────
     if (url.pathname === "/api/v1/health" && request.method === "GET") {
@@ -122,6 +144,11 @@ export default {
         rateLimiterBound: Boolean(env.AUTH_RATE_LIMITER || env.API_RATE_LIMITER),
         workflowBound: Boolean(env.DIGEST_WORKFLOW),
         mcpEnabled: true,
+        mcpProtocolVersions: MCP_SUPPORTED_PROTOCOL_VERSIONS,
+        mcpToolsCount: MCP_TOOLS.length,
+        mcpResourcesEnabled: true,
+        mcpPromptsEnabled: true,
+        openapiUrl: "/api/v1/openapi.json",
         turnstileEnabled: Boolean(env.TURNSTILE_SECRET_KEY),
         jwtSecretIsolated: Boolean(env.JWT_SECRET),
         emailIngestConfigured: Boolean(env.ALLOWED_EMAIL_SENDERS),
@@ -134,7 +161,12 @@ export default {
     }
 
     if (url.pathname === "/api/v1/openapi.json" && request.method === "GET") {
-      return json(buildOpenApiSpec(url.origin));
+      const openApiEtag = buildWeakEtag(["openapi", "0.5.1"]);
+      const cacheHeaders = { "ETag": openApiEtag, "Cache-Control": "public, max-age=300" };
+      if (isEtagMatch(request, openApiEtag)) {
+        return new Response(null, { status: 304, headers: { ...corsHeaders, ...cacheHeaders } });
+      }
+      return json(buildOpenApiSpec(url.origin), 200, cacheHeaders);
     }
 
     // P2-2：Worker 頂層錯誤邊界 — 統一涵蓋 /mcp、/api/v1/whoami、/telemetry 與所有業務路由，附帶 CORS 標頭與 requestId
@@ -149,7 +181,15 @@ export default {
         );
       }
 
-      // ── T2-3 路由：輕量 MCP Server (POST /mcp · Streamable HTTP JSON-RPC 2.0) ───
+      // ── T2-3 路由：輕量 MCP Server (Streamable HTTP JSON-RPC 2.0 · 2025-06-18 / 2025-03-26 / 2024-11-05) ───
+      if (url.pathname === "/mcp" && (request.method === "GET" || request.method === "DELETE")) {
+        return json(
+          { error: `Method ${request.method} Not Allowed on /mcp (use POST Streamable HTTP)` },
+          405,
+          { "Allow": "POST, OPTIONS", "MCP-Protocol-Version": MCP_PROTOCOL_VERSION }
+        );
+      }
+
       if (url.pathname === "/mcp" && request.method === "POST") {
         if (!hasApiStorage(env)) {
           return json({ error: "D1 (TRIPS_DB) 與 KV (SHARED_TRIPS) 皆未綁定" }, 500);
@@ -265,8 +305,14 @@ export default {
       };
 
       const mcpOut = await handleMcpRpc(rpcReq, { auth, env, helpers });
-      auditLog("mcp_rpc", { method: rpcReq?.method, tool: rpcReq?.params?.name || null, keyId: auth.keyId, status: mcpOut.status });
-      return json(mcpOut.body, mcpOut.status);
+      const incomingProto = String(request.headers.get("MCP-Protocol-Version") || "").trim();
+      const negotiatedProto = mcpOut.protocolVersion
+        || (MCP_SUPPORTED_PROTOCOL_VERSIONS.includes(incomingProto) ? incomingProto : MCP_PROTOCOL_VERSION);
+      auditLog("mcp_rpc", { requestId, method: rpcReq?.method, tool: rpcReq?.params?.name || null, keyId: auth.keyId, status: mcpOut.status, protocolVersion: negotiatedProto });
+      if (mcpOut.isNotification && mcpOut.body === null) {
+        return new Response(null, { status: 202, headers: { ...corsHeaders, "MCP-Protocol-Version": negotiatedProto } });
+      }
+      return json(mcpOut.body, mcpOut.status, { "MCP-Protocol-Version": negotiatedProto });
     }
 
     // ── 路由 /api/v1/whoami — 檢驗當前 Master Token 或子金鑰權限與到期日 ───────
@@ -316,7 +362,7 @@ export default {
       }
     }
 
-    const routeCtx = { request, env, ctx, url, corsHeaders, json, apiType, rawFlightNo };
+    const routeCtx = { request, env, ctx, url, corsHeaders, json, apiType, rawFlightNo, requestId };
 
       const realtimeOrMediaRes = await handleRealtimeAndMediaRoutes(routeCtx);
       if (realtimeOrMediaRes) return realtimeOrMediaRes;
@@ -335,7 +381,6 @@ export default {
 
       return await handleIngestAndKeysRoutes(routeCtx);
     } catch (err) {
-      const requestId = uuid().slice(0, 12);
       const isUriErr = err instanceof URIError;
       auditLog("worker_unhandled_error", {
         requestId,
@@ -345,9 +390,9 @@ export default {
         error: String(err?.message || err || "").slice(0, 200),
       });
       if (isUriErr) {
-        return json({ error: "無效的網址編碼格式 (400 Bad Request)", requestId }, 400);
+        return json({ error: "無效的網址編碼格式 (400 Bad Request)", code: "INVALID_URI_ENCODING", requestId }, 400);
       }
-      return json({ error: "伺服器發生非預期錯誤，請稍後再試 (500)", requestId }, 500);
+      return json({ error: "伺服器發生非預期錯誤，請稍後再試 (500)", code: "INTERNAL_ERROR", requestId }, 500);
     }
   },
 

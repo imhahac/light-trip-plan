@@ -1,6 +1,6 @@
 # 🔌 外部寫入、即時協作、多租戶與 MCP API 使用指南 (`docs/api-guide.md` · v0.5.1 Full-Stack Cloudflare)
 
-本系統透過 **Cloudflare Worker v0.5.1 + D1 (SQLite 列級正規化，含 `0005_recap_links.sql`) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (19 Tools) + Email Workers + Durable Objects (`TripRoomDO`) + 雙 Cron 多工排程** 提供強一致性認證 RESTful 寫入、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證、一鍵行程邀請連結 (`?invite=&ch=`) 與 `trip_members` RBAC（含成員撤銷即時斷線淨化）**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、**嚴格白名單互動旅途回顧 (`POST/DELETE /api/v1/trips/:channel/recap`、`GET /api/v1/recap/:token`，防跨頻道 IDOR 與 PDF 外洩)**、R2 頻道附件清單 (`GET /api/v1/media?channel=`) 與 HMAC 簽名媒體單筆／批次續簽、免 Key Gemma 4 多模態收據 OCR／文章與多圖截圖（≤3 張）抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手、Streamable HTTP MCP Server（**19 組工具**含 `add_place` 憑證綁定、`reorder_day_places` 無損成員保留、`add_expense` 免稅店標記、`list_journals` / `add_journal`、`get_packing_and_todos`、`search_trip_docs`）與標準格式匯出接口（所有進階綁定均支援優雅降級）。
+本系統透過 **Cloudflare Worker v0.5.1 + D1 (SQLite 列級正規化，含 `0005_recap_links.sql` ～ `0008_refresh_tokens.sql`) + KV + R2 + AI Gateway / Workers AI (`@cf/google/gemma-4-26b-a4b-it`) + AI Search + Native Rate Limiters + Workflows + Version Metadata + Analytics Engine + MCP Server (Protocol `2025-06-18` · 21 Tools w/ Annotations + Resources + Prompts) + Email Workers + Durable Objects (`TripRoomDO`) + 雙 Cron 多工排程** 提供強一致性認證 RESTful 寫入、**全端點 `X-Request-Id` 追蹤與統一錯誤碼 `{ error, code, requestId }`**、**`ETag`/`304` 條件式快取**、**20 人並發零衝突列級操作 (`/trips/:channel/ops`)**、**Google RS256 / Resend Magic Link 多租戶認證、一鍵行程邀請連結 (`?invite=&ch=`) 與 `trip_members` RBAC（含成員撤銷即時斷線淨化）**、**唯讀即時觀看 (`/live-share` / `/live-ops`)**、**嚴格白名單互動旅途回顧 (`POST/DELETE /api/v1/trips/:channel/recap`、`GET /api/v1/recap/:token`，防跨頻道 IDOR 與 PDF 外洩)**、R2 頻道附件清單 (`GET /api/v1/media?channel=`) 與 HMAC 簽名媒體單筆／批次續簽、免 Key Gemma 4 多模態收據 OCR／文章與多圖截圖（≤3 張）抽景點 (`/api/v1/ai/extract-places`，含逐跳 SSRF 防護) 與 6 輪記憶聊天助手與標準格式匯出接口（所有進階綁定均支援優雅降級）。
 您可透過 `curl`、Python / Node.js 腳本、iOS 捷徑（Shortcuts）、n8n / Make 自動化流程、OpenAPI 3.1 或 **MCP 客戶端（Claude Desktop / Cursor / Windsurf）** 直接操作**機票、飯店、活動、景點、預訂、記帳、待辦、旅伴共筆、口袋景點庫與旅途日誌**；網頁端則透過 `autoPushSyncService`（800ms 去抖）與 `TripRoomDO` 即時雙向同步至所有編輯者與觀看者。
 
 ---
@@ -70,6 +70,9 @@ npx wrangler secret put API_SECRET_TOKEN
 | **`Authorization`** | `Authorization: Bearer <TOKEN>` | 標準 Bearer Token 認證（推薦） |
 | **`X-API-Key`** | `X-API-Key: <TOKEN>` | 適合 API Gateway、iOS 捷徑或 Webhook 工具 |
 | **`X-Idempotency-Key`** | `X-Idempotency-Key: act-20261225-01` | 選填（最長 64 字元）；重試相同 Key 時自動去重，避免重複寫入 |
+| **`X-Request-Id`** | `X-Request-Id: trace_abc-123` | 選填（合法字元自動原樣回傳於回應標頭與錯誤 Body；否則自動產生 `req_<12hex>`） |
+| **`If-None-Match`** | `If-None-Match: W/"ingest:tokyo:r5..."` | 選填；搭配 `/ingest`、`/export`、`/ops`、`/openapi.json` 之 `ETag` 啟用 `304 Not Modified` 省流量快取 |
+| **`MCP-Protocol-Version`** | `MCP-Protocol-Version: 2025-06-18` | 選填；`/mcp` 端點支援 `2025-06-18` / `2025-03-26` / `2024-11-05` 協定版本協商 |
 
 ### 3.1 權限層級與安全防護
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
@@ -77,7 +80,7 @@ npx wrangler secret put API_SECRET_TOKEN
 - **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`) ＋ 輪替 Refresh Token**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（發信前預檢帳號／邀請碼、`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入，核發 **30 分鐘 Access JWT** 與可撤銷輪替 **Refresh Token**（`ltp_refresh` Cookie / `POST /api/v1/auth/refresh`，支援 15 秒多分頁寬限期與重放偵測撤銷整族；`/auth/logout` 即時遞增 `users.token_version` 令既有 JWT 失效）；所有 Cookie 變更請求強制檢核 CSRF `Origin` 白名單；正式環境（`ENVIRONMENT="production"`）強制獨立 `JWT_SECRET` / `MEDIA_SIGNING_SECRET` 隔離並禁止 `localhost` CORS。針對單一行程受 `authGuard.js` **Fail-Closed RBAC** 管控，個人全域資料強制隔離於 `/api/v1/user/global`（含子金鑰 `read/write` 與 64KB 大小上限）。
 - **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
-- **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`。
+- **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`；`Access-Control-Allow-Headers` 涵蓋 `If-None-Match, X-Request-Id, MCP-Protocol-Version, Mcp-Session-Id`，`Access-Control-Expose-Headers` 暴露 `ETag, X-Request-Id, Retry-After, MCP-Protocol-Version, X-API-Version`。
 
 ### 3.2 子金鑰管理 API (`/api/v1/keys`，僅限 Master Token)
 ```bash
@@ -107,20 +110,20 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 
 | 方法 | 路徑 | 權限要求 | 用途說明 |
 | :--- | :--- | :---: | :--- |
-| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron 與 `googleMapsProxyConfigured` 綁定狀態） |
-| `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（完整同步全站端點，含 Refresh/Logout/GDPR 刪帳/Recap/Quotas/Telemetry，可一鍵匯入 Postman / n8n / AI Agent） |
+| `GET` | `/api/v1/health` | 公開 | 健康檢查（版本、D1/KV/R2/AI/AI Gateway/DO/Analytics/Turnstile/Cron、`googleMapsProxyConfigured` 與 `mcpProtocolVersions`/`mcpToolsCount: 21`/`mcpResourcesEnabled`/`mcpPromptsEnabled`/`openapiUrl` 能力探索） |
+| `GET` | `/api/v1/openapi.json` | 公開 | OpenAPI 3.1 規格書（完整 `components.schemas` + `components.headers` + `ETag`/`304`，可一鍵匯入 Postman / n8n / AI Agent） |
 | `GET` | `/api/v1/whoami` | 任一有效憑證 | 查詢目前 Token / 子金鑰 / User JWT 之角色、權限、允許通道與到期日 |
 | `GET` | `/api/v1/channels` | 任一有效憑證 | 列出有權限之活躍同步通道（支援 `?meta=true` 回傳標題／日期／版本／`ownerId`／`ownerName`／`myRole` 與 `authRole`，絕不回傳 `ownerEmail`，納入 `trip_members` ＋ `trips.owner_id` 並排除 `_` 系統鍵） |
 | `GET` | `/api/v1/maps/quota` | 任一有效憑證 (`read`) | 查詢 Google Maps 代理本月與今日 3 個 SKU 桶（`places_pro` / `places_enterprise` / `routes_transit`）之已用次數與硬上限 |
 | `POST` | `/api/v1/maps/places/search` | 任一有效憑證 (`read`) | 按需呼叫 **Google Places API (New) · Pro**（月上限 `4,000` / 日 `150`，嚴格最小 Pro FieldMask ＋ Edge Cache 24h ＋ Fail-Closed 配額） |
 | `POST` | `/api/v1/maps/places/enrich` | 任一有效憑證 (`read`) | 按需呼叫 **Google Places API (New) · Enterprise**（月上限 `850` / 日 `30`，補齊結構化多時段營業時間與獨立 `googleRating`／`googleRatingCount`，絕不請求 `reviews`/`photos`） |
 | `POST` | `/api/v1/maps/routes/transit` | 任一有效憑證 (`read`) | 按需呼叫 **Google Routes API · Transit**（月上限 `8,000` / 日 `300`，單段日本／全球大眾運輸轉乘、色票、起迄站與預估車資，自動省略過去時間防 400） |
-| `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date`） |
+| `GET` | `/api/v1/ingest` | `read` | 讀取通道資料（支援 `sinceRevision`、`summaryOnly`、`type`、`date` 與 `ETag` / `304 Not Modified`） |
 | `POST` / `PUT` | `/api/v1/ingest` | `write` | 寫入／合併／覆寫資料（支援 `If-Match`、`X-Idempotency-Key`、`dryRun=true`、`createSnapshot=true`） |
 | `PATCH` | `/api/v1/ingest` | `write` | 依 `id` 局部更新既有項目欄位（不覆蓋其他欄位） |
 | `DELETE` | `/api/v1/ingest` | `delete` | 帶 `?type=&id=` 為**單筆 Tombstone 刪除**；未帶則清空整個通道 |
 | `POST` | `/api/v1/ingest/compact` | `write` | 手動觸發指定通道 Inbox 壓縮合併回單一快照鍵 |
-| `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision`，首次自動 `db.batch()` 懶遷移） |
+| `GET` | `/api/v1/trips/:channel/ops` | `read` + RBAC | 讀取項目列正規化（`trip_items`）資料與增量更新（支援 `sinceRevision` 與 `ETag` / `304 Not Modified`，首次自動 `db.batch()` 懶遷移） |
 | `PATCH` | `/api/v1/trips/:channel/ops` | `write` + RBAC (`owner`/`editor`) | 項目列級 CAS 併發寫入（突破 900KB 上限、支援 20 人並發零 409 互蓋並廣播 `TripRoomDO`） |
 | `POST` | `/api/v1/trips/:channel/live-share` | `admin` (`owner` / Master) | 產生或撤銷唯讀即時觀看 `liveToken`（撤銷時通知 `TripRoomDO` `/kick-viewers` 強制中斷既有觀看者 WS） |
 | `POST / DELETE` | `/api/v1/trips/:channel/recap` | `owner` / Admin | 建立或撤銷嚴格白名單互動旅途回顧連結（`?recap=`，自動過濾護照 PDF、財務與 `place.notes`） |
@@ -140,7 +143,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/invites/accept` | User Session | 已登入成員兌換行程邀請碼並自動加入 `trip_members`（受 `AUTH_RATE_LIMITER` 保護） |
 | `GET / POST / DELETE` | `/api/v1/trips/:channel/members` | `owner` / Admin | 管理單一行程成員角色（`owner` / `editor` / `viewer`；移除時保護 `owner_id` 並通知 `TripRoomDO` 即時踢出 `4003`） |
 | `GET / PATCH` | `/api/v1/user/global` | User JWT | 嚴格依 `user_id` 隔離之個人全域資料（口袋景點庫、特休、世界足跡） |
-| `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`） |
+| `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`，支援 `ETag` / `304 Not Modified`） |
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
 | `POST / GET / DELETE` | `/api/v1/media` | `write` / `read` / HMAC / `delete` | R2 憑證與附件上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、`?channel=` 列出頻道附件並簽發 24h `signedUrl`、HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
@@ -150,7 +153,7 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
 | `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
 | `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
-| `POST` | `/mcp` | 任一有效 Token | 輕量 MCP Server（Streamable HTTP JSON-RPC 2.0，限流＋解析前 512KB 上限，**19 核心 Tools** ＋ `initialize.instructions` 統一規範：`add_place` 憑證綁定與時間序插入、`patch_item(trips/places/activities)` 統一連動與秒級廣播、`reorder_day_places` 無損保留、`add_expense` 免稅標記、`list_journals` / `add_journal`、`get_packing_and_todos`、`search_trip_docs`） |
+| `POST` | `/mcp` | 任一有效 Token | Streamable HTTP MCP Server（JSON-RPC 2.0 · Protocol `2025-06-18` / `2025-03-26` / `2024-11-05`，限流＋512KB 上限，**21 Tools w/ Annotations + `structuredContent` + 5 Resources + 4 Prompts**；`GET`/`DELETE` → `405`、Notification → `202`） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |
 | `GET (WS)` | `/api/v1/realtime?ticket=` | 一次性 Ticket | 升級為 Durable Objects (`TripRoomDO`) 即時廣播、在線 Presence 與欄位軟鎖 (`focus`) |
 
@@ -335,9 +338,9 @@ print(resp.status_code, resp.json())
 ```
 
 ### 範例七：連接輕量 MCP Server (`POST /mcp` · Streamable HTTP JSON-RPC 2.0)
-> 🤖 **完整步驟教學、各 AI 客戶端設定法、17 工具參數對照表與排錯指南**，請參閱專篇手冊：**[MCP Server 詳細設定與使用手冊 (docs/mcp-guide.md)](./mcp-guide.md)**。
+> 🤖 **完整步驟教學、各 AI 客戶端設定法、21 工具參數對照表、Resources / Prompts 與排錯指南**，請參閱專篇手冊：**[MCP Server 詳細設定與使用手冊 (docs/mcp-guide.md)](./mcp-guide.md)**。
 
-Worker 內建零依賴 MCP Server（**17 組旅遊工具**：`list_channels`、`get_global_collections`、`get_trip_summary`、`get_day_plan`、`list_bookings`、`get_budget_summary`、`get_packing_and_todos`、`get_weather_forecast`、`add_activity`、`add_hotel`、`add_todo`、`add_place`、`reorder_day_places`、`add_expense`、`patch_item`、`delete_item`、`search_trip_docs`），其中 `reorder_day_places` 完整無損保留未列成員景點與 `members`/`alternatives` 欄位，並全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
+Worker 內建零依賴 MCP Server（Protocol `2025-06-18` · **21 組旅遊工具**含 `annotations` 與 `structuredContent`、新增 `batch_upsert_places` 與 `get_trip_health`，並提供 5 種 `trip://{channel}/...` Resources 與 4 組 Prompts），全面套用原生 `429` 速率限制與 Master / Sub-Key / User RBAC 細粒度權限控管：
 
 **Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity 設定範例：**
 ```json
@@ -399,11 +402,15 @@ curl -s -X POST "https://<YOUR_WORKER_URL>/api/v1/trips/tokyo2026/members" \
 
 | 狀態碼 | 原因 | 解決方式 |
 | :--- | :--- | :--- |
-| **`200 OK`** | 操作成功 | 回傳 JSON 內含 `revision` 與 `summary`（或匯出檔案） |
-| **`400 Bad Request`** | JSON 語法錯誤或單筆刪除缺少合法 `type`/`id` | 檢查 JSON 格式與 Query 參數 |
-| **`401 Unauthorized`** | 缺少認證標頭、Token 不符或子金鑰已撤銷／過期 | 確認 `Authorization: Bearer` 或 `X-API-Key`；可用 `/api/v1/whoami` 檢查 |
-| **`403 Forbidden`** | 子金鑰缺少對應權限（`read`/`write`/`delete`）、跨通道存取或非 Master 呼叫管理端點 | 改用具備對應權限之金鑰或重新簽發子金鑰 |
-| **`413 Payload Too Large`** | 單次請求超過 `900 KB` (UTF-8 位元組) | 移除大型 Base64，大檔請改直傳 Google Drive 或 R2 `/api/v1/media` |
-| **`429 Too Many Requests`** | 同來源 IP 60 秒內認證失敗達 20 次 | 依 `Retry-After` 標頭等待 60 秒並確認 Token 正確 |
-| **`500 Internal Server Error`** | `SHARED_TRIPS` KV 未綁定 | 於 Cloudflare Worker Settings ➔ Bindings 綁定 `SHARED_TRIPS` |
-| **`503 Service Unavailable`** | Worker 尚未設定 `API_SECRET_TOKEN` | 於 Cloudflare Worker Settings ➔ Variables and Secrets 新增 `API_SECRET_TOKEN` |
+| **`200 OK`** | 操作成功 | 回傳 JSON 內含 `revision` 與 `summary`（或匯出檔案），並附 `X-Request-Id`、`X-API-Version` 與 `ETag`（支援讀取端點） |
+| **`202 Accepted`** | Notification / 非同步工作已受理 | 無 `id` 之 MCP Notification 或 `?async=true` Workflow 任務 |
+| **`304 Not Modified`** | 條件式快取命中 | `If-None-Match` 與目前資源 `ETag` 相符，空 Body 節省流量 |
+| **`400 Bad Request`** | JSON 語法錯誤或參數不合法 | 回傳 `{ error, code: "BAD_REQUEST", requestId }` |
+| **`401 Unauthorized`** | 缺少認證標頭、Token 不符或子金鑰已撤銷／過期 | 回傳 `{ error, code: "UNAUTHORIZED", requestId }`；可用 `/api/v1/whoami` 檢查 |
+| **`403 Forbidden`** | 子金鑰缺少對應權限（`read`/`write`/`delete`）、跨通道存取或非 Master 呼叫管理端點 | 回傳 `{ error, code: "FORBIDDEN", requestId }` |
+| **`405 Method Not Allowed`** | HTTP 方法不支援（例如對 `/mcp` 送 `GET`） | 回傳 `{ error, code: "METHOD_NOT_ALLOWED", requestId }` 與 `Allow` 標頭 |
+| **`409 Conflict`** | 樂觀鎖 `revision` / `baseVersion` 衝突 | 回傳 `{ error, code: "CONFLICT", requestId }`，請重新拉取後重試 |
+| **`413 Payload Too Large`** | 單次請求超過 `900 KB`（MCP `512 KB`） | 回傳 `{ error, code: "PAYLOAD_TOO_LARGE", requestId }` |
+| **`429 Too Many Requests`** | 觸發原生速率限制或同 IP 60 秒內認證失敗達 20 次 | 回傳 `{ error, code: "RATE_LIMITED", requestId }` 與 `Retry-After` 標頭 |
+| **`500 Internal Server Error`** | 儲存綁定未就緒或未預期例外 | 回傳 `{ error, code: "INTERNAL_ERROR", requestId }` 供日誌追蹤 |
+| **`503 Service Unavailable`** | Worker 尚未設定 `API_SECRET_TOKEN` 或對應 Binding | 回傳 `{ error, code: "SERVICE_UNAVAILABLE", requestId }` |

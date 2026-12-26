@@ -4,11 +4,11 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-80%20Suites%20%C2%B7%20340%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-100%20Suites%20%C2%B7%20407%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.1%20(Beta)-blue)](./docs/release-notes.md)
-[![Worker API](https://img.shields.io/badge/Cloudflare%20Worker-11%20Bindings%20%2B%2019%20MCP%20Tools-cyan)](./docs/api-guide.md)
+[![Worker API](https://img.shields.io/badge/Cloudflare%20Worker-11%20Bindings%20%2B%2021%20MCP%20Tools-cyan)](./docs/api-guide.md)
 
 > **Light Trip Plan (`v0.5.1` Beta)** 是一套 **離線優先（Offline-First）** 的智慧旅遊規劃、3D 向量地圖路線與多幣別分帳平台。
 > 預設 100% 本地隱私儲存，支援 **繁體中文 / English / 日本語** 三語介面、旅程與雲端頻道 1:1 自動綁定、AI 旅遊規劃助手、PDF 機票自動辨識與 A4 旅遊手冊匯出；並可選配 **Cloudflare Worker 全棧後端**，啟用多人即時協作、唯讀直播分享與外部 AI MCP 串接。
@@ -33,7 +33,7 @@
 ```
 
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
-* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞，並內建**座標覆蓋狀態條與缺座標站點清單、重疊標記放射狀微偏移、選中置頂自動 `flyTo` 放大與聚合泡泡點擊自動展開**）、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
+* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞，並內建**座標覆蓋狀態條與缺座標站點清單、Zoom 感知螢幕像素重疊堆疊 `groupPlacesByScreenProximity` 與跨區快跳膠囊 `clusterGeographicZones`、選中置頂自動 `flyTo` 放大與聚合泡泡點擊自動展開**）、**智慧 Google Maps 搜尋 (`buildPlaceSearchQuery`)**、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
 * **行程／頻道擁有者命名空間（`<ownerSlug>-<tripSlug>`）**：已登入帳號新建或首次綁定雲端頻道自動帶入 Email `@` 前綴（例：`imhahac-osaka-2027`），既有歷史頻道（如 `tokyo-2026`）100% 原名保留；`TripSwitcher` 與 `TrekHeader` 即時顯示「我的」／「共享 · {{owner}} · 編輯／檢視」徽章；Master Token 攜帶有效 `ltp_session` Cookie 建立新頻道自動寫入 `trips.owner_id` 與 `trip_members(owner)`。
 * **原生拖曳排序、時間順序防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**（點擊警示膠囊或工具列「依時間排序」一鍵排順；跨日移動、編輯時間、JSON 合併匯入與 AI 加入皆自動依 `HH:mm` 插入正確順位），並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
 * **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
@@ -47,7 +47,8 @@
 * **旅途日誌 (Journey)、特休連假規劃 (Vacay) & 世界足跡統計 (Atlas)**：**📔 Journey** 採大片封面 Hero Banner + `ALL JOURNEYS` 卡片牆與撰寫工作台（R2 `r2Id` 自動 24h 批次續簽與離線 Base64 備援，可勾選印入 A4 回憶錄 PDF）；**🗓️ Vacay** 提供 12 個月週一起始互動日曆與底部浮動筆刷列（內建 2025–2027 台灣國定假日 + Nager.Date 多國連假與「請 X 休 Y」橋接建議）；**🗺️ Atlas** 採全螢幕 Esri 淺灰世界地圖＋頂部搜尋膠囊＋底部毛玻璃統計 HUD（飛行公里數、繞地球圈數、去過機場／國家與 Bucket List）。
 * **旅程全景時間軸 (`TripTimeline`) 全面升級**：採「頂部摘要條＋下方滿寬時間軸」可折疊卡片與完整深色模式，內建 **UTC 連續日曆骨架**（自動標示續住飯店、空白自由日單行顯示、長天期外站票安全折疊間隔條）、**登機證風格航段卡**（跨時區真實飛行時長、紅眼跨夜 `+1` 自動推算、轉機等候膠囊、Inline `⋯` 管理列）、依絕對日期精準整合每日景點摘要與「每日行程 Day X →」一鍵跳轉，並完整雙向連動右側 3D 地圖（手機版定位自動切換地圖視圖）。
 * **手機版 UI/UX v2 與行動專屬體驗**：`< md` 行動裝置提供 5 格底部導覽列（`MobileBottomNav`，支援 Dark Mode 與 iOS `viewport-fit=cover` 安全區）、月曆視圖行動端圓點網格＋智慧當日行程卡＋手勢左右滑換月、`AccessibleModal` 行動端 Bottom Sheet 與防捲動鎖、AI 浮球捲動避讓，並以 Playwright 覆蓋 **iPhone (`390×844`) 與 Google Pixel (`412×915`)** 雙裝置 E2E 回歸驗證。
-* **隨身模式進階工具（雙時區／延誤順延／離線 SOS 卡／零門檻範本）**：隨身模式內建**台灣／目的地雙時區時鐘**、行程延誤一鍵 **+30m / +1h / +2h 骨牌順延**（自動警示鎖定與打烊衝突）、100% 本機隔離不入雲之**離線緊急聯絡卡 (`OfflineEmergencyCardModal`)** 與一鍵 `tel:` 報警急救撥號，以及空白頁 3 套熱門路線一鍵範本開局。
+* **商業級 UI/UX 工藝、`⌘K` 指令面板與無障礙（WCAG 2.1 AA）**：採用 `Plus Jakarta Sans` + `Noto Sans TC` 字體與 `tabular-nums` 數值對齊，全面清除 Dark Mode 粉彩眩光與亮白 hover；桌面 Hero 標題滿寬＋`⋯` 收合選單、地圖覆蓋列精簡為單排＋`圖層` Popover、時間軸具垂直連接線與滿寬標題卡片、財務中心周遊券預設收合讓 3 張 KPI 置頂首屏；內建 **`⌘K` 快速跳轉指令面板 (`CommandPaletteModal`)**、**`⌘J` AI 助手快問晶片**、4 套漸層精選範本（含首爾 4 日）、SEO/OpenGraph/預繪深色主題防 FOUC 啟動骨架與含隱私權條款／快捷鍵的商業信任頁腳。
+* **隨身模式進階工具（雙時區／延誤順延／離線 SOS 卡／零門檻範本）**：隨身模式內建**台灣／目的地雙時區時鐘**、行程延誤一鍵 **+30m / +1h / +2h 骨牌順延**（自動警示鎖定與打烊衝突）、100% 本機隔離不入雲之**離線緊急聯絡卡 (`OfflineEmergencyCardModal`)** 與一鍵 `tel:` 報警急救撥號，以及空白頁 4 套熱門路線一鍵範本開局。
 * **Open-Meteo 16 天氣象與歷史回溯** + **維基百科圖文富化** + **可自訂章節（含旅途日誌回憶錄）之出版級 A4 PDF 手冊 / Markdown 匯出**。
 
 ### 2. 💰 多幣別財務與智慧清帳 (Finance Workspace)
@@ -94,7 +95,7 @@ flowchart TD
     CFWorker --> AE["Analytics Engine (light_trip_metrics) + Workers Traces (10% 取樣)"]
     CFWorker -.->|"Edge Cache + D1 月/日 Fail-Closed 配額 (PAYG 防爆)"| GMaps["Google Places (New) Pro/Enterprise + Routes Transit"]
 
-    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (19 Tools · 含遊記/憑證綁定 + op_applied 秒同步)"| CFWorker
+    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (2025-06-18 · 21 Tools + Resources + Prompts)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 (Fail-Closed) / Magic Link (白名單導向)"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
     CFWorker -.->|"雙 Cron 多工 (2 額度): 每日 08:15 推播 + 每小時登機前 24h/3h 提醒（週日 11:00 共用清理）"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]
@@ -139,7 +140,7 @@ npm run lint
 # D1 Migration 命名與排序治理檢查
 npm run check:migrations
 
-# 單元與整合測試 (80 個測試套件 · 340 項測試，含 D1 node:sqlite、GA 資安、Google 雙向同步與地圖標記測試)
+# 單元與整合測試 (100 個測試套件 · 407 項測試，含 D1 node:sqlite、GA 資安、API/MCP 2025-06-18 商業合約、Google 雙向同步與地圖標記測試)
 npm test -- --run
 
 # 正式依賴弱點掃描 (0 vulnerabilities)
@@ -159,7 +160,8 @@ node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js 
    * **D1 唯一主庫 SSOT (`trips + trip_items`) 與單批原子 CAS**：所有端點（`/api/v1/trips/:channel/ops`、`/api/v1/ingest`、`/mcp`、Email Workers）全面收斂直連 `trips + trip_items`（徹底移除 `channels.payload_json` 雙寫與 1 MB 單列上限），前置版本檢核＋單批原子 `db.batch()` CAS 支援 20 人並發零衝突；舊 `channels` 與 KV 僅保留一次性唯讀懶遷移。
    * **Durable Objects 即時協作、MCP 秒同步與唯讀直播觀看 (`TripRoomDO`)**：支援 Hibernatable WebSockets（50 連線與 4KB 訊息上限、認證 `viewer` 防越權與 `/kick-viewers` 強制斷線）、`ping`/`pong` 零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與回前景自動補齊；MCP 與 `/ingest` 異動直接廣播 `op_applied`，前端即時更新 `DataContext` 並連動原地刷新 `place_<actId>` 時間軸卡片（自動對齊本機 `tripId`）；`/live-share` 與 `/live-ops` 於後端強制剝離費用、單價與 `tripBudgets`。
    * **AI Gateway、Analytics Engine 與 Traces 可觀測性**：Workers AI 經 Cloudflare AI Gateway (`default`) 路由（異常自動直連回退）並具每戶每日額度保護 (`ai_user_daily_usage`)；R2 實施每頻道 `50 MB` 配額保護 (`413`) 與單次 SQL `IN (...)` 批次續簽；整合 Workers Analytics Engine (`light_trip_metrics`)、`10%` 取樣 Traces 與 `POST /api/v1/telemetry/client-error` PII 遮罩前端錯誤回報。
-   * **輕量 Streamable HTTP MCP Server (`POST /mcp`)**：零外部依賴 JSON-RPC 2.0 實作（限流＋解析前 512KB 載荷防護），內建 **19 組旅遊工具**（含 `add_place` 憑證關聯、`reorder_day_places` 無損成員保留、`add_expense` 免稅標記、`list_journals`/`add_journal`、`get_packing_and_todos`、`search_trip_docs` 與 `list_channels` 子金鑰安全過濾）供 Claude / Gemini / Cursor / Windsurf 直接讀寫 D1 行程、景點與開銷。
+   * **商業級 REST API 標準與 OpenAPI 3.1**：全端點附帶 **`X-Request-Id` 請求追蹤**、**`X-API-Version: 0.5.1`** 與統一錯誤碼 **`{ error, code, requestId }`**；`GET /api/v1/ingest`、`GET /api/v1/export`、`GET /api/v1/trips/:channel/ops` 與 `GET /api/v1/openapi.json` 支援 **`ETag` / `If-None-Match` → `304 Not Modified`** 條件式快取，並於 `/api/v1/openapi.json` 提供完整 `components.schemas` 與標準錯誤定義。
+   * **Streamable HTTP MCP Server (`POST /mcp` · Protocol `2025-06-18`)**：零外部依賴 JSON-RPC 2.0 實作（支援 `2025-06-18` / `2025-03-26` / `2024-11-05` 向下協商、`GET`/`DELETE` → `405`、Notification → `202`、限流＋解析前 512KB 載荷防護），提供 **21 組旅遊工具**（全數附標準 `annotations` 與 `structuredContent`，新增 `batch_upsert_places` 單次原子批次排程與 `get_trip_health` 行程健檢）、**5 種唯讀 MCP Resources (`trip://{channel}/...`)** 與 **4 組專家 MCP Prompts** 供 Claude / Gemini / Cursor / Windsurf / Antigravity 直接讀寫 D1 行程。
    * **Email Workers 防偽收信與雙 Cron 多工保護**：子網域 `trip-in.<domain>` 強制寄件者白名單 + DKIM/SPF + `trip_members` RBAC 檢核（零 PII 稽核日誌）後自動入庫並透過 Resend 回信；每日 08:15 TW (`15 0 * * *`) 推播 LINE 與 Resend 摘要（須明示 `CRON_NOTIFY_CHANNELS`，防跨租戶廣播），每小時 (`0 * * * *`) 執行登機前 24h/3h IATA 時區提醒並於每週日 11:00 TW (`03:00 UTC`) 自動共用觸發過期 D1 紀錄、R2 孤兒檔與 `auth_sessions` 批次清理（僅佔 2 個 Cron 配額）。
 3. **崩潰自癒、區段容錯與災難復原**：根節點 `ErrorBoundary` 與主要分頁 `SectionErrorBoundary` 提供一鍵下載除錯診斷包與局部恢復；完整備份還原與災難復原 SOP 請參閱 [`docs/disaster-recovery-runbook.md`](./docs/disaster-recovery-runbook.md)。
 
@@ -170,7 +172,7 @@ node --check cloudflare-worker/worker.js && for f in cloudflare-worker/lib/*.js 
 * 👉 **[版本發布說明 / Release Notes (docs/release-notes.md)](./docs/release-notes.md)** — SemVer 發布政策、`v0.5.1 (Beta)` 更新摘要、相容性矩陣、升級檢查清單與回滾 Runbook
 * 👉 **[完整生產環境部署指南 (docs/deployment.md)](./docs/deployment.md)**
 * 👉 **[外部寫入、即時協作、多租戶與 MCP API 使用指南 (docs/api-guide.md)](./docs/api-guide.md)**
-* 👉 **[MCP Server 詳細設定與 19 工具操作手冊 (docs/mcp-guide.md)](./docs/mcp-guide.md)** — Claude / Cursor / Antigravity / MCP Portal 串接教學、子金鑰權限配置與排錯指南
+* 👉 **[MCP Server 詳細設定與 21 工具、Resources 與 Prompts 操作手冊 (docs/mcp-guide.md)](./docs/mcp-guide.md)** — Claude / Cursor / Antigravity / MCP Portal 串接教學、子金鑰權限配置與排錯指南
 * 👉 **[Cloudflare Worker 全棧部署與驗證手冊 (docs/cloudflare-deploy.md)](./docs/cloudflare-deploy.md)**
 * 👉 **[災難復原與備份演練手冊 (docs/disaster-recovery-runbook.md)](./docs/disaster-recovery-runbook.md)** — RPO / RTO 目標、每週 D1 自動備份 R2 與 Time Travel 還原 SOP
 * 👉 **[完整開發演進紀錄 (docs/history.md)](./docs/history.md)**

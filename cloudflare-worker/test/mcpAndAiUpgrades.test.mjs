@@ -67,9 +67,11 @@ describe("MCP 19 Tools Upgrade + Multi-Image Vision AI Extract + Recap SSOT Plac
     // 1. tools/list has 19 tools including list_journals & add_journal
     const listRes = await mcp("tools/list");
     const toolNames = (listRes.result?.tools || []).map((t) => t.name);
-    expect(toolNames.length).toBe(19);
+    expect(toolNames.length).toBe(21);
     expect(toolNames).toContain("list_journals");
     expect(toolNames).toContain("add_journal");
+    expect(toolNames).toContain("batch_upsert_places");
+    expect(toolNames).toContain("get_trip_health");
 
     // 2. Seed trip metadata via ingest
     await worker.fetch(

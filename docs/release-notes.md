@@ -13,13 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm test -- --run`（**80 Suites / 340 Tests 100% 通過**）、`npm run build`（PWA precache **88 entries · 2,225 KiB**）與阻斷式 Playwright E2E 測試（含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm test -- --run`（**100 Suites / 407 Tests 100% 通過 · 71.48% lines**）、`npm run build`（PWA precache **88 entries · 2,362 KiB**）與阻斷式 Playwright E2E 測試（**27/27 PASS**，含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
 
 ---
 
-## 🚀 v0.5.1 (Beta) — Gemma 4 AI、Google 雙向同步、手機 UX v2、GA 企業級加固與跨區地圖標記修復
+## 🚀 v0.5.1 (Beta) — 商業級 UI/UX、API & MCP 2025-06-18、Gemma 4 AI、Google 雙向同步、手機 UX v2 與安全加固
 
-- **更新日期**：2026-12-07 ～ 2026-12-22
+- **更新日期**：2026-12-07 ～ 2026-12-26
 - **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
@@ -71,7 +71,19 @@
      - **Google Calendar ＋ Tasks 雙向同步**：支援每趟獨立 Google Tasks 清單、完成狀態三向合併、RFC 3339 到期日、Calendar 分頁同步＋404/410 重建＋指紋略過、403 自動引導補授 `tasks` 權限與頂部同步歷史面板。
      - **手機版 UI/UX v2（iPhone `390×844` ＋ Google Pixel `412×915`）**：月曆視圖行動端圓點網格＋智慧當日行程卡＋手勢左右滑換月＋Dark Mode、`AccessibleModal` 行動端 Bottom Sheet、AI 浮球捲動避讓、`viewport-fit=cover` 與 Pixel E2E 驗證。
      - **五大視角審查 Wave 1–3 落地**：修復 Drive 還原前覆寫風險、`fetchWithTeamAuthRetry()` 靜默續期重試、Workbox Esri/OSM 離線圖磚、預訂資料橋接至月曆與足跡、自訂匯率與 `cash/card/ic` 支付方式追蹤、隨身模式**雙時區時鐘／一鍵 `+30m/+1h/+2h` 延誤骨牌順延／100% 本機離線 SOS 緊急聯絡卡**、空白頁 3 套熱門路線一鍵範本、`CollabPanel` 協作動態流與 OpenAPI 3.1 全端點同步。
-     - **跨區地圖標記修復 (`MapLibreView.jsx` / `mapMarkerLayout.js`)**：新增座標覆蓋狀態條與缺座標站點一鍵補齊清單、> 30 km 跨區提示、選中標記置頂＋重疊微偏移展開、修正點擊站點縮放回彈 Bug 並自動 `flyTo` 放大至 `zoom >= 14`，以及聚合泡泡點擊自動展開。全倉自動化驗證達 **80 Suites / 340 Tests** 全綠、`npm audit --omit=dev` **0 vulnerabilities**。
+     - **跨區地圖標記修復 (`MapLibreView.jsx` / `mapMarkerLayout.js`)**：新增座標覆蓋狀態條與缺座標站點一鍵補齊清單、> 30 km 跨區提示、選中標記置頂＋重疊微偏移展開、修正點擊站點縮放回彈 Bug 並自動 `flyTo` 放大至 `zoom >= 14`，以及聚合泡泡點擊自動展開。
+  9. **深度前後端安全與可靠性加固、智慧地圖搜尋與跨區地圖縮放堆疊（2026-12-23 ～ 2026-12-26）**：
+     - **40 項前後端審查修復**：強化 D1 原子 CAS 與 100-param 分批上限、`rotateRefreshToken` 並發撤銷保護、JWKS 輪替重試、Topmost `Authentication-Results` 防偽造、SSRF 尾端點／IPv6 封鎖、`mapsProxyRoutes` 失敗回滾配額、前端 `blob:` MIME 白名單、外幣預訂雙重計算修復與 `stripPriceFields` 巢狀價格剝離。
+     - **智慧 Google Maps 搜尋 (`buildPlaceSearchQuery`)**：自動辨識「熱海站步行約 3 分」等描述性備註，改以店名／地標＋地區精準導航搜尋；同步修復 Dark Mode `.force-light` / `.bg-amber-400` 對比、手機隱藏地圖零背景抓圖與 Modal `z-[80]` 層級。
+     - **Zoom 感知螢幕像素堆疊與跨區快跳膠囊 (`mapMarkerLayout.js`)**：新增 `groupPlacesByScreenProximity`（28px 像素距離合併顯示如 `2·3·4·6` 並支援點擊自動放大展開）與 `clusterGeographicZones`（跨區快速飛躍按鈕，如 `全景 164km` / `越後湯澤 (4)` / `東京 (2)`）。
+  10. **商業級網站與高質感 UI/UX 全方位升級（2026-12-26）**：
+      - **設計系統與 Dark Mode 工藝**：補齊 Tailwind v3 失效 Token（`shadow-2xs/xs`、`backdrop-blur-xs`、`border-3`、`scrollbar-none`、純 CSS `animate-in`）；導入 `Plus Jakarta Sans` + `Noto Sans TC`、`tabular-nums`、全域 `:focus-visible`、深色主題眩光清零與動態 `<meta name="theme-color">`。
+      - **SEO / PWA / 無障礙**：補齊 OG/Twitter Meta、CSS 品牌載入骨架（`#ltp-boot-shell`）、繪製前深色防 FOUC、`public/robots.txt`、PWA `shortcuts` / `maskable`、Skip-to-Content、`<main id="main-content">`、動態 `document.title` 與 `BuildFooter` 信任頁腳（隱私權條款＋快捷鍵）。
+      - **規劃器／地圖／財務介面精煉**：桌面 Hero 標題滿寬＋`⋯` 收合選單並修復預算進度條漏算手動記帳；商業級 Onboarding 歡迎頁＋**4 套漸層精選範本（新增首爾 4 日潮流美食之旅）**；地圖浮動工具列收斂為單排＋`圖層` Popover；時間軸加入垂直連接線與滿寬標題卡片；周遊券 `0 張` 預設收合讓 3 張 KPI 置頂首屏；新增 **`⌘K` 快速跳轉指令面板 (`CommandPaletteModal`)** 與 `⌘J` AI 快問晶片。
+  11. **API & MCP 2025-06-18 商業級強化升級（2026-12-26）**：
+      - **REST API 標準化**：全端點導入 `X-Request-Id`、`X-API-Version: 0.5.1`、統一錯誤結構 `{ error, code, requestId }`、CORS `Expose-Headers` 完整暴露；`GET /api/v1/ingest`、`GET /api/v1/export`、`GET /api/v1/trips/:channel/ops` 與 `GET /api/v1/openapi.json` 支援 **`ETag` / `If-None-Match` → `304 Not Modified`**；完整補齊 OpenAPI 3.1 `components.schemas` 與標準錯誤回應。
+      - **MCP Server 升級（`2025-06-18` · 19 → 21 Tools + Resources + Prompts）**：支援 `2025-06-18` / `2025-03-26` / `2024-11-05` 向下協商、`GET`/`DELETE /mcp` → `405`、Notification → `202`；全部 21 個工具附標準 `annotations` 與 `structuredContent`；新增 **`batch_upsert_places`**（單次 Revision 批次排程）與 **`get_trip_health`**（唯讀行程健檢）；新增 **5 種唯讀 MCP Resources (`trip://{channel}/...`)** 與 **4 組專家 MCP Prompts**。
+      - 全倉自動化驗證達 **100 Suites / 407 Tests PASS（`71.48%` lines）**、Playwright E2E **27/27 PASS**、`npm audit --omit=dev` **0 vulnerabilities**。
 
 ---
 

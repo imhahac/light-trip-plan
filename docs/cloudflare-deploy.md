@@ -10,13 +10,13 @@
 - **Workers Analytics Engine (`ANALYTICS` / `light_trip_metrics` · 選配) + Traces**：非阻塞 `writeDataPoint()` 記錄 API / AI / 同步遙測指標，搭配 `[observability.traces]`（`10%` 取樣）。
 - **Durable Objects (`TripRoomDO` · 選配)**：SQLite `new_sqlite_classes` + Hibernatable WebSockets、`ping`/`pong` 自動零喚醒心跳、成員在線 Presence、欄位軟鎖 (`focus`) 與唯讀即時觀看 (`/live-share` / `/live-ops`)；搭配選配 **Turnstile** 防護匿名 `/share` 與 Magic Link。
 - **Google Maps Pay-as-you-go 零帳單防爆代理 (`routes/mapsProxyRoutes.js`)**：將 `GOOGLE_MAPS_SERVER_KEY` 封裝於 Worker 加密 Secret（前端完全免 Key），提供按需 `POST /api/v1/maps/places/search`（Pro 4,000/月）、`POST /api/v1/maps/places/enrich`（Enterprise 850/月）、`POST /api/v1/maps/routes/transit`（Routes Transit 8,000/月）與 `GET /api/v1/maps/quota`；結合 Edge Cache 命中不扣次 ＋ D1 原子月／日雙層 **Fail-Closed** 配額表 (`maps_quota_usage`)，搭配 GCP Console Quotas 雙重防爆。
-- **Streamable HTTP MCP Server (`POST /mcp`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：內建 **19 組旅遊 MCP Tools**（含 `list_channels` 附帶經 RBAC 過濾之 `items` 歸屬摘要、`add_place(date)` 憑證綁定與依時間自動插入、`reorder_day_places` 無損成員保留、`add_expense` 免稅標記、`list_journals` / `add_journal`、`get_packing_and_todos`、`search_trip_docs`）；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
+- **Streamable HTTP MCP Server (`POST /mcp` · Protocol `2025-06-18`) & Email Workers + 雙 Cron 多工排程 (僅佔 2 個帳號 Cron 配額)**：支援 `2025-06-18` / `2025-03-26` / `2024-11-05` 向下協商（`GET`/`DELETE` → `405`、Notification → `202`）、**21 組旅遊 MCP Tools**（含 `annotations`、`structuredContent`、`batch_upsert_places`、`get_trip_health`）、**5 種 MCP Resources (`trip://{channel}/...`)** 與 **4 組 Prompts**；全端點支援 `X-Request-Id`、結構化錯誤碼與 `ETag`/`304` 條件快取；`trip-in.<domain>` 白名單 + DKIM/SPF 防偽轉寄入庫；每日 `08:15 TW`（`15 0 * * *`）推播 LINE + Resend（`DailyDigestWorkflow`），以及每小時（`0 * * * *`）執行 **登機前 24h/3h IATA 時區提醒**（D1 `cron_runs` 去重）並於每週日 `03:00 UTC`（`11:00 TW`）自動共用觸發 D1/R2 孤兒檔清理。
 
 ### CI/CD 自動化部署與條件式綁定流程
 
 ```mermaid
 flowchart LR
-    Push["git push main / PR"] --> Gate["CI 門禁 (pr-ci + deploy): npm ci + audit (0 vuln) + lint + check:migrations + vitest (80 Suites / 340 Tests) + build + Playwright E2E (Desktop + iPhone + Pixel)"]
+    Push["git push main / PR"] --> Gate["CI 門禁 (pr-ci + deploy): npm ci + audit (0 vuln) + lint + check:migrations + vitest (100 Suites / 407 Tests) + build + Playwright E2E (27/27 PASS)"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/ · 零前端 Google Key)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/ · 零前端 Google Key)"]
     Gate --> Inject["條件式注入 wrangler.toml (含 [env.staging]): KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
@@ -108,7 +108,7 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm run check:migrations` → `npm test -- --run`（80 Suites / 340 Tests）→ `npm run build`（PR 另跑 `.github/workflows/pr-ci.yml` 阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E，全面採用 `actions/checkout@v7`、`setup-node@v6` 與 Node 24）。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm run check:migrations` → `npm test -- --run`（100 Suites / 407 Tests）→ `npm run build`（PR 另跑 `.github/workflows/pr-ci.yml` 阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E，全面採用 `actions/checkout@v7`、`setup-node@v6` 與 Node 24）。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定（支援 `wrangler.toml` `[env.staging]` 預發環境）。
@@ -218,7 +218,7 @@ curl -sS -X POST "$WORKER_URL/mcp" \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
 ```
-預期回傳 JSON-RPC 2.0 回應且 `result.tools` 包含 13 組旅遊工具。
+預期回傳 JSON-RPC 2.0 回應（附 `MCP-Protocol-Version: 2025-06-18` 與 `X-Request-Id`），且 `result.tools` 包含 **21 組** 具 `annotations` 之旅遊工具；亦可用 `resources/templates/list` 與 `prompts/list` 驗證 5 種資源模板與 4 組工作流 Prompt。
 
 ---
 

@@ -1,6 +1,8 @@
 # 🤖 Light Trip Plan MCP Server 詳細設定與使用手冊 (`docs/mcp-guide.md` · v0.5.1)
 
-Light Trip Plan 內建零依賴 **Streamable HTTP MCP Server (`POST /mcp`, JSON-RPC 2.0 · Protocol `2024-11-05`)**，讓 **Claude Desktop、Claude Code、Cursor、Windsurf、Antigravity 與 Cloudflare AI / MCP Portal** 直接安全讀寫您的雲端行程，並透過 Durable Objects WebSocket 秒級同步到所有旅伴瀏覽器。
+Light Trip Plan 內建零依賴 **Streamable HTTP MCP Server (`POST /mcp`, JSON-RPC 2.0 · 支援協定版本協商 `2025-06-18` / `2025-03-26` / `2024-11-05`)**，具備完整 **Tool Annotations**、**`structuredContent`**、**MCP Resources** 與 **MCP Prompts**；讓 **Claude Desktop、Claude Code、Cursor、Windsurf、Antigravity 與 Cloudflare AI / MCP Portal** 直接安全讀寫您的雲端行程，並透過 Durable Objects WebSocket 秒級同步到所有旅伴瀏覽器。
+
+> **Streamable HTTP 合規行為**：`GET /mcp` 與 `DELETE /mcp` 回傳 `405 Method Not Allowed`（附 `Allow: POST, OPTIONS`）；無 `id` 的 JSON-RPC Notification（如 `notifications/initialized`）回傳 `202 Accepted`（空 Body）；所有回應標頭附帶協商後的 `MCP-Protocol-Version` 與 `X-Request-Id`。
 
 ---
 
@@ -37,7 +39,7 @@ sequenceDiagram
   ```text
   https://trip-api.imcloud.dev/mcp
   ```
-- 確認後端已啟用 MCP：存取 `https://trip-api.imcloud.dev/api/v1/health`，回應中應包含 `"mcpEnabled": true` 與 `"version": "0.5.1"`。
+- 確認後端已啟用 MCP：存取 `https://trip-api.imcloud.dev/api/v1/health`，回應中應包含 `"mcpEnabled": true`、`"mcpToolsCount": 21`、`"mcpProtocolVersions": ["2025-06-18", "2025-03-26", "2024-11-05"]`、`"mcpResourcesEnabled": true`、`"mcpPromptsEnabled": true` 與 `"version": "0.5.1"`。
 
 ### 步驟二：簽發專屬子金鑰 (`ltp_sk_...`)（強烈推薦，勿直接外流 Master Token）
 
@@ -97,7 +99,9 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 
 ---
 
-## 4. 完整 19 組 MCP Tools 規格總覽
+## 4. 完整 21 組 MCP Tools 規格總覽（全工具含 `annotations` 與 `structuredContent`）
+
+> 所有工具皆標註 MCP 標準安全屬性（`readOnlyHint`、`destructiveHint`、`idempotentHint`、`openWorldHint`）；查詢類與非錯誤物件回傳同時包含 `content[0].text` 與結構化 `structuredContent`。
 
 ### 4.1 查詢與檢索類（需 `read` 權限）
 
@@ -105,12 +109,13 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | :--- | :--- | :--- | :--- |
 | **`list_channels`** | 無 | 無 | 列出憑證有權存取的頻道（排除 `_global`），同時回傳 `channels: string[]` 與經 RBAC 嚴格過濾之 `items[]`（含 `title`、`ownerName`、`startDate`、`endDate`、`revision`，絕不暴露 `ownerEmail`）。 |
 | **`get_trip_summary`** | `channel` | 無 | 取得指定頻道的旅程標題、起迄日期、版本號與各類別項目總數。 |
-| **`get_day_plan`** | `channel`, `date` (`YYYY-MM-DD`) | `member` | 讀取指定日期的景點、活動、住宿與待辦；支援依 `member` 成員視角篩選（未標記成員之共同項目一律包含）。 |
+| **`get_day_plan`** | `channel`, `date` (`YYYY-MM-DD`) | `member` | 讀取指定日期的景點、活動、住宿與待辦（同時回傳 `missingCoordCount` / `missingCoordPlaceIds`，自動排除已取消站點）；支援依 `member` 成員視角篩選。 |
+| **`get_trip_health`** | `channel` | 無 | **唯讀行程健檢**：一次回傳缺座標站點（排除已取消站）、同日時間倒掛、缺住宿夜、未排日站點與 `0–100` `healthScore`。 |
 | **`list_bookings`** | `channel` | `member` | 列出機票、飯店與各式預訂憑證（支援 `member` 視角篩選）。 |
 | **`get_budget_summary`** | `channel` | 無 | 取得旅程總預算與目前已記錄花費統計。 |
 | **`get_packing_and_todos`** | `channel` | `onlyIncomplete` | 讀取行李清單與行前待辦（設 `onlyIncomplete: true` 僅回傳未完成項目）。 |
 | **`get_global_collections`** | 無 | 無 | 讀取 `_global` 跨旅程口袋景點庫、特休紀錄與世界足跡 Bucket List（需授權 `_global`）。 |
-| **`get_weather_forecast`** | `lat`, `lng` | 無 | 透過 Open-Meteo 查詢指定座標 7 天天氣預報（溫度、降雨機率、WMO 天氣碼）。 |
+| **`get_weather_forecast`** | `lat`, `lng` | 無 | 透過 Open-Meteo 查詢指定座標 7 天天氣預報（嚴格過濾空值與 `(0,0)`；`openWorldHint: true`）。 |
 | **`search_trip_docs`** | `channel`, `query` | 無 | 透過 Cloudflare AI Search 語意檢索該頻道上傳至 R2 的 PDF 票券、訂房確認單與日誌（強制隔離單一頻道目錄 `media/<channel>/`）。 |
 | **`list_journals`** | `channel` | 無 | 讀取旅程日誌清單（`journalEntries`），可供 AI 整理遊記或協助挑選 `?recap=` 白名單回顧內容。 |
 
@@ -118,15 +123,41 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 
 | Tool 名稱 | 權限 | 必填參數 | 選填參數 | 功能說明 |
 | :--- | :---: | :--- | :--- | :--- |
-| **`add_place`** | `write` | `channel`, `name` | `date` (`YYYY-MM-DD`, **推薦**), `dayIndex`, `time` (`HH:mm`), `address`, `notes`, `lat`, `lng`, `durationMin`, `members`, `linkedReservationIds`, `linkedMediaIds`, `googlePlaceId`, `googleMapsUri` | **每日時間軸首選寫入工具（SSOT）**：傳入 `date` 與 `time` 會自動換算 `dayIndex`、標記 `sourceDate`、依時間順序插入正確順位，並支援綁定票券憑證與 Google Place ID。 |
+| **`add_place`** | `write` | `channel`, `name` | `date` (`YYYY-MM-DD`, **推薦**), `dayIndex`, `time` (`HH:mm`), `address`, `notes`, `lat`, `lng`, `durationMin`, `category`, `status`, `members`, `linkedReservationIds`, `linkedMediaIds`, `googlePlaceId`, `googleMapsUri` | **每日時間軸首選寫入工具（SSOT）**：傳入 `date` 與 `time` 會自動換算 `dayIndex`、標記 `sourceDate`、依時間順序插入正確順位，並支援 `category`（`attraction`/`food`/`transport`/`lodging`/`shopping`/`other`）、`status`（`active`/`cancelled`）、憑證綁定與嚴格 Google Maps URI 白名單。 |
+| **`batch_upsert_places`** | `write` | `channel`, `places` (1–50 筆) | 每筆支援 `id`, `date`, `dayIndex`, `orderIndex`, `name`, `time`, `address`, `notes`, `lat`, `lng`, `durationMin`, `category`, `status`, `members`, `googlePlaceId`, `googleMapsUri` | **單次原子批次排程**：將建立一整天行程從多次寫入壓縮為 **1 次 Revision**，自動推導日期、過濾 `(0,0)` 與非法 URI、保留既有欄位並依時間自動排序。 |
 | **`reorder_day_places`** | `write` | `channel`, `dayIndex`, `orderedPlaceIds` | 無 | 依指定 ID 順序重排當日景點，**無損保留**未列於清單中的其他成員景點及 `members` / `alternatives` 等所有欄位。 |
-| **`add_activity`** | `write` | `channel`, `title`, `startDate` | `time`, `location`, `notes`, `members` | 新增票券／活動項目，後端會**自動同步建立對應的 `place_<actId>` 景點卡片**並即時廣播（請勿重複再呼叫 `add_place`）。 |
-| **`add_hotel`** | `write` | `channel`, `name`, `checkIn`, `checkOut` | `address`, `confirmationNo`, `members` | 新增或合併住宿紀錄（支援指派特定成員分房）。 |
+| **`add_activity`** | `write` | `channel`, `title`, `startDate` | `time`, `location`, `notes`, `lat`, `lng`, `members` | 新增票券／活動項目，後端會**自動同步建立對應的 `place_<actId>` 景點卡片**並同步有效座標（請勿重複再呼叫 `add_place`）。 |
+| **`add_hotel`** | `write` | `channel`, `name`, `checkIn`, `checkOut` | `address`, `confirmationNo`, `lat`, `lng`, `members` | 新增或合併住宿紀錄（支援嚴格座標與指派特定成員分房）。 |
 | **`add_todo`** | `write` | `channel`, `title` | `dueDate`, `priority` (`low`/`medium`/`high`) | 新增行前待辦事項。 |
 | **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes`, `isTaxFree`, `taxFreeStore` | 新增旅途花費分帳紀錄（支援多幣別、指定分攤成員與日本 JPY 免稅店湊單標記）。 |
 | **`add_journal`** | `write` | `channel`, `title` | `date` (`YYYY-MM-DD`), `mood` (`amazing`/`happy`/`foodie`/`tired`/`rainy`), `bodyMarkdown` | 新增一篇旅途日誌（`journalEntries`），並透過 Durable Objects WebSocket 秒級同步至網頁與手機。 |
-| **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點。 |
-| **`delete_item`** | `delete` | `channel`, `type`, `id` | 無 | 以 Tombstone 刪除單筆項目；刪除 `activities` 時會自動連動軟刪除關聯的 `places` 卡片。 |
+| **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點（含座標）。 |
+| **`delete_item`** | `delete` | `channel`, `type`, `id` | 無 | 以 Tombstone 刪除單筆項目（`destructiveHint: true`）；刪除 `activities` 時會自動連動軟刪除關聯的 `places` 卡片。 |
+
+---
+
+## 4.5 MCP Resources 與 Prompts（2025-06-18 擴充能力）
+
+### MCP Resources（唯讀，全程嚴格沿用頻道 RBAC）
+支援 `resources/templates/list`、`resources/list`（依憑證授權過濾）與 `resources/read`：
+
+| URI Template | 說明 |
+| :--- | :--- |
+| `trip://{channel}/summary` | 旅程基本資訊、成員名單、版本號與各類數量摘要 |
+| `trip://{channel}/day/{date}` | 指定 `YYYY-MM-DD` 的景點、活動、住宿與待辦 |
+| `trip://{channel}/bookings` | 機票、飯店與預訂總覽 |
+| `trip://{channel}/budget` | 預算上限、基準幣別與花費統計 |
+| `trip://{channel}/packing` | 行李清單與行前待辦 |
+
+### MCP Prompts（內建專家旅遊工作流）
+支援 `prompts/list` 與 `prompts/get`：
+
+| Prompt 名稱 | 參數 | 用途 |
+| :--- | :--- | :--- |
+| `trip_health_audit` | `channel` | 執行行程健檢並產出優先順序修復建議 |
+| `optimize_day_route` | `channel`, `date` | 保留鎖定站點並最佳化單日停靠順序 |
+| `rainy_day_plan_b` | `channel`, `date` | 針對戶外景點建議室內雨天備案 |
+| `budget_review` | `channel` | 檢視預算消耗、外幣風險與拆帳公平性 |
 
 ---
 
