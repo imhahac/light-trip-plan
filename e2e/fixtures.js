@@ -20,7 +20,13 @@ function isBenignExternalUrl(urlStr) {
         urlStr.includes('raw.githubusercontent.com') ||
         urlStr.includes('fonts.googleapis.com') ||
         urlStr.includes('fonts.gstatic.com') ||
-        urlStr.includes('amazonaws.com/elevation-tiles-prod')
+        urlStr.includes('amazonaws.com/elevation-tiles-prod') ||
+        urlStr.includes('wikipedia.org') ||
+        urlStr.includes('overpass-api.de') ||
+        urlStr.includes('photon.komoot.io') ||
+        urlStr.includes('openstreetmap.de') ||
+        urlStr.includes('project-osrm.org') ||
+        urlStr.includes('api.transitous.org')
     );
 }
 
