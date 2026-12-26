@@ -17,6 +17,7 @@ import { toast } from 'sonner';
 import { collectionRepo, placeItemRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
+import { useTheme } from '../../contexts/ThemeContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
@@ -48,6 +49,31 @@ const COLLECTIONS_MAP_STYLE = {
     ],
 };
 
+const COLLECTIONS_DARK_MAP_STYLE = {
+    version: 8,
+    sources: {
+        'esri-dark-base': {
+            type: 'raster',
+            tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
+            attribution: 'Tiles &copy; Esri',
+        },
+        'esri-dark-ref': {
+            type: 'raster',
+            tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
+        },
+    },
+    layers: [
+        { id: 'esri-dark-base-layer', type: 'raster', source: 'esri-dark-base', minzoom: 0, maxzoom: 16 },
+        { id: 'esri-dark-ref-layer', type: 'raster', source: 'esri-dark-ref', minzoom: 0, maxzoom: 16 },
+    ],
+};
+
 function hasValidCoord(val) {
     return val !== null && val !== undefined && val !== '' && Number.isFinite(Number(val));
 }
@@ -62,6 +88,7 @@ const CATEGORY_META = {
 };
 
 export default function CollectionsView() {
+    const { resolvedTheme } = useTheme();
     const { activeTrip, dayPlans = [], refreshTrips } = useTrek();
     const { t } = useI18n();
     const [items, setItems] = useState([]);
@@ -136,7 +163,7 @@ export default function CollectionsView() {
         try {
             const map = new maplibregl.Map({
                 container: mapContainerRef.current,
-                style: COLLECTIONS_MAP_STYLE,
+                style: resolvedTheme === 'dark' ? COLLECTIONS_DARK_MAP_STYLE : COLLECTIONS_MAP_STYLE,
                 center: [139.75, 35.68],
                 zoom: 3.5,
                 attributionControl: false,
@@ -769,13 +796,33 @@ export default function CollectionsView() {
 
                         {/* Place Cards */}
                         {filtered.length === 0 ? (
-                            <div className="bg-white rounded-2xl border border-dashed border-slate-200 py-14 text-center space-y-2">
-                                <Bookmark className="w-8 h-8 text-slate-300 mx-auto" />
-                                <p className="text-sm font-bold text-slate-500">{t('collections.emptyTitle')}</p>
-                                <p className="text-xs text-slate-400">{t('collections.emptyDesc')}</p>
+                            <div className="bg-white dark:bg-slate-900 rounded-2xl border border-dashed border-slate-200 dark:border-slate-700 py-14 text-center space-y-3">
+                                <Bookmark className="w-8 h-8 text-slate-300 dark:text-slate-600 mx-auto" />
+                                <div>
+                                    <p className="text-sm font-bold text-slate-600 dark:text-slate-200">{t('collections.emptyTitle')}</p>
+                                    <p className="text-xs text-slate-400 mt-1">{t('collections.emptyDesc')}</p>
+                                </div>
+                                <div className="flex items-center justify-center gap-2 pt-1">
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAddForm(true)}
+                                        className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition"
+                                    >
+                                        <Plus className="w-3.5 h-3.5" />
+                                        <span>{t('collections.addPlace', '新增景點')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setShowAiExtractor(true)}
+                                        className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 text-xs font-bold flex items-center gap-1.5 transition"
+                                    >
+                                        <Sparkles className="w-3.5 h-3.5 text-indigo-500" />
+                                        <span>{t('collections.aiExtract', 'AI 擷取')}</span>
+                                    </button>
+                                </div>
                             </div>
                         ) : (
-                            <div className="space-y-2.5 max-h-[540px] overflow-y-auto pr-1">
+                            <div className="space-y-2.5 xl:h-[calc(100vh-240px)] max-h-[540px] xl:max-h-none overflow-y-auto pr-1">
                                 {filtered.map((item) => {
                                     const meta = CATEGORY_META[item.category] || CATEGORY_META.attraction;
                                     const isVisited = item.status === 'visited';
@@ -885,7 +932,7 @@ export default function CollectionsView() {
                     </div>
 
                     {/* Right Live MapLibre Map */}
-                    <div className="xl:col-span-6 h-[560px] rounded-2xl overflow-hidden border border-slate-200/80 bg-slate-100 relative shadow-xs">
+                    <div className="xl:col-span-6 h-[560px] xl:h-[calc(100vh-240px)] rounded-2xl overflow-hidden border border-slate-200/80 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 relative shadow-xs">
                         <div ref={mapContainerRef} className="w-full h-full" />
                         <div className="absolute top-3 right-3 left-3 sm:left-auto z-10 sm:w-72">
                             <MapPlaceSearchBox

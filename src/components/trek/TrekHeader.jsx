@@ -771,6 +771,17 @@ export default function TrekHeader() {
 
     const isTrekHub = TREK_HUB_TABS.has(activeTab);
 
+    useEffect(() => {
+        const onOpenHelp = () => setIsHelpOpen(true);
+        const onOpenExport = () => setIsExportModalOpen(true);
+        window.addEventListener('treklite:open-quick-help', onOpenHelp);
+        window.addEventListener('treklite:open-export-import', onOpenExport);
+        return () => {
+            window.removeEventListener('treklite:open-quick-help', onOpenHelp);
+            window.removeEventListener('treklite:open-export-import', onOpenExport);
+        };
+    }, []);
+
     return (
         <header className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200/80 dark:border-slate-800 text-slate-900 dark:text-slate-100 sticky top-0 z-40 shadow-[0_1px_2px_rgba(15,23,42,0.03)]">
             <div className="max-w-[1600px] mx-auto px-3 md:px-6 py-1.5 md:py-2.5 flex items-center justify-between gap-2 md:gap-3">
@@ -842,8 +853,18 @@ export default function TrekHeader() {
                     </nav>
                 )}
 
-                {/* 3. Right Toolbar: Compact Light-Theme Utilities */}
+                {/* 3. Right Toolbar: Compact Adaptive Utilities */}
                 <div className="flex items-center gap-1.5 shrink-0">
+                    {/* Quick Command Palette Trigger (⌘K) */}
+                    <button
+                        type="button"
+                        onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-command-palette'))}
+                        title={t('command.title')}
+                        className="hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-100/90 dark:bg-slate-800 hover:bg-slate-200/80 dark:hover:bg-slate-700 border border-slate-200/80 dark:border-slate-700 text-[11px] font-bold text-slate-500 dark:text-slate-300 transition"
+                    >
+                        <span>{t('command.trigger')}</span>
+                        <kbd className="px-1 py-0.2 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-600 font-mono text-[10px] text-slate-400">⌘K</kbd>
+                    </button>
                     {/* 手機版：AI 規劃助手移至頂欄（釋放右下角黃金拇指區給情境主動作 FAB；唯讀分享模式隱藏避免無效按鈕） */}
                     {!isSharedView && (
                         <button
@@ -942,12 +963,12 @@ export default function TrekHeader() {
                             </button>
 
                             {isKvMenuOpen && !boundChannel && (
-                                <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl p-3.5 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-2.5">
-                                    <div className="flex items-center gap-2 text-xs font-bold text-white">
+                                <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl p-3.5 z-50 animate-in fade-in zoom-in-95 duration-100 space-y-2.5 text-slate-800 dark:text-slate-100">
+                                    <div className="flex items-center gap-2 text-xs font-bold text-slate-900 dark:text-white">
                                         <span className="w-2 h-2 rounded-full bg-slate-400 shrink-0" />
                                         <span>{t('header.localOnlyTitle')}</span>
                                     </div>
-                                    <p className="text-[11px] text-slate-300 leading-relaxed">
+                                    <p className="text-[11px] text-slate-500 dark:text-slate-300 leading-relaxed">
                                         {t('header.localOnlyDesc')}
                                     </p>
                                     {activeTrip && (
@@ -964,25 +985,25 @@ export default function TrekHeader() {
                             )}
 
                             {isKvMenuOpen && boundChannel && (
-                                <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100">
-                                    <div className="px-3.5 py-2 border-b border-slate-700/80">
-                                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-white">
+                                <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-800 dark:text-slate-100">
+                                    <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
+                                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-white">
                                             <span className="flex items-center gap-1.5 truncate">
-                                                <span className="w-2 h-2 rounded-full bg-emerald-400 shrink-0" />
+                                                <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0" />
                                                 <span className="truncate">{t('header.cloudChannel', { channel: kvSyncMeta.channel })}</span>
                                             </span>
-                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-slate-700 text-emerald-300 shrink-0">
+                                            <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-50 dark:bg-slate-800 text-emerald-700 dark:text-emerald-300 shrink-0">
                                                 v{kvSyncMeta.revision || 0}
                                             </span>
                                         </div>
                                         <div className="flex items-center justify-between gap-2 mt-1.5">
-                                            <span className="text-[11px] text-slate-400">
+                                            <span className="text-[11px] text-slate-500 dark:text-slate-400">
                                                 {t('header.pullMode')}{kvSyncMeta.importMode === 'replace' ? t('header.modeReplace') : t('header.modeMerge')}
                                                 {kvSyncMeta.lastSyncTime ? ` · ${kvSyncMeta.lastSyncTime}` : ''}
                                             </span>
-                                            {kvSyncMeta.cfHealth?.version && (
-                                                <span className="font-mono text-[10px] text-slate-400 shrink-0">
-                                                    Worker v{kvSyncMeta.cfHealth.version}
+                                            {onlineCount > 0 && (
+                                                <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-300 shrink-0">
+                                                    🟢 {onlineCount}
                                                 </span>
                                             )}
                                         </div>
@@ -1021,31 +1042,29 @@ export default function TrekHeader() {
                                             );
                                         })()}
                                         {kvSyncMeta.cfHealth && (
-                                            <div className="mt-2 pt-2 border-t border-slate-700/60">
-                                                <div className="text-[10px] font-bold text-slate-400 mb-1.5 flex items-center justify-between">
-                                                    <span>☁️ Cloudflare 全棧引擎</span>
-                                                    {onlineCount > 0 && (
-                                                        <span className="text-emerald-300">🟢 {onlineCount} 人即時連線中</span>
-                                                    )}
-                                                </div>
-                                                <div className="flex flex-wrap gap-1">
+                                            <details className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800 group">
+                                                <summary className="text-[10px] font-bold text-slate-500 dark:text-slate-400 cursor-pointer list-none flex items-center justify-between select-none hover:text-slate-800 dark:hover:text-slate-200">
+                                                    <span>{t('header.techDetails')}</span>
+                                                    <ChevronDown className="w-3 h-3 transition group-open:rotate-180" />
+                                                </summary>
+                                                <div className="flex flex-wrap gap-1 mt-1.5">
                                                     {[
-                                                        { on: kvSyncMeta.cfHealth.d1Bound, label: 'D1 強一致', cls: 'bg-sky-500/20 text-sky-300 border-sky-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2 媒體', cls: 'bg-amber-500/20 text-amber-300 border-amber-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.aiBound, label: 'Workers AI', cls: 'bg-violet-500/20 text-violet-300 border-violet-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.doBound, label: 'DO 即時室', cls: 'bg-emerald-500/20 text-emerald-300 border-emerald-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.rateLimiterBound, label: 'Rate Limit', cls: 'bg-cyan-500/20 text-cyan-300 border-cyan-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.workflowBound, label: 'Workflows', cls: 'bg-violet-500/20 text-violet-300 border-violet-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.aiSearchBound, label: 'AI Search', cls: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE 推播', cls: 'bg-green-500/20 text-green-300 border-green-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Resend 信件', cls: 'bg-indigo-500/20 text-indigo-300 border-indigo-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.d1Bound, label: 'D1', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.aiBound, label: 'AI', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.doBound, label: 'Realtime', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.rateLimiterBound, label: 'Rate Limit', cls: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.workflowBound, label: 'Workflows', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.aiSearchBound, label: 'AI Search', cls: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE', cls: 'bg-green-500/15 text-green-700 dark:text-green-300 border-green-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Email', cls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-400/30' },
                                                     ].map((item) => (
                                                         <span
                                                             key={item.label}
                                                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
                                                                 item.on
                                                                     ? item.cls
-                                                                    : 'bg-slate-700/50 text-slate-500 border-slate-700 line-through'
+                                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 line-through'
                                                             }`}
                                                         >
                                                             {item.on ? '✓ ' : ''}{item.label}
@@ -1062,8 +1081,8 @@ export default function TrekHeader() {
                                                 )}
                                                 {/* 🗺️ Google Maps 本月免費額度儀表板 */}
                                                 {kvSyncMeta.cfHealth.googleMapsProxyConfigured && (
-                                                    <div className="mt-2 pt-2 border-t border-slate-700/60">
-                                                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-300 mb-1.5">
+                                                    <div className="mt-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                                                        <div className="flex items-center justify-between text-[10px] font-bold text-slate-600 dark:text-slate-300 mb-1.5">
                                                             <span>🗺️ {t('header.mapsQuotaTitle')}</span>
                                                             {isLoadingMapsQuota && (
                                                                 <RefreshCw className="w-2.5 h-2.5 animate-spin text-slate-400" />
@@ -1079,14 +1098,14 @@ export default function TrekHeader() {
                                                                     const b = mapsQuota.buckets[key];
                                                                     if (!b) return null;
                                                                     const pct = b.monthLimit > 0 ? Math.min(100, Math.round((b.monthUsed / b.monthLimit) * 100)) : 0;
-                                                                    const barColor = pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-400' : 'bg-emerald-400';
+                                                                    const barColor = pct >= 90 ? 'bg-rose-500' : pct >= 75 ? 'bg-amber-400' : 'bg-emerald-500';
                                                                     return (
                                                                         <div key={key} className="space-y-0.5" title={`今日 ${b.dayUsed}/${b.dayLimit}`}>
-                                                                            <div className="flex items-center justify-between text-[10px] font-mono">
-                                                                                <span className="text-slate-400">{label}</span>
-                                                                                <span className="text-slate-200">{b.monthUsed} / {b.monthLimit}</span>
+                                                                            <div className="flex items-center justify-between text-[10px] tabular-nums">
+                                                                                <span className="text-slate-500 dark:text-slate-400">{label}</span>
+                                                                                <span className="text-slate-700 dark:text-slate-200 font-semibold">{b.monthUsed} / {b.monthLimit}</span>
                                                                             </div>
-                                                                            <div className="w-full h-1 bg-slate-700 rounded-full overflow-hidden">
+                                                                            <div className="w-full h-1 bg-slate-200 dark:bg-slate-700 rounded-full overflow-hidden">
                                                                                 <div className={`h-full ${barColor} rounded-full transition-all`} style={{ width: `${pct}%` }} />
                                                                             </div>
                                                                         </div>
@@ -1100,7 +1119,7 @@ export default function TrekHeader() {
                                                         )}
                                                     </div>
                                                 )}
-                                            </div>
+                                            </details>
                                         )}
                                     </div>
                                     <div className="py-1 px-1.5 space-y-1">
@@ -1136,18 +1155,18 @@ export default function TrekHeader() {
                                             type="button"
                                             onClick={handleQuickKvPull}
                                             disabled={isKvSyncing}
-                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-200 hover:bg-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50"
+                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-indigo-700 dark:text-indigo-200 hover:bg-indigo-50 dark:hover:bg-indigo-600/30 flex items-center gap-2 transition disabled:opacity-50"
                                         >
-                                            <CloudDownload className="w-4 h-4 text-indigo-400 shrink-0" />
+                                            <CloudDownload className="w-4 h-4 text-indigo-500 dark:text-indigo-400 shrink-0" />
                                             <span>{t('header.pullNow')}</span>
                                         </button>
                                         <button
                                             type="button"
                                             onClick={handleQuickKvPush}
                                             disabled={isKvSyncing}
-                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-200 hover:bg-emerald-600/30 flex items-center gap-2 transition disabled:opacity-50"
+                                            className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-emerald-700 dark:text-emerald-200 hover:bg-emerald-50 dark:hover:bg-emerald-600/30 flex items-center gap-2 transition disabled:opacity-50"
                                         >
-                                            <CloudUpload className="w-4 h-4 text-emerald-400 shrink-0" />
+                                            <CloudUpload className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
                                             <span>{t('header.pushNow')}</span>
                                         </button>
                                         {(kvSyncMeta.cfHealth?.lineConfigured || kvSyncMeta.cfHealth?.resendConfigured) && (
@@ -1191,11 +1210,11 @@ export default function TrekHeader() {
                                             </button>
                                         )}
                                     </div>
-                                    <div className="pt-1 mt-1 border-t border-slate-700/80 px-1.5">
+                                    <div className="pt-1 mt-1 border-t border-slate-100 dark:border-slate-800 px-1.5">
                                         <button
                                             type="button"
                                             onClick={() => { setIsKvMenuOpen(false); setIsExportModalOpen(true); }}
-                                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-slate-300 hover:bg-slate-700/70 transition"
+                                            className="w-full px-2.5 py-1.5 rounded-lg text-left text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                                         >
                                             {t('header.openApiSettings')}
                                         </button>

@@ -312,7 +312,7 @@ export default function TripBrochureModal({
                     
                     {/* ── 1. 封面區塊 (Cover Page) ────────────────────────── */}
                     {includeCover && (
-                    <div className="border-b-2 border-indigo-600 pb-8 print:page-break-after">
+                    <div className="border-b-2 border-indigo-600 pb-8 print:break-after-page">
                         <div className="flex items-center justify-between text-xs text-slate-400 font-mono tracking-widest uppercase mb-3">
                             <span>TREK TRAVEL BROCHURE</span>
                             <span>OFFICIAL ITINERARY</span>
@@ -455,7 +455,7 @@ export default function TripBrochureModal({
                         {effectiveDayPlans.map((plan, pIdx) => {
                             const planPlaces = plan.places || [];
                             return (
-                                <div key={plan.id || pIdx} className={`space-y-3 print:page-break-inside-avoid ${pageBreakPerDay && pIdx > 0 ? 'print:break-before-page' : ''}`}>
+                                <div key={plan.id || pIdx} className={`space-y-3 print:break-inside-avoid ${pageBreakPerDay && pIdx > 0 ? 'print:break-before-page' : ''}`}>
                                     <div className="bg-slate-100 p-2.5 rounded-xl flex items-center justify-between text-xs font-bold text-slate-800">
                                         <span className="flex items-center gap-2">
                                             <span>Day {pIdx + 1} · {plan.date ? formatDateWithWeekday(plan.date, lang) : '未排定'}</span>
@@ -519,7 +519,7 @@ export default function TripBrochureModal({
 
                     {/* ── 4.5 費用總表 (可選開關，依成員視角同步過濾) ───────── */}
                     {includeCosts && scopedExpenses.length > 0 && (
-                        <div className="space-y-3 print:page-break-inside-avoid">
+                        <div className="space-y-3 print:break-inside-avoid">
                             <div className="flex items-center justify-between border-b border-gray-200 pb-2">
                                 <div className="flex items-center gap-2">
                                     <DollarSign className="w-4 h-4 text-indigo-600" />
@@ -544,7 +544,7 @@ export default function TripBrochureModal({
 
                     {/* ── 5. 行李清單與重點待辦 ────────────────────────────── */}
                     {packingItems.length > 0 && (
-                        <div className="space-y-3 print:page-break-inside-avoid">
+                        <div className="space-y-3 print:break-inside-avoid">
                             <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
                                 <CheckSquare className="w-4 h-4 text-indigo-600" />
                                 <h2 className="text-base font-bold text-slate-900 uppercase tracking-wider">重要行前檢查</h2>
@@ -562,14 +562,14 @@ export default function TripBrochureModal({
 
                     {/* ── 6. 旅途日誌與回憶錄 (T3-2) ────────────────────────── */}
                     {includeJournal && journalEntries.length > 0 && (
-                        <div className="space-y-4 print:page-break-before">
+                        <div className="space-y-4 print:break-before-page">
                             <div className="flex items-center gap-2 border-b border-gray-200 pb-2">
                                 <span className="text-base">📔</span>
                                 <h2 className="text-base font-bold text-slate-900 uppercase tracking-wider">旅途日誌回憶錄</h2>
                             </div>
                             <div className="space-y-4">
                                 {journalEntries.map((entry) => (
-                                    <div key={entry.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 print:page-break-inside-avoid">
+                                    <div key={entry.id} className="p-4 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2 print:break-inside-avoid">
                                         <div className="flex items-center justify-between text-xs text-slate-500 font-mono">
                                             <span>{entry.date}</span>
                                             <span>{entry.mood || ''}</span>

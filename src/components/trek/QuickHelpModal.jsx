@@ -10,40 +10,40 @@ import { useAccessibleDialog } from '../common/AccessibleModal';
 
 const HELP_GUIDES = [
     {
-        id: 'undo',
+        id: 'shortcuts',
         category: '規劃與捷徑',
-        title: '行程排序與刪除 Undo / Redo（快捷鍵）',
-        body: '調整景點順序或移除景點後，可按 Ctrl+Z (macOS 為 Cmd+Z) 復原，按 Ctrl+Shift+Z 重做，所有復原皆以 IndexedDB 為準確保資料一致。',
+        title: '全域快捷鍵（⌘K 快速跳轉、⌘J AI 助手、Undo / Redo）',
+        body: '隨時按 Cmd+K (Windows 為 Ctrl+K) 開啟快速跳轉面板搜尋旅程、景點與分頁；按 Cmd+J 喚起 AI 規劃助手；調整景點後按 Ctrl+Z 復原、Ctrl+Shift+Z 重做。按 ? 可隨時開啟本說明中心。',
     },
     {
         id: 'map',
         category: '地圖與戶外',
         title: '3D 地形、周邊探索與 GPX 海拔剖面',
-        body: '地圖上方工具列可一鍵切換 3D 地形、聚合標記、全行程總覽與 Overpass 周邊景點/美食/超商探索（點擊圖標即可加入當日行程）。點擊「GPX 剖面」可載入戶外軌跡並掛載實錄 GPX 對比距離與總爬升。',
+        body: '地圖上方工具列可快速探索景點／美食／超商，點擊「圖層」可切換底圖樣式、3D 地形、聚合標記、縮圖標記與全行程總覽。支援匯入 GPX 戶外軌跡檢視距離與總爬升。',
     },
     {
         id: 'transit',
         category: '交通與導航',
-        title: '大眾運輸 (Transitous)、7 款導航 App 與公路旅行模式',
-        body: '每日時間軸支援透過免費 Transitous 查詢轉乘路線（無資料時自動降級 Google Maps）；每個景點可開啟 7 款導航 App；開啟「公路旅行」開關可設定每日行車時段並自動計算 ETA 與超時警示。',
+        title: '大眾運輸轉乘、7 款導航 App 與公路旅行模式',
+        body: '每日時間軸支援查詢大眾運輸轉乘路線（無即時資料時可一鍵開啟 Google Maps）；每個景點可開啟 7 款導航 App；開啟「公路旅行」模式可自動計算行車 ETA 與超時警示。',
     },
     {
         id: 'booking',
         category: '預訂與財務',
-        title: '憑證匯入審核流、連動費用與 BYOK AI 收據掃描',
-        body: '上傳 EML / PDF / PKPass 後會先進入審核視窗確認金額並可同步建立連動消費。財務中心支援多人共同墊付、結算歷史日誌，並可貼上自備 Gemini/OpenAI Key（僅存 sessionStorage）拍收據自動填表。',
+        title: '憑證自動匯入、連動費用與 AI 收據掃描',
+        body: '上傳 EML / PDF / PKPass 後會先進入審核視窗確認金額並同步建立連動消費。財務中心支援多人共同墊付、結算歷史日誌，並支援 AI 收據拍照自動填表。',
     },
     {
         id: 'offline',
         category: '離線與協作',
-        title: '手動離線模式、細粒度公開分享與旅伴共筆',
-        body: '頂部列可隨時切換手動離線模式；分享按鈕旁的設定圖示可獨立勾選要公開的區塊（未勾選資料不會寫入 KV）；行程卡片內的「旅伴共筆」支援共用筆記、連結、投票與 What\'s Next。',
+        title: '離線隨身模式、細粒度公開分享與旅伴共筆',
+        body: '頂部列可隨時切換離線模式；分享設定可獨立勾選要公開的區塊（未勾選資料絕不外洩）；行程內的「旅伴共筆」支援共用筆記、連結、投票與行前討論。',
     },
     {
         id: 'sync',
         category: '同步與安全',
-        title: 'Google Drive 完整備份與 Cloudflare Worker 子金鑰',
-        body: 'Google Drive 備份涵蓋完整 IndexedDB v3 旅程與設定；Cloudflare Worker 支援限權子金鑰 (ltp_sk_...)、Append-Only Inbox 併發保護與 X-Idempotency-Key 離線重播去重。',
+        title: 'Google Drive 完整備份與多裝置安全同步',
+        body: '支援完整雲端備份、離線變更自動補送與限權分享金鑰，保障多裝置同時編輯不遺失資料。',
     },
 ];
 

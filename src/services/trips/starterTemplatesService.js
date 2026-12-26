@@ -10,6 +10,7 @@ export const STARTER_TEMPLATES = [
     {
         id: 'tokyo-classic-5d',
         emoji: '🗼',
+        accentGradient: 'from-indigo-600 via-violet-500 to-sky-400',
         title: '東京經典 5 日自由行',
         subtitle: '淺草・澀谷・明治神宮・銀座・築地',
         daysCount: 5,
@@ -43,6 +44,14 @@ export const STARTER_TEMPLATES = [
                     { name: '銀座中央通免稅購物', time: '13:30', durationMin: 180, category: 'shopping', lat: 35.6717, lng: 139.7650, address: '東京都中央區銀座' },
                 ],
             },
+            {
+                dayIndex: 3,
+                theme: '台場海濱・豐洲 teamLab 藝術展',
+                places: [
+                    { name: 'teamLab Planets TOKYO', time: '10:00', durationMin: 120, category: 'sightseeing', lat: 35.6491, lng: 139.7898, address: '東京都江東區豐洲 6-1-16' },
+                    { name: '台場海濱公園與鋼彈像', time: '15:00', durationMin: 150, category: 'sightseeing', lat: 35.6244, lng: 139.7755, address: '東京都港區台場 1-4' },
+                ],
+            },
         ],
         todos: [
             { title: '填寫 Visit Japan Web 入境與海關申報', priority: 'high', offsetDays: -7 },
@@ -58,6 +67,7 @@ export const STARTER_TEMPLATES = [
     {
         id: 'kansai-6d',
         emoji: '⛩️',
+        accentGradient: 'from-rose-500 via-orange-400 to-amber-300',
         title: '京阪奈 6 日文化美食之旅',
         subtitle: '清水寺・嵐山・奈良公園・道頓堀',
         daysCount: 6,
@@ -81,6 +91,14 @@ export const STARTER_TEMPLATES = [
                     { name: '祇園花見小路晚餐', time: '17:30', durationMin: 90, category: 'dining', lat: 35.0037, lng: 135.7751, address: '京都府京都市東山區祇園町南側' },
                 ],
             },
+            {
+                dayIndex: 2,
+                theme: '嵐山竹林小徑・渡月橋散策',
+                places: [
+                    { name: '嵐山竹林小徑', time: '09:00', durationMin: 90, category: 'sightseeing', lat: 35.0170, lng: 135.6713, address: '京都府京都市右京區嵯峨小倉山田淵山町' },
+                    { name: '渡月橋與阿拉比卡咖啡', time: '11:30', durationMin: 90, category: 'dining', lat: 35.0129, lng: 135.6777, address: '京都府京都市右京區嵯峨天龍寺芒ノ馬場町' },
+                ],
+            },
         ],
         todos: [
             { title: '預訂 HARUKA 關西機場特急車票', priority: 'high', offsetDays: -7 },
@@ -94,6 +112,7 @@ export const STARTER_TEMPLATES = [
     {
         id: 'okinawa-4d',
         emoji: '🏝️',
+        accentGradient: 'from-sky-500 via-cyan-400 to-emerald-400',
         title: '沖繩 4 日海島自駕輕旅行',
         subtitle: '國際通・美國村・美麗海水族館・古宇利島',
         daysCount: 4,
@@ -125,6 +144,44 @@ export const STARTER_TEMPLATES = [
         packing: [
             { itemName: '台灣駕照正本 ＋ 日文譯本', category: 'documents', weightGrams: 50 },
             { itemName: '太陽眼鏡與防曬乳', category: 'essentials', weightGrams: 180 },
+        ],
+    },
+    {
+        id: 'seoul-4d',
+        emoji: '🛍️',
+        accentGradient: 'from-fuchsia-500 via-pink-500 to-rose-400',
+        title: '首爾 4 日潮流美食之旅',
+        subtitle: '景福宮・聖水洞・明洞・弘大夜市',
+        daysCount: 4,
+        baseCurrency: 'TWD',
+        defaultCurrency: 'KRW',
+        budget: 32000,
+        timeZone: 'Asia/Seoul',
+        days: [
+            {
+                dayIndex: 0,
+                theme: '明洞換匯・南山首爾塔夜景',
+                places: [
+                    { name: '明洞商圈美食街', time: '15:00', durationMin: 120, category: 'shopping', lat: 37.5636, lng: 126.9827, address: 'Seoul Jung-gu Myeongdong' },
+                    { name: 'N 首爾塔展望台', time: '18:30', durationMin: 90, category: 'sightseeing', lat: 37.5512, lng: 126.9882, address: 'Seoul Yongsan-gu Namsangongwon-gil 105' },
+                ],
+            },
+            {
+                dayIndex: 1,
+                theme: '景福宮・北村韓屋・聖水洞咖啡',
+                places: [
+                    { name: '景福宮與光化門', time: '09:30', durationMin: 120, category: 'sightseeing', lat: 37.5796, lng: 126.9770, address: 'Seoul Jongno-gu Sajik-ro 161' },
+                    { name: '聖水洞選物店與咖啡巡禮', time: '14:30', durationMin: 150, category: 'dining', lat: 37.5446, lng: 127.0560, address: 'Seoul Seongdong-gu Seongsu-dong' },
+                ],
+            },
+        ],
+        todos: [
+            { title: '購買 T-money / Climate Card 交通卡', priority: 'high', offsetDays: -5 },
+            { title: '下載 Naver Map 並儲存景點清單', priority: 'high', offsetDays: -3 },
+        ],
+        packing: [
+            { itemName: '韓國轉接頭 (圓孔雙腳)', category: 'electronics', weightGrams: 80 },
+            { itemName: '護照與保濕乳液', category: 'documents', weightGrams: 120 },
         ],
     },
 ];

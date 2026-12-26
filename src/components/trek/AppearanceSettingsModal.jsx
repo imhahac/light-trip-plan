@@ -21,7 +21,7 @@ export default function AppearanceSettingsModal({ isOpen, onClose }) {
             <div
                 {...dialogProps}
                 aria-label={t('appearance.title', '外觀主題與語系設定')}
-                className="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 text-slate-800 space-y-4"
+                className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 space-y-4"
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
@@ -74,7 +74,7 @@ export default function AppearanceSettingsModal({ isOpen, onClose }) {
                                 onClick={() => updatePrefs({ accent: a.id })}
                                 title={a.label}
                                 className={`w-8 h-8 rounded-full border-2 transition flex items-center justify-center ${
-                                    prefs.accent === a.id ? 'ring-2 ring-offset-2 ring-slate-900 scale-110' : 'border-white shadow'
+                                    prefs.accent === a.id ? 'ring-2 ring-offset-2 ring-slate-900 dark:ring-white dark:ring-offset-slate-900 scale-110' : 'border-white shadow'
                                 }`}
                                 style={{ backgroundColor: a.hex }}
                             />

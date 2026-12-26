@@ -123,7 +123,7 @@ export default function DayPlaceCard({
                 onDragEnd={onDragEnd}
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => { e.preventDefault(); onDropOnPlace(idx); }}
-                className={`bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-3.5 border transition-all shadow-sm flex flex-col sm:flex-row items-stretch sm:items-start justify-between gap-2.5 sm:gap-3 cursor-grab active:cursor-grabbing ${
+                className={`bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-3.5 border transition-all shadow-sm flex flex-col items-stretch gap-2.5 cursor-grab active:cursor-grabbing ${
                     draggedPlaceId === place.id
                         ? 'opacity-50 ring-2 ring-indigo-400'
                         : rtStop?.exceedsWindow
@@ -178,12 +178,12 @@ export default function DayPlaceCard({
                                 </div>
                             )}
                             {place.time && (
-                                <span className="text-[11px] font-mono font-bold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200/80 dark:border-indigo-800 px-1.5 py-0.5 rounded shrink-0">
+                                <span className="text-[11px] tabular-nums font-bold bg-indigo-50 dark:bg-indigo-950/70 text-indigo-700 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-700/70 px-1.5 py-0.5 rounded shrink-0">
                                     {place.time}{dwellMin > 0 ? ` · ${dwellMin}分` : ''}
                                 </span>
                             )}
                             {!place.time && dwellMin > 0 && (
-                                <span className="text-[10px] font-mono font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded shrink-0">
+                                <span className="text-[10px] tabular-nums font-bold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700 px-1.5 py-0.5 rounded shrink-0">
                                     ⏱️ {dwellMin}分
                                 </span>
                             )}
@@ -409,8 +409,8 @@ export default function DayPlaceCard({
                     </button>
                 </div>
 
-                {/* 桌面版：景點操作列 */}
-                <div className="hidden sm:flex items-center flex-nowrap justify-end gap-1.5 shrink-0">
+                {/* 桌面版：精簡底部操作列（讓標題與地址獨享 100% 滿寬視野） */}
+                <div className="hidden sm:flex items-center flex-nowrap justify-end gap-1 pt-2 border-t border-slate-100 dark:border-slate-800/70">
                     <button
                         type="button"
                         onClick={() => {
@@ -489,10 +489,14 @@ export default function DayPlaceCard({
                 </div>
             </div>
 
-            {/* 段間交通連接器 */}
+            {/* 段間垂直時間軸連接線與交通標籤 */}
             {idx < totalPlaces - 1 && (
-                <div className="flex flex-col items-center justify-center gap-1 py-0.5">
-                    <div className="flex items-center justify-center gap-1.5 flex-wrap">
+                <div className="relative pl-8 sm:pl-10 flex flex-col items-start justify-center gap-1 py-1">
+                    <span
+                        aria-hidden="true"
+                        className="absolute left-[1.15rem] sm:left-[1.85rem] -top-2.5 -bottom-2.5 w-0.5 bg-indigo-200/70 dark:bg-slate-700"
+                    />
+                    <div className="flex items-center justify-start gap-1.5 flex-wrap relative z-10">
                         <button
                             type="button"
                             onClick={() => onToggleLegPicker(place.id)}

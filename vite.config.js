@@ -75,6 +75,7 @@ export default defineConfig({
             registerType: 'autoUpdate',
             injectRegister: 'auto',
             manifest: {
+                id: normalizedBasePath,
                 name: 'Light Trip Plan',
                 short_name: 'LightTrip',
                 description: 'Light Trip Plan - 智能離線旅遊規劃中心',
@@ -83,19 +84,40 @@ export default defineConfig({
                 theme_color: '#4f46e5',
                 background_color: '#ffffff',
                 display: 'standalone',
+                categories: ['travel', 'productivity', 'lifestyle'],
+                shortcuts: [
+                    {
+                        name: '每日行程規劃',
+                        short_name: '行程',
+                        url: `${normalizedBasePath}?tab=planner`,
+                        icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+                    },
+                    {
+                        name: '財務中心與分帳',
+                        short_name: '記帳',
+                        url: `${normalizedBasePath}?tab=costs`,
+                        icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+                    },
+                    {
+                        name: '票券與預訂憑證',
+                        short_name: '票券',
+                        url: `${normalizedBasePath}?tab=reservations`,
+                        icons: [{ src: 'pwa-192x192.png', sizes: '192x192' }],
+                    },
+                ],
                 icons: [
-                    // A placeholder icon requires to be placed in public folder manually later
                     {
                         src: 'pwa-192x192.png',
                         sizes: '192x192',
-                        type: 'image/png'
+                        type: 'image/png',
                     },
                     {
                         src: 'pwa-512x512.png',
                         sizes: '512x512',
-                        type: 'image/png'
-                    }
-                ]
+                        type: 'image/png',
+                        purpose: 'any maskable',
+                    },
+                ],
             },
             workbox: {
                 globPatterns: ['**/*.{js,css,html,ico,png,svg}'],

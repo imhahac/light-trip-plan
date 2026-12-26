@@ -46,6 +46,7 @@ import {
 import { useConfirmDialog } from '../common/ConfirmDialog';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { useTheme } from '../../contexts/ThemeContext';
 import { formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { useI18n } from '../../i18n';
 import TransitPassCalculator from './TransitPassCalculator';
@@ -89,15 +90,17 @@ const NT = (n) => `NT$${Math.round(n ?? 0).toLocaleString()}`;
 const CustomTooltip = ({ active, payload }) => {
     if (!active || !payload?.length) return null;
     return (
-        <div className="bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs shadow-lg">
-            <p className="font-bold text-slate-700">{payload[0].name}</p>
-            <p className="text-indigo-600 font-mono">{NT(payload[0].value)}</p>
+        <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs shadow-lg">
+            <p className="font-bold text-slate-700 dark:text-slate-100">{payload[0].name}</p>
+            <p className="text-indigo-600 dark:text-indigo-300 tabular-nums font-semibold">{NT(payload[0].value)}</p>
         </div>
     );
 };
 
 export default function CostManager() {
     const { lang } = useI18n();
+    const { resolvedTheme } = useTheme();
+    const isDark = resolvedTheme === 'dark';
     const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip } = useTrek();
     const { activeTab, activeMemberFilter } = useUIContext();
@@ -1098,12 +1101,18 @@ export default function CostManager() {
                             ) : (
                                 <ResponsiveContainer width="100%" height={240}>
                                     <BarChart data={barData} margin={{ top: 5, right: 10, left: 5, bottom: 5 }}>
-                                        <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
-                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#94a3b8' }} />
-                                        <YAxis tick={{ fontSize: 11, fill: '#94a3b8' }} tickFormatter={v => `$${(v/1000).toFixed(0)}k`} />
+                                        <CartesianGrid strokeDasharray="3 3" stroke={isDark ? '#334155' : '#f1f5f9'} />
+                                        <XAxis dataKey="name" tick={{ fontSize: 11, fill: isDark ? '#cbd5e1' : '#64748b' }} />
+                                        <YAxis tick={{ fontSize: 11, fill: isDark ? '#cbd5e1' : '#64748b' }} tickFormatter={v => `$${(v/1000).toFixed(0)}k`} />
                                         <Tooltip
                                             formatter={(value, _, props) => [NT(value), `${props.payload.label} 日均`]}
-                                            contentStyle={{ fontSize: 12, borderRadius: 8, border: '1px solid #e2e8f0' }}
+                                            contentStyle={{
+                                                fontSize: 12,
+                                                borderRadius: 10,
+                                                border: isDark ? '1px solid #334155' : '1px solid #e2e8f0',
+                                                backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                                                color: isDark ? '#f1f5f9' : '#0f172a',
+                                            }}
                                         />
                                         <Bar dataKey="機票日均" fill={COLORS.flights} radius={[4, 4, 0, 0]} />
                                     </BarChart>
@@ -1221,11 +1230,11 @@ export default function CostManager() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                         <div className="bg-gradient-to-tr from-slate-900 via-indigo-950 to-slate-950 rounded-2xl p-5 text-white shadow-md">
                             <span className="text-xs text-indigo-300 font-bold uppercase tracking-wider">總累計支出 (含機票與訂單)</span>
-                            <div className="text-2xl font-black mt-1 font-mono">
+                            <div className="text-2xl font-black mt-1 tabular-nums">
                                 ${Math.round(totalSpentTWD).toLocaleString()}
                                 <span className="text-sm font-normal text-indigo-300 ml-1.5">{baseCurrency}</span>
                             </div>
-                            <p className="text-xs text-slate-400 mt-2">共整合 {unifiedExpenses.length} 筆消費明細</p>
+                            <p className="text-xs text-slate-300 mt-2 tabular-nums">共整合 {unifiedExpenses.length} 筆消費明細</p>
                         </div>
 
                         <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 border border-slate-200/80 dark:border-slate-700/80 shadow-sm flex flex-col justify-between">
@@ -1397,10 +1406,20 @@ export default function CostManager() {
                     {/* 消費明細卡片列表 */}
                     <div className="space-y-2.5">
                         {displayedExpenses.length === 0 ? (
-                            <div className="bg-white rounded-2xl p-12 text-center text-slate-400 border border-gray-200 border-dashed">
-                                <DollarSign className="w-12 h-12 mx-auto mb-2 text-slate-300" />
-                                <p className="text-sm font-semibold">此旅程尚無符合條件的支出紀錄</p>
-                                <p className="text-xs text-slate-400 mt-1">可點擊右上角「記一筆支出」，或至『票券憑證』新增機票、飯店與活動</p>
+                            <div className="bg-white dark:bg-slate-900 rounded-2xl p-10 text-center text-slate-400 border border-gray-200 dark:border-slate-700 border-dashed space-y-3">
+                                <DollarSign className="w-12 h-12 mx-auto text-slate-300 dark:text-slate-600" />
+                                <div>
+                                    <p className="text-sm font-bold text-slate-700 dark:text-slate-200">此旅程尚無符合條件的支出紀錄</p>
+                                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">新增日常消費，或至『票券憑證』登記機票、飯店與活動</p>
+                                </div>
+                                <button
+                                    type="button"
+                                    onClick={handleOpenCreateModal}
+                                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition"
+                                >
+                                    <Plus className="w-4 h-4" />
+                                    <span>記一筆支出</span>
+                                </button>
                             </div>
                         ) : (
                             displayedExpenses.map(exp => {

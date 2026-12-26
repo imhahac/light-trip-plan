@@ -41,11 +41,11 @@ export default function DayWeatherAndHotelHeader({
             >
                 <div className="flex items-center gap-1.5 min-w-0 flex-1 text-xs">
                     {currentWeather && (
-                        <span className="shrink-0 flex items-center gap-1 font-mono font-bold text-slate-700 dark:text-slate-200 bg-sky-50 dark:bg-sky-950/50 border border-sky-200/70 dark:border-sky-800/60 px-2 py-1 rounded-lg">
+                        <span className="shrink-0 flex items-center gap-1 tabular-nums font-bold text-slate-700 dark:text-sky-100 bg-sky-50 dark:bg-sky-950/70 border border-sky-200/70 dark:border-sky-800/70 px-2 py-1 rounded-lg">
                             <span>{currentWeather.icon}</span>
                             <span>{currentWeather.tempMin}°~{currentWeather.tempMax}°</span>
                             {currentWeather.rainProb >= 30 && (
-                                <span className="text-sky-600 dark:text-sky-400">💧{currentWeather.rainProb}%</span>
+                                <span className="text-sky-600 dark:text-sky-300">💧{currentWeather.rainProb}%</span>
                             )}
                         </span>
                     )}
@@ -105,7 +105,7 @@ export default function DayWeatherAndHotelHeader({
                         <button
                             type="button"
                             onClick={onToggleOutfitAdvice}
-                            className="text-left flex items-center gap-3 bg-gradient-to-br from-sky-50/90 via-sky-50/50 to-blue-50/30 dark:from-sky-950/50 dark:via-slate-800/80 dark:to-slate-900 hover:border-sky-300 dark:hover:border-sky-600 border border-sky-100/90 dark:border-sky-800/60 px-3.5 py-2 rounded-2xl shadow-2xs transition cursor-pointer"
+                            className="text-left flex items-center gap-3 bg-gradient-to-br from-sky-50/90 via-sky-50/50 to-blue-50/30 dark:from-sky-950/60 dark:via-slate-800/90 dark:to-slate-900 hover:border-sky-300 dark:hover:border-sky-600 border border-sky-100/90 dark:border-sky-800/70 px-3.5 py-2 rounded-2xl shadow-2xs transition cursor-pointer"
                             title={t('outfit.toggleHint', '點擊查看當日穿搭建議並加入行李清單')}
                         >
                             <span className="text-2xl shrink-0 select-none filter drop-shadow-xs">{currentWeather.icon}</span>
@@ -135,12 +135,12 @@ export default function DayWeatherAndHotelHeader({
                                         {showOutfitAdvice ? <ChevronUp className="w-2.5 h-2.5" /> : <ChevronDown className="w-2.5 h-2.5" />}
                                     </span>
                                 </div>
-                                <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 flex items-center gap-2 font-mono">
-                                    <span className="font-semibold text-slate-700 dark:text-slate-200">
+                                <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 flex items-center gap-2 tabular-nums">
+                                    <span className="font-bold text-slate-800 dark:text-slate-100">
                                         {currentWeather.tempMin}°C ~ {currentWeather.tempMax}°C
                                     </span>
                                     <span className="text-slate-300 dark:text-slate-600">·</span>
-                                    <span className={currentWeather.rainProb >= 40 ? 'text-blue-600 dark:text-blue-400 font-bold' : 'text-slate-500 dark:text-slate-400'}>
+                                    <span className={currentWeather.rainProb >= 40 ? 'text-blue-600 dark:text-sky-300 font-bold' : 'text-slate-600 dark:text-slate-300'}>
                                         💧 {t('dayHeader.rainProb', { prob: currentWeather.rainProb })}
                                     </span>
                                 </div>

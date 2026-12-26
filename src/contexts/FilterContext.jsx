@@ -176,7 +176,7 @@ export function FilterProvider({ children }) {
         return filteredHotels;
     }, [filteredHotels, selectedTripIdForMap, itineraryForMap]);
 
-    const value = {
+    const value = useMemo(() => ({
         displayTrips,
         decoratedTrips,
         trips: decoratedTrips, // 增加別名以相容 Dashboard 解構
@@ -190,7 +190,20 @@ export function FilterProvider({ children }) {
         allItinerary: effectiveItinerary,
         filteredTickets, filteredHotels, filteredActivities, filteredItinerary,
         itineraryForMap, hotelsForMap
-    };
+    }), [
+        displayTrips,
+        decoratedTrips,
+        safeTickets,
+        effectiveHotels,
+        effectiveActivities,
+        totalPriceTWD, totalHotelTWD, totalActivityTWD,
+        totalPaidTWD, totalPendingTWD,
+        pastCostTWD, futureCostTWD, totalTripDays, sunkCostTWD,
+        renderError,
+        effectiveItinerary,
+        filteredTickets, filteredHotels, filteredActivities, filteredItinerary,
+        itineraryForMap, hotelsForMap,
+    ]);
 
     return <FilterContext.Provider value={value}>{children}</FilterContext.Provider>;
 }

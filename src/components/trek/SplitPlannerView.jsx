@@ -58,7 +58,7 @@ import {
     useOverrideDataContext,
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
-import { placeItemRepo, collabItemRepo, savedTourRepo, withRemoteSyncGuard } from '../../services/db';
+import { placeItemRepo, collabItemRepo, savedTourRepo, expenseRepo, withRemoteSyncGuard } from '../../services/db';
 import { pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
@@ -80,9 +80,39 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const { t, lang } = useI18n();
     const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
     const { 
-        activeTrip, reservations, expenses = [], dayPlans, dataVersion = 0, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
+        activeTrip, reservations, dayPlans, dataVersion = 0, viewMode, setViewMode, updateTrip, deleteTrip, toggleArchiveTrip, trips,
         isSharedView, sharedTripData, importSharedTripToLocal, exitSharedView, isLoading, refreshTrips, selectTrip
     } = useTrek();
+    const [tripExpenses, setTripExpenses] = useState([]);
+    const [isHeroMenuOpen, setIsHeroMenuOpen] = useState(false);
+    const heroMenuRef = React.useRef(null);
+
+    useEffect(() => {
+        let cancelled = false;
+        if (!activeTrip?.id) {
+            setTripExpenses([]);
+            return undefined;
+        }
+        if (isSharedView && Array.isArray(sharedTripData?.expenses)) {
+            setTripExpenses(sharedTripData.expenses);
+            return undefined;
+        }
+        expenseRepo.getByTrip(activeTrip.id)
+            .then((rows) => { if (!cancelled) setTripExpenses(Array.isArray(rows) ? rows : []); })
+            .catch(() => { if (!cancelled) setTripExpenses([]); });
+        return () => { cancelled = true; };
+    }, [activeTrip?.id, dataVersion, isSharedView, sharedTripData?.expenses]);
+
+    useEffect(() => {
+        if (!isHeroMenuOpen) return undefined;
+        const onDocClick = (e) => {
+            if (heroMenuRef.current && !heroMenuRef.current.contains(e.target)) {
+                setIsHeroMenuOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [isHeroMenuOpen]);
     const { activeTab, setActiveTab, activeMemberFilter, setActiveMemberFilter, mobilePlannerPane, setMobilePlannerPane } = useUIContext();
 
     // 智能雙欄的子視圖由 activeTab 同步驅動：'daily' | 'timeline' | 'reservations'
@@ -166,6 +196,14 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     // 旅程編輯與成員中心 Modal 狀態
     const [isEditTripModalOpen, setIsEditTripModalOpen] = useState(false);
     const [isMembersModalOpen, setIsMembersModalOpen] = useState(false);
+    const { dialogProps: forkDialogProps } = useAccessibleDialog({
+        isOpen: isForkModalOpen && isSharedView,
+        onClose: () => setIsForkModalOpen(false),
+    });
+    const { dialogProps: editTripDialogProps } = useAccessibleDialog({
+        isOpen: isEditTripModalOpen,
+        onClose: () => setIsEditTripModalOpen(false),
+    });
     const [editTripForm, setEditTripForm] = useState({
         title: '',
         startDate: '',
@@ -585,8 +623,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     if (isLoading) {
         return (
             <div className="p-16 flex flex-col items-center justify-center min-h-[400px] text-slate-400">
-                <div className="w-9 h-9 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mb-4" />
-                <p className="text-sm font-semibold text-slate-600">{t('planner.loadingTitle')}</p>
+                <div className="w-9 h-9 border-[3px] border-indigo-600 border-t-transparent rounded-full animate-spin mb-4" />
+                <p className="text-sm font-semibold text-slate-600 dark:text-slate-300">{t('planner.loadingTitle')}</p>
                 <p className="text-xs text-slate-400 mt-1">{t('planner.loadingSubtitle')}</p>
             </div>
         );
@@ -594,20 +632,63 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     if (!activeTrip) {
         return (
-            <div className="max-w-3xl mx-auto px-4 py-10 text-center space-y-6">
-                <div>
-                    <Calendar className="w-12 h-12 mx-auto mb-3 text-indigo-400" />
-                    <h2 className="text-lg font-black text-slate-800 dark:text-slate-100">{t('planner.noTripTitle')}</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">{t('planner.noTripSubtitle')}</p>
+            <div className="max-w-4xl mx-auto px-4 py-8 sm:py-12 space-y-8">
+                {/* Commercial Welcome Hero */}
+                <div className="rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-gradient-to-br from-indigo-50/90 via-white to-emerald-50/60 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/40 p-6 sm:p-10 text-center shadow-sm space-y-5">
+                    <div className="w-14 h-14 mx-auto rounded-2xl bg-gradient-to-tr from-indigo-600 via-indigo-500 to-emerald-400 flex items-center justify-center shadow-lg shadow-indigo-500/25">
+                        <Calendar className="w-7 h-7 text-white" />
+                    </div>
+                    <div className="space-y-2 max-w-xl mx-auto">
+                        <h2 className="text-xl sm:text-2xl font-black tracking-tight text-slate-900 dark:text-white">
+                            {t('planner.noTripTitle')}
+                        </h2>
+                        <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                            {t('planner.noTripSubtitle')}
+                        </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                        <span className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
+                            {t('onboarding.pillOffline', '✓ 離線可用')}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
+                            {t('onboarding.pillMap', '✓ 雙欄互動地圖')}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
+                            {t('onboarding.pillFinance', '✓ 多幣別拆帳')}
+                        </span>
+                        <span className="px-2.5 py-1 rounded-full bg-white/90 dark:bg-slate-800 border border-slate-200/80 dark:border-slate-700 shadow-2xs">
+                            {t('onboarding.pillAi', '✓ AI 行程助手')}
+                        </span>
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-1">
+                        <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-create-trip'))}
+                            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs sm:text-sm font-extrabold shadow-md shadow-indigo-600/20 flex items-center justify-center gap-1.5 transition"
+                        >
+                            <Plus className="w-4 h-4" />
+                            <span>{t('onboarding.createTripBtn', '建立我的專屬旅程')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-export-import'))}
+                            className="w-full sm:w-auto px-5 py-2.5 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-100 border border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition"
+                        >
+                            <Download className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                            <span>{t('onboarding.importBtn', '匯入行程 / 票券')}</span>
+                        </button>
+                    </div>
                 </div>
 
                 {/* UX-05 / PO-03：精選離線行程範本市集（3 秒一鍵體驗完整功能） */}
-                <div className="text-left space-y-2.5">
-                    <div className="text-xs font-extrabold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                <div className="text-left space-y-3">
+                    <div className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                         <Sparkles className="w-4 h-4 text-indigo-500" />
-                        <span>一鍵套用精選範本快速開始</span>
+                        <span>{t('onboarding.templatesTitle', '一鍵套用精選範本快速開始')}</span>
                     </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                         {STARTER_TEMPLATES.map((tpl) => (
                             <button
                                 key={tpl.id}
@@ -624,20 +705,28 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                         toast.error(err?.message || '建立範本旅程失敗');
                                     }
                                 }}
-                                className="p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-600 shadow-sm hover:shadow-md transition text-left flex flex-col justify-between gap-2 group"
+                                className="rounded-2xl overflow-hidden bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:border-indigo-400 dark:hover:border-indigo-500 shadow-xs hover:shadow-md transition text-left flex flex-col justify-between group"
                             >
-                                <div>
-                                    <div className="text-2xl mb-1.5">{tpl.emoji}</div>
-                                    <div className="text-sm font-black text-slate-800 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
-                                        {tpl.title}
+                                <div className={`h-2 w-full bg-gradient-to-r ${tpl.accentGradient || 'from-indigo-500 to-sky-400'}`} />
+                                <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                                    <div>
+                                        <div className="flex items-center justify-between gap-2 mb-2">
+                                            <span className="text-2xl">{tpl.emoji}</span>
+                                            <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 tabular-nums">
+                                                {tpl.daysCount}D
+                                            </span>
+                                        </div>
+                                        <div className="text-sm font-black text-slate-900 dark:text-slate-100 group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition">
+                                            {tpl.title}
+                                        </div>
+                                        <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                                            {tpl.subtitle}
+                                        </div>
                                     </div>
-                                    <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                                        {tpl.subtitle}
+                                    <div className="flex items-center justify-between text-[11px] font-bold text-indigo-600 dark:text-indigo-400 pt-2.5 border-t border-slate-100 dark:border-slate-800">
+                                        <span className="tabular-nums">{tpl.daysCount} 天行程</span>
+                                        <span>一鍵載入 →</span>
                                     </div>
-                                </div>
-                                <div className="flex items-center justify-between text-[11px] font-bold text-indigo-600 dark:text-indigo-400 pt-2 border-t border-slate-100 dark:border-slate-800">
-                                    <span>{tpl.daysCount} 天行程</span>
-                                    <span>一鍵載入 →</span>
                                 </div>
                             </button>
                         ))}
@@ -711,6 +800,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                     onClick={() => setIsForkModalOpen(false)}
                 >
                     <form
+                        {...forkDialogProps}
+                        aria-label="套用為我的旅程範本"
                         onClick={(e) => e.stopPropagation()}
                         onSubmit={async (e) => {
                             e.preventDefault();
@@ -845,228 +936,210 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                         </div>
                     </div>
 
-                    {/* Trip Summary Card（桌面與平板維持完整深藍 Hero 摘要卡） */}
-                    <div className="hidden sm:block bg-gradient-to-r from-indigo-900 via-slate-900 to-slate-950 rounded-2xl p-3 sm:p-5 text-white shadow-md relative overflow-hidden">
+                    {/* Trip Summary Card（桌面與平板完整 Hero 摘要卡：標題滿寬不被擠壓，次要操作收進 ⋯ 選單） */}
+                    <div className="hidden sm:block bg-gradient-to-br from-indigo-950 via-slate-900 to-slate-950 rounded-2xl p-4 sm:p-5 text-white shadow-md border border-indigo-900/40 relative">
                         <div className="relative z-10">
-                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 sm:gap-3">
-                                <div className="flex items-center justify-between gap-2 min-w-0">
-                                    <h2 className="text-base sm:text-xl font-black tracking-wide truncate">{activeTrip.title}</h2>
-                                    <div className="flex sm:hidden items-center gap-1 shrink-0">
-                                        {!isSharedView && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsMobileActionsOpen(true)}
-                                                className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20"
-                                                title={t('splitPlanner.moreActions')}
-                                            >
-                                                <MoreHorizontal className="w-4 h-4" />
-                                            </button>
-                                        )}
-                                        <button
-                                            type="button"
-                                            onClick={() => setIsHeroExpanded((v) => !v)}
-                                            className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-indigo-200 border border-white/15"
-                                            aria-label={isHeroExpanded ? '收合旅程摘要' : '展開旅程摘要'}
-                                        >
-                                            {isHeroExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                                        </button>
-                                    </div>
-                                </div>
-                                <div className="hidden sm:flex items-center gap-1.5 shrink-0 flex-wrap">
-                                        {!isSharedView && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowCollabPanel((v) => !v)}
-                                                className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 border ${
-                                                    showCollabPanel
-                                                        ? 'bg-emerald-500 text-white border-emerald-400'
-                                                        : 'bg-white/10 hover:bg-white/20 text-white border-white/20'
-                                                }`}
-                                                title={t('splitPlanner.collabHint')}
-                                            >
-                                                <MessageSquare className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">{t('splitPlanner.collabBtn')}</span>
-                                            </button>
-                                        )}
-                                        <ShareButton variant="header" />
-                                        {isSharedView ? (
-                                            <button
-                                                onClick={importSharedTripToLocal}
-                                                className="px-2.5 py-1 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition flex items-center gap-1 shadow-xs"
-                                                title={t('splitPlanner.importCopyHint')}
-                                            >
-                                                <Download className="w-3.5 h-3.5" />
-                                                <span className="hidden sm:inline">{t('splitPlanner.importCopyBtn')}</span>
-                                            </button>
-                                        ) : (
-                                            <>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setIsMembersModalOpen(true)}
-                                                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1 border border-white/20"
-                                                    title={t('tripMembers.openBtnHint')}
-                                                >
-                                                    <Users className="w-3.5 h-3.5 text-indigo-300" />
-                                                    <span className="hidden sm:inline">{t('tripMembers.openBtn')}</span>
-                                                    {officialMembers.length > 0 && (
-                                                        <span className="text-[10px] px-1 rounded bg-white/20 text-white">
-                                                            {officialMembers.length}
-                                                        </span>
-                                                    )}
-                                                </button>
-                                                <button
-                                                    onClick={handleOpenEditTrip}
-                                                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1 border border-white/20"
-                                                    title={t('splitPlanner.editTripHint')}
-                                                >
-                                                    <Edit2 className="w-3.5 h-3.5" />
-                                                    <span className="hidden sm:inline">{t('splitPlanner.editTripBtn')}</span>
-                                                </button>
-                                                <button
-                                                    onClick={() => toggleArchiveTrip(activeTrip.id)}
-                                                    className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1 border border-white/20"
-                                                    title={isTripArchivedOrEnded(activeTrip) ? t('splitPlanner.unarchiveHint') : t('splitPlanner.archiveHint')}
-                                                >
-                                                    {isTripArchivedOrEnded(activeTrip) ? (
-                                                        <>
-                                                            <ArchiveRestore className="w-3.5 h-3.5 text-emerald-300" />
-                                                            <span className="hidden sm:inline">{t('splitPlanner.unarchiveBtn')}</span>
-                                                        </>
-                                                    ) : (
-                                                        <>
-                                                            <Archive className="w-3.5 h-3.5 text-amber-300" />
-                                                            <span className="hidden sm:inline">{t('splitPlanner.archiveBtn')}</span>
-                                                        </>
-                                                    )}
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setShowHealthCheck(true)}
-                                                    className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 text-emerald-200 hover:text-white text-[11px] font-bold transition border border-emerald-400/30 flex items-center gap-1"
-                                                    title={t('healthCheck.openBtnHint')}
-                                                >
-                                                    <ShieldCheck className="w-3.5 h-3.5" />
-                                                    <span className="hidden sm:inline">{t('healthCheck.openBtn')}</span>
-                                                </button>
-                                                <button
-                                                    onClick={handleDeleteCurrentTrip}
-                                                    className="p-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/40 text-rose-200 hover:text-white text-xs font-bold transition border border-rose-500/30"
-                                                    title={t('splitPlanner.deleteTripHint')}
-                                                >
-                                                    <Trash2 className="w-3.5 h-3.5" />
-                                                </button>
-                                            </>
-                                        )}
-                                        {(() => {
-                                            const st = getTripStatus(activeTrip);
-                                            if (st === 'ongoing') {
-                                                return (
-                                                    <span className="text-xs px-2.5 py-1 rounded-full bg-emerald-500/30 text-emerald-200 font-bold border border-emerald-400/40">
-                                                        {t('splitPlanner.statusOngoing')}
-                                                    </span>
-                                                );
-                                            }
-                                            if (st === 'completed') {
-                                                return (
-                                                    <span className="text-xs px-2.5 py-1 rounded-full bg-slate-700/80 text-slate-300 font-bold border border-slate-600">
-                                                        {t('splitPlanner.statusCompleted')}
-                                                    </span>
-                                                );
-                                            }
-                                            if (st === 'archived') {
-                                                return (
-                                                    <span className="text-xs px-2.5 py-1 rounded-full bg-amber-500/30 text-amber-200 font-bold border border-amber-400/40">
-                                                        {t('splitPlanner.statusArchived')}
-                                                    </span>
-                                                );
-                                            }
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1 flex items-center gap-2.5 flex-wrap">
+                                    <h2 className="text-lg sm:text-xl font-black tracking-tight text-white leading-snug">
+                                        {activeTrip.title}
+                                    </h2>
+                                    {(() => {
+                                        const st = getTripStatus(activeTrip);
+                                        if (st === 'ongoing') {
                                             return (
-                                                <span className="text-xs px-2.5 py-1 rounded-full bg-indigo-500/30 text-indigo-200 font-bold border border-indigo-400/30">
-                                                    {t('splitPlanner.statusPlanning')}
+                                                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-bold border border-emerald-400/40 shrink-0">
+                                                    {t('splitPlanner.statusOngoing')}
                                                 </span>
                                             );
-                                        })()}
-                                    </div>
-                                </div>
-                                {/* 手機精簡摘要副列（未展開時 1 行顯示日期＋倒數＋成員/分享快取鈕） */}
-                                <div className="sm:hidden flex items-center justify-between gap-2 mt-1.5 text-[11px] text-indigo-200">
-                                    <span className="truncate">
-                                        {formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang, true)}
-                                    </span>
-                                    <div className="flex items-center gap-1 shrink-0">
-                                        <ShareButton variant="header" />
-                                        {!isSharedView && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setIsMembersModalOpen(true)}
-                                                className="px-2 py-1 rounded-lg bg-white/10 text-white text-[11px] font-bold flex items-center gap-1 border border-white/20"
-                                            >
-                                                <Users className="w-3 h-3 text-indigo-300" />
-                                                <span>{officialMembers.length || 1}</span>
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                                <div className={`${isHeroExpanded ? 'flex' : 'hidden sm:flex'} flex-wrap items-center gap-3 text-xs text-indigo-200 font-medium mt-2`}>
-                                    <span className="flex items-center gap-1.5">
-                                        <Calendar className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
-                                        <span>{formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang)}</span>
-                                    </span>
-                                    {(() => {
-                                        const cd = getTripCountdown(activeTrip.startDate, activeTrip.endDate, lang);
-                                        if (!cd) return null;
-                                        return (
-                                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-indigo-100">
-                                                <span>{cd.durationLabel}</span>
-                                                <span className="opacity-50">·</span>
-                                                <span className={cd.status === 'ongoing' ? 'text-emerald-300' : 'text-amber-200'}>
-                                                    {cd.countdownLabel}
+                                        }
+                                        if (st === 'completed') {
+                                            return (
+                                                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-slate-700/80 text-slate-200 font-bold border border-slate-600 shrink-0">
+                                                    {t('splitPlanner.statusCompleted')}
                                                 </span>
+                                            );
+                                        }
+                                        if (st === 'archived') {
+                                            return (
+                                                <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-amber-500/25 text-amber-200 font-bold border border-amber-400/40 shrink-0">
+                                                    {t('splitPlanner.statusArchived')}
+                                                </span>
+                                            );
+                                        }
+                                        return (
+                                            <span className="text-[11px] px-2.5 py-0.5 rounded-full bg-indigo-500/25 text-indigo-200 font-bold border border-indigo-400/35 shrink-0">
+                                                {t('splitPlanner.statusPlanning')}
                                             </span>
                                         );
                                     })()}
-                                    <span className="flex items-center gap-1">
-                                        <Ticket className="w-3.5 h-3.5 text-emerald-300" />
-                                        {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
-                                    </span>
                                 </div>
-                                {/* 預算水位進度條（手機展開時或桌面顯示） */}
-                                {Number(activeTrip.budget) > 0 && (() => {
-                                    const budget = Number(activeTrip.budget);
-                                    const resTotal = (unifiedReservations || []).reduce((sum, r) => sum + (Number(r.priceTWD ?? r.baseAmount ?? 0) || 0), 0);
-                                    const expTotal = (expenses || []).reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount ?? 0) || 0), 0);
-                                    const spent = Math.round(resTotal + expTotal);
-                                    const pct = Math.min(100, Math.round((spent / budget) * 100));
-                                    const remaining = budget - spent;
-                                    const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <ShareButton variant="header" />
+                                    {isSharedView ? (
+                                        <button
+                                            onClick={importSharedTripToLocal}
+                                            className="px-2.5 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-600 text-white text-xs font-bold transition flex items-center gap-1 shadow-xs"
+                                            title={t('splitPlanner.importCopyHint')}
+                                        >
+                                            <Download className="w-3.5 h-3.5" />
+                                            <span>{t('splitPlanner.importCopyBtn')}</span>
+                                        </button>
+                                    ) : (
+                                        <>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsMembersModalOpen(true)}
+                                                className="px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold transition flex items-center gap-1.5 border border-white/20"
+                                                title={t('tripMembers.openBtnHint')}
+                                            >
+                                                <Users className="w-3.5 h-3.5 text-indigo-300" />
+                                                <span>{t('tripMembers.openBtn')}</span>
+                                                {officialMembers.length > 0 && (
+                                                    <span className="text-[10px] px-1.5 py-0.2 rounded-full bg-white/20 text-white tabular-nums">
+                                                        {officialMembers.length}
+                                                    </span>
+                                                )}
+                                            </button>
+                                            <div className="relative" ref={heroMenuRef}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setIsHeroMenuOpen((v) => !v)}
+                                                    aria-expanded={isHeroMenuOpen}
+                                                    aria-haspopup="menu"
+                                                    aria-label={t('splitPlanner.moreActions')}
+                                                    className="p-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white border border-white/20 transition"
+                                                    title={t('splitPlanner.moreActions')}
+                                                >
+                                                    <MoreHorizontal className="w-4 h-4" />
+                                                </button>
+                                                {isHeroMenuOpen && (
+                                                    <div
+                                                        role="menu"
+                                                        className="absolute right-0 mt-2 w-48 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-2xl p-1.5 z-50 text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95"
+                                                    >
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => { setShowCollabPanel((v) => !v); setIsHeroMenuOpen(false); }}
+                                                            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition"
+                                                        >
+                                                            <MessageSquare className={`w-3.5 h-3.5 ${showCollabPanel ? 'text-emerald-500' : 'text-indigo-500'}`} />
+                                                            <span>{t('splitPlanner.collabBtn')}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => { setShowHealthCheck(true); setIsHeroMenuOpen(false); }}
+                                                            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition"
+                                                        >
+                                                            <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+                                                            <span>{t('healthCheck.openBtn')}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => { handleOpenEditTrip(); setIsHeroMenuOpen(false); }}
+                                                            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition"
+                                                        >
+                                                            <Edit2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                                                            <span>{t('splitPlanner.editTripBtn')}</span>
+                                                        </button>
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => { toggleArchiveTrip(activeTrip.id); setIsHeroMenuOpen(false); }}
+                                                            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition"
+                                                        >
+                                                            {isTripArchivedOrEnded(activeTrip) ? (
+                                                                <>
+                                                                    <ArchiveRestore className="w-3.5 h-3.5 text-emerald-500" />
+                                                                    <span>{t('splitPlanner.unarchiveBtn')}</span>
+                                                                </>
+                                                            ) : (
+                                                                <>
+                                                                    <Archive className="w-3.5 h-3.5 text-amber-500" />
+                                                                    <span>{t('splitPlanner.archiveBtn')}</span>
+                                                                </>
+                                                            )}
+                                                        </button>
+                                                        <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+                                                        <button
+                                                            type="button"
+                                                            role="menuitem"
+                                                            onClick={() => { handleDeleteCurrentTrip(); setIsHeroMenuOpen(false); }}
+                                                            className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 flex items-center gap-2 text-left transition"
+                                                        >
+                                                            <Trash2 className="w-3.5 h-3.5" />
+                                                            <span>{t('splitPlanner.deleteTripHint')}</span>
+                                                        </button>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3 text-xs text-indigo-200 font-medium mt-2.5">
+                                <span className="flex items-center gap-1.5 tabular-nums">
+                                    <Calendar className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                                    <span>{formatDateRangeWithWeekday(activeTrip.startDate, activeTrip.endDate, lang)}</span>
+                                </span>
+                                {(() => {
+                                    const cd = getTripCountdown(activeTrip.startDate, activeTrip.endDate, lang);
+                                    if (!cd) return null;
                                     return (
-                                        <div className={`${isHeroExpanded ? 'block' : 'hidden sm:block'} mt-3 pt-2.5 border-t border-white/10`}>
-                                            <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1">
-                                                <span>
-                                                    {t('splitPlanner.budgetProgress', {
-                                                        spent: spent.toLocaleString(),
-                                                        budget: budget.toLocaleString(),
-                                                        currency: activeTrip.baseCurrency || 'TWD',
-                                                        pct,
-                                                    })}
-                                                </span>
-                                                <span className={remaining < 0 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
-                                                    {remaining < 0
-                                                        ? t('splitPlanner.budgetOver', { amount: Math.abs(remaining).toLocaleString() })
-                                                        : t('splitPlanner.budgetRemaining', { amount: remaining.toLocaleString() })}
-                                                </span>
-                                            </div>
-                                            <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
-                                                <div
-                                                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
-                                                    style={{ width: `${pct}%` }}
-                                                />
-                                            </div>
-                                        </div>
+                                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/10 border border-white/15 text-[11px] font-bold text-indigo-100 tabular-nums">
+                                            <span>{cd.durationLabel}</span>
+                                            <span className="opacity-50">·</span>
+                                            <span className={cd.status === 'ongoing' ? 'text-emerald-300' : 'text-amber-200'}>
+                                                {cd.countdownLabel}
+                                            </span>
+                                        </span>
                                     );
                                 })()}
+                                <span className="flex items-center gap-1 tabular-nums">
+                                    <Ticket className="w-3.5 h-3.5 text-emerald-300" />
+                                    {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
+                                </span>
                             </div>
+                            {/* 預算水位進度條（含手動記帳 tripExpenses） */}
+                            {Number(activeTrip.budget) > 0 && (() => {
+                                const budget = Number(activeTrip.budget);
+                                const resTotal = (unifiedReservations || []).reduce((sum, r) => sum + (Number(r.priceTWD ?? r.baseAmount ?? 0) || 0), 0);
+                                const expTotal = (tripExpenses || []).reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount ?? 0) || 0), 0);
+                                const spent = Math.round(resTotal + expTotal);
+                                const pct = Math.min(100, Math.round((spent / budget) * 100));
+                                const remaining = budget - spent;
+                                const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+                                return (
+                                    <div className="mt-3 pt-2.5 border-t border-white/10">
+                                        <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1 tabular-nums">
+                                            <span>
+                                                {t('splitPlanner.budgetProgress', {
+                                                    spent: spent.toLocaleString(),
+                                                    budget: budget.toLocaleString(),
+                                                    currency: activeTrip.baseCurrency || 'TWD',
+                                                    pct,
+                                                })}
+                                            </span>
+                                            <span className={remaining < 0 ? 'text-rose-300 font-bold' : 'text-emerald-300'}>
+                                                {remaining < 0
+                                                    ? t('splitPlanner.budgetOver', { amount: Math.abs(remaining).toLocaleString() })
+                                                    : t('splitPlanner.budgetRemaining', { amount: remaining.toLocaleString() })}
+                                            </span>
+                                        </div>
+                                        <div className="h-1.5 w-full rounded-full bg-white/15 overflow-hidden">
+                                            <div
+                                                className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                                                style={{ width: `${pct}%` }}
+                                            />
+                                        </div>
+                                    </div>
+                                );
+                            })()}
                         </div>
+                    </div>
 
                         {/* 非同步旅伴共筆面板（筆記 / 連結 / 投票 / What's Next） */}
                         {showCollabPanel && !isSharedView && (
@@ -1275,8 +1348,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                             <div
                                                 key={pl.id || idx}
                                                 onClick={() => setFocusedMapPlaceId(pl.id)}
-                                                className={`snap-center shrink-0 w-56 rounded-xl p-2.5 bg-white/95 backdrop-blur-md shadow-lg border cursor-pointer transition ${
-                                                    isFocused ? 'border-indigo-500 ring-2 ring-indigo-300' : 'border-slate-200'
+                                                className={`snap-center shrink-0 w-56 rounded-xl p-2.5 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md shadow-lg border cursor-pointer transition ${
+                                                    isFocused ? 'border-indigo-500 ring-2 ring-indigo-300' : 'border-slate-200 dark:border-slate-700'
                                                 }`}
                                             >
                                                 <div className="flex items-center justify-between gap-1.5">
@@ -1284,7 +1357,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                         <span className="w-5 h-5 rounded-full bg-indigo-600 text-white text-[10px] font-black flex items-center justify-center shrink-0">
                                                             {idx + 1}
                                                         </span>
-                                                        <span className="text-xs font-extrabold text-slate-800 truncate">{pl.name}</span>
+                                                        <span className="text-xs font-extrabold text-slate-800 dark:text-slate-100 truncate">{pl.name}</span>
                                                     </div>
                                                     <div className="flex items-center gap-1 shrink-0">
                                                         {!isSharedView && pl.id && (
@@ -1295,7 +1368,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                                     setMobilePlannerPane('planner');
                                                                     setExternalEditPlaceId(pl.id);
                                                                 }}
-                                                                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200"
+                                                                className="min-h-[34px] min-w-[34px] inline-flex items-center justify-center rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
                                                                 title={t('editPlace.title', '編輯')}
                                                             >
                                                                 <Edit2 className="w-3.5 h-3.5" />
@@ -1435,18 +1508,25 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
             {/* 編輯旅程 Modal */}
             {isEditTripModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
-                    <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-3">
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4" onClick={() => setIsEditTripModalOpen(false)}>
+                    <div
+                        {...editTripDialogProps}
+                        aria-label="編輯旅程資訊"
+                        onClick={(e) => e.stopPropagation()}
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150"
+                    >
+                        <div className="flex items-center justify-between mb-4 border-b border-gray-100 dark:border-slate-800 pb-3">
                             <h3 className="font-bold text-base flex items-center gap-2">
-                                <Edit2 className="w-4 h-4 text-indigo-600" />
+                                <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
                                 <span>編輯旅程資訊</span>
                             </h3>
                             <button 
+                                type="button"
+                                aria-label={t('common.close', '關閉')}
                                 onClick={() => setIsEditTripModalOpen(false)} 
-                                className="text-slate-400 hover:text-slate-600 text-lg leading-none"
+                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                             >
-                                &times;
+                                <X className="w-4 h-4" />
                             </button>
                         </div>
 

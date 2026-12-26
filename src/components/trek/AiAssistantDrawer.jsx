@@ -30,10 +30,10 @@ function renderInlineFormatting(line) {
     const parts = String(line || '').split(/(\*\*[^*]+\*\*|`[^`]+`)/g);
     return parts.map((part, idx) => {
         if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
-            return <strong key={idx} className="font-bold text-slate-900">{part.slice(2, -2)}</strong>;
+            return <strong key={idx} className="font-bold text-slate-900 dark:text-slate-100">{part.slice(2, -2)}</strong>;
         }
         if (part.startsWith('`') && part.endsWith('`') && part.length > 2) {
-            return <code key={idx} className="px-1 py-0.5 rounded bg-slate-200/70 font-mono text-[11px]">{part.slice(1, -1)}</code>;
+            return <code key={idx} className="px-1 py-0.5 rounded bg-slate-200/70 dark:bg-slate-700 font-mono text-[11px]">{part.slice(1, -1)}</code>;
         }
         return <React.Fragment key={idx}>{part}</React.Fragment>;
     });
@@ -390,15 +390,15 @@ export default function AiAssistantDrawer() {
                         </div>
 
                         {/* Engine Selector */}
-                        <div className="px-3.5 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2 text-[11px]">
+                        <div className="px-3.5 py-2 bg-slate-50 dark:bg-slate-800/80 border-b border-slate-200 dark:border-slate-700 flex flex-wrap items-center gap-2 text-[11px]">
                             <select
                                 value={provider}
                                 onChange={(e) => setProvider(e.target.value)}
-                                className="px-2 py-1 rounded-lg border border-slate-300 bg-white font-bold text-slate-700"
+                                className="px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 font-bold text-slate-700 dark:text-slate-200"
                             >
                                 <option value="workers-ai">{t('ai.providerWorkersAi')}</option>
-                                <option value="gemini">🔑 BYOK Gemini 3 Flash</option>
-                                <option value="openai">🔑 BYOK OpenAI GPT-5.4 mini</option>
+                                <option value="gemini">🔑 Gemini 3 Flash</option>
+                                <option value="openai">🔑 OpenAI GPT-5.4 mini</option>
                             </select>
                             {provider !== 'workers-ai' && (
                                 <input
@@ -406,11 +406,11 @@ export default function AiAssistantDrawer() {
                                     value={byokKey}
                                     onChange={(e) => handleSaveByokKey(e.target.value)}
                                     placeholder={t('ai.byokPlaceholder')}
-                                    className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-300 bg-white text-[11px]"
+                                    className="flex-1 min-w-[140px] px-2 py-1 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 text-[11px]"
                                 />
                             )}
                             {provider === 'workers-ai' && aiSearchBound && (
-                                <label className="w-full flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 cursor-pointer pt-0.5">
+                                <label className="w-full flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 cursor-pointer pt-0.5">
                                     <input
                                         type="checkbox"
                                         checked={includeDocs}
@@ -424,9 +424,9 @@ export default function AiAssistantDrawer() {
 
                         {/* Privacy Consent Banner */}
                         {!privacyAccepted && (
-                            <div className="mx-3.5 mt-3 p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-2">
+                            <div className="mx-3.5 mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-900 dark:text-amber-100 space-y-2">
                                 <div className="flex items-start gap-2">
-                                    <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                                    <ShieldAlert className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
                                     <p className="leading-relaxed">
                                         {t('ai.privacyBody')}
                                     </p>
@@ -449,7 +449,7 @@ export default function AiAssistantDrawer() {
                                         className={`max-w-[88%] px-3 py-2 rounded-2xl text-xs leading-relaxed ${
                                             m.role === 'user'
                                                 ? 'bg-indigo-600 text-white rounded-br-sm whitespace-pre-wrap'
-                                                : 'bg-slate-100 text-slate-800 rounded-bl-sm'
+                                                : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-bl-sm'
                                         }`}
                                     >
                                         {m.id === 'welcome'
@@ -499,7 +499,7 @@ export default function AiAssistantDrawer() {
                                             {m.proposals.map((prop) => {
                                                 const st = proposalStates[prop.id];
                                                 return (
-                                                    <div key={prop.id} className="p-2.5 rounded-xl border border-indigo-200 bg-indigo-50/70 text-xs space-y-2">
+                                                    <div key={prop.id} className="p-2.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/50 text-xs space-y-2">
                                                         <div className="flex items-center justify-between gap-2">
                                                             <div className="flex items-center gap-1.5 flex-wrap">
                                                                 <span className="px-1.5 py-0.5 rounded bg-indigo-600 text-white text-[10px] font-bold">
@@ -526,7 +526,7 @@ export default function AiAssistantDrawer() {
                                                                 <span className="text-[10px] font-bold text-amber-700">{t('ai.statusUndone')}</span>
                                                             )}
                                                         </div>
-                                                        <div className="font-bold text-slate-800">{prop.summary}</div>
+                                                        <div className="font-bold text-slate-800 dark:text-slate-100">{prop.summary}</div>
                                                         <div className="flex items-center gap-1.5">
                                                             {!st && (
                                                                 <>
@@ -584,15 +584,36 @@ export default function AiAssistantDrawer() {
                             )}
                         </div>
 
+                        {/* Quick Prompt Starter Chips */}
+                        {messages.length <= 1 && privacyAccepted && !isSending && (
+                            <div className="px-3.5 pb-2 flex flex-wrap gap-1.5 bg-white dark:bg-slate-900">
+                                {[
+                                    t('ai.promptOptimize', '✨ 優化今日動線與節奏'),
+                                    t('ai.promptRainy', '☔ 推薦雨天備案行程'),
+                                    t('ai.promptDinner', '🍜 推薦飯店周邊晚餐'),
+                                    t('ai.promptAudit', '💰 健檢預算與遺漏預訂'),
+                                ].map((prompt) => (
+                                    <button
+                                        key={prompt}
+                                        type="button"
+                                        onClick={() => setInput(prompt.replace(/^[^\p{L}\p{N}]+/u, '').trim())}
+                                        className="px-2.5 py-1 rounded-full bg-slate-100 dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-indigo-900/50 border border-slate-200 dark:border-slate-700 text-[11px] font-semibold text-slate-700 dark:text-slate-200 transition"
+                                    >
+                                        {prompt}
+                                    </button>
+                                ))}
+                            </div>
+                        )}
+
                         {/* Input */}
-                        <form onSubmit={handleSend} className="p-3 border-t border-slate-200 bg-white flex items-center gap-2">
+                        <form onSubmit={handleSend} className="p-3 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center gap-2">
                             <input
                                 type="text"
                                 value={input}
                                 onChange={(e) => setInput(e.target.value)}
                                 placeholder={t('ai.inputPlaceholder')}
                                 disabled={isSending || !privacyAccepted}
-                                className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100"
+                                className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:bg-slate-100 dark:disabled:bg-slate-800/50"
                             />
                             <button
                                 type="submit"

@@ -2,6 +2,21 @@
 // 或入口腳本未能成功掛載 React，自動解除舊 Service Worker、清除非票券快取並重載，絕不卡死全白。
 // 抽離至獨立外部腳本以配合嚴格 Content-Security-Policy（無須 script-src 'unsafe-inline'）。
 (function () {
+  // Pre-paint Dark Mode init (CSP-safe, prevents white flash / FOUC)
+  try {
+    var rawPrefs = localStorage.getItem('ltp_appearance_prefs');
+    var parsed = rawPrefs ? JSON.parse(rawPrefs) : null;
+    var mode = (parsed && parsed.mode) || 'light';
+    var isDark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+    if (isDark) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      document.documentElement.classList.add('dark');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'light');
+      document.documentElement.classList.remove('dark');
+    }
+  } catch { /* ignore */ }
+
   var GUARD_KEY = 'ltp_boot_recover_ts';
   var COOLDOWN_MS = 15000;
   var PRESERVED = { 'ltp-offline-pack-v1': true, 'ltp-map-tiles-cache': true };
@@ -152,11 +167,11 @@
     }
   }, true);
 
-  // 若 8 秒後 React 仍未掛載完成且 #root 為空，顯示復原按鈕避免永久白畫面
+  // 若 8 秒後 React 仍未掛載完成且 #root 為空或仍停留在啟動骨架，顯示復原按鈕避免永久卡死
   window.setTimeout(function () {
     if (window.__LTP_APP_MOUNTED__) return;
     var root = document.getElementById('root');
-    if (root && root.childElementCount === 0) {
+    if (root && (root.childElementCount === 0 || document.getElementById('ltp-boot-shell'))) {
       clearStaleAndReload(false);
     }
   }, 8000);

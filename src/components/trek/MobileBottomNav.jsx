@@ -227,6 +227,7 @@ export default function MobileBottomNav() {
                                 key={it.key}
                                 type="button"
                                 onClick={it.onClick}
+                                aria-current={it.isActive ? 'page' : undefined}
                                 className={`min-h-[48px] flex flex-col items-center justify-center gap-0.5 text-[10px] font-bold transition ${
                                     it.isActive ? 'text-indigo-600 dark:text-indigo-400' : 'text-slate-500 dark:text-slate-400 active:text-slate-800 dark:active:text-slate-200'
                                 }`}

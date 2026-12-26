@@ -21,7 +21,8 @@ const PASS_PRESETS = [
 
 export default function TransitPassCalculator({ activeTrip, updateTrip }) {
     const { t } = useI18n();
-    const [isExpanded, setIsExpanded] = useState(true);
+    const initialPasses = Array.isArray(activeTrip?.transitPasses) ? activeTrip.transitPasses : [];
+    const [isExpanded, setIsExpanded] = useState(initialPasses.length > 0);
     const [showNewForm, setShowNewForm] = useState(false);
     const [draftName, setDraftName] = useState('');
     const [draftPrice, setDraftPrice] = useState('');

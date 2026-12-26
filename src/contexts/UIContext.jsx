@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useRef, useCallback, useMemo } from 'react';
 import { validateConfig } from '../constants/config';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { useLocalStorage } from '../hooks/useLocalStorage';
@@ -82,22 +82,22 @@ export function UIProvider({ children }) {
         setConfigWarnings(warnings);
     }, []);
 
-    const handleSelectTripForMap = (tripId) => {
+    const handleSelectTripForMap = useCallback((tripId) => {
         setSelectedHotelIdForMap(null);
         setSelectedTripIdForMap(tripId);
         setActiveTab('map');
-    };
+    }, [setActiveTab]);
     
-    const handleSelectHotelForMap = (hotelId, tripId) => {
+    const handleSelectHotelForMap = useCallback((hotelId, tripId) => {
         setSelectedHotelIdForMap(hotelId);
         handleSelectTripForMap(tripId);
-    };
+    }, [handleSelectTripForMap]);
 
-    const handleClearSelectedTripForMap = () => {
+    const handleClearSelectedTripForMap = useCallback(() => {
         setSelectedTripIdForMap(null);
-    };
+    }, []);
 
-    const value = {
+    const value = useMemo(() => ({
         activeTab, setActiveTab,
         workspaceTabs, setWorkspaceTabs,
         searchTerm, setSearchTerm,
@@ -111,7 +111,20 @@ export function UIProvider({ children }) {
         selectedTripIdForMap, setSelectedTripIdForMap,
         handleSelectTripForMap, handleSelectHotelForMap, handleClearSelectedTripForMap,
         fileInputRef
-    };
+    }), [
+        activeTab, setActiveTab,
+        workspaceTabs, setWorkspaceTabs,
+        searchTerm,
+        filterStatus, setFilterStatus,
+        ticketScope, setTicketScope,
+        activeMemberFilter,
+        mobilePlannerPane,
+        isCompanionMode,
+        configWarnings,
+        selectedHotelIdForMap,
+        selectedTripIdForMap,
+        handleSelectTripForMap, handleSelectHotelForMap, handleClearSelectedTripForMap,
+    ]);
 
     return <UIContext.Provider value={value}>{children}</UIContext.Provider>;
 }

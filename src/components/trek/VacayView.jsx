@@ -495,9 +495,9 @@ export default function VacayView() {
                                         } else if (lvInfo?.type === 'half') {
                                             style = 'bg-amber-500 text-white font-extrabold shadow-xs hover:bg-amber-600';
                                         } else if (holidayName) {
-                                            style = 'bg-rose-50 text-rose-600 font-bold hover:bg-rose-100';
+                                            style = 'bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-300 font-bold hover:bg-rose-100 dark:hover:bg-rose-900/60';
                                         } else if (cell.isWeekend) {
-                                            style = 'bg-slate-100/80 text-slate-400 hover:bg-slate-200/70';
+                                            style = 'bg-slate-100/80 dark:bg-slate-800/80 text-slate-400 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-700';
                                         }
                                         return (
                                             <button

@@ -1,4 +1,4 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { useGoogleAuth } from '../hooks/useGoogleAuth';
 import { useGoogleSync } from '../hooks/useGoogleSync';
 import { useActivityDataContext, useHotelDataContext, useTicketDataContext, useOverrideDataContext } from './DataContext';
@@ -36,10 +36,13 @@ export function SyncProvider({ children }) {
         setTripOverrides,
     });
 
-    const value = {
+    const value = useMemo(() => ({
         accessToken, accessTokenState, login, logout, isTokenExpired, trySilentRefresh,
         isSyncing, syncHistory, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar, handleSyncToTasks
-    };
+    }), [
+        accessToken, accessTokenState, login, logout, isTokenExpired, trySilentRefresh,
+        isSyncing, syncHistory, handleSyncToDrive, handleLoadFromDrive, handleSyncToCalendar, handleSyncToTasks,
+    ]);
 
     return <SyncContext.Provider value={value}>{children}</SyncContext.Provider>;
 }

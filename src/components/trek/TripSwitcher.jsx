@@ -274,6 +274,15 @@ export default function TripSwitcher() {
         return () => document.removeEventListener('mousedown', onClickOutside);
     }, [isDropdownOpen]);
 
+    useEffect(() => {
+        const onOpenCreate = () => {
+            setIsDropdownOpen(false);
+            setIsCreateModalOpen(true);
+        };
+        window.addEventListener('treklite:open-create-trip', onOpenCreate);
+        return () => window.removeEventListener('treklite:open-create-trip', onOpenCreate);
+    }, []);
+
     const { activeTrips, archivedTrips } = useMemo(() => {
         const active = [];
         const archived = [];

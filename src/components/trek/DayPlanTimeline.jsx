@@ -1514,7 +1514,7 @@ export default function DayPlanTimeline({
                 <div className={`hidden sm:flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
                     tripIsOngoing
                         ? 'bg-gradient-to-r from-indigo-600 to-violet-600 text-white border-indigo-500 shadow-sm'
-                        : 'bg-indigo-50/70 dark:bg-indigo-950/30 text-indigo-900 dark:text-indigo-200 border-indigo-200/70 dark:border-indigo-800/60'
+                        : 'bg-indigo-50/90 dark:bg-indigo-950/50 text-indigo-900 dark:text-indigo-200 border-indigo-200/80 dark:border-indigo-800/70'
                 }`}>
                     <div className="text-xs font-bold truncate">
                         {tripIsOngoing ? `🧭 ${t('companion.ongoingBanner')}` : `🧭 ${t('companion.previewBanner')}`}
@@ -1665,16 +1665,26 @@ export default function DayPlanTimeline({
                         <p className="text-xs text-slate-400 mt-1">{t('timeline.emptySubtitle')}</p>
                         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
                             {!isSharedView && (
-                                <button
-                                    type="button"
-                                    onClick={() => {
-                                        setAddPlaceTargetDayIndex(selectedDayIndex);
-                                        setIsAddModalOpen(true);
-                                    }}
-                                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-indigo-600 text-white text-xs font-bold shadow-sm transition cursor-pointer"
-                                >
-                                    <span>＋ {t('timeline.addPlaceBtn', '加入景點')}</span>
-                                </button>
+                                <>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            setAddPlaceTargetDayIndex(selectedDayIndex);
+                                            setIsAddModalOpen(true);
+                                        }}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-indigo-600 dark:hover:bg-indigo-500 text-white text-xs font-bold shadow-sm transition cursor-pointer"
+                                    >
+                                        <span>＋ {t('timeline.addPlaceBtn', '加入景點')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => window.dispatchEvent(new CustomEvent('treklite:open-ai-assistant'))}
+                                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-xs font-bold transition cursor-pointer"
+                                    >
+                                        <Sparkles className="w-3.5 h-3.5" />
+                                        <span>{t('timeline.askAiDraft', '請 AI 規劃今日行程')}</span>
+                                    </button>
+                                </>
                             )}
                             {unmergedDayActivities.length > 0 && (
                                 <button

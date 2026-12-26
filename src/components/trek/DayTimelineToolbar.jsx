@@ -4,7 +4,7 @@
  * 手機端 (< sm) 收斂為 1 排高頻 3 鈕 ＋ 排程工具 Bottom Sheet，釋放首屏空間給景點列表
  */
 
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import {
     Undo2,
     Redo2,
@@ -52,10 +52,23 @@ export default function DayTimelineToolbar({
 }) {
     const { t } = useI18n();
     const [mobileToolsOpen, setMobileToolsOpen] = useState(false);
+    const [desktopMoreOpen, setDesktopMoreOpen] = useState(false);
+    const desktopMoreRef = useRef(null);
     const { dialogProps: toolsDialogProps } = useAccessibleDialog({
         isOpen: mobileToolsOpen,
         onClose: () => setMobileToolsOpen(false),
     });
+
+    useEffect(() => {
+        if (!desktopMoreOpen) return undefined;
+        const onDocClick = (e) => {
+            if (desktopMoreRef.current && !desktopMoreRef.current.contains(e.target)) {
+                setDesktopMoreOpen(false);
+            }
+        };
+        document.addEventListener('mousedown', onDocClick);
+        return () => document.removeEventListener('mousedown', onDocClick);
+    }, [desktopMoreOpen]);
 
     return (
         <>
@@ -206,33 +219,15 @@ export default function DayTimelineToolbar({
                 </div>
             )}
 
-            {/* 桌面版：維持既有雙區完整工具列 */}
-            <div className="hidden sm:flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0 sm:flex-wrap max-w-full [&>*]:shrink-0">
+            {/* 桌面版：精簡單排商業工具列（核心 3 鈕 + 更多工具選單 + 主要 CTA） */}
+            <div className="hidden sm:flex items-center justify-between gap-2 flex-wrap">
+                <div className="flex items-center gap-1.5 flex-wrap">
                     <button
                         type="button"
-                        onClick={onUndo}
-                        disabled={!undoState.canUndo}
-                        className="px-2 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed"
-                        title={undoState.undoLabel ? `${t('undo.undo', '復原')}: ${undoState.undoLabel} (Ctrl+Z)` : `${t('undo.undo', '復原')} (Ctrl+Z)`}
-                    >
-                        <Undo2 className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                        type="button"
-                        onClick={onRedo}
-                        disabled={!undoState.canRedo}
-                        className="px-2 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:bg-slate-100 disabled:text-slate-400 disabled:border-slate-200 dark:disabled:bg-slate-800/50 dark:disabled:text-slate-500 dark:disabled:border-slate-700 disabled:cursor-not-allowed"
-                        title={undoState.redoLabel ? `${t('undo.redo', '重做')}: ${undoState.redoLabel} (Ctrl+Shift+Z)` : `${t('undo.redo', '重做')} (Ctrl+Shift+Z)`}
-                    >
-                        <Redo2 className="w-3.5 h-3.5" />
-                    </button>
-
-                    <button
                         onClick={onOptimizeTSP}
                         disabled={isOptimizing || activeDayPlaces.length < 3}
                         className="px-3 py-1.5 bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1.5 disabled:opacity-50"
-                        title="透過 2-opt 演算法重排未鎖定之景點，最小化繞路距離"
+                        title={t('timeline.optimizeTspHint', '自動重排未鎖定的景點順序，減少繞路與通勤時間')}
                     >
                         <Sparkles className="w-3.5 h-3.5 text-amber-300" />
                         <span>{t('timeline.optimizeTsp')}</span>
@@ -240,98 +235,145 @@ export default function DayTimelineToolbar({
 
                     <button
                         type="button"
-                        onClick={onSortByTime}
-                        disabled={activeDayPlaces.length < 2}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 border disabled:opacity-50 ${
-                            hasDayTimeInversion
-                                ? 'bg-rose-50 hover:bg-rose-100 border-rose-300 text-rose-700 shadow-xs animate-pulse'
-                                : 'bg-white hover:bg-slate-50 border-gray-200 text-slate-700'
-                        }`}
-                        title={t('timeline.sortByTimeHint')}
-                    >
-                        <Clock className={`w-3.5 h-3.5 ${hasDayTimeInversion ? 'text-rose-600' : 'text-indigo-600'}`} />
-                        <span>{t('timeline.sortByTime')}</span>
-                    </button>
-
-                    <button
-                        type="button"
-                        onClick={onRecalculateTimeline}
-                        disabled={activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                        title={t('timeline.cascadeHint', '依各站停留時間與站間交通骨牌式重算未鎖定景點時間（鎖定站不動，支援 Ctrl+Z 復原）')}
-                    >
-                        <Timer className="w-3.5 h-3.5 text-amber-600" />
-                        <span>{t('timeline.cascadeBtn', '依停留重算')}</span>
-                    </button>
-
-                    <button
-                        onClick={() => onCalculateOSRM()}
-                        disabled={activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-slate-50 border border-gray-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                    >
-                        <Navigation className="w-3.5 h-3.5 text-indigo-600" />
-                        <span>{t('timeline.drawRoute')}</span>
-                    </button>
-
-                    <button
-                        type="button"
                         onClick={onQueryTransit}
                         disabled={isQueryingTransit || activeDayPlaces.length < 2}
-                        className="px-2.5 py-1.5 bg-white hover:bg-sky-50 border border-sky-200 text-sky-700 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                        title="透過免費 Transitous 查詢首站至末站大眾運輸轉乘"
+                        className="px-2.5 py-1.5 bg-sky-50 dark:bg-sky-950/50 hover:bg-sky-100 dark:hover:bg-sky-900/60 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-200 rounded-lg text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
+                        title={t('transit.queryHint', '查詢首站至末站的大眾運輸轉乘方案')}
                     >
                         {isQueryingTransit ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Train className="w-3.5 h-3.5" />}
                         <span>{t('transit.title', '大眾運輸')}</span>
                     </button>
 
-                    <button
-                        type="button"
-                        onClick={onToggleRoadTrip}
-                        className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1 border ${
-                            roadTripEnabled
-                                ? 'bg-amber-600 text-white border-amber-600'
-                                : 'bg-white hover:bg-amber-50 border-gray-200 text-slate-600'
-                        }`}
-                        title="選用開關：計算自駕行車時段與抵達時間"
-                    >
-                        <Car className="w-3.5 h-3.5" />
-                        <span>{t('roadtrip.title', '公路旅行')}</span>
-                    </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
                     {activeDayPlaces.length > 0 && (
-                        <>
-                            <a
-                                href={dayNavLinks.googleMapsUrl || getGoogleMapsRouteUrl(activeDayPlaces)}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-700 rounded-lg text-xs font-bold transition flex items-center gap-1"
-                            >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                <span>Google Maps</span>
-                            </a>
-                            {dayNavLinks.coMapsUrl && (
-                                <a
-                                    href={dayNavLinks.coMapsUrl}
-                                    className="px-2.5 py-1.5 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-700 rounded-lg text-xs font-bold transition flex items-center gap-1"
-                                    title="在 CoMaps 開啟當日路線"
-                                >
-                                    <Compass className="w-3.5 h-3.5" />
-                                    <span>CoMaps</span>
-                                </a>
-                            )}
-                        </>
+                        <a
+                            href={dayNavLinks.googleMapsUrl || getGoogleMapsRouteUrl(activeDayPlaces)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="px-2.5 py-1.5 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-200 rounded-lg text-xs font-bold transition flex items-center gap-1"
+                        >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                            <span>Google Maps</span>
+                        </a>
                     )}
 
-                    <button
-                        onClick={onOpenAddPlace}
-                        className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1"
-                    >
-                        <Plus className="w-3.5 h-3.5" />
-                        <span>{t('timeline.addPlace')}</span>
-                    </button>
+                    <div className="relative" ref={desktopMoreRef}>
+                        <button
+                            type="button"
+                            onClick={() => setDesktopMoreOpen((v) => !v)}
+                            aria-expanded={desktopMoreOpen}
+                            aria-haspopup="menu"
+                            className={`px-2.5 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 border ${
+                                hasDayTimeInversion
+                                    ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-200'
+                                    : roadTripEnabled
+                                        ? 'bg-amber-600 text-white border-amber-600'
+                                        : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-200'
+                            }`}
+                        >
+                            <SlidersHorizontal className="w-3.5 h-3.5" />
+                            <span>{t('common.tools', '工具')}</span>
+                            {hasDayTimeInversion && <span className="w-2 h-2 rounded-full bg-rose-500 animate-pulse" />}
+                        </button>
+
+                        {desktopMoreOpen && (
+                            <div
+                                role="menu"
+                                className="absolute left-0 mt-1.5 w-52 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xl p-1.5 z-40 space-y-0.5 animate-in fade-in zoom-in-95"
+                            >
+                                <div className="grid grid-cols-2 gap-1 pb-1 mb-1 border-b border-slate-100 dark:border-slate-800">
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => { onUndo(); setDesktopMoreOpen(false); }}
+                                        disabled={!undoState.canUndo}
+                                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 disabled:opacity-40"
+                                        title={undoState.undoLabel ? `${t('undo.undo', '復原')}: ${undoState.undoLabel} (Ctrl+Z)` : 'Ctrl+Z'}
+                                    >
+                                        <Undo2 className="w-3.5 h-3.5" />
+                                        <span>{t('undo.undo', '復原')}</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        role="menuitem"
+                                        onClick={() => { onRedo(); setDesktopMoreOpen(false); }}
+                                        disabled={!undoState.canRedo}
+                                        className="px-2 py-1.5 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center justify-center gap-1 disabled:opacity-40"
+                                        title={undoState.redoLabel ? `${t('undo.redo', '重做')}: ${undoState.redoLabel} (Ctrl+Shift+Z)` : 'Ctrl+Shift+Z'}
+                                    >
+                                        <Redo2 className="w-3.5 h-3.5" />
+                                        <span>{t('undo.redo', '重做')}</span>
+                                    </button>
+                                </div>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => { onSortByTime(); setDesktopMoreOpen(false); }}
+                                    disabled={activeDayPlaces.length < 2}
+                                    className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 text-left transition disabled:opacity-40 ${
+                                        hasDayTimeInversion
+                                            ? 'bg-rose-50 dark:bg-rose-950/50 text-rose-700 dark:text-rose-200'
+                                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <Clock className={`w-3.5 h-3.5 ${hasDayTimeInversion ? 'text-rose-500' : 'text-indigo-500'}`} />
+                                    <span>{t('timeline.sortByTime')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => { onRecalculateTimeline(); setDesktopMoreOpen(false); }}
+                                    disabled={activeDayPlaces.length < 2}
+                                    className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition disabled:opacity-40"
+                                >
+                                    <Timer className="w-3.5 h-3.5 text-amber-500" />
+                                    <span>{t('timeline.cascadeBtn', '依停留重算')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => { onCalculateOSRM(); setDesktopMoreOpen(false); }}
+                                    disabled={activeDayPlaces.length < 2}
+                                    className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 text-left transition disabled:opacity-40"
+                                >
+                                    <Navigation className="w-3.5 h-3.5 text-indigo-500" />
+                                    <span>{t('timeline.drawRoute')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    role="menuitem"
+                                    onClick={() => { onToggleRoadTrip(); setDesktopMoreOpen(false); }}
+                                    className={`w-full px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center gap-2 text-left transition ${
+                                        roadTripEnabled
+                                            ? 'bg-amber-100 dark:bg-amber-900/50 text-amber-900 dark:text-amber-200'
+                                            : 'text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                    }`}
+                                >
+                                    <Car className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                                    <span>{t('roadtrip.title', '公路旅行')}</span>
+                                </button>
+                                {dayNavLinks.coMapsUrl && (
+                                    <a
+                                        href={dayNavLinks.coMapsUrl}
+                                        onClick={() => setDesktopMoreOpen(false)}
+                                        className="w-full px-2.5 py-2 rounded-lg text-xs font-semibold text-teal-700 dark:text-teal-300 hover:bg-teal-50 dark:hover:bg-teal-950/40 flex items-center gap-2 transition"
+                                    >
+                                        <Compass className="w-3.5 h-3.5" />
+                                        <span>CoMaps</span>
+                                    </a>
+                                )}
+                            </div>
+                        )}
+                    </div>
                 </div>
+
+                <button
+                    type="button"
+                    onClick={onOpenAddPlace}
+                    className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 shrink-0"
+                >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t('timeline.addPlace')}</span>
+                </button>
             </div>
 
             {roadTripEnabled && (

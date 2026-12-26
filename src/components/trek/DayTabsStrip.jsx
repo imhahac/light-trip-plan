@@ -24,7 +24,7 @@ export default function DayTabsStrip({
     tripIsOngoing = false,
 }) {
     return (
-        <div className="sticky top-[52px] md:static z-30 -mx-2 px-2 py-1.5 md:mx-0 md:px-0 md:py-0 bg-white/95 dark:bg-slate-900/95 md:bg-transparent backdrop-blur-md border-b border-slate-100 dark:border-slate-800 md:border-0 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
+        <div className="sticky top-[53px] md:static z-30 -mx-2 px-2 py-1.5 md:mx-0 md:px-0 md:py-0 bg-white/95 dark:bg-slate-900/95 md:bg-transparent backdrop-blur-md border-b border-slate-100 dark:border-slate-800 md:border-0 flex items-center gap-1.5 overflow-x-auto scrollbar-none">
             {onOpenCompanion && companionBtnLabel && (
                 <button
                     type="button"
@@ -72,7 +72,7 @@ export default function DayTabsStrip({
                             </span>
                         )}
                         {count > 0 && (
-                            <span className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full font-mono ${
+                            <span className={`ml-0.5 text-[10px] px-1.5 py-0.2 rounded-full tabular-nums font-semibold ${
                                 isSelected
                                     ? 'bg-white/20 text-white'
                                     : 'bg-slate-100 dark:bg-slate-700 text-slate-500 dark:text-slate-300'

@@ -22,6 +22,7 @@ import { atlasBucketRepo, reservationRepo } from '../../services/db';
 import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
 import { searchPlaces } from '../../services/places/placeSearchService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
+import { useTheme } from '../../contexts/ThemeContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useTicketDataContext, useHotelDataContext } from '../../contexts/DataContext';
 import { useI18n } from '../../i18n';
@@ -83,9 +84,35 @@ const ATLAS_LIGHT_MAP_STYLE = {
     ],
 };
 
+const ATLAS_DARK_MAP_STYLE = {
+    version: 8,
+    sources: {
+        'esri-dark-base': {
+            type: 'raster',
+            tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
+            attribution: 'Tiles &copy; Esri',
+        },
+        'esri-dark-ref': {
+            type: 'raster',
+            tiles: [
+                'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+            ],
+            tileSize: 256,
+        },
+    },
+    layers: [
+        { id: 'esri-dark-base-layer', type: 'raster', source: 'esri-dark-base', minzoom: 0, maxzoom: 16 },
+        { id: 'esri-dark-ref-layer', type: 'raster', source: 'esri-dark-ref', minzoom: 0, maxzoom: 16 },
+    ],
+};
+
 const MARKER_PALETTE = ['#f97316', '#ef4444', '#38bdf8', '#a855f7', '#10b981', '#6366f1', '#ec4899'];
 
 export default function AtlasView() {
+    const { resolvedTheme } = useTheme();
     const { trips = [] } = useTrek();
     const { tickets = [] } = useTicketDataContext();
     const { rawHotels = [] } = useHotelDataContext();
@@ -124,7 +151,7 @@ export default function AtlasView() {
         try {
             map = new maplibregl.Map({
                 container: mapContainerRef.current,
-                style: ATLAS_LIGHT_MAP_STYLE,
+                style: resolvedTheme === 'dark' ? ATLAS_DARK_MAP_STYLE : ATLAS_LIGHT_MAP_STYLE,
                 center: [105, 28],
                 zoom: 2.1,
                 attributionControl: false,

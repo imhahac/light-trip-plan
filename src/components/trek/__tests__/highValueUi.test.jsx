@@ -5,6 +5,7 @@ import { I18nProvider } from '../../../i18n';
 import LiveTripCompanionView from '../companion/LiveTripCompanionView';
 import PlaceTicketDrawer from '../timeline/PlaceTicketDrawer';
 import { TaxiCardModal } from '../TaxiCardModal';
+import { STARTER_TEMPLATES } from '../../../services/trips/starterTemplatesService';
 
 vi.mock('../../../services/db', () => ({
     expenseRepo: { save: vi.fn().mockResolvedValue(true) },
@@ -201,5 +202,19 @@ describe('Real UI Tests for High-Value Features (Phase A & B)', () => {
         fireEvent.click(screen.getByLabelText('加入常用收藏'));
         fireEvent.click(screen.getByText('常用'));
         expect(screen.getByText(/Table for 2, please/)).toBeTruthy();
+    });
+
+    it('STARTER_TEMPLATES includes 4 diverse commercial templates with coordinates and accent gradients', () => {
+        expect(STARTER_TEMPLATES.length).toBeGreaterThanOrEqual(4);
+        const ids = STARTER_TEMPLATES.map((t) => t.id);
+        expect(ids).toContain('tokyo-classic-5d');
+        expect(ids).toContain('seoul-4d');
+        for (const tpl of STARTER_TEMPLATES) {
+            expect(tpl.accentGradient).toBeTruthy();
+            expect(tpl.days.length).toBeGreaterThanOrEqual(2);
+            expect(tpl.days[0].places.length).toBeGreaterThanOrEqual(1);
+            expect(Number.isFinite(tpl.days[0].places[0].lat)).toBe(true);
+            expect(Number.isFinite(tpl.days[0].places[0].lng)).toBe(true);
+        }
     });
 });

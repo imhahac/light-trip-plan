@@ -16,7 +16,7 @@ import { searchNearbyPlaces } from '../../services/map/exploreNearbyService';
 import { collectionRepo } from '../../services/db';
 import { buildGradedTrackGeoJson } from '../../services/import/geoImportService';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
-import { classifyMapPlaces, applyOverlapMicroOffsets } from '../../utils/mapMarkerLayout';
+import { classifyMapPlaces, applyOverlapMicroOffsets, groupPlacesByScreenProximity, clusterGeographicZones } from '../../utils/mapMarkerLayout';
 import { isValidCoordPair } from '../../utils/geoUtils';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
@@ -166,6 +166,8 @@ export default function MapLibreView({
     const [useCluster, setUseCluster] = useState(false);
     const [showPhotoMarkers, setShowPhotoMarkers] = useState(false);
     const [showMissingCoords, setShowMissingCoords] = useState(false);
+    const [zoomBucket, setZoomBucket] = useState(0);
+    const [activeZoneId, setActiveZoneId] = useState('all');
     const lastFitKeyRef = useRef('');
     const pendingFitRef = useRef(false);
     const lastBoundsRef = useRef(null);
@@ -176,6 +178,17 @@ export default function MapLibreView({
         () => classifyMapPlaces(places),
         [places]
     );
+    const geoZones = React.useMemo(
+        () => (maxSpanKm > 30 ? clusterGeographicZones(classifiedValidPlaces, 25) : []),
+        [classifiedValidPlaces, maxSpanKm]
+    );
+    const placesKey = React.useMemo(
+        () => classifiedValidPlaces.map((p) => `${p.id}:${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join('|'),
+        [classifiedValidPlaces]
+    );
+    useEffect(() => {
+        setActiveZoneId('all');
+    }, [placesKey]);
     const [poiCategory, setPoiCategory] = useState(null); // 'sights' | 'food' | 'convenience' | null
     const [pois, setPois] = useState([]);
     const [isFetchingPoi, setIsFetchingPoi] = useState(false);
@@ -207,14 +220,23 @@ export default function MapLibreView({
             setIsMapLoaded(true);
             setStyleVersion((v) => v + 1);
             mapRef.current = map;
+            setZoomBucket(Math.round((map.getZoom?.() ?? defaultZoom) * 2) / 2);
             map.resize();
             setTimeout(() => { if (mapRef.current) mapRef.current.resize(); }, 150);
             setTimeout(() => { if (mapRef.current) mapRef.current.resize(); }, 500);
         });
 
-        // 綁定 ResizeObserver，當切換雙欄/全螢幕或容器大小變動時自動觸發 resize
+        const onZoomEnd = () => {
+            const z = map.getZoom?.();
+            if (Number.isFinite(z)) {
+                setZoomBucket(Math.round(z * 2) / 2);
+            }
+        };
+        map.on('zoomend', onZoomEnd);
+
+        // 綁定 ResizeObserver，當切換雙欄/全螢幕或容器大小變動時自動觸發 resize（隱藏時略過避免浪費流量）
         const resizeObserver = new ResizeObserver(() => {
-            if (mapRef.current) {
+            if (mapRef.current && isVisibleRef.current) {
                 mapRef.current.resize();
             }
         });
@@ -222,6 +244,7 @@ export default function MapLibreView({
 
         // 嚴格銷毀 WebGL Context，防止記憶體洩漏與 Context Loss
         return () => {
+            map.off('zoomend', onZoomEnd);
             resizeObserver.disconnect();
             markersRef.current.forEach(m => m.remove());
             markersRef.current = [];
@@ -391,7 +414,75 @@ export default function MapLibreView({
             map.on('mouseenter', 'places-unclustered', handlePointerEnter);
             map.on('mouseleave', 'places-unclustered', handlePointerLeave);
         } else {
-            validPlaces.forEach((place) => {
+            const projectFn = typeof map.project === 'function'
+                ? (lngLat) => map.project(lngLat)
+                : null;
+            const screenGroups = groupPlacesByScreenProximity(validPlaces, projectFn, 28);
+
+            screenGroups.forEach((group) => {
+                if (group.count > 1) {
+                    const hasActive = group.places.some((p) => p.id === activePlaceId);
+                    const el = document.createElement('div');
+                    el.className = 'group cursor-pointer select-none';
+                    el.style.zIndex = hasActive ? '45' : '25';
+                    el.addEventListener('mouseenter', () => { el.style.zIndex = '55'; });
+                    el.addEventListener('mouseleave', () => { el.style.zIndex = hasActive ? '45' : '25'; });
+
+                    const tooltipRows = group.places.slice(0, 6).map((p) => (
+                        `<div class="truncate max-w-[210px]">#${p._idx} ${escapeHtml(p.name || '')}</div>`
+                    )).join('');
+                    const moreLine = group.count > 6
+                        ? `<div class="text-slate-300 text-[10px]">… +${group.count - 6}</div>`
+                        : '';
+                    const overflowBadge = group.count > 4
+                        ? `<span class="px-1 rounded-full bg-amber-400 text-slate-950 text-[10px] font-black leading-4">${group.count}</span>`
+                        : '';
+
+                    el.innerHTML = `
+                        <div class="relative flex items-center justify-center gap-1 min-w-[34px] h-7 px-2 rounded-full shadow-lg font-black text-[11px] whitespace-nowrap transition-transform duration-150 transform group-hover:scale-110 border-2 border-white ${
+                            hasActive ? 'bg-rose-500 text-white ring-4 ring-rose-300' : 'bg-indigo-600 text-white'
+                        }">
+                            <span>${escapeHtml(group.label)}</span>
+                            ${overflowBadge}
+                            <div class="absolute left-1/2 -translate-x-1/2 bottom-9 hidden group-hover:block bg-slate-900/95 text-white text-[11px] font-semibold px-2.5 py-1.5 rounded-lg shadow-xl whitespace-nowrap z-50 pointer-events-none space-y-0.5 text-left">
+                                ${tooltipRows}
+                                ${moreLine}
+                                <div class="text-[10px] text-amber-300 font-bold pt-0.5 border-t border-white/15">${escapeHtml(t('map.clickToExpandGroup', '點擊放大展開'))}</div>
+                            </div>
+                        </div>
+                    `;
+
+                    el.addEventListener('click', (e) => {
+                        e.stopPropagation();
+                        const gBounds = new maplibregl.LngLatBounds();
+                        let minLat = Infinity;
+                        let maxLat = -Infinity;
+                        let minLng = Infinity;
+                        let maxLng = -Infinity;
+                        group.places.forEach((p) => {
+                            gBounds.extend([p.lng, p.lat]);
+                            minLat = Math.min(minLat, p.lat);
+                            maxLat = Math.max(maxLat, p.lat);
+                            minLng = Math.min(minLng, p.lng);
+                            maxLng = Math.max(maxLng, p.lng);
+                        });
+                        const spanDeg = Math.hypot(maxLat - minLat, maxLng - minLng);
+                        if (spanDeg > 0.0003) {
+                            map.fitBounds(gBounds, { padding: 72, maxZoom: 15.5, duration: 550 });
+                        } else {
+                            const curZ = typeof map.getZoom === 'function' ? map.getZoom() : 14;
+                            map.flyTo({ center: [group.lng, group.lat], zoom: Math.max(16.5, curZ + 2), duration: 500 });
+                        }
+                    });
+
+                    const marker = new maplibregl.Marker({ element: el, anchor: 'center' })
+                        .setLngLat([group.lng, group.lat])
+                        .addTo(map);
+                    markersRef.current.push(marker);
+                    return;
+                }
+
+                const place = group.places[0];
                 const el = document.createElement('div');
                 el.className = 'group cursor-pointer select-none';
                 el.style.width = '32px';
@@ -495,7 +586,7 @@ export default function MapLibreView({
                 map.off('mouseleave', 'places-unclustered', handlePointerLeave);
             }
         };
-    }, [places, classifiedValidPlaces, activePlaceId, isMapLoaded, styleVersion, useCluster, showPhotoMarkers, onPlaceClick]);
+    }, [places, classifiedValidPlaces, activePlaceId, isMapLoaded, styleVersion, zoomBucket, useCluster, showPhotoMarkers, onPlaceClick, t]);
 
     // 2.05 當隱藏的手機地圖重新顯示時，立即 resize 並補執行先前延後的 fitBounds
     useEffect(() => {
@@ -771,9 +862,9 @@ export default function MapLibreView({
             {/* MapLibre DOM 容器 */}
             <div ref={mapContainerRef} className="w-full h-full absolute inset-0" />
 
-            {/* 視角與 POI 探索浮動工具列（手機預設折疊 12 顆篩選鈕為單一圖層圓鈕，最大化地圖可視面積） */}
+            {/* 視角與 POI 探索浮動工具列（桌面單排精簡 + 圖層 Popover；手機預設折疊，最大化地圖可視面積） */}
             <div className="absolute top-3 left-3 right-12 z-10 flex flex-col gap-2 pointer-events-none">
-                <div className="pointer-events-auto flex items-center gap-1.5 max-w-md w-full">
+                <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap md:flex-nowrap max-w-full">
                     <MapPlaceSearchBox
                         onSelectPlace={handleSelectSearchPlace}
                         onClear={clearSearchMarker}
@@ -790,149 +881,179 @@ export default function MapLibreView({
                             const c = mapRef.current?.getCenter?.();
                             return c ? { lat: c.lat, lng: c.lng } : null;
                         })()}
-                        className="flex-1 min-w-0"
+                        className="flex-1 min-w-0 max-w-xs"
                     />
+                    <div className="hidden md:flex items-center gap-1 shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => handleTogglePOI('sights')}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
+                                poiCategory === 'sights'
+                                    ? 'bg-rose-600 text-white'
+                                    : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700'
+                            }`}
+                        >
+                            <span>🏛️ 景點</span>
+                            {poiCategory === 'sights' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleTogglePOI('food')}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
+                                poiCategory === 'food'
+                                    ? 'bg-amber-600 text-white'
+                                    : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700'
+                            }`}
+                        >
+                            <span>🍜 美食</span>
+                            {poiCategory === 'food' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => handleTogglePOI('convenience')}
+                            className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
+                                poiCategory === 'convenience'
+                                    ? 'bg-emerald-600 text-white'
+                                    : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-slate-800 border border-gray-200 dark:border-slate-700'
+                            }`}
+                        >
+                            <span>🏪 超商</span>
+                            {poiCategory === 'convenience' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
+                        </button>
+                    </div>
                     <button
                         type="button"
                         onClick={() => setShowMobileMapFilters((v) => !v)}
                         aria-expanded={showMobileMapFilters}
-                        aria-label="圖層與周邊探索"
-                        className={`md:hidden shrink-0 min-h-[40px] px-2.5 rounded-xl text-xs font-bold shadow-md backdrop-blur-md border flex items-center gap-1 transition ${
-                            showMobileMapFilters || poiCategory
+                        aria-label={t('map.layersBtn', '圖層與周邊探索')}
+                        className={`shrink-0 min-h-[40px] md:min-h-0 px-2.5 py-1.5 rounded-xl md:rounded-lg text-xs md:text-[11px] font-bold shadow-md backdrop-blur-md border flex items-center gap-1.5 transition relative ${
+                            showMobileMapFilters || is3dTerrain || useCluster || showPhotoMarkers || isFullTripMode || ['cafe', 'station', 'pharmacy', 'toilets'].includes(poiCategory)
                                 ? 'bg-indigo-600 text-white border-indigo-500'
-                                : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 border-gray-200 dark:border-slate-700'
+                                : 'bg-white/95 dark:bg-slate-900/90 text-slate-700 dark:text-slate-100 border-gray-200 dark:border-slate-700 hover:bg-white dark:hover:bg-slate-800'
                         }`}
                     >
-                        <Layers className="w-4 h-4" />
+                        <Layers className="w-4 h-4 md:w-3.5 md:h-3.5" />
+                        <span className="hidden md:inline">{t('map.layersShort', '圖層')}</span>
                     </button>
                 </div>
-                <div className={`${showMobileMapFilters ? 'flex' : 'hidden md:flex'} flex-wrap items-center gap-1.5 pointer-events-auto bg-white/90 dark:bg-slate-900/90 md:bg-transparent md:dark:bg-transparent p-2 md:p-0 rounded-xl md:rounded-none shadow-lg md:shadow-none backdrop-blur-md md:backdrop-blur-none border border-slate-200/80 dark:border-slate-700/80 md:border-0`}>
-                <button
-                    onClick={() => handleTogglePOI('sights')}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        poiCategory === 'sights'
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                >
-                    <span>🏛️ 景點</span>
-                    {poiCategory === 'sights' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
-                </button>
-                <button
-                    onClick={() => handleTogglePOI('food')}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        poiCategory === 'food'
-                            ? 'bg-amber-600 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                >
-                    <span>🍜 美食</span>
-                    {poiCategory === 'food' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
-                </button>
-                <button
-                    onClick={() => handleTogglePOI('convenience')}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        poiCategory === 'convenience'
-                            ? 'bg-emerald-600 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                >
-                    <span>🏪 超商</span>
-                    {poiCategory === 'convenience' && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
-                </button>
-                {[
-                    { id: 'cafe', label: '☕ 咖啡', activeCls: 'bg-orange-600 text-white' },
-                    { id: 'station', label: '🚉 車站', activeCls: 'bg-sky-600 text-white' },
-                    { id: 'pharmacy', label: '💊 藥妝', activeCls: 'bg-teal-600 text-white' },
-                    { id: 'toilets', label: '🚻 廁所', activeCls: 'bg-slate-700 text-white' },
-                ].map((c) => (
-                    <button
-                        key={c.id}
-                        onClick={() => handleTogglePOI(c.id)}
-                        className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                            poiCategory === c.id
-                                ? c.activeCls
-                                : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                        }`}
-                    >
-                        <span>{c.label}</span>
-                        {poiCategory === c.id && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
-                    </button>
-                ))}
 
-                {/* 3D 地形、聚合與全行程總覽開關 */}
-                <button
-                    type="button"
-                    onClick={() => setIs3dTerrain((v) => !v)}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        is3dTerrain
-                            ? 'bg-emerald-700 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                >
-                    <Mountain className="w-3.5 h-3.5" />
-                    <span>{t('map.terrain3d', '3D 地形')}</span>
-                </button>
+                {showMobileMapFilters && (
+                    <div className="pointer-events-auto max-w-sm bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200/90 dark:border-slate-700 rounded-2xl shadow-xl p-3 space-y-3 animate-in fade-in zoom-in-95">
+                        {/* 地圖底圖樣式 */}
+                        <div className="space-y-1.5">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                {t('map.basemapLabel', '底圖樣式')}
+                            </div>
+                            <div className="grid grid-cols-2 gap-1.5">
+                                {MAP_STYLES.map((s) => (
+                                    <button
+                                        key={s.id}
+                                        type="button"
+                                        onClick={() => handleSwitchStyle(s.id)}
+                                        className={`px-2 py-1.5 rounded-lg text-[11px] font-bold border transition text-left ${
+                                            currentStyleId === s.id
+                                                ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500 shadow-xs'
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                    >
+                                        {s.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
-                <button
-                    type="button"
-                    onClick={() => setUseCluster((v) => !v)}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        useCluster
-                            ? 'bg-indigo-600 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                >
-                    <Layers className="w-3.5 h-3.5" />
-                    <span>{t('map.cluster', '聚合標記')}</span>
-                </button>
+                        {/* 周邊探索類別 */}
+                        <div className="space-y-1.5">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                {t('map.nearbyLabel', '周邊探索')}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                {[
+                                    { id: 'sights', label: '🏛️ 景點', activeCls: 'bg-rose-600 text-white border-rose-500', mobileOnly: true },
+                                    { id: 'food', label: '🍜 美食', activeCls: 'bg-amber-600 text-white border-amber-500', mobileOnly: true },
+                                    { id: 'convenience', label: '🏪 超商', activeCls: 'bg-emerald-600 text-white border-emerald-500', mobileOnly: true },
+                                    { id: 'cafe', label: '☕ 咖啡', activeCls: 'bg-orange-600 text-white border-orange-500' },
+                                    { id: 'station', label: '🚉 車站', activeCls: 'bg-sky-600 text-white border-sky-500' },
+                                    { id: 'pharmacy', label: '💊 藥妝', activeCls: 'bg-teal-600 text-white border-teal-500' },
+                                    { id: 'toilets', label: '🚻 廁所', activeCls: 'bg-slate-700 text-white border-slate-600' },
+                                ].map((c) => (
+                                    <button
+                                        key={c.id}
+                                        type="button"
+                                        onClick={() => handleTogglePOI(c.id)}
+                                        className={`${c.mobileOnly ? 'md:hidden ' : ''}px-2 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                            poiCategory === c.id
+                                                ? c.activeCls
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                    >
+                                        <span>{c.label}</span>
+                                        {poiCategory === c.id && isFetchingPoi && <Loader2 className="w-3 h-3 animate-spin" />}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
 
-                <button
-                    type="button"
-                    onClick={() => setShowPhotoMarkers((v) => !v)}
-                    className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                        showPhotoMarkers
-                            ? 'bg-rose-600 text-white'
-                            : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                    }`}
-                    title="以景點照片縮圖顯示地圖標記"
-                >
-                    <ImageIcon className="w-3.5 h-3.5" />
-                    <span>縮圖標記</span>
-                </button>
-
-                {onToggleFullTrip && (
-                    <button
-                        type="button"
-                        onClick={onToggleFullTrip}
-                        className={`px-2 py-1.5 rounded-lg text-[11px] font-bold shadow-md backdrop-blur-md transition flex items-center gap-1 ${
-                            isFullTripMode
-                                ? 'bg-slate-900 text-white'
-                                : 'bg-white/90 text-slate-700 hover:bg-white border border-gray-200'
-                        }`}
-                    >
-                        <Route className="w-3.5 h-3.5" />
-                        <span>{t('map.fullTrip', '全行程總覽')}</span>
-                    </button>
+                        {/* 顯示模式開關 */}
+                        <div className="space-y-1.5">
+                            <div className="text-[10px] font-extrabold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                {t('map.displayOptions', '顯示選項')}
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setIs3dTerrain((v) => !v)}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                        is3dTerrain
+                                            ? 'bg-emerald-700 text-white border-emerald-600'
+                                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    <Mountain className="w-3.5 h-3.5" />
+                                    <span>{t('map.terrain3d', '3D 地形')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setUseCluster((v) => !v)}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                        useCluster
+                                            ? 'bg-indigo-600 text-white border-indigo-500'
+                                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    <Layers className="w-3.5 h-3.5" />
+                                    <span>{t('map.cluster', '聚合標記')}</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setShowPhotoMarkers((v) => !v)}
+                                    className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                        showPhotoMarkers
+                                            ? 'bg-rose-600 text-white border-rose-500'
+                                            : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                    }`}
+                                >
+                                    <ImageIcon className="w-3.5 h-3.5" />
+                                    <span>縮圖標記</span>
+                                </button>
+                                {onToggleFullTrip && (
+                                    <button
+                                        type="button"
+                                        onClick={onToggleFullTrip}
+                                        className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition flex items-center gap-1 ${
+                                            isFullTripMode
+                                                ? 'bg-slate-900 dark:bg-indigo-600 text-white border-slate-900 dark:border-indigo-500'
+                                                : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-700'
+                                        }`}
+                                    >
+                                        <Route className="w-3.5 h-3.5" />
+                                        <span>{t('map.fullTrip', '全行程總覽')}</span>
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
                 )}
-
-                {/* 圖資樣式切換器 */}
-                <div className="flex items-center bg-white/95 rounded-lg border border-gray-200 shadow-md p-0.5 backdrop-blur-md">
-                    {MAP_STYLES.map(s => (
-                        <button
-                            key={s.id}
-                            onClick={() => handleSwitchStyle(s.id)}
-                            className={`px-2 py-1 rounded-md text-[11px] font-bold transition ${
-                                currentStyleId === s.id
-                                    ? 'bg-slate-900 text-white shadow-xs'
-                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                            }`}
-                        >
-                            {s.label}
-                        </button>
-                    ))}
-                </div>
-                </div>
             </div>
 
             {/* 尚未選定景點之提示 */}
@@ -985,11 +1106,57 @@ export default function MapLibreView({
                                 {t('map.missingCoordsBtn', { count: missingCoordPlaces.length })}
                             </button>
                         )}
-                        {maxSpanKm > 30 && (
+                        {maxSpanKm > 30 && geoZones.length >= 2 ? (
+                            <>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        const map = mapRef.current;
+                                        if (!map || classifiedValidPlaces.length === 0) return;
+                                        setActiveZoneId('all');
+                                        const b = new maplibregl.LngLatBounds();
+                                        classifiedValidPlaces.forEach((p) => b.extend([p.lng, p.lat]));
+                                        map.fitBounds(b, { padding: 60, maxZoom: 15, duration: 550 });
+                                    }}
+                                    className={`text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md transition ${
+                                        activeZoneId === 'all'
+                                            ? 'bg-indigo-600 text-white'
+                                            : 'bg-white/95 dark:bg-slate-900/90 text-slate-800 dark:text-slate-100 border border-slate-200 dark:border-slate-700 hover:bg-indigo-50'
+                                    }`}
+                                >
+                                    {t('map.zoneOverview', { km: Math.round(maxSpanKm) })}
+                                </button>
+                                {geoZones.slice(0, 4).map((zone) => (
+                                    <button
+                                        key={zone.id}
+                                        type="button"
+                                        onClick={() => {
+                                            const map = mapRef.current;
+                                            if (!map) return;
+                                            setActiveZoneId(zone.id);
+                                            if (zone.count > 1) {
+                                                const b = new maplibregl.LngLatBounds();
+                                                zone.places.forEach((p) => b.extend([p.lng, p.lat]));
+                                                map.fitBounds(b, { padding: 64, maxZoom: 14.5, duration: 550 });
+                                            } else {
+                                                map.flyTo({ center: [zone.center.lng, zone.center.lat], zoom: 14, duration: 550 });
+                                            }
+                                        }}
+                                        className={`text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md transition ${
+                                            activeZoneId === zone.id
+                                                ? 'bg-indigo-600 text-white'
+                                                : 'bg-white/95 dark:bg-slate-900/90 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700 hover:bg-indigo-50'
+                                        }`}
+                                    >
+                                        {t('map.zoneFocusBtn', { label: zone.label, count: zone.count })}
+                                    </button>
+                                ))}
+                            </>
+                        ) : maxSpanKm > 30 ? (
                             <span className="bg-indigo-600/90 text-white text-[11px] font-bold px-2.5 py-1 rounded-lg shadow-md backdrop-blur-md">
                                 {t('map.spanHint', { km: Math.round(maxSpanKm) })}
                             </span>
-                        )}
+                        ) : null}
                     </div>
                 </div>
             )}

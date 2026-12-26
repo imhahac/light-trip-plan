@@ -7,6 +7,82 @@
   --ltp-accent-hover: #4338ca;
   --ltp-accent-soft: #eef2ff;
   --ltp-accent-border: #c7d2fe;
+  --ltp-accent-dark-text: #a5b4fc;
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--ltp-accent);
+    outline-offset: 2px;
+  }
+
+  ::selection {
+    background-color: var(--ltp-accent-soft);
+    color: var(--ltp-accent-hover);
+  }
+
+  html[data-theme="dark"] ::selection {
+    background-color: rgba(129, 140, 248, 0.35);
+    color: #f8fafc;
+  }
+}
+
+@keyframes ltp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ltp-zoom-in-95 {
+  from {
+    opacity: 0;
+    transform: scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes ltp-slide-in-bottom-4 {
+  from {
+    opacity: 0;
+    transform: translateY(1rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@layer utilities {
+  .scrollbar-none,
+  .scrollbar-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar,
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  .animate-in {
+    animation-duration: 150ms;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    animation-fill-mode: both;
+  }
+  .fade-in {
+    animation-name: ltp-fade-in;
+  }
+  .zoom-in-95 {
+    animation-name: ltp-zoom-in-95;
+  }
+  .slide-in-from-bottom-4 {
+    animation-name: ltp-slide-in-bottom-4;
+  }
 }
 
 /* Dynamic 7-Color Accent Theme Overrides */
@@ -26,6 +102,11 @@ html[data-accent] .text-indigo-700 {
   color: var(--ltp-accent) !important;
 }
 
+html[data-theme="dark"][data-accent] .text-indigo-600:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"][data-accent] .text-indigo-700:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
+  color: var(--ltp-accent-dark-text) !important;
+}
+
 html[data-accent] .border-indigo-600,
 html[data-accent] .border-indigo-500 {
   border-color: var(--ltp-accent) !important;
@@ -41,16 +122,21 @@ html[data-accent] .border-indigo-200 {
   border-color: var(--ltp-accent-border) !important;
 }
 
-html[data-theme="dark"][data-accent] .bg-indigo-50,
-html[data-theme="dark"][data-accent] .bg-indigo-100 {
-  background-color: rgba(255, 255, 255, 0.08) !important;
+html[data-theme="dark"][data-accent] .bg-indigo-50:not(.force-light):not(.force-light *),
+html[data-theme="dark"][data-accent] .bg-indigo-100:not(.force-light):not(.force-light *) {
+  background-color: rgba(99, 102, 241, 0.16) !important;
+}
+
+html[data-theme="dark"][data-accent] .border-indigo-100:not(.force-light):not(.force-light *),
+html[data-theme="dark"][data-accent] .border-indigo-200:not(.force-light):not(.force-light *) {
+  border-color: rgba(129, 140, 248, 0.35) !important;
 }
 
 body {
   margin: 0;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Roboto", "Oxygen",
-    "Ubuntu", "Cantarell", "Fira Sans", "Droid Sans", "Helvetica Neue",
-    sans-serif;
+  font-family: "Plus Jakarta Sans", "Noto Sans TC", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", "Roboto", "Oxygen", "Ubuntu", "Cantarell", "Fira Sans",
+    "Droid Sans", "Helvetica Neue", sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background-color: #f3f4f6;
@@ -85,8 +171,90 @@ html[data-theme="dark"] .bg-slate-100:not(.force-light):not(.force-light *):not(
 html[data-theme="dark"] .bg-slate-100\/90:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
 html[data-theme="dark"] .bg-slate-100\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
 html[data-theme="dark"] .bg-slate-200\/70:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
-html[data-theme="dark"] .bg-slate-200\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
+html[data-theme="dark"] .bg-slate-200\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-200\/60:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-gray-100:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   background-color: #1e293b;
+}
+
+/* Dark Mode pastel surface neutralization (prevents harsh white/pastel glare boxes) */
+html[data-theme="dark"] .bg-indigo-50\/70:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-indigo-50\/60:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-indigo-50\/80:not(.force-light):not(.force-light *) {
+  background-color: rgba(49, 46, 129, 0.32);
+}
+
+html[data-theme="dark"] .bg-emerald-50:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-emerald-50\/70:not(.force-light):not(.force-light *) {
+  background-color: rgba(6, 78, 59, 0.35);
+}
+
+html[data-theme="dark"] .bg-teal-50:not(.force-light):not(.force-light *) {
+  background-color: rgba(19, 78, 74, 0.35);
+}
+
+html[data-theme="dark"] .bg-sky-50:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-sky-50\/90:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-sky-50\/50:not(.force-light):not(.force-light *) {
+  background-color: rgba(12, 74, 110, 0.35);
+}
+
+html[data-theme="dark"] .bg-amber-50:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-amber-50\/80:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .bg-amber-50\/90:not(.force-light):not(.force-light *) {
+  background-color: rgba(120, 53, 15, 0.3);
+}
+
+html[data-theme="dark"] .bg-rose-50:not(.force-light):not(.force-light *) {
+  background-color: rgba(136, 19, 55, 0.3);
+}
+
+html[data-theme="dark"] .bg-violet-50:not(.force-light):not(.force-light *) {
+  background-color: rgba(76, 29, 149, 0.3);
+}
+
+/* Dark Mode hover surface overrides (prevents white-flash hover) */
+html[data-theme="dark"] .hover\:bg-slate-50:hover:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .hover\:bg-slate-100:hover:not(.force-light):not(.force-light *),
+html[data-theme="dark"] .hover\:bg-white:hover:not(.force-light):not(.force-light *) {
+  background-color: #334155;
+}
+
+html[data-theme="dark"] .hover\:bg-indigo-50:hover:not(.force-light):not(.force-light *) {
+  background-color: rgba(67, 56, 202, 0.28);
+}
+
+html[data-theme="dark"] .hover\:bg-amber-50:hover:not(.force-light):not(.force-light *) {
+  background-color: rgba(146, 64, 14, 0.35);
+}
+
+html[data-theme="dark"] .hover\:bg-emerald-100:hover:not(.force-light):not(.force-light *) {
+  background-color: rgba(6, 95, 70, 0.45);
+}
+
+html[data-theme="dark"] .hover\:bg-sky-50:hover:not(.force-light):not(.force-light *) {
+  background-color: rgba(7, 89, 133, 0.4);
+}
+
+html[data-theme="dark"] .hover\:bg-teal-100:hover:not(.force-light):not(.force-light *) {
+  background-color: rgba(17, 94, 89, 0.45);
+}
+
+/* Dark Mode readable accents on dark pastel surfaces */
+html[data-theme="dark"] .text-emerald-700:not(.force-light):not(.force-light *) {
+  color: #6ee7b7;
+}
+html[data-theme="dark"] .text-teal-700:not(.force-light):not(.force-light *) {
+  color: #5eead4;
+}
+html[data-theme="dark"] .text-sky-700:not(.force-light):not(.force-light *) {
+  color: #7dd3fc;
+}
+html[data-theme="dark"] .text-amber-800:not(.force-light):not(.force-light *) {
+  color: #fcd34d;
+}
+html[data-theme="dark"] .text-rose-700:not(.force-light):not(.force-light *) {
+  color: #fda4af;
 }
 
 html[data-theme="dark"] .border-gray-200:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
@@ -139,6 +307,12 @@ html[data-theme="dark"] textarea::placeholder {
 html[data-density="compact"] .p-5 {
   padding: 0.85rem;
 }
+html[data-density="compact"] .p-4 {
+  padding: 0.7rem;
+}
+html[data-density="compact"] .gap-4 {
+  gap: 0.75rem;
+}
 
 /* Accessibility: Reduced Motion */
 html[data-reduced-motion="true"] *,
@@ -148,6 +322,31 @@ html[data-reduced-motion="true"] *::after {
   animation-iteration-count: 1 !important;
   transition-duration: 0.01ms !important;
   scroll-behavior: auto !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ── Print Stylesheet ── */
+@media print {
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+  }
+  header,
+  footer,
+  nav[aria-label="行動端底部導覽列"],
+  .no-print {
+    display: none !important;
+  }
 }
 
 /* ── Mobile UX v2 Baseline (iPhone 390px / Pixel 412px / 448px / Android 360px) ── */
