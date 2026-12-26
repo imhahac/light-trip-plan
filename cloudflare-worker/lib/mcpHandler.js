@@ -300,7 +300,7 @@ export const MCP_RAW_TOOLS = [
   },
   {
     name: "add_expense",
-    description: "Add an expense record into a trip channel (requires write permission).",
+    description: "Add a day-to-day expense record (food, transit fare, shopping, etc.) into a trip channel (requires write permission). Do NOT duplicate priced items already stored in `tickets`, `hotels`, `activities`, or `reservations`—`get_budget_summary` automatically aggregates them.",
     inputSchema: {
       type: "object",
       properties: {
@@ -588,6 +588,205 @@ function computeTripHealth(channel, p = {}) {
   };
 }
 
+function computeBudgetSummary(channel, p = {}) {
+  const trip = p.trip || {};
+  const tripId = trip.id || "";
+  const tripStart = String(trip.startDate || "").slice(0, 10);
+  const tripEnd = String(trip.endDate || tripStart || "").slice(0, 10);
+  const baseCur = String(trip.baseCurrency || "TWD").toUpperCase();
+  const baseToTwd = MCP_FALLBACK_RATES_TO_TWD[baseCur] || 1;
+  const isDecimal = MCP_DECIMAL_CURRENCIES.has(baseCur);
+  const roundBase = (val) => (isDecimal ? Math.round((Number(val) || 0) * 100) / 100 : Math.round(Number(val) || 0));
+  const convertTwdToBase = (twdVal) => roundBase(baseCur === "TWD" ? twdVal : twdVal / baseToTwd);
+
+  const isCancelled = (item) => {
+    if (!item || typeof item !== "object") return true;
+    if (item.cancelled === true) return true;
+    const st = String(item.status || "").toLowerCase();
+    if (st === "cancelled" || st === "canceled") return true;
+    const label = String(item.title || item.name || "").trim();
+    return /^(\[已取消\]|已取消[：:])/.test(label);
+  };
+
+  const overlapsTrip = (startStr, endStr) => {
+    if (!tripStart || !startStr) return false;
+    const s1 = String(startStr).slice(0, 10);
+    const e1 = String(endStr || startStr).slice(0, 10);
+    const ds = new Date(`${tripStart}T00:00:00Z`);
+    const de = new Date(`${(tripEnd || tripStart)}T00:00:00Z`);
+    if (Number.isNaN(ds.getTime()) || Number.isNaN(de.getTime())) return s1 <= tripEnd && e1 >= tripStart;
+    ds.setUTCDate(ds.getUTCDate() - 1);
+    de.setUTCDate(de.getUTCDate() + 1);
+    const bufStart = ds.toISOString().slice(0, 10);
+    const bufEnd = de.toISOString().slice(0, 10);
+    return s1 <= bufEnd && e1 >= bufStart;
+  };
+
+  const inTripScope = (item, startStr, endStr) => {
+    if (item.tripId && tripId) return item.tripId === tripId;
+    if (!tripStart) return true;
+    return overlapsTrip(startStr, endStr);
+  };
+
+  const ticketInTripScope = (ticket) => {
+    if (ticket.tripId && tripId) return ticket.tripId === tripId;
+    if (!tripStart) return true;
+    const legDates = [];
+    if (Array.isArray(ticket.segments) && ticket.segments.length > 0) {
+      ticket.segments.forEach((s) => {
+        const d = String(s?.date || "").slice(0, 10);
+        if (d) legDates.push(d);
+      });
+    } else {
+      const out = String(ticket.outboundDate || "").slice(0, 10);
+      const ret = String(ticket.inboundDate || ticket.returnDate || "").slice(0, 10);
+      if (out) legDates.push(out);
+      if (ret) legDates.push(ret);
+    }
+    return legDates.some((d) => overlapsTrip(d, d));
+  };
+
+  const resolveTwd = (item, rawAmt, rawCur) => {
+    const cur = String(rawCur || "TWD").toUpperCase();
+    const fallback = MCP_FALLBACK_RATES_TO_TWD[cur] || 1;
+    const rawNum = Number(rawAmt) || 0;
+    const explicitTwd = Number(item?.priceTWD);
+    const explicitRate = Number(item?.exchangeRate ?? item?.rateToTripBase);
+    const isForeignDiff = cur !== "TWD" && Math.abs(fallback - 1) > 0.15;
+    if (Number.isFinite(explicitTwd) && explicitTwd > 0) {
+      const isCorrupt = isForeignDiff && rawNum > 0 && Math.abs(explicitTwd - rawNum) < 0.01 && (!explicitRate || Math.abs(explicitRate - 1) < 0.0001) && item?.rateSource !== "custom";
+      return isCorrupt ? rawNum * fallback : explicitTwd;
+    }
+    if (rawNum > 0) {
+      const rate = Number.isFinite(explicitRate) && explicitRate > 0 && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && item?.rateSource !== "custom")
+        ? explicitRate
+        : fallback;
+      return rawNum * rate;
+    }
+    return 0;
+  };
+
+  const seenIds = new Set();
+  const seenResIds = new Set();
+  const seenCodes = new Set();
+  const seenTitleDates = new Set();
+  const trackKey = (code, title, date) => {
+    const c = String(code || "").trim().toUpperCase();
+    if (c) seenCodes.add(c);
+    const t = String(title || "").trim().toLowerCase();
+    if (t) seenTitleDates.add(`${t}|${String(date || "").slice(0, 10)}`);
+  };
+
+  const expenses = (Array.isArray(p.expenses) ? p.expenses : []).filter((e) => !isCancelled(e));
+  let expensesTotal = 0;
+  expenses.forEach((e) => {
+    if (e.id) seenIds.add(e.id);
+    if (e.reservationId) seenResIds.add(e.reservationId);
+    const amt = Number(e.amount) || 0;
+    const cur = String(e.currency || baseCur).toUpperCase();
+    const curToTwd = MCP_FALLBACK_RATES_TO_TWD[cur] || 1;
+    const fallbackRate = cur === baseCur ? 1 : curToTwd / baseToTwd;
+    const rawRate = Number(e.rateToTripBase);
+    const explicitBase = e.baseAmount !== null && e.baseAmount !== undefined && e.baseAmount !== "" ? Number(e.baseAmount) : NaN;
+    const isForeignDiff = cur !== baseCur && Math.abs(fallbackRate - 1) > 0.15;
+    const isCorrupt = Number.isFinite(explicitBase) && isForeignDiff && amt > 0 && Math.abs(explicitBase - amt) < 0.01 && (!rawRate || Math.abs(rawRate - 1) < 0.0001) && e.rateSource !== "custom";
+    let baseVal = explicitBase;
+    if (!Number.isFinite(baseVal) || isCorrupt) {
+      const rate = Number.isFinite(rawRate) && rawRate > 0 && !(isForeignDiff && Math.abs(rawRate - 1) < 0.0001 && e.rateSource !== "custom") ? rawRate : fallbackRate;
+      baseVal = amt * rate;
+    }
+    expensesTotal += roundBase(baseVal);
+    trackKey(e.confirmationCode || e.confirmationNo, e.title, e.date);
+  });
+
+  let ticketsTotal = 0;
+  let ticketsCount = 0;
+  (Array.isArray(p.tickets) ? p.tickets : []).forEach((tk) => {
+    if (isCancelled(tk) || !ticketInTripScope(tk) || seenIds.has(`ticket_${tk.id}`)) return;
+    const twd = resolveTwd(tk, tk.price, tk.currency);
+    if (twd <= 0) return;
+    ticketsTotal += convertTwdToBase(twd);
+    ticketsCount += 1;
+    trackKey(tk.confirmationCode || tk.bookingRef || tk.outboundFlightNo, tk.airline, tk.outboundDate);
+  });
+
+  let hotelsTotal = 0;
+  let hotelsCount = 0;
+  (Array.isArray(p.hotels) ? p.hotels : []).forEach((ht) => {
+    if (isCancelled(ht) || !inTripScope(ht, ht.checkIn || ht.checkOut, ht.checkOut || ht.checkIn) || seenIds.has(`hotel_${ht.id}`)) return;
+    const twd = resolveTwd(ht, ht.priceTotal ?? ht.price, ht.currency);
+    if (twd <= 0) return;
+    hotelsTotal += convertTwdToBase(twd);
+    hotelsCount += 1;
+    trackKey(ht.confirmationNo || ht.confirmationCode || ht.bookingRef, ht.name, ht.checkIn);
+  });
+
+  let activitiesTotal = 0;
+  let activitiesCount = 0;
+  (Array.isArray(p.activities) ? p.activities : []).forEach((act) => {
+    if (isCancelled(act) || !inTripScope(act, act.startDate || act.date, act.endDate || act.startDate || act.date) || seenIds.has(`act_${act.id}`)) return;
+    const twd = resolveTwd(act, act.price ?? act.cost, act.currency);
+    if (twd <= 0) return;
+    activitiesTotal += convertTwdToBase(twd);
+    activitiesCount += 1;
+    trackKey(act.confirmationNo || act.confirmationCode || act.bookingRef, act.title, act.startDate || act.date);
+  });
+
+  let reservationsTotal = 0;
+  let reservationsCount = 0;
+  (Array.isArray(p.reservations) ? p.reservations : []).forEach((res) => {
+    if (!res || res.source || isCancelled(res)) return;
+    if (res.tripId && tripId && res.tripId !== tripId) return;
+    const rid = `res_${res.id}`;
+    if (seenIds.has(rid) || seenIds.has(`exp_${rid}`) || seenResIds.has(res.id)) return;
+    const resDate = String(res.startDate || res.flightDetails?.departureTime || res.accommodationDetails?.checkInDate || res.activityDetails?.date || "").slice(0, 10);
+    const rCode = String(res.confirmationCode || res.confirmationNo || "").trim().toUpperCase();
+    if (rCode && seenCodes.has(rCode)) return;
+    const tKey = String(res.title || "").trim().toLowerCase();
+    if (tKey && seenTitleDates.has(`${tKey}|${resDate}`)) return;
+    const cost = Number(res.cost) || 0;
+    if (cost <= 0) return;
+    const rCur = String(res.currency || "TWD").toUpperCase();
+    const fallbackRate = (MCP_FALLBACK_RATES_TO_TWD[rCur] || 1) / baseToTwd;
+    const explicitRate = Number(res.rateToTripBase);
+    const isForeignDiff = rCur !== baseCur && Math.abs(fallbackRate - 1) > 0.15;
+    const rate = rCur === baseCur
+      ? 1
+      : (explicitRate > 0 && baseCur === "TWD" && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && res.rateSource !== "custom") ? explicitRate : fallbackRate);
+    reservationsTotal += roundBase(cost * rate);
+    reservationsCount += 1;
+    trackKey(rCode, res.title, resDate);
+  });
+
+  const budget = Number(trip.budget) || 0;
+  const manualExpenseTotal = roundBase(expensesTotal);
+  const linkedBookingsTotal = roundBase(ticketsTotal + hotelsTotal + activitiesTotal + reservationsTotal);
+  const linkedBookingsCount = ticketsCount + hotelsCount + activitiesCount + reservationsCount;
+  const totalSpent = roundBase(manualExpenseTotal + linkedBookingsTotal);
+
+  return {
+    channel,
+    budget,
+    baseCurrency: baseCur,
+    expenseCount: expenses.length,
+    linkedBookingsCount,
+    totalItemCount: expenses.length + linkedBookingsCount,
+    manualExpenseTotal,
+    linkedBookingsTotal,
+    totalSpent,
+    totalExpenseTWD: totalSpent,
+    remainingBudget: budget > 0 ? roundBase(budget - totalSpent) : null,
+    breakdown: {
+      expenses: manualExpenseTotal,
+      tickets: roundBase(ticketsTotal),
+      hotels: roundBase(hotelsTotal),
+      activities: roundBase(activitiesTotal),
+      reservations: roundBase(reservationsTotal),
+    },
+    note: "Includes manual expenses + scoped tickets/hotels/activities/reservations (cancelled excluded). Do not duplicate bookings via add_expense.",
+  };
+}
+
 function rpcOk(id, result) {
   return { jsonrpc: "2.0", id: id ?? null, result };
 }
@@ -619,6 +818,7 @@ const MCP_SERVER_INSTRUCTIONS = [
   "3. `activities` automatically syncs to `places` on write/update/delete; never duplicate the same stop in both `add_activity` and `add_place`.",
   "4. Never write embedded `places` inside `days`.",
   "5. For a new trip channel, prefer owner-prefixed naming `<ownerSlug>-<tripSlug>` (e.g. `imhahac-osaka-2027`) to avoid cross-user collisions, and first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
+  "6. `get_budget_summary` automatically aggregates scoped `tickets`, `hotels`, `activities`, `reservations`, AND `expenses` (converted to `baseCurrency`, excluding cancelled items). Use `add_expense` ONLY for day-to-day spending not already priced in tickets/hotels/activities.",
 ].join("\n");
 
 function parseHHmmMinutes(timeStr) {
@@ -837,14 +1037,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     } else if (m[2] === "bookings") {
       payload = { channel: ch, tickets: p.tickets || [], hotels: p.hotels || [], reservations: p.reservations || [] };
     } else if (m[2] === "budget") {
-      const expenses = p.expenses || [];
-      payload = {
-        channel: ch,
-        budget: p.trip?.budget || 0,
-        baseCurrency: p.trip?.baseCurrency || "TWD",
-        expenseCount: expenses.length,
-        totalExpenseTWD: expenses.reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount) || 0), 0),
-      };
+      payload = computeBudgetSummary(ch, p);
     } else if (m[2] === "packing") {
       payload = { channel: ch, packingItems: p.packingItems || [], todos: p.todos || [] };
     } else {
@@ -1057,17 +1250,9 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       }
 
       if (toolName === "get_budget_summary") {
-        const expenses = p.expenses || [];
-        const totalExpenseTWD = expenses.reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount) || 0), 0);
         return {
           status: 200,
-          body: rpcOk(id, toolText({
-            channel,
-            budget: p.trip?.budget || 0,
-            baseCurrency: p.trip?.baseCurrency || "TWD",
-            expenseCount: expenses.length,
-            totalExpenseTWD,
-          })),
+          body: rpcOk(id, toolText(computeBudgetSummary(channel, p))),
         };
       }
 

@@ -253,14 +253,19 @@ export function appendSystemLinkedExpenses({
         const dateRange = outboundDate && returnDate && outboundDate !== returnDate ? `${outboundDate} ~ ${returnDate}` : outboundDate;
         const title = `✈️ 機票: ${ticket.airline || ''} (${ticket.departRegion?.split(' ')[0] || ''} ⇄ ${ticket.returnRegion?.split(' ')[0] || ''})`;
         recordDedupeKey(ticket.confirmationCode || ticket.bookingRef || ticket.outboundFlightNo, title, outboundDate);
+        const rawTicketAmt = Number(ticket.price) || amtTWD;
+        const ticketCur = String(ticket.currency || 'TWD').toUpperCase();
+        const ticketEffRate = ticketCur === baseCur
+            ? 1
+            : (rawTicketAmt > 0 ? Math.round((amtBase / rawTicketAmt) * 10000) / 10000 : (1 / baseToTwd));
         list.push({
             id,
             tripId: ticket.tripId || activeTripId,
             title,
             category: 'ticket',
-            amount: ticket.price || amtTWD,
-            currency: ticket.currency || 'TWD',
-            rateToTripBase: baseCur === 'TWD' ? (ticket.exchangeRate || 1) : (1 / baseToTwd),
+            amount: rawTicketAmt,
+            currency: ticketCur,
+            rateToTripBase: ticketEffRate,
             baseCurrency: baseCur,
             baseAmount: amtBase,
             paidBy: '我',
@@ -293,14 +298,19 @@ export function appendSystemLinkedExpenses({
         }
         nights = nights || 1;
         recordDedupeKey(hotel.confirmationNo || hotel.confirmationCode || hotel.bookingRef, hotel.name, checkIn);
+        const rawHotelAmt = Number(hotel.priceTotal ?? hotel.price) || amtTWD;
+        const hotelCur = String(hotel.currency || 'TWD').toUpperCase();
+        const hotelEffRate = hotelCur === baseCur
+            ? 1
+            : (rawHotelAmt > 0 ? Math.round((amtBase / rawHotelAmt) * 10000) / 10000 : (1 / baseToTwd));
         list.push({
             id,
             tripId: hotel.tripId || activeTripId,
             title: `🏨 住宿: ${hotel.name || '飯店'} (${nights}晚)`,
             category: 'lodging',
-            amount: hotel.priceTotal ?? hotel.price ?? amtTWD,
-            currency: hotel.currency || 'TWD',
-            rateToTripBase: baseCur === 'TWD' ? 1 : (1 / baseToTwd),
+            amount: rawHotelAmt,
+            currency: hotelCur,
+            rateToTripBase: hotelEffRate,
             baseCurrency: baseCur,
             baseAmount: amtBase,
             paidBy: '我',
@@ -327,14 +337,19 @@ export function appendSystemLinkedExpenses({
         const actEnd = act.endDate ? act.endDate.slice(0, 10) : '';
         const dateRange = actStart && actEnd && actStart !== actEnd ? `${actStart} ~ ${actEnd}` : actStart;
         recordDedupeKey(act.confirmationNo || act.confirmationCode || act.bookingRef, act.title, actStart);
+        const rawActAmt = Number(act.price ?? act.cost) || amtTWD;
+        const actCur = String(act.currency || 'TWD').toUpperCase();
+        const actEffRate = actCur === baseCur
+            ? 1
+            : (rawActAmt > 0 ? Math.round((amtBase / rawActAmt) * 10000) / 10000 : (1 / baseToTwd));
         list.push({
             id,
             tripId: act.tripId || activeTripId,
             title: `🎫 活動: ${act.title || '票券'}`,
             category: 'ticket',
-            amount: act.price ?? act.cost ?? amtTWD,
-            currency: act.currency || 'TWD',
-            rateToTripBase: baseCur === 'TWD' ? 1 : (1 / baseToTwd),
+            amount: rawActAmt,
+            currency: actCur,
+            rateToTripBase: actEffRate,
             baseCurrency: baseCur,
             baseAmount: amtBase,
             paidBy: '我',

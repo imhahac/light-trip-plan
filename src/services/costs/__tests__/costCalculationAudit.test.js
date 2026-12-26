@@ -88,7 +88,9 @@ describe('Financial Calculation Audit Regressions', () => {
         expect(byId.exp_corrupt.shares).toEqual({ '我': 2100 });
         expect(byId.ticket_t1.baseAmount).toBe(10500);
         expect(byId.hotel_h1.baseAmount).toBe(4200);
+        expect(byId.hotel_h1.rateToTripBase).toBeCloseTo(0.21, 4);
         expect(byId.act_a1.baseAmount).toBe(525);
+        expect(byId.act_a1.rateToTripBase).toBeCloseTo(0.21, 4);
     });
 
     it('excludes cancelled bookings across expenses, activities, tickets, hotels, and reservations', () => {

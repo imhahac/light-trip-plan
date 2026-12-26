@@ -305,5 +305,44 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
       { auth: subKeyAuth, env: {}, helpers }
     );
     expect(pGet.body.result.messages[0].content.text).toContain("get_trip_health");
+
+    // 8. Unified get_budget_summary & trip://{channel}/budget (converts JPY, includes scoped bookings, excludes cancelled/out-of-range)
+    store.tickets = [
+      { id: "tk_in", airline: "CI", outboundDate: "2026-12-23", inboundDate: "2026-12-26", currency: "TWD", price: 15000, priceTWD: 15000 },
+      { id: "tk_out", airline: "CI", outboundDate: "2026-10-16", inboundDate: "2026-10-22", currency: "TWD", price: 12000, priceTWD: 12000 },
+    ];
+    store.hotels = [
+      { id: "h1", name: "東橫INN", checkIn: "2026-12-23", checkOut: "2026-12-25", currency: "JPY", priceTotal: 10000, priceTWD: 2050, confirmationNo: "CONF1" },
+    ];
+    store.activities = [
+      { id: "a_ok", title: "SHIBUYA SKY", startDate: "2026-12-24", currency: "JPY", price: 3000, priceTWD: 630 },
+      { id: "a_cancel", title: "已取消：舊活動", startDate: "2026-12-24", currency: "JPY", price: 10000, priceTWD: 2100 },
+    ];
+    store.expenses = [
+      { id: "e1", title: "拉麵", amount: 1000, currency: "JPY" }, // no baseAmount -> 210 TWD
+    ];
+    store.reservations = [
+      { id: "r_dup", title: "飯店重複", confirmationCode: "CONF1", startDate: "2026-12-23", currency: "JPY", cost: 10000 },
+    ];
+
+    const budgetToolRes = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "get_budget_summary", arguments: { channel: "tokyo" } } },
+      { auth: subKeyAuth, env: {}, helpers }
+    );
+    const bsc = budgetToolRes.body.result.structuredContent;
+    expect(bsc.manualExpenseTotal).toBe(210);
+    expect(bsc.linkedBookingsTotal).toBe(17680); // 15000 + 2050 + 630
+    expect(bsc.totalSpent).toBe(17890);
+    expect(bsc.totalExpenseTWD).toBe(17890);
+    expect(bsc.remainingBudget).toBe(32110); // 50000 - 17890
+    expect(bsc.breakdown).toEqual({ expenses: 210, tickets: 15000, hotels: 2050, activities: 630, reservations: 0 });
+
+    const budgetResRead = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 11, method: "resources/read", params: { uri: "trip://tokyo/budget" } },
+      { auth: subKeyAuth, env: {}, helpers }
+    );
+    const budgetResource = JSON.parse(budgetResRead.body.result.contents[0].text);
+    expect(budgetResource.totalSpent).toBe(17890);
+    expect(budgetResource.linkedBookingsCount).toBe(3);
   });
 });
