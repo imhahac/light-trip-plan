@@ -140,6 +140,7 @@ export const MAP_STYLES = [
 export default function MapLibreView({ 
     places = [], 
     activePlaceId = null,
+    isVisible = true,
     onPlaceClick = null,
     onMissingPlaceClick = null,
     onAddPoiToDay = null,
@@ -166,6 +167,10 @@ export default function MapLibreView({
     const [showPhotoMarkers, setShowPhotoMarkers] = useState(false);
     const [showMissingCoords, setShowMissingCoords] = useState(false);
     const lastFitKeyRef = useRef('');
+    const pendingFitRef = useRef(false);
+    const lastBoundsRef = useRef(null);
+    const isVisibleRef = useRef(isVisible);
+    isVisibleRef.current = isVisible;
 
     const { validPlaces: classifiedValidPlaces, missingCoordPlaces, maxSpanKm } = React.useMemo(
         () => classifyMapPlaces(places),
@@ -454,11 +459,20 @@ export default function MapLibreView({
             });
         }
 
-        // 僅在景點座標集合真正改變時自動 fitBounds（避免點擊單一景點卡切換 activePlaceId 時又被拉回 180km 全景！）
+        // 僅在景點座標集合真正改變時自動 fitBounds（隱藏中則延後至顯示後再執行，避免手機背景預載圖磚流量）
         const fitKey = validPlaces.map((p) => `${p.id}:${p.lat.toFixed(4)},${p.lng.toFixed(4)}`).join('|');
         if (fitKey !== lastFitKeyRef.current) {
             lastFitKeyRef.current = fitKey;
             if (validPlaces.length > 1) {
+                lastBoundsRef.current = { type: 'bounds', bounds };
+            } else if (validPlaces.length === 1) {
+                lastBoundsRef.current = { type: 'point', center: [validPlaces[0].lng, validPlaces[0].lat], zoom: 14 };
+            } else {
+                lastBoundsRef.current = null;
+            }
+            if (!isVisibleRef.current) {
+                pendingFitRef.current = Boolean(lastBoundsRef.current);
+            } else if (validPlaces.length > 1) {
                 map.fitBounds(bounds, { padding: 60, maxZoom: 15, duration: 600 });
             } else if (validPlaces.length === 1) {
                 map.flyTo({ center: [validPlaces[0].lng, validPlaces[0].lat], zoom: 14, duration: 600 });
@@ -483,16 +497,32 @@ export default function MapLibreView({
         };
     }, [places, classifiedValidPlaces, activePlaceId, isMapLoaded, styleVersion, useCluster, showPhotoMarkers, onPlaceClick]);
 
+    // 2.05 當隱藏的手機地圖重新顯示時，立即 resize 並補執行先前延後的 fitBounds
+    useEffect(() => {
+        const map = mapRef.current;
+        if (!map || !isMapLoaded || !isVisible) return;
+        map.resize();
+        if (pendingFitRef.current && lastBoundsRef.current) {
+            pendingFitRef.current = false;
+            const target = lastBoundsRef.current;
+            if (target.type === 'bounds') {
+                map.fitBounds(target.bounds, { padding: 60, maxZoom: 15, duration: 0 });
+            } else if (target.type === 'point') {
+                map.flyTo({ center: target.center, zoom: target.zoom, duration: 0 });
+            }
+        }
+    }, [isVisible, isMapLoaded]);
+
     // 2.1 點選左側景點卡（activePlaceId 變更）時，若目前視野過遠（如跨區 180km Zoom 7）自動平滑放大聚焦該站
     useEffect(() => {
         const map = mapRef.current;
-        if (!map || !isMapLoaded || !activePlaceId) return;
+        if (!map || !isMapLoaded || !activePlaceId || !isVisible) return;
         const target = classifiedValidPlaces.find((p) => p.id === activePlaceId);
         if (!target) return;
         const currentZoom = typeof map.getZoom === 'function' ? map.getZoom() : 14;
         const targetZoom = currentZoom < 13 ? 14 : currentZoom;
         map.flyTo({ center: [target.lng, target.lat], zoom: targetZoom, duration: 500 });
-    }, [activePlaceId, isMapLoaded, classifiedValidPlaces]);
+    }, [activePlaceId, isMapLoaded, isVisible, classifiedValidPlaces]);
 
     // 2.5 繪製 Overpass 探索出的周邊 POI Marker（點擊可直接加入當日行程）
     useEffect(() => {

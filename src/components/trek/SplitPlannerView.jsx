@@ -94,6 +94,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     }, [activeTab, defaultSubTab]);
     const mobileActiveView = mobilePlannerPane || 'planner';
     const setMobileActiveView = setMobilePlannerPane;
+    const [isDesktopLg, setIsDesktopLg] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
     const [hasMountedMap, setHasMountedMap] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
     const [isHeroExpanded, setIsHeroExpanded] = useState(false);
     const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
@@ -117,7 +118,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     useEffect(() => {
         const onResize = () => {
-            if (window.innerWidth >= 1024) setHasMountedMap(true);
+            const desktop = window.innerWidth >= 1024;
+            setIsDesktopLg(desktop);
+            if (desktop) setHasMountedMap(true);
         };
         window.addEventListener('resize', onResize);
         return () => window.removeEventListener('resize', onResize);
@@ -1196,7 +1199,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             : 'block'
                     }`}
                 >
-                    <div className="bg-white rounded-none lg:rounded-2xl border-0 lg:border border-gray-200 shadow-none lg:shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-110px)] lg:h-[calc(100vh-6rem)]">
+                    <div className="bg-white rounded-none lg:rounded-2xl border-0 lg:border border-gray-200 shadow-none lg:shadow-sm overflow-hidden flex flex-col h-[calc(100dvh-7rem-env(safe-area-inset-bottom,0px))] lg:h-[calc(100vh-6rem)]">
                         <div className="hidden lg:flex p-2.5 sm:p-3 border-b border-gray-100 items-center justify-between gap-2 bg-slate-50/70 text-xs font-bold text-slate-700 shrink-0">
                             <span className="flex items-center gap-1.5 min-w-0">
                                 <MapPin className="w-4 h-4 text-indigo-600 shrink-0" />
@@ -1244,6 +1247,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     <MapLibreView
                                         places={selectedPlaces}
                                         activePlaceId={focusedMapPlaceId}
+                                        isVisible={isDesktopLg || mobileActiveView === 'map'}
                                         onPlaceClick={(pl) => setFocusedMapPlaceId(pl?.id || null)}
                                         onMissingPlaceClick={(mp) => {
                                             if (mp?.id) {
@@ -1297,16 +1301,18 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                                                 <Edit2 className="w-3.5 h-3.5" />
                                                             </button>
                                                         )}
-                                                        <a
-                                                            href={navUrl}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            onClick={(e) => e.stopPropagation()}
-                                                            className="min-h-[34px] px-2.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
-                                                        >
-                                                            <Navigation className="w-3 h-3" />
-                                                            <span>導航</span>
-                                                        </a>
+                                                        {navUrl && (
+                                                            <a
+                                                                href={navUrl}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                onClick={(e) => e.stopPropagation()}
+                                                                className="min-h-[34px] px-2.5 rounded-lg bg-indigo-600 text-white text-[11px] font-bold flex items-center gap-1 shrink-0"
+                                                            >
+                                                                <Navigation className="w-3 h-3" />
+                                                                <span>導航</span>
+                                                            </a>
+                                                        )}
                                                     </div>
                                                 </div>
                                                 <div className="text-[10px] text-slate-500 truncate mt-1">
@@ -1429,7 +1435,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
             {/* 編輯旅程 Modal */}
             {isEditTripModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
                     <div className="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between mb-4 border-b border-gray-100 pb-3">
                             <h3 className="font-bold text-base flex items-center gap-2">

@@ -878,7 +878,7 @@ export default function CostManager() {
     };
 
     return (
-        <div className="space-y-6">
+        <div className="space-y-6 pb-24 md:pb-4">
             {/* ── 頂部財務中心三合一視圖切換器 + Scope 範圍切換 ──────────────── */}
             <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between gap-3 border-b border-gray-200 pb-3">
                 {/* 視圖模式切換 */}
@@ -1949,7 +1949,7 @@ export default function CostManager() {
             {/* ── Modal 2: Settle-up 還款結算方案 ────────────────────────────── */}
             {isSettleModalOpen && (
                 <div
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
                     onClick={(e) => { if (e.target === e.currentTarget) setIsSettleModalOpen(false); }}
                 >
                     <div {...settleDialogProps} aria-label="旅伴清帳與還款建議方案" className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">

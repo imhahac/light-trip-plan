@@ -37,7 +37,7 @@ import {
     parseFareText,
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
-import { resolvePlannedDepartureIso } from '../../services/map/transitousService';
+import { resolvePlannedDepartureIso, cleanPlaceQueryText } from '../../services/map/transitousService';
 import { freezeExchangeRate } from '../../services/costs/currencyService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
@@ -60,7 +60,7 @@ import AddPlaceModal from './timeline/AddPlaceModal';
 import EditPlaceModal from './timeline/EditPlaceModal';
 import PlaceTicketDrawer from './timeline/PlaceTicketDrawer';
 import LiveTripCompanionView from './companion/LiveTripCompanionView';
-import { isTripOngoing, resolveTodayDayIndex } from '../../services/trips/companionModeService';
+import { isTripOngoing, resolveTodayDayIndex, getTodayIsoDate, inferDestinationTimeZone } from '../../services/trips/companionModeService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { useI18n } from '../../i18n';
@@ -334,11 +334,15 @@ export default function DayPlanTimeline({
     }, [externalEditPlaceId, dayPlacesMap, selectedDayIndex, setSelectedDayIndex, onExternalEditPlaceHandled]);
 
     const handleRegeocodeEditPlace = async () => {
-        const q = (editPlaceName || editPlaceAddress || editingPlace?.name || '').trim();
+        const rawQ = (editPlaceName || editPlaceAddress || editingPlace?.name || '').trim();
+        const q = cleanPlaceQueryText(rawQ) || rawQ;
         if (!q || isGeocodingEditPlace) return;
         setIsGeocodingEditPlace(true);
         try {
-            const results = await searchPlaces(q);
+            const results = await searchPlaces(
+                q,
+                searchBiasCenter ? { biasLat: searchBiasCenter.lat, biasLng: searchBiasCenter.lng } : undefined
+            );
             const first = Array.isArray(results) ? results.find((r) => Number.isFinite(Number(r?.lat)) && Number.isFinite(Number(r?.lng))) : null;
             if (!first) {
                 toast.info('找不到符合的座標，請嘗試更精確的地標名稱或手動輸入經緯度');
@@ -420,12 +424,12 @@ export default function DayPlanTimeline({
         if (!editingPlace || isFetchingGoogleEnrich) return;
         setIsFetchingGoogleEnrich(true);
         try {
+            const parsedEditCoords = parseValidCoordPair(editPlaceLat, editPlaceLng) || parseValidCoordPair(editingPlace.lat, editingPlace.lng);
             const res = await enrichPlaceWithGoogle({
                 googlePlaceId: editGooglePlaceId || editingPlace.googlePlaceId || '',
-                name: editPlaceName || editingPlace.name,
-                lat: editingPlace.lat,
-                lng: editingPlace.lng,
-                address: editPlaceAddress || editingPlace.address || '',
+                name: cleanPlaceQueryText(editPlaceName || editingPlace.name) || editPlaceName || editingPlace.name,
+                ...(parsedEditCoords ? { lat: parsedEditCoords.lat, lng: parsedEditCoords.lng } : {}),
+                address: cleanPlaceQueryText(editPlaceAddress || editingPlace.address || '') || editPlaceAddress || editingPlace.address || '',
                 lang,
             });
             if (!res.found || !res.enriched) {
@@ -1099,20 +1103,26 @@ export default function DayPlanTimeline({
         };
     }, [activeDayPlaces, dayReservations, activeTrip, activeReservations]);
 
-    // 4. 抓取當前選取日期的天氣預報 (依 currentDayLocation 動態查詢微氣候)
+    // 4. 抓取當前選取日期的天氣預報 (依 tripId + 日期 + 座標快取，避免初期空清單鎖死台北天氣或跨旅程污染)
+    const activeWeatherKey = `${activeTrip?.id || ''}:${activeDayInfo.date}:${Number(currentDayLocation.lat).toFixed(2)},${Number(currentDayLocation.lng).toFixed(2)}`;
     useEffect(() => {
         const dayInfo = tripDays[selectedDayIndex];
-        if (!dayInfo) return;
+        if (!dayInfo) return undefined;
         const { lat, lng } = currentDayLocation;
+        const cacheKey = `${activeTrip?.id || ''}:${dayInfo.date}:${Number(lat).toFixed(2)},${Number(lng).toFixed(2)}`;
+        if (weatherMap[cacheKey]) return undefined;
+        let cancelled = false;
+        getDayWeather(lat, lng, dayInfo.date).then(w => {
+            if (!cancelled && w) {
+                setWeatherMap(prev => ({ ...prev, [cacheKey]: w }));
+            }
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [activeTrip?.id, selectedDayIndex, tripDays, currentDayLocation, weatherMap]);
 
-        if (!weatherMap[dayInfo.date]) {
-            getDayWeather(lat, lng, dayInfo.date).then(w => {
-                if (w) setWeatherMap(prev => ({ ...prev, [dayInfo.date]: w }));
-            });
-        }
-    }, [selectedDayIndex, tripDays, currentDayLocation, weatherMap]);
-
-    const currentWeather = weatherMap[activeDayInfo.date];
+    const currentWeather = weatherMap[activeWeatherKey];
 
     // ── 每日排程動作（U4 抽離至 useDayTimelineActions Hook） ──────────────
     const {
@@ -1188,7 +1198,22 @@ export default function DayPlanTimeline({
         });
     }, [roadTripEnabled, activeDayPlaces, roadTripStart, roadTripEnd, roadTripDwell]);
 
-    const dayNavLinks = useMemo(() => getDayNavigationLinks(activeDayPlaces, 'driving'), [activeDayPlaces]);
+    const dayNavLinks = useMemo(() => {
+        const modeCounts = { driving: 0, walking: 0, transit: 0 };
+        activeDayPlaces.forEach((p) => {
+            const m = String(p?.travelModeToNext || '').toLowerCase();
+            if (m === 'transit' || m === 'walking' || m === 'driving') {
+                modeCounts[m] += 1;
+            }
+        });
+        let dominantMode = 'driving';
+        if (modeCounts.transit > modeCounts.driving && modeCounts.transit >= modeCounts.walking) {
+            dominantMode = 'transit';
+        } else if (modeCounts.walking > modeCounts.driving && modeCounts.walking > modeCounts.transit) {
+            dominantMode = 'walking';
+        }
+        return getDayNavigationLinks(activeDayPlaces, dominantMode);
+    }, [activeDayPlaces]);
     const hasDayTimeInversion = useMemo(() => {
         if (activeDayPlaces.length < 2) return false;
         for (let i = 0; i < activeDayPlaces.length - 1; i++) {
@@ -1498,7 +1523,7 @@ export default function DayPlanTimeline({
                         type="button"
                         onClick={() => {
                             if (tripIsOngoing) {
-                                setSelectedDayIndex(resolveTodayDayIndex(tripDays));
+                                setSelectedDayIndex(resolveTodayDayIndex(tripDays, getTodayIsoDate(new Date(), inferDestinationTimeZone(activeTrip))));
                             }
                             setIsCompanionMode(true);
                         }}
@@ -1533,7 +1558,7 @@ export default function DayPlanTimeline({
                 onDropOnDay={handleDropOnDayTab}
                 onOpenCompanion={!isSharedView && activeTrip ? () => {
                     if (tripIsOngoing) {
-                        setSelectedDayIndex(resolveTodayDayIndex(tripDays));
+                        setSelectedDayIndex(resolveTodayDayIndex(tripDays, getTodayIsoDate(new Date(), inferDestinationTimeZone(activeTrip))));
                     }
                     setIsCompanionMode(true);
                 } : null}
@@ -1737,6 +1762,8 @@ export default function DayPlanTimeline({
                 onSelectResult={handleAddPlace}
                 collections={modalCollections}
                 onAddManualPlace={handleAddManualPlace}
+                biasLat={searchBiasCenter?.lat}
+                biasLng={searchBiasCenter?.lng}
             />
 
             {/* 6. 修改景點 Modal */}

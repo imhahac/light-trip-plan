@@ -8,6 +8,7 @@
 
 export const OFFLINE_PACK_CACHE_NAME = 'ltp-offline-pack-v1';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
+import { cleanPlaceQueryText } from '../map/transitousService';
 
 const MANIFEST_STORAGE_KEY = STORAGE_KEYS.OFFLINE_PACK_MANIFEST;
 const MAX_OFFLINE_PACK_BYTES = 30 * 1024 * 1024; // 30 MB 上限保護
@@ -63,7 +64,7 @@ export function buildOfflineTaxiCards({ hotels = [], places = [], reservations =
     const seen = new Set();
 
     const pushCard = (type, name, address, extra = '') => {
-        const cleanName = String(name || '').trim();
+        const cleanName = cleanPlaceQueryText(name || '');
         const cleanAddr = String(address || '').trim();
         if (!cleanName || !cleanAddr) return;
         const key = `${cleanName.toLowerCase()}|${cleanAddr.toLowerCase()}`;

@@ -261,13 +261,17 @@ export default function ShareButton({ variant = 'default', className = '' }) {
                 }
             }
 
-            // 3. 備援方案 B：直接複製行程純文字摘要至剪貼簿
-            await navigator.clipboard.writeText(shareText);
-            setCopied(true);
-            toast.success('行程資訊已複製到剪貼簿！', {
-                description: '可直接貼上傳送給同行旅伴。'
-            });
-            setTimeout(() => setCopied(false), 3000);
+            // 3. 備援方案 B：直接複製行程純文字摘要至剪貼簿（含 iOS Safari / HTTP 降級）
+            const didCopy = await copyToClipboard(shareText, '行程資訊');
+            if (didCopy) {
+                setCopied(true);
+                toast.success('行程資訊已複製到剪貼簿！', {
+                    description: '可直接貼上傳送給同行旅伴。'
+                });
+                setTimeout(() => setCopied(false), 3000);
+            } else {
+                toast.error('無法自動複製，請確認瀏覽器剪貼簿權限');
+            }
         } catch (err) {
             toast.error(t('shareModal.shareFailed'), { description: err.message });
         } finally {

@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { copyToClipboard } from '../../utils/clipboard';
+import { cleanPlaceQueryText, isDescriptiveAddressNote } from '../../services/map/transitousService';
 import { speakText, stopSpeaking, isSpeechSupported, warmupSpeechVoices } from '../../utils/speechService';
 import {
     PHRASE_LANGUAGES,
@@ -255,7 +256,8 @@ export function TaxiCardModal({
 
     if (!isOpen) return null;
 
-    const displayTitle = title || hotelName || t('taxiCard.unnamedPlace');
+    const displayTitle = cleanPlaceQueryText(title || hotelName || '') || t('taxiCard.unnamedPlace');
+    const isAddressDescriptive = isDescriptiveAddressNote(address);
     const isActiveFav = Boolean(activePhrase && favoriteSet.has(activePhrase.id));
 
     const modal = (
@@ -267,7 +269,7 @@ export function TaxiCardModal({
             aria-label={t('taxiCard.dialogAria')}
         >
             <div
-                className="bg-white text-slate-950 rounded-3xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border-4 border-amber-400 relative"
+                className="force-light bg-white text-slate-950 rounded-3xl max-w-2xl w-full max-h-[92dvh] overflow-y-auto p-5 sm:p-8 shadow-2xl border-4 border-amber-400 relative"
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="flex items-center justify-between gap-2 mb-4 pb-3 border-b border-slate-200">
@@ -322,11 +324,11 @@ export function TaxiCardModal({
                         </div>
 
                         {address && (
-                            <div className="bg-slate-50 rounded-2xl p-4 sm:p-5 border-2 border-slate-200">
-                                <div className="flex items-center justify-between gap-2 mb-1.5">
-                                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                            <div className={`rounded-2xl p-4 sm:p-5 border-2 ${isAddressDescriptive ? 'bg-amber-50/70 border-amber-200' : 'bg-slate-50 border-slate-200'}`}>
+                                <div className="flex items-center justify-between gap-2 mb-1.5 flex-wrap">
+                                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-1.5">
                                         <MapPin className="w-3.5 h-3.5 text-rose-500" />
-                                        {t('taxiCard.addressLabel')}
+                                        <span>{isAddressDescriptive ? '位置備註（非正式街址）' : t('taxiCard.addressLabel')}</span>
                                     </span>
                                     <button
                                         type="button"
@@ -337,9 +339,14 @@ export function TaxiCardModal({
                                         {t('taxiCard.copyAddress')}
                                     </button>
                                 </div>
-                                <p className="text-xl sm:text-3xl font-extrabold text-slate-900 leading-snug break-words select-all">
+                                <p className={`${isAddressDescriptive ? 'text-base sm:text-xl font-bold text-slate-800' : 'text-xl sm:text-3xl font-extrabold text-slate-900'} leading-snug break-words select-all`}>
                                     {address}
                                 </p>
+                                {isAddressDescriptive && (
+                                    <p className="text-[11px] font-semibold text-amber-800 mt-2">
+                                        提示：此欄為相對距離備註，建議搭配上方目的地名稱或補上正式街道地址／座標後再出示給司機。
+                                    </p>
+                                )}
                             </div>
                         )}
 

@@ -29,6 +29,7 @@ import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
 import { parseValidCoordPair } from '../../../utils/geoUtils';
+import { getGoogleMapsPlaceUrl } from '../../../services/map/navigationLinks';
 import { normalizeMembers } from '../../../utils/memberFilter';
 import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
@@ -150,17 +151,10 @@ export default function LiveTripCompanionView({
 
     const navUrl = useMemo(() => {
         if (!currentPlace) return '';
-        const hasLat = currentPlace.lat !== '' && currentPlace.lat !== null && currentPlace.lat !== undefined;
-        const hasLng = currentPlace.lng !== '' && currentPlace.lng !== null && currentPlace.lng !== undefined;
-        const lat = Number(currentPlace.lat);
-        const lng = Number(currentPlace.lng);
-        const isValidCoord = hasLat && hasLng
-            && Number.isFinite(lat) && Number.isFinite(lng)
-            && Math.abs(lat) <= 90 && Math.abs(lng) <= 180
-            && !(lat === 0 && lng === 0);
-        return isValidCoord
-            ? `https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}`
-            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(currentPlace.name || '')}`;
+        const coords = parseValidCoordPair(currentPlace.lat, currentPlace.lng);
+        return coords
+            ? `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`
+            : (getGoogleMapsPlaceUrl(currentPlace) || '');
     }, [currentPlace]);
 
     const handleQuickExpenseSubmit = async (e) => {
@@ -601,7 +595,7 @@ export default function LiveTripCompanionView({
                     isOpen={showTaxiModal}
                     onClose={() => setShowTaxiModal(false)}
                     hotelName={currentPlace.name}
-                    address={currentPlace.address || currentPlace.name}
+                    address={currentPlace.address || ''}
                     confirmationNo=""
                     trip={activeTrip}
                 />

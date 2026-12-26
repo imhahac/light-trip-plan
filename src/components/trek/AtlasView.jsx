@@ -432,7 +432,7 @@ export default function AtlasView() {
                                 <span className="text-xs font-bold text-slate-600">Countries</span>
                             </div>
 
-                            <div className="flex-1 grid grid-cols-4 gap-2 text-center border-r border-slate-200/80 pr-3">
+                            <div className="flex-1 grid grid-cols-4 gap-2 text-center sm:border-r border-slate-200/80 sm:pr-3">
                                 <div>
                                     <div className="text-lg font-black text-slate-900">{stats.totalTrips}</div>
                                     <div className="text-[9px] font-extrabold uppercase tracking-wider text-slate-400">TRIPS</div>

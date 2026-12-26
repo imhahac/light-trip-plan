@@ -179,7 +179,7 @@ export default function PlaceTicketDrawer({
                 aria-label={place.name}
                 className={`w-full sm:max-w-lg max-h-[92dvh] rounded-t-3xl sm:rounded-2xl shadow-2xl flex flex-col overflow-hidden ${
                     highContrast
-                        ? 'bg-white text-slate-950'
+                        ? 'force-light bg-white text-slate-950'
                         : 'bg-slate-900 text-slate-100 border border-slate-700'
                 }`}
                 onClick={(e) => e.stopPropagation()}

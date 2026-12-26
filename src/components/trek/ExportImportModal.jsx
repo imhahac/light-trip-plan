@@ -29,6 +29,7 @@ import {
     RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { copyToClipboard } from '../../utils/clipboard';
 import { useTrek } from '../../contexts/TrekContext';
 import { useConfirmDialog } from '../common/ConfirmDialog';
 import { parseGeoFile, parseMapLinks } from '../../services/import/geoImportService';
@@ -282,10 +283,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
 
     const handleCopyJsonTemplate = async () => {
         const tpl = JSON.stringify(getJsonImportTemplate(activeTrip), null, 2);
-        try {
-            await navigator.clipboard.writeText(tpl);
-            toast.success('已複製標準 JSON 匯入範本到剪貼簿！');
-        } catch {
+        const ok = await copyToClipboard(tpl, '標準 JSON 匯入範本');
+        if (!ok) {
             setJsonText(tpl);
             toast.info('已將範本填入下方文字框');
         }
@@ -677,10 +676,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const handleCopyCurlExample = async () => {
         const categories = buildCategorizedCurlExamples(apiConfig);
         const text = categories[curlCategory] || buildIngestCurlExamples(apiConfig);
-        try {
-            await navigator.clipboard.writeText(text);
-            toast.success('已複製 curl API 寫入指令範例！');
-        } catch {
+        const ok = await copyToClipboard(text, 'curl API 寫入指令範例');
+        if (!ok) {
             toast.error('複製失敗，請手動選取下方指令');
         }
     };
@@ -1273,10 +1270,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                 <button
                                                     type="button"
                                                     onClick={async () => {
-                                                        try {
-                                                            await navigator.clipboard.writeText(newlyIssuedKey.token);
-                                                            toast.success(t('exportModal.copiedSubKeyToast'));
-                                                        } catch {
+                                                        const ok = await copyToClipboard(newlyIssuedKey.token, '子金鑰');
+                                                        if (!ok) {
                                                             toast.error(t('exportModal.copyManualFallback'));
                                                         }
                                                     }}

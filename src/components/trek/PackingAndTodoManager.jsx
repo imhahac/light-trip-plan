@@ -507,7 +507,7 @@ export default function PackingAndTodoManager() {
     });
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-4 pb-24 md:pb-4">
             {/* 1. 主功能切換按鈕 (行李 / 待辦 / 檔案) + Scope 範圍切換器 */}
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 border-b border-gray-200 pb-3">
                 <div className="flex items-center gap-1.5 p-1 bg-slate-100 rounded-xl">
@@ -738,7 +738,7 @@ export default function PackingAndTodoManager() {
                                                     max="60"
                                                     value={allowance.checkedLimitKg}
                                                     onChange={(e) => handleUpdateAllowance('checkedKg', e.target.value)}
-                                                    className="w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                                    className="w-16 sm:w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                                     title="託運上限公斤"
                                                 />
                                                 <span>kg</span>
@@ -764,7 +764,7 @@ export default function PackingAndTodoManager() {
                                                     max="30"
                                                     value={allowance.carryOnLimitKg}
                                                     onChange={(e) => handleUpdateAllowance('carryOnKg', e.target.value)}
-                                                    className="w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                                                    className="w-16 sm:w-11 px-1 py-0.2 border border-slate-300 dark:border-slate-600 rounded text-center bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                                                     title="手提上限公斤"
                                                 />
                                                 <span>kg</span>

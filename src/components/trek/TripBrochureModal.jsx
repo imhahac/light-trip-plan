@@ -22,6 +22,7 @@ import {
     Ticket
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { copyToClipboard } from '../../utils/clipboard';
 import { placeItemRepo, dayPlanRepo, journalRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
 import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
@@ -224,14 +225,8 @@ export default function TripBrochureModal({
             md += `\n`;
         }
 
-        try {
-            if (navigator?.clipboard?.writeText) {
-                await navigator.clipboard.writeText(md);
-                toast.success('已複製完整 Markdown 手冊內容至剪貼簿！');
-            } else {
-                throw new Error('Clipboard API unavailable');
-            }
-        } catch {
+        const ok = await copyToClipboard(md, '完整 Markdown 手冊內容');
+        if (!ok) {
             toast.error('無法自動複製，請確認瀏覽器剪貼簿權限');
         }
     };

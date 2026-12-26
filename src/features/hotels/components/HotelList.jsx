@@ -8,20 +8,22 @@
  */
 import React from 'react';
 import { Building2, CalendarDays, Pencil, Trash2, Hash, MapPin, Clock, Copy, Check } from 'lucide-react';
-import { toast } from 'sonner';
+import { copyToClipboard } from '../../../utils/clipboard';
+import { getGoogleMapsPlaceUrl } from '../../../services/map/navigationLinks';
 
 function HotelListItem({ hotel, onEdit, onDelete }) {
     const { id, name, address, checkIn, checkOut, totalNights, currency, priceTotal, priceTWD, costPerNight, confirmationNo, isPast } = hotel;
     const [copiedId, setCopiedId] = React.useState(null);
 
-    const handleCopy = (text, type) => {
-        navigator.clipboard.writeText(text);
-        setCopiedId(type);
-        toast.success(`已複製${type === 'name' ? '飯店名稱' : '確認碼'}`);
-        setTimeout(() => setCopiedId(null), 2000);
+    const handleCopy = async (text, type) => {
+        const ok = await copyToClipboard(text, type === 'name' ? '飯店名稱' : '確認碼');
+        if (ok) {
+            setCopiedId(type);
+            setTimeout(() => setCopiedId(null), 2000);
+        }
     };
 
-    const googleMapsUrl = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : '';
+    const googleMapsUrl = getGoogleMapsPlaceUrl({ name, address, lat: hotel?.lat, lng: hotel?.lng }) || '';
 
 
     return (
@@ -60,7 +62,7 @@ function HotelListItem({ hotel, onEdit, onDelete }) {
                             <CalendarDays className="w-3 h-3 mr-1" />
                             {checkIn} → {checkOut}
                         </span>
-                        {address && (
+                        {address && googleMapsUrl && (
                             <a 
                                 href={googleMapsUrl} 
                                 target="_blank" 

@@ -63,51 +63,63 @@ html[data-theme="dark"] body {
   color: #e2e8f0;
 }
 
-html[data-theme="dark"] .bg-white,
-html[data-theme="dark"] .bg-white\/95,
-html[data-theme="dark"] .bg-white\/90,
-html[data-theme="dark"] .bg-white\/85,
-html[data-theme="dark"] .bg-white\/80 {
+html[data-theme="dark"] .bg-white:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-white\/95:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-white\/90:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-white\/85:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-white\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   background-color: rgba(30, 41, 59, 0.94);
   color: #e2e8f0;
 }
 
-html[data-theme="dark"] .bg-slate-50,
-html[data-theme="dark"] .bg-slate-50\/90,
-html[data-theme="dark"] .bg-slate-50\/80,
-html[data-theme="dark"] .bg-slate-50\/70,
-html[data-theme="dark"] .bg-slate-50\/60,
-html[data-theme="dark"] .bg-gray-50 {
+html[data-theme="dark"] .bg-slate-50:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-50\/90:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-50\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-50\/70:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-50\/60:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-gray-50:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   background-color: #0f172a;
 }
 
-html[data-theme="dark"] .bg-slate-100,
-html[data-theme="dark"] .bg-slate-100\/90,
-html[data-theme="dark"] .bg-slate-100\/80,
-html[data-theme="dark"] .bg-slate-200\/70,
-html[data-theme="dark"] .bg-slate-200\/80 {
+html[data-theme="dark"] .bg-slate-100:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-100\/90:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-100\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-200\/70:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .bg-slate-200\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   background-color: #1e293b;
 }
 
-html[data-theme="dark"] .border-gray-200,
-html[data-theme="dark"] .border-slate-200,
-html[data-theme="dark"] .border-slate-200\/90,
-html[data-theme="dark"] .border-slate-200\/80,
-html[data-theme="dark"] .border-slate-200\/70,
-html[data-theme="dark"] .border-slate-100,
-html[data-theme="dark"] .border-white\/70 {
+html[data-theme="dark"] .border-gray-200:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-slate-200:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-slate-200\/90:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-slate-200\/80:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-slate-200\/70:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-slate-100:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .border-white\/70:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   border-color: #334155;
 }
 
-html[data-theme="dark"] .text-slate-950,
-html[data-theme="dark"] .text-slate-900,
-html[data-theme="dark"] .text-slate-800 {
+html[data-theme="dark"] .text-slate-950:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .text-slate-900:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .text-slate-800:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   color: #f1f5f9;
 }
 
-html[data-theme="dark"] .text-slate-700,
-html[data-theme="dark"] .text-slate-600 {
+html[data-theme="dark"] .text-slate-700:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *),
+html[data-theme="dark"] .text-slate-600:not(.force-light):not(.force-light *):not(.maplibregl-popup-content):not(.maplibregl-popup-content *) {
   color: #cbd5e1;
+}
+
+/* 明亮黃／琥珀底按鈕在深色模式下強制維持高對比深色文字 */
+html[data-theme="dark"] .bg-amber-400,
+html[data-theme="dark"] .bg-amber-300,
+html[data-theme="dark"] .bg-yellow-400,
+html[data-theme="dark"] .bg-yellow-300,
+html[data-theme="dark"] .bg-amber-400 > *,
+html[data-theme="dark"] .bg-amber-300 > *,
+html[data-theme="dark"] .bg-yellow-400 > *,
+html[data-theme="dark"] .bg-yellow-300 > * {
+  color: #020617;
 }
 
 html[data-theme="dark"] input:not([type="checkbox"]):not([type="radio"]),

@@ -1523,7 +1523,7 @@ export default function TrekHeader() {
 
             {/* 系統運行環境與狀態 Modal */}
             {isStatusModalOpen && typeof document !== 'undefined' && document.body && createPortal(
-                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[60] flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
                     <div {...statusDialogProps} aria-label={t('statusModal.title', 'System Status')} className="bg-slate-800 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-100 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-700">
                             <h3 className="text-base font-bold flex items-center gap-2 text-white">

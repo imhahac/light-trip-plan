@@ -10,6 +10,7 @@ import { exportData, importData } from '../utils/importExportUtils';
 import { toast } from 'sonner';
 import { STORAGE_KEYS } from '../constants/storageKeys';
 import { createMagicSyncSnapshot, fetchMagicSyncSnapshot } from '../services/shareService';
+import { copyToClipboard } from '../utils/clipboard';
 
 export const DataContext = createContext();
 
@@ -90,13 +91,21 @@ export function DataProvider({ children }) {
                 tripOverrides
             };
             const id = await createMagicSyncSnapshot(dataToShare);
-            const magicUrl = `${window.location.origin}${window.location.pathname}?magic=${id}`;
-            await navigator.clipboard.writeText(magicUrl);
-            toast.success('Magic Sync 連結已複製到剪貼簿！', {
-                id: toastId,
-                description: '請在另一台裝置開啟此連結以同步資料。',
-                duration: 5000
-            });
+            const magicUrl = `${window.location.origin}${window.location.pathname}?magic=${encodeURIComponent(id)}`;
+            const copied = await copyToClipboard(magicUrl, 'Magic Sync 連結');
+            if (copied) {
+                toast.success('Magic Sync 連結已複製到剪貼簿！', {
+                    id: toastId,
+                    description: '請在另一台裝置開啟此連結以同步資料。',
+                    duration: 5000,
+                });
+            } else {
+                toast.info('已建立 Magic Sync 連結（請手動複製）', {
+                    id: toastId,
+                    description: magicUrl,
+                    duration: 15000,
+                });
+            }
         } catch (err) {
             toast.error('無法產生同步連結', {
                 id: toastId,

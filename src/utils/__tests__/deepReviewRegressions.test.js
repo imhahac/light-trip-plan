@@ -9,6 +9,7 @@ import { appendSystemLinkedExpenses } from '../../services/costs/unifiedExpenseA
 import { runTripHealthCheck } from '../../services/trips/tripHealthCheckService';
 import { fetchOsmOpeningHours } from '../../services/places/openingHoursService';
 import { searchNearbyPlaces } from '../../services/map/exploreNearbyService';
+import { buildFilteredShareSnapshot, fetchShareSnapshot } from '../../services/shareService';
 
 function createMemoryCacheStorage() {
     const store = new Map();
@@ -141,5 +142,39 @@ describe('Deep Project Code Review — Frontend Regression Suite', () => {
         await expect(searchNearbyPlaces({ lat: 35.68, lng: '' })).rejects.toThrow('無效的地圖座標');
         expect(fetchSpy).not.toHaveBeenCalled();
         fetchSpy.mockRestore();
+    });
+
+    it('P0-4 & P2-14: buildFilteredShareSnapshot strips nested prices when includeCosts=false and rejects invalid share IDs', async () => {
+        const snap = buildFilteredShareSnapshot(
+            {
+                trip: { id: 't1', title: 'Tokyo', budget: 80000, memberProfiles: [{ email: 'a@b.com' }] },
+                hotels: [{ id: 'h1', name: 'Hotel', priceTotal: 20000, costPerNight: 5000, priceTWD: 20000 }],
+                itinerary: [
+                    {
+                        id: 'it1',
+                        totalHotelCostTWD: 20000,
+                        costPerDay: 5000,
+                        segments: [{ id: 's1', ticket: { airline: 'BR', price: 15000, priceTWD: 15000 } }],
+                        matchedHotels: [{ id: 'h1', priceTotal: 20000, priceTWD: 20000, costPerNight: 5000 }],
+                        matchedActivities: [{ id: 'a1', price: 3000, priceTWD: 3000, cost: 3000 }],
+                    },
+                ],
+                reservations: [{ id: 'r1', title: 'JR Pass', cost: 10000, costTWD: 2100, originalCost: 10000 }],
+            },
+            { includeMap: true, includeBookings: true, includeCosts: false }
+        );
+        expect(snap.trip.budget).toBeUndefined();
+        expect(snap.trip.memberProfiles).toBeUndefined();
+        expect(snap.hotels[0].costPerNight).toBeUndefined();
+        expect(snap.itinerary[0].totalHotelCostTWD).toBeUndefined();
+        expect(snap.itinerary[0].costPerDay).toBeUndefined();
+        expect(snap.itinerary[0].segments[0].ticket.price).toBeUndefined();
+        expect(snap.itinerary[0].segments[0].ticket.priceTWD).toBeUndefined();
+        expect(snap.itinerary[0].matchedHotels[0].costPerNight).toBeUndefined();
+        expect(snap.itinerary[0].matchedActivities[0].price).toBeUndefined();
+        expect(snap.reservations[0].costTWD).toBeUndefined();
+        expect(snap.reservations[0].originalCost).toBeUndefined();
+
+        await expect(fetchShareSnapshot('../api/v1/health')).rejects.toThrow('無效的分享識別碼');
     });
 });

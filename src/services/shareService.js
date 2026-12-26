@@ -26,15 +26,38 @@ function stripPriceFields(obj) {
     delete clone.priceTWD;
     delete clone.priceTotal;
     delete clone.totalCostTWD;
+    delete clone.totalHotelCostTWD;
+    delete clone.costPerDay;
+    delete clone.costPerNight;
+    delete clone.costTWD;
+    delete clone.originalCost;
+    delete clone.originalCurrency;
     delete clone.cost;
     delete clone.amount;
     delete clone.baseAmount;
     delete clone.estimatedCost;
     delete clone.budget;
+    if (clone.ticket && typeof clone.ticket === 'object') {
+        clone.ticket = stripPriceFields(clone.ticket);
+    }
+    if (Array.isArray(clone.matchedHotels)) {
+        clone.matchedHotels = clone.matchedHotels.map((h) => stripPriceFields(h));
+    }
+    if (Array.isArray(clone.matchedActivities)) {
+        clone.matchedActivities = clone.matchedActivities.map((a) => stripPriceFields(a));
+    }
     if (Array.isArray(clone.segments)) {
         clone.segments = clone.segments.map((seg) => stripPriceFields(seg));
     }
     return clone;
+}
+
+function sanitizeShareId(id) {
+    const clean = String(id || '').trim();
+    if (!/^[a-zA-Z0-9_-]{4,128}$/.test(clean)) {
+        throw new Error('無效的分享識別碼');
+    }
+    return clean;
 }
 
 export function buildFilteredShareSnapshot(raw, options = {}) {
@@ -141,7 +164,8 @@ export async function fetchShareSnapshot(id) {
         throw new Error('尚未設定 VITE_FLIGHT_PROXY_URL，無法讀取分享行程。');
     }
 
-    const res = await fetch(`${base}/share/${id}`);
+    const safeId = sanitizeShareId(id);
+    const res = await fetch(`${base}/share/${encodeURIComponent(safeId)}`);
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `讀取失敗 (${res.status})`);
@@ -324,7 +348,8 @@ export async function createMagicSyncSnapshot(data) {
  */
 export async function fetchMagicSyncSnapshot(id) {
     const base = resolveShareBaseUrl();
-    const res = await fetch(`${base}/share/${id}`);
+    const safeId = sanitizeShareId(id);
+    const res = await fetch(`${base}/share/${encodeURIComponent(safeId)}`);
     if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `讀取失敗 (${res.status})`);

@@ -675,7 +675,7 @@ export default function TripSwitcher() {
 
             {/* Create Trip Modal */}
             {isCreateModalOpen && typeof document !== 'undefined' && document.body && createPortal(
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[60] flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[80] flex items-center justify-center p-4">
                     <div {...createDialogProps} aria-label={t('tripSwitcher.createTitle')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-900 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
                         <h3 className="text-lg font-extrabold mb-3 flex items-center gap-2">
                             <Calendar className="w-5 h-5 text-indigo-600 dark:text-indigo-400" /> {t('tripSwitcher.createTitle')}
@@ -859,7 +859,7 @@ export default function TripSwitcher() {
 
             {/* Edit Trip Modal */}
             {editingTrip && typeof document !== 'undefined' && document.body && createPortal(
-                <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[60] flex items-center justify-center p-4">
+                <div className="fixed inset-0 bg-black/50 backdrop-blur-xs z-[80] flex items-center justify-center p-4">
                     <div className="bg-white border border-slate-200 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-900 animate-in fade-in zoom-in-95 duration-150">
                         <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
                             <h3 className="font-extrabold text-base flex items-center gap-2">

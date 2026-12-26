@@ -22,17 +22,101 @@ export function isValidRouteCoord(place) {
 export function cleanPlaceQueryText(raw) {
     let text = String(raw || '').trim();
     if (!text) return '';
-    // 反覆移除前導符號/emoji、方括號標籤與餐點/取消前綴
+    // 反覆移除前導符號/emoji、裝飾性符號、方括號標籤與餐點/時段/取消前綴，以及結尾括號預約/確認碼備註
     for (let i = 0; i < 4; i++) {
         const next = text
             .replace(/^[\p{Extended_Pictographic}\p{Emoji_Presentation}\u200d\ufe0f\s]+/u, '')
-            .replace(/^\[(去程|回程|交通|移動|轉乘|已取消|取消)\]\s*/i, '')
-            .replace(/^(已取消|取消|早餐|午餐|晚餐|點心|下午茶|宵夜|景點|住宿|飯店)\s*[:：]\s*/i, '')
+            .replace(/^[★☆•・◆◇▶▸]+[\s]*/, '')
+            .replace(/^\[(去程|回程|交通|移動|轉乘|已取消|取消|備案|Plan\s*B)\]\s*/i, '')
+            .replace(/^(已取消|取消|早餐|午餐|晚餐|早上|上午|中午|下午|傍晚|晚上|夜間|點心|下午茶|宵夜|景點|住宿|飯店|備案|Plan\s*B)\s*[:：]\s*/i, '')
+            .replace(/\s*[（(][^）)]*(?:確認碼|預約|預訂|最終日|備案|Plan\s*B|\d{1,2}:\d{2}|#[A-Z0-9]{2,})[^）)]*[）)]\s*$/gi, '')
             .trim();
         if (next === text) break;
         text = next;
     }
     return text;
+}
+
+const CONCRETE_ADDRESS_RE = /(?:丁目|番地|\d+\s*號(?!出口)|路|街|段|巷|弄|〒\s*\d{3}|\d+-\d+-\d+|\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|chome)\b)/i;
+const DESCRIPTIVE_NOTE_RE = /(?:步行|徒歩|走路|徒步|車程|搭車|開車|開車約|距|距離|出口|即達|站前|駅(?:前)?|附近|對面|旁邊|旁|樓上|樓下|直結|分鐘|分\s*$|min(?:ute)?s?\s*walk|walk(?:ing)?\s*(?:from|to)|\b\d+\s*(?:m|km)\s*(?:from|away)\b)/i;
+const EVENT_OR_TASK_NAME_RE = /(?:花火大會|煙火大會|祭典|市集|限定|領取|取票|報到|集合|自由活動|check[\s-]*in|check[\s-]*out|\b202\d\b|^\d{1,2}\/\d{1,2})/i;
+const BARE_DISTRICT_RE = /^[\u4e00-\u9fff]{2,6}(?:市|縣|區|都|府|道)$/;
+
+export function isDescriptiveAddressNote(addr) {
+    if (!addr || CONCRETE_ADDRESS_RE.test(addr)) return false;
+    return DESCRIPTIVE_NOTE_RE.test(addr);
+}
+
+function stripRelativeDirections(addr) {
+    return String(addr || '')
+        .replace(/[（(][^）)]*(?:步行|徒歩|走路|徒步|車程|分鐘|約\s*\d+\s*分|min\s*walk)[^）)]*[）)]/gi, '')
+        .replace(/(?:從|由|距|自)?[^，,、；;]*?(?:步行|徒歩|走路|徒步|車程|開車)\s*(?:約|僅|大約)?\s*\d+(?:\s*[-~～]\s*\d+)?\s*(?:分鐘|分|秒|小時|min(?:ute)?s?|m|km)/gi, (match) => {
+            // 保留前方的地標／車站名稱（例如「從熱海站步行約3分」→「熱海站」、「熱海駅より徒歩約3分」→「熱海駅」）
+            return match.replace(/(?:步行|徒歩|走路|徒步|車程|開車)[\s\S]*$/i, '');
+        })
+        .replace(/\d+\s*號出口(?:即達)?/gi, '')
+        .replace(/(站|駅)前/g, '$1')
+        .replace(/(?:出口即達|即達|直結|附近|對面|旁邊|\d+\s*min(?:ute)?s?\s*walk)/gi, '')
+        .replace(/^(?:從|由|距|自)\s*/g, '')
+        .replace(/(?:より|から|出口)\s*$/g, '')
+        .replace(/[\s，,、；;·・\-–—]+$/g, '')
+        .replace(/^[\s，,、；;·・\-–—]+/g, '')
+        .trim();
+}
+
+function pickPrimaryAlternative(text) {
+    const raw = String(text || '').trim();
+    if (!raw) return '';
+    // 多地點分隔（斜線、全形／、CJK/CJK、或 ` & ` / ` + `）時取首個主地點，避免誤切 12/25 日期
+    const parts = raw.split(/\s+[/／&+＋]\s+|\s*／\s*|(?<=[\u3040-\u30ff\u3400-\u9fff])\/(?=[\u3040-\u30ff\u3400-\u9fff])/);
+    const first = String(parts[0] || '').trim();
+    return first || raw;
+}
+
+/**
+ * 智慧產生 Google Maps / Google Routes 地點搜尋關鍵字：
+ * - 避免把「熱海站步行約3分」等相對距離備註直接取代店名送給 Google Maps 搜尋
+ * - 多地點斜線字串（如「熱海陽光沙灘 / 親水公園 (熱海灣)」）自動取首個主地點
+ * - 活動／任務類名稱優先使用清洗後的地點欄位；一般店家結合名稱與真實地址提高命中率
+ * @param {{ name?: string, address?: string }} place
+ * @returns {string}
+ */
+export function buildPlaceSearchQuery(place) {
+    if (!place) return '';
+    const cleanName = cleanPlaceQueryText(place.name || '');
+    const cleanAddr = cleanPlaceQueryText(place.address || '');
+
+    if (!cleanName && !cleanAddr) return '';
+    if (cleanName && !cleanAddr) return pickPrimaryAlternative(cleanName).slice(0, 140);
+    if (!cleanName && cleanAddr) {
+        if (isDescriptiveAddressNote(cleanAddr)) {
+            return (pickPrimaryAlternative(stripRelativeDirections(cleanAddr)) || pickPrimaryAlternative(cleanAddr)).slice(0, 140);
+        }
+        return pickPrimaryAlternative(cleanAddr).slice(0, 140);
+    }
+
+    if (isDescriptiveAddressNote(cleanAddr)) {
+        const anchor = pickPrimaryAlternative(stripRelativeDirections(cleanAddr));
+        const anchorCore = anchor.replace(/(?:車站|駅|站|station)$/i, '').trim();
+        if (anchor && anchorCore.length >= 2 && !cleanName.toLowerCase().includes(anchorCore.toLowerCase())) {
+            return `${cleanName} ${anchor}`.slice(0, 140);
+        }
+        return cleanName.slice(0, 140);
+    }
+
+    const primaryAddr = pickPrimaryAlternative(cleanAddr);
+    const primaryName = pickPrimaryAlternative(cleanName);
+
+    if (EVENT_OR_TASK_NAME_RE.test(cleanName) && primaryAddr.length > 5 && !BARE_DISTRICT_RE.test(primaryAddr)) {
+        return primaryAddr.slice(0, 140);
+    }
+    if (cleanAddr.toLowerCase().includes(cleanName.toLowerCase())) {
+        return primaryAddr.slice(0, 140);
+    }
+    if (cleanName.toLowerCase().includes(cleanAddr.toLowerCase())) {
+        return primaryName.slice(0, 140);
+    }
+    return `${primaryName} ${primaryAddr}`.slice(0, 140);
 }
 
 /**
@@ -95,7 +179,7 @@ function formatGoogleEndpoint(place) {
     if (isValidRouteCoord(place)) {
         return `${Number(place.lat)},${Number(place.lng)}`;
     }
-    return encodeURIComponent(cleanPlaceQueryText(place.address || place.name || ''));
+    return encodeURIComponent(buildPlaceSearchQuery(place));
 }
 
 export function getGoogleMapsTransitUrl(from, to) {

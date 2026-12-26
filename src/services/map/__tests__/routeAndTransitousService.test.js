@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getOSRMRoute, getGoogleMapsRouteUrl, getCoMapsRouteUrl, getTransitousItinerary } from '../routeService';
-import { getGoogleMapsPlaceUrl } from '../navigationLinks';
+import { getGoogleMapsPlaceUrl, getPlaceNavigationLinks, getDayNavigationLinks } from '../navigationLinks';
 import {
     queryPublicTransitRoute,
     isValidRouteCoord,
@@ -137,6 +137,55 @@ describe('routeService & transitousService', () => {
             .toContain('query_place_id=ChIJ51cu8IcbXWARiRtXIothAS4');
         expect(getGoogleMapsPlaceUrl({ address: '🍜 午餐：JR 東京站 旅行服務中心', lat: null, lng: null }))
             .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('JR 東京站 旅行服務中心')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '🍽️ 晚餐：米と魚 熱海店', address: '熱海站步行約3分', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('米と魚 熱海店')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '🍜 午餐：一蘭拉麵', address: '澀谷站步行3分', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('一蘭拉麵 澀谷站')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '熱海海上花火大會 2026 冬季場 (聖誕夜限定)', address: '熱海陽光沙灘 / 親水公園 (熱海灣)', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('熱海陽光沙灘')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '重慶飯店本館', address: '横浜市中区山下町164', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('重慶飯店本館 横浜市中区山下町164')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '淺草寺', address: '淺草站1號出口即達', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('淺草寺')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '熱海プリン', address: '從熱海站步行約3分', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('熱海プリン')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '米と魚 熱海店', address: '熱海駅より徒歩約3分', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('米と魚 熱海店')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '東橫INN（確認碼#1234）', address: '熱海站前', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('東橫INN 熱海站')}`);
+        expect(getGoogleMapsPlaceUrl({ name: '橫濱中華街 & 港未來 + 紅磚倉庫聖誕市集 2026 (最終日)', address: '橫濱市中區', lat: null, lng: null }))
+            .toBe(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('橫濱中華街 橫濱市中區')}`);
         expect(getGoogleMapsPlaceUrl({ lat: null, lng: null })).toBeNull();
+    });
+
+    it('cleans labels in getPlaceNavigationLinks and filters cancelled places + caps 9 waypoints in getDayNavigationLinks', () => {
+        const navs = getPlaceNavigationLinks({
+            name: '🍽️ 晚餐：米と魚 熱海店',
+            lat: 35.1037,
+            lng: 139.0777,
+            googlePlaceId: 'ChIJ51cu8IcbXWARiRtXIothAS4',
+        });
+        const google = navs.find((n) => n.id === 'google');
+        const apple = navs.find((n) => n.id === 'apple');
+        expect(google.url).toContain('query_place_id=ChIJ51cu8IcbXWARiRtXIothAS4');
+        expect(google.url).toContain(encodeURIComponent('米と魚 熱海店'));
+        expect(apple.url).toContain(encodeURIComponent('米と魚 熱海店'));
+        expect(apple.url).not.toContain(encodeURIComponent('晚餐'));
+
+        const stops = [
+            { id: 'c1', name: '已取消：領票', status: 'cancelled', lat: 35.68, lng: 139.76 },
+            ...Array.from({ length: 13 }, (_, i) => ({
+                id: `s${i}`,
+                name: `景點 ${i + 1}`,
+                lat: 35.68 + i * 0.01,
+                lng: 139.76 + i * 0.01,
+            })),
+        ];
+        const day = getDayNavigationLinks(stops, 'transit');
+        expect(day.googleMapsUrl).toContain('travelmode=transit');
+        expect(day.googleMapsUrl).toContain('origin=35.68,139.76');
+        const decodedWp = decodeURIComponent(day.googleMapsUrl.match(/waypoints=([^&]+)/)?.[1] || '');
+        expect(decodedWp.split('|').length).toBe(9);
+        expect(day.coMapsUrl).toContain('type=transit');
     });
 });

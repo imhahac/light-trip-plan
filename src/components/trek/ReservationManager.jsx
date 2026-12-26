@@ -339,7 +339,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
     };
 
     return (
-        <div className="space-y-4">
+        <div className="space-y-4 pb-24 md:pb-4">
             {/* 1. 拖曳/上傳票券自動辨識橫幅 */}
             <div className="relative border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 hover:bg-indigo-50/80 rounded-2xl p-3.5 sm:p-6 text-center transition-all cursor-pointer">
                 <input
@@ -570,7 +570,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
             {/* 4. 手動新增預訂 Modal */}
             {isAddModalOpen && (
                 <div
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
                     onClick={(e) => { if (e.target === e.currentTarget) setIsAddModalOpen(false); }}
                 >
                     <div
@@ -728,7 +728,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
             {/* 預訂匯入預覽審核 Modal (Review Step + Linked Cost) */}
             {reviewDraft && (
                 <div
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4"
+                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
                     onClick={(e) => { if (e.target === e.currentTarget) setReviewDraft(null); }}
                 >
                     <div

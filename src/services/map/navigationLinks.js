@@ -4,7 +4,7 @@
  */
 
 import { isValidCoordPair, parseValidCoordPair } from '../../utils/geoUtils';
-import { cleanPlaceQueryText } from './transitousService';
+import { buildPlaceSearchQuery, cleanPlaceQueryText, isCancelledPlace } from './transitousService';
 
 function isValidCoord(lat, lng) {
     return isValidCoordPair(lat, lng);
@@ -26,10 +26,10 @@ export function getGoogleMapsPlaceUrl(place) {
     }
     const coords = parseValidCoordPair(place.lat, place.lng);
     const placeId = String(place.googlePlaceId || '').trim().replace(/^places\//, '');
-    const queryText = cleanPlaceQueryText(place.address || place.name || '');
+    const queryText = buildPlaceSearchQuery(place);
 
     if (placeId && /^[a-zA-Z0-9_-]{8,128}$/.test(placeId)) {
-        const q = coords ? `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}` : (queryText || placeId);
+        const q = queryText || (coords ? `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}` : placeId);
         return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}&query_place_id=${encodeURIComponent(placeId)}`;
     }
     if (coords) {
@@ -50,13 +50,15 @@ export function getPlaceNavigationLinks(place) {
     if (!place || !isValidCoord(place.lat, place.lng)) return [];
     const lat = Number(place.lat).toFixed(6);
     const lng = Number(place.lng).toFixed(6);
-    const encodedName = encodeURIComponent(place.name || `${lat},${lng}`);
+    const cleanLabel = cleanPlaceQueryText(place.name || '');
+    const encodedName = encodeURIComponent(cleanLabel || `${lat},${lng}`);
+    const googleUrl = getGoogleMapsPlaceUrl(place) || `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
 
     return [
         {
             id: 'google',
             label: 'Google Maps',
-            url: `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`,
+            url: googleUrl,
         },
         {
             id: 'apple',
@@ -97,20 +99,29 @@ export function getPlaceNavigationLinks(place) {
  * @param {'driving' | 'walking' | 'transit' | 'bicycling'} [mode='driving']
  */
 export function getDayNavigationLinks(places = [], mode = 'driving') {
-    const valid = places.filter((p) => isValidCoord(p?.lat, p?.lng));
-    if (valid.length === 0) return { googleMapsUrl: null, coMapsUrl: null };
+    const nonCancelled = (places || []).filter((p) => p && !isCancelledPlace(p));
+    const valid = nonCancelled.filter((p) => isValidCoord(p?.lat, p?.lng));
+    if (valid.length === 0) {
+        const firstSearchable = nonCancelled.find((p) => getGoogleMapsPlaceUrl(p));
+        return {
+            googleMapsUrl: firstSearchable ? getGoogleMapsPlaceUrl(firstSearchable) : null,
+            coMapsUrl: null,
+        };
+    }
 
     if (valid.length === 1) {
         const p = valid[0];
+        const label = cleanPlaceQueryText(p.name || '') || 'Stop';
         return {
-            googleMapsUrl: `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`,
-            coMapsUrl: `comaps://map?v=1&ll=${p.lat},${p.lng}&n=${encodeURIComponent(p.name || 'Stop')}`,
+            googleMapsUrl: getGoogleMapsPlaceUrl(p) || `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lng}`,
+            coMapsUrl: `comaps://map?v=1&ll=${p.lat},${p.lng}&n=${encodeURIComponent(label)}`,
         };
     }
 
     const origin = `${valid[0].lat},${valid[0].lng}`;
     const dest = `${valid[valid.length - 1].lat},${valid[valid.length - 1].lng}`;
-    const waypoints = valid.slice(1, -1).map((p) => `${p.lat},${p.lng}`).join('|');
+    // Google Maps URLs 最多支援 9 個中途停留點
+    const waypoints = valid.slice(1, -1).slice(0, 9).map((p) => `${p.lat},${p.lng}`).join('|');
 
     const travelModeMap = {
         driving: 'driving',
@@ -126,7 +137,9 @@ export function getDayNavigationLinks(places = [], mode = 'driving') {
         : `https://www.google.com/maps/dir/?api=1&origin=${origin}&destination=${dest}&travelmode=${gMode}`;
 
     const coMapsType = gMode === 'walking' ? 'pedestrian' : gMode === 'bicycling' ? 'bicycle' : gMode === 'transit' ? 'transit' : 'vehicle';
-    const coMapsUrl = `comaps://route?sll=${valid[0].lat},${valid[0].lng}&saddr=${encodeURIComponent(valid[0].name || 'Start')}&dll=${valid[valid.length - 1].lat},${valid[valid.length - 1].lng}&daddr=${encodeURIComponent(valid[valid.length - 1].name || 'End')}&type=${coMapsType}`;
+    const startLabel = cleanPlaceQueryText(valid[0].name || '') || 'Start';
+    const endLabel = cleanPlaceQueryText(valid[valid.length - 1].name || '') || 'End';
+    const coMapsUrl = `comaps://route?sll=${valid[0].lat},${valid[0].lng}&saddr=${encodeURIComponent(startLabel)}&dll=${valid[valid.length - 1].lat},${valid[valid.length - 1].lng}&daddr=${encodeURIComponent(endLabel)}&type=${coMapsType}`;
 
     return { googleMapsUrl, coMapsUrl };
 }

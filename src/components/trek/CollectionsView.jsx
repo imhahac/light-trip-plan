@@ -204,13 +204,16 @@ export default function CollectionsView() {
                 savedNotes.textContent = it.notes;
                 savedPopupEl.appendChild(savedNotes);
             }
-            const savedGmaps = document.createElement('a');
-            savedGmaps.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${it.name} ${Number(it.lat)},${Number(it.lng)}`)}`;
-            savedGmaps.target = '_blank';
-            savedGmaps.rel = 'noopener noreferrer';
-            savedGmaps.style.cssText = 'display:inline-block;padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;';
-            savedGmaps.textContent = '🗺️ 在 Google Maps 查看 ↗';
-            savedPopupEl.appendChild(savedGmaps);
+            const savedGmapsUrl = getGoogleMapsPlaceUrl(it);
+            if (savedGmapsUrl) {
+                const savedGmaps = document.createElement('a');
+                savedGmaps.href = savedGmapsUrl;
+                savedGmaps.target = '_blank';
+                savedGmaps.rel = 'noopener noreferrer';
+                savedGmaps.style.cssText = 'display:inline-block;padding:4px 8px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;';
+                savedGmaps.textContent = '🗺️ 在 Google Maps 查看 ↗';
+                savedPopupEl.appendChild(savedGmaps);
+            }
 
             const m = new maplibregl.Marker({ element: el })
                 .setLngLat([Number(it.lng), Number(it.lat)])
@@ -357,14 +360,17 @@ export default function CollectionsView() {
         }
         actionsRow.appendChild(saveBtn);
 
-        const gmapsLink = document.createElement('a');
-        gmapsLink.href = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${place.name} ${lat},${lng}`)}`;
-        gmapsLink.target = '_blank';
-        gmapsLink.rel = 'noopener noreferrer';
-        gmapsLink.style.cssText = 'padding:6px 8px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;white-space:nowrap;';
-        gmapsLink.textContent = '🗺️ 詳情';
-        gmapsLink.title = '於 Google Maps 查看評論、照片與最新營業資訊';
-        actionsRow.appendChild(gmapsLink);
+        const gmapsUrl = getGoogleMapsPlaceUrl({ ...place, lat, lng });
+        if (gmapsUrl) {
+            const gmapsLink = document.createElement('a');
+            gmapsLink.href = gmapsUrl;
+            gmapsLink.target = '_blank';
+            gmapsLink.rel = 'noopener noreferrer';
+            gmapsLink.style.cssText = 'padding:6px 8px;border-radius:8px;border:1px solid #cbd5e1;background:#fff;color:#334155;font-size:11px;font-weight:700;text-decoration:none;white-space:nowrap;';
+            gmapsLink.textContent = '🗺️ 詳情';
+            gmapsLink.title = '於 Google Maps 查看評論、照片與最新營業資訊';
+            actionsRow.appendChild(gmapsLink);
+        }
 
         popupEl.appendChild(actionsRow);
 

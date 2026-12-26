@@ -8,7 +8,7 @@
 import { resolveSyncAuthContext, fetchWithTeamAuthRetry, getStoredTeamJwt } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
-import { cleanPlaceQueryText } from './transitousService';
+import { buildPlaceSearchQuery } from './transitousService';
 
 const HEALTH_CACHE_TTL_MS = 5 * 60 * 1000;
 let healthCache = { endpoint: '', ts: 0, configured: false };
@@ -147,7 +147,7 @@ function buildEndpointPayload(place) {
         return { lat: coords.lat, lng: coords.lng };
     }
     const placeId = String(place.googlePlaceId || '').trim().replace(/^places\//, '');
-    const address = cleanPlaceQueryText(place.address || place.name || '');
+    const address = buildPlaceSearchQuery(place);
     if (placeId || address) {
         return {
             ...(placeId ? { placeId } : {}),

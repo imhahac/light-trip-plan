@@ -723,7 +723,7 @@ function AppContent() {
                         <ActiveContent />
                     </Suspense>
                 ) : (
-                <div className={`bg-white dark:bg-slate-900 shadow-sm overflow-hidden ${isMobileMapMode ? 'rounded-none md:rounded-2xl border-0 md:border md:border-slate-200/80' : 'rounded-xl sm:rounded-2xl border border-slate-200/80 dark:border-slate-800'}`}>
+                <div className={`bg-white dark:bg-slate-900 shadow-sm overflow-x-clip ${isMobileMapMode ? 'rounded-none md:rounded-2xl border-0 md:border md:border-slate-200/80' : 'rounded-xl sm:rounded-2xl border border-slate-200/80 dark:border-slate-800'}`}>
                     {/* My Trips 單一情境列：左側旅程切換器 ＋ 右側 4 大工作台分組（手機地圖滿版時隱藏） */}
                     <div className={`${isMobileMapMode ? 'hidden md:flex' : 'flex'} flex-wrap items-center justify-between gap-2 sm:gap-3 border-b border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-1.5 sm:px-4 sm:py-2.5`}>
                         <TripSwitcher />

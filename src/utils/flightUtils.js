@@ -49,9 +49,9 @@ export function getFlightAwareUrl(flightNo) {
         const iataCode = iataMatch[1];
         const num = iataMatch[2];
         const icaoCode = IATA_TO_ICAO[iataCode] || iataCode;
-        return `https://www.flightaware.com/live/flight/${icaoCode}${num}`;
+        return `https://www.flightaware.com/live/flight/${encodeURIComponent(`${icaoCode}${num}`)}`;
     }
     
     // Fallback
-    return `https://www.flightaware.com/live/flight/${cleanNo}`;
+    return `https://www.flightaware.com/live/flight/${encodeURIComponent(cleanNo)}`;
 }

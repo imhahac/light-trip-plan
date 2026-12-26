@@ -306,10 +306,10 @@ export default function DayPlaceCard({
                                 >
                                     <Copy className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
                                 </button>
-                                {place.address && (
+                                {(place.address || place.name) && (
                                     <button
                                         type="button"
-                                        onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
+                                        onClick={() => onOpenTaxiCard({ title: place.name, address: place.address || '' })}
                                         className="hidden sm:inline-flex shrink-0 px-1.5 py-0.2 rounded bg-amber-100/80 dark:bg-amber-900/40 hover:bg-amber-200 dark:hover:bg-amber-800/60 text-amber-800 dark:text-amber-200 text-[10px] font-bold transition"
                                         title="放大顯示給計程車司機看"
                                     >
@@ -380,10 +380,10 @@ export default function DayPlaceCard({
                             <span>Google Maps</span>
                         </a>
                     ) : null}
-                    {place.address && (
+                    {(place.address || place.name) && (
                         <button
                             type="button"
-                            onClick={() => onOpenTaxiCard({ title: place.name, address: place.address })}
+                            onClick={() => onOpenTaxiCard({ title: place.name, address: place.address || '' })}
                             className="min-h-[40px] px-3 rounded-xl bg-amber-100/90 dark:bg-amber-900/50 border border-amber-200 dark:border-amber-800 text-amber-900 dark:text-amber-200 text-xs font-bold flex items-center justify-center gap-1 shrink-0"
                         >
                             <span>🚕 大字卡</span>
