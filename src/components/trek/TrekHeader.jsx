@@ -1021,7 +1021,7 @@ export default function TrekHeader() {
                                                         ? t('header.roleViewer')
                                                         : '';
                                             return (
-                                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-300">
+                                                <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-600 dark:text-slate-300">
                                                     {activeMeta.ownerName && (
                                                         <span className="truncate">
                                                             {t('header.channelOwner', { owner: activeMeta.ownerName })}
@@ -1030,10 +1030,10 @@ export default function TrekHeader() {
                                                     {roleLabel && (
                                                         <span className={`px-1.5 py-0.5 rounded font-semibold shrink-0 ${
                                                             activeMeta.myRole === 'owner'
-                                                                ? 'bg-indigo-500/20 text-indigo-200 border border-indigo-400/30'
+                                                                ? 'bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-400/30'
                                                                 : activeMeta.myRole === 'editor'
-                                                                    ? 'bg-violet-500/20 text-violet-200 border border-violet-400/30'
-                                                                    : 'bg-slate-700 text-slate-300 border border-slate-600'
+                                                                    ? 'bg-violet-50 dark:bg-violet-500/20 text-violet-700 dark:text-violet-200 border border-violet-200 dark:border-violet-400/30'
+                                                                    : 'bg-slate-100 dark:bg-slate-700 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-600'
                                                         }`}>
                                                             {roleLabel}
                                                         </span>
@@ -1049,22 +1049,22 @@ export default function TrekHeader() {
                                                 </summary>
                                                 <div className="flex flex-wrap gap-1 mt-1.5">
                                                     {[
-                                                        { on: kvSyncMeta.cfHealth.d1Bound, label: 'D1', cls: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2', cls: 'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.aiBound, label: 'AI', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.doBound, label: 'Realtime', cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.rateLimiterBound, label: 'Rate Limit', cls: 'bg-cyan-500/15 text-cyan-700 dark:text-cyan-300 border-cyan-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.workflowBound, label: 'Workflows', cls: 'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.aiSearchBound, label: 'AI Search', cls: 'bg-fuchsia-500/15 text-fuchsia-700 dark:text-fuchsia-300 border-fuchsia-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE', cls: 'bg-green-500/15 text-green-700 dark:text-green-300 border-green-400/30' },
-                                                        { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Email', cls: 'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-400/30' },
+                                                        { on: kvSyncMeta.cfHealth.d1Bound, label: 'D1' },
+                                                        { on: kvSyncMeta.cfHealth.r2Bound, label: 'R2' },
+                                                        { on: kvSyncMeta.cfHealth.aiBound, label: 'AI' },
+                                                        { on: kvSyncMeta.cfHealth.doBound, label: 'Realtime' },
+                                                        { on: kvSyncMeta.cfHealth.rateLimiterBound, label: 'Rate Limit' },
+                                                        { on: kvSyncMeta.cfHealth.workflowBound, label: 'Workflows' },
+                                                        { on: kvSyncMeta.cfHealth.aiSearchBound, label: 'AI Search' },
+                                                        { on: kvSyncMeta.cfHealth.lineConfigured, label: 'LINE' },
+                                                        { on: kvSyncMeta.cfHealth.resendConfigured, label: 'Email' },
                                                     ].map((item) => (
                                                         <span
                                                             key={item.label}
                                                             className={`text-[10px] font-bold px-1.5 py-0.5 rounded border ${
                                                                 item.on
-                                                                    ? item.cls
-                                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-400 border-slate-200 dark:border-slate-700 line-through'
+                                                                    ? 'bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-200/80 dark:border-emerald-500/30'
+                                                                    : 'bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-200 dark:border-slate-700 line-through'
                                                             }`}
                                                         >
                                                             {item.on ? '✓ ' : ''}{item.label}
@@ -1124,11 +1124,11 @@ export default function TrekHeader() {
                                     </div>
                                     <div className="py-1 px-1.5 space-y-1">
                                         {outboxItems.length > 0 && (
-                                            <div className="mb-1.5 p-2 rounded-lg bg-amber-500/15 border border-amber-400/30 space-y-1.5">
-                                                <div className="flex items-center justify-between text-[11px] font-bold text-amber-200">
+                                            <div className="mb-1.5 p-2 rounded-lg bg-amber-50 dark:bg-amber-500/15 border border-amber-200 dark:border-amber-400/30 space-y-1.5">
+                                                <div className="flex items-center justify-between text-[11px] font-bold text-amber-900 dark:text-amber-200">
                                                     <span>⏳ {t('header.outboxPendingTitle', { count: outboxItems.length })}</span>
                                                 </div>
-                                                <div className="text-[10px] text-amber-100/80 truncate">
+                                                <div className="text-[10px] text-amber-700 dark:text-amber-100/80 truncate">
                                                     {outboxItems[0]?.label || t('header.outboxDefaultLabel')}
                                                 </div>
                                                 <div className="flex items-center gap-1.5 pt-0.5">
@@ -1136,7 +1136,7 @@ export default function TrekHeader() {
                                                         type="button"
                                                         disabled={isFlushingOutbox || manualOffline}
                                                         onClick={handleRetryOutbox}
-                                                        className="flex-1 px-2 py-1 rounded bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-slate-950 text-[10px] font-extrabold transition"
+                                                        className="flex-1 px-2 py-1 rounded bg-amber-600 hover:bg-amber-700 dark:bg-amber-500 dark:hover:bg-amber-400 disabled:opacity-50 text-white dark:text-slate-950 text-[10px] font-extrabold transition"
                                                     >
                                                         {isFlushingOutbox ? t('header.outboxRetrying') : t('header.outboxRetryBtn')}
                                                     </button>
@@ -1144,7 +1144,7 @@ export default function TrekHeader() {
                                                         type="button"
                                                         disabled={isFlushingOutbox}
                                                         onClick={handleDiscardOutbox}
-                                                        className="px-2 py-1 rounded bg-slate-700 hover:bg-rose-600/80 text-slate-200 text-[10px] font-bold transition"
+                                                        className="px-2 py-1 rounded bg-white dark:bg-slate-700 border border-slate-200 dark:border-slate-600 hover:bg-rose-50 hover:text-rose-700 hover:border-rose-200 dark:hover:bg-rose-600/80 text-slate-600 dark:text-slate-200 text-[10px] font-bold transition"
                                                     >
                                                         {t('header.outboxDiscardBtn')}
                                                     </button>
@@ -1203,9 +1203,9 @@ export default function TrekHeader() {
                                                         setIsSendingNotifyTest(false);
                                                     }
                                                 }}
-                                                className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-200 hover:bg-amber-600/20 flex items-center gap-2 transition disabled:opacity-50"
+                                                className="w-full px-2.5 py-2 rounded-lg text-left text-xs font-bold text-amber-700 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-500/15 flex items-center gap-2 transition disabled:opacity-50"
                                             >
-                                                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                                                <ShieldCheck className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                                                 <span>{isSendingNotifyTest ? t('header.checkingNotify') : t('header.testNotify')}</span>
                                             </button>
                                         )}
@@ -1310,31 +1310,33 @@ export default function TrekHeader() {
                                 </button>
 
                                 {isUserMenuOpen && (
-                                    <div className="absolute right-0 mt-2 w-72 bg-slate-800 border border-slate-700 rounded-xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-100">
+                                    <div className="absolute right-0 mt-2 w-72 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-100 text-slate-800 dark:text-slate-100">
                                         {/* 手機快捷設定區（離線開關 / 主題語系 / 匯入匯出 / 說明，收斂頂欄 3 顆小圓鈕） */}
-                                        <div className="md:hidden px-2 pb-2 mb-1 border-b border-slate-700/80 grid grid-cols-2 gap-1.5">
+                                        <div className="md:hidden px-2 pb-2 mb-1 border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-1.5">
                                             <button
                                                 type="button"
                                                 onClick={() => { handleToggleOfflineMode(); setIsUserMenuOpen(false); }}
                                                 className={`min-h-[40px] px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center gap-1.5 transition ${
-                                                    manualOffline ? 'bg-amber-500/20 text-amber-200 border border-amber-400/40' : 'bg-slate-700/70 text-slate-200'
+                                                    manualOffline
+                                                        ? 'bg-amber-50 dark:bg-amber-500/20 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-400/40'
+                                                        : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
                                                 }`}
                                             >
-                                                {manualOffline ? <WifiOff className="w-3.5 h-3.5 shrink-0" /> : <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" />}
+                                                {manualOffline ? <WifiOff className="w-3.5 h-3.5 shrink-0" /> : <Wifi className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />}
                                                 <span className="truncate">{manualOffline ? t('header.offline', 'Offline') : t('header.online', 'Online')}</span>
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => { setIsUserMenuOpen(false); setIsAppearanceOpen(true); }}
-                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-700/70 text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
                                             >
-                                                <Palette className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                                                <Palette className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 shrink-0" />
                                                 <span className="truncate">{t('appearance.title', 'Theme')}</span>
                                             </button>
                                             <button
                                                 type="button"
                                                 onClick={() => { setIsUserMenuOpen(false); setIsExportModalOpen(true); }}
-                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-indigo-600/80 text-white text-[11px] font-bold flex items-center gap-1.5 transition"
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-bold flex items-center gap-1.5 transition"
                                             >
                                                 <Share2 className="w-3.5 h-3.5 shrink-0" />
                                                 <span className="truncate">{t('header.exportImport')}</span>
@@ -1342,37 +1344,37 @@ export default function TrekHeader() {
                                             <button
                                                 type="button"
                                                 onClick={() => { setIsUserMenuOpen(false); setIsHelpOpen(true); }}
-                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-700/70 text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
+                                                className="min-h-[40px] px-2.5 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-[11px] font-bold flex items-center gap-1.5 transition"
                                             >
-                                                <HelpCircle className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                                                <HelpCircle className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300 shrink-0" />
                                                 <span className="truncate">{t('help.title', 'Help')}</span>
                                             </button>
                                         </div>
 
                                         {/* 區塊 1：團隊帳號與權限 (Worker Multi-Tenant Auth) */}
-                                        <div className="px-3.5 py-2 border-b border-slate-700/80">
+                                        <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
                                             <div className="flex items-center justify-between gap-2">
-                                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                                                     {t('header.teamAccountSection')}
                                                 </span>
-                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${teamUser ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700 text-slate-400'}`}>
+                                                <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${teamUser ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}`}>
                                                     {teamUser ? (teamUser.role === 'admin' ? 'Admin' : t('header.signedInBadge')) : t('header.notSignedInBadge')}
                                                 </span>
                                             </div>
                                             {teamUser ? (
                                                 <div className="mt-1.5">
-                                                    <div className="text-xs font-bold text-white truncate">
+                                                    <div className="text-xs font-bold text-slate-900 dark:text-white truncate">
                                                         {teamUser.displayName || teamUser.email}
                                                     </div>
                                                     {teamUser.email && (
-                                                        <div className="text-[11px] text-slate-400 truncate">{teamUser.email}</div>
+                                                        <div className="text-[11px] text-slate-500 dark:text-slate-400 truncate">{teamUser.email}</div>
                                                     )}
                                                     <button
                                                         type="button"
                                                         onClick={() => { setIsUserMenuOpen(false); setIsTeamAuthOpen(true); }}
-                                                        className="mt-2 w-full px-2.5 py-1.5 rounded-lg bg-slate-700/70 hover:bg-slate-700 text-left text-xs font-semibold text-indigo-200 flex items-center gap-2 transition"
+                                                        className="mt-2 w-full px-2.5 py-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-left text-xs font-semibold text-indigo-700 dark:text-indigo-200 flex items-center gap-2 transition"
                                                     >
-                                                        <Users className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
+                                                        <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
                                                         <span>{t('header.manageTeamAuth')}</span>
                                                     </button>
                                                 </div>
@@ -1390,12 +1392,12 @@ export default function TrekHeader() {
 
                                         {/* 區塊 2：Google Drive & 日曆 (漸進授權) */}
                                         {hasGoogleClient && (
-                                            <div className="px-3.5 py-2 border-b border-slate-700/80">
+                                            <div className="px-3.5 py-2 border-b border-slate-100 dark:border-slate-800">
                                                 <div className="flex items-center justify-between gap-2 mb-1.5">
-                                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                                    <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                                                         Google Drive &amp; Calendar
                                                     </span>
-                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${accessToken ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-700 text-slate-400'}`}>
+                                                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${accessToken ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300' : 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400'}`}>
                                                         {accessToken ? t('header.connectedBadge') : t('header.optionalBadge')}
                                                     </span>
                                                 </div>
@@ -1405,7 +1407,7 @@ export default function TrekHeader() {
                                                         <button
                                                             type="button"
                                                             onClick={triggerGoogleCloudConnect}
-                                                            className="w-full px-2.5 py-2 rounded-lg bg-slate-700/80 hover:bg-slate-700 text-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition border border-slate-600/80"
+                                                            className="w-full px-2.5 py-2 rounded-lg bg-slate-100 hover:bg-slate-200/80 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-bold flex items-center justify-center gap-2 transition border border-slate-200 dark:border-slate-700"
                                                         >
                                                             <svg className="w-3.5 h-3.5 shrink-0" viewBox="0 0 24 24">
                                                                 <path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
@@ -1416,7 +1418,7 @@ export default function TrekHeader() {
                                                             <span>{t('header.connectGoogleCloud')}</span>
                                                         </button>
                                                         {googleHintEmail && (
-                                                            <p className="text-[10px] text-slate-400 mt-1 truncate">
+                                                            <p className="text-[10px] text-slate-500 dark:text-slate-400 mt-1 truncate">
                                                                 {t('header.autoHintEmail', { email: googleHintEmail })}
                                                             </p>
                                                         )}
@@ -1427,47 +1429,47 @@ export default function TrekHeader() {
                                                             type="button"
                                                             onClick={() => { handleSyncToDrive(); setIsUserMenuOpen(false); }}
                                                             disabled={isSyncing}
-                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between transition disabled:opacity-50"
                                                         >
                                                             <span className="flex items-center gap-2">
-                                                                <CloudUpload className="w-4 h-4 text-indigo-400" /> {t('header.backupToDrive')}
+                                                                <CloudUpload className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> {t('header.backupToDrive')}
                                                             </span>
-                                                            {isSyncing && <RefreshCw className="w-3 h-3 animate-spin text-amber-400" />}
+                                                            {isSyncing && <RefreshCw className="w-3 h-3 animate-spin text-amber-500 dark:text-amber-400" />}
                                                         </button>
                                                         <button
                                                             type="button"
                                                             onClick={() => { handleLoadFromDrive(); setIsUserMenuOpen(false); }}
                                                             disabled={isSyncing}
-                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center gap-2 transition disabled:opacity-50"
                                                         >
-                                                            <CloudDownload className="w-4 h-4 text-emerald-400" /> {t('header.restoreFromDrive')}
+                                                            <CloudDownload className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> {t('header.restoreFromDrive')}
                                                         </button>
                                                         <button
                                                             type="button"
                                                             onClick={() => { handleSyncToCalendar(); setIsUserMenuOpen(false); }}
                                                             disabled={isSyncing}
-                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between transition disabled:opacity-50"
                                                         >
                                                             <span className="flex items-center gap-2">
-                                                                <Calendar className="w-4 h-4 text-blue-400" /> {t('header.syncToCalendar')}
+                                                                <Calendar className="w-4 h-4 text-blue-600 dark:text-blue-400" /> {t('header.syncToCalendar')}
                                                             </span>
                                                         </button>
                                                         <button
                                                             type="button"
                                                             onClick={() => { handleSyncToTasks?.(); setIsUserMenuOpen(false); }}
                                                             disabled={isSyncing}
-                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-700 text-slate-200 flex items-center justify-between transition disabled:opacity-50"
+                                                            className="w-full text-left px-2.5 py-2 text-xs font-medium rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 flex items-center justify-between transition disabled:opacity-50"
                                                         >
                                                             <span className="flex items-center gap-2">
-                                                                <CheckSquare className="w-4 h-4 text-cyan-400" /> {t('header.syncToTasks')}
+                                                                <CheckSquare className="w-4 h-4 text-cyan-600 dark:text-cyan-400" /> {t('header.syncToTasks')}
                                                             </span>
                                                         </button>
                                                         {syncHistory.length > 0 && (
-                                                            <div className="mt-1 pt-1 border-t border-slate-700/60 px-2">
+                                                            <div className="mt-1 pt-1 border-t border-slate-100 dark:border-slate-800 px-2">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => setShowGoogleSyncHistory((v) => !v)}
-                                                                    className="w-full text-left py-1 text-[11px] text-slate-400 hover:text-slate-200 flex items-center justify-between transition"
+                                                                    className="w-full text-left py-1 text-[11px] text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200 flex items-center justify-between transition"
                                                                 >
                                                                     <span className="flex items-center gap-1.5">
                                                                         <History className="w-3 h-3" />
@@ -1478,16 +1480,16 @@ export default function TrekHeader() {
                                                                 {showGoogleSyncHistory && (
                                                                     <div className="mt-1 mb-1 space-y-1 max-h-36 overflow-y-auto pr-0.5">
                                                                         {syncHistory.slice(0, 5).map((rec) => (
-                                                                            <div key={rec.id} className="text-[10px] rounded bg-slate-800/80 px-2 py-1 text-slate-300 border border-slate-700/60">
+                                                                            <div key={rec.id} className="text-[10px] rounded bg-slate-50 dark:bg-slate-800/80 px-2 py-1 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700/60">
                                                                                 <div className="flex items-center justify-between font-semibold">
-                                                                                    <span className={rec.success ? 'text-emerald-400' : 'text-rose-400'}>
+                                                                                    <span className={rec.success ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}>
                                                                                         {rec.target === 'tasks' ? '☑️ Tasks' : '📅 Calendar'} · {rec.success ? 'OK' : 'ERR'}
                                                                                     </span>
-                                                                                    <span className="text-slate-500">
+                                                                                    <span className="text-slate-500 dark:text-slate-400">
                                                                                         {new Date(rec.timestamp).toLocaleDateString([], { month: 'numeric', day: 'numeric' })} {new Date(rec.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                                                                                     </span>
                                                                                 </div>
-                                                                                <div className="text-slate-400 mt-0.5">
+                                                                                <div className="text-slate-500 dark:text-slate-400 mt-0.5">
                                                                                     +{rec.created} / ↻{rec.updated + rec.recreated} / -{rec.deleted}{rec.pulledCompleted > 0 ? ` / ✓${rec.pulledCompleted}` : ''}
                                                                                 </div>
                                                                             </div>
@@ -1508,7 +1510,7 @@ export default function TrekHeader() {
                                                     <button
                                                         type="button"
                                                         onClick={() => { logout(); setIsUserMenuOpen(false); }}
-                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-slate-700/70 text-slate-300 flex items-center gap-2 transition"
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 flex items-center gap-2 transition"
                                                     >
                                                         <LogOut className="w-3.5 h-3.5 text-slate-400" /> {t('header.disconnectGoogleCloud')}
                                                     </button>
@@ -1517,7 +1519,7 @@ export default function TrekHeader() {
                                                     <button
                                                         type="button"
                                                         onClick={handleLogoutAll}
-                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-red-500/10 text-red-400 flex items-center gap-2 transition"
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-rose-50 dark:hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2 transition"
                                                     >
                                                         <LogOut className="w-3.5 h-3.5" /> {t('header.logoutAll')}
                                                     </button>
@@ -1525,7 +1527,7 @@ export default function TrekHeader() {
                                                     <button
                                                         type="button"
                                                         onClick={handleLogoutTeamOnly}
-                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-red-500/10 text-red-400 flex items-center gap-2 transition"
+                                                        className="w-full text-left px-2.5 py-1.5 text-xs font-semibold rounded-lg hover:bg-rose-50 dark:hover:bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center gap-2 transition"
                                                     >
                                                         <LogOut className="w-3.5 h-3.5" /> {t('header.logoutTeam')}
                                                     </button>
@@ -1543,48 +1545,48 @@ export default function TrekHeader() {
             {/* 系統運行環境與狀態 Modal */}
             {isStatusModalOpen && typeof document !== 'undefined' && document.body && createPortal(
                 <div className="fixed inset-0 bg-black/70 backdrop-blur-sm z-[80] flex items-center justify-center p-4">
-                    <div {...statusDialogProps} aria-label={t('statusModal.title', 'System Status')} className="bg-slate-800 border border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-100 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-700">
-                            <h3 className="text-base font-bold flex items-center gap-2 text-white">
-                                <ShieldCheck className="w-5 h-5 text-indigo-400" /> {t('statusModal.title')}
+                    <div {...statusDialogProps} aria-label={t('statusModal.title', 'System Status')} className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
+                        <div className="flex items-center justify-between mb-4 pb-2 border-b border-slate-100 dark:border-slate-800">
+                            <h3 className="text-base font-bold flex items-center gap-2 text-slate-900 dark:text-white">
+                                <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400" /> {t('statusModal.title')}
                             </h3>
-                            <button onClick={() => setIsStatusModalOpen(false)} className="text-slate-400 hover:text-white">
+                            <button onClick={() => setIsStatusModalOpen(false)} className="text-slate-400 hover:text-slate-700 dark:hover:text-white transition">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
                         <div className="space-y-3 text-xs">
-                            <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
-                                <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
+                            <div className="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/60">
+                                <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
                                     <span>{t('statusModal.offlineStorage')}</span>
-                                    <span className="text-emerald-400 font-bold">{t('statusModal.offlineReady')}</span>
+                                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">{t('statusModal.offlineReady')}</span>
                                 </div>
-                                <p className="text-slate-400 text-[11px] leading-relaxed">
+                                <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
                                     {t('statusModal.offlineDesc')}
                                 </p>
                             </div>
-                            <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
-                                <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
+                            <div className="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/60">
+                                <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
                                     <span>{t('statusModal.mapEngine')}</span>
-                                    <span className="text-emerald-400 font-bold">{t('statusModal.mapReady')}</span>
+                                    <span className="text-emerald-600 dark:text-emerald-400 font-bold">{t('statusModal.mapReady')}</span>
                                 </div>
-                                <p className="text-slate-400 text-[11px] leading-relaxed">
+                                <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
                                     {t('statusModal.mapDesc')}
                                 </p>
                             </div>
-                            <div className="bg-slate-900/70 p-3 rounded-xl border border-slate-700/60">
-                                <div className="font-semibold text-slate-300 mb-1 flex items-center justify-between">
+                            <div className="bg-slate-50 dark:bg-slate-800/70 p-3 rounded-xl border border-slate-200/80 dark:border-slate-700/60">
+                                <div className="font-semibold text-slate-700 dark:text-slate-300 mb-1 flex items-center justify-between">
                                     <span>{t('statusModal.googleSync')}</span>
-                                    <span className={accessToken ? 'text-emerald-400 font-bold' : 'text-slate-400'}>
+                                    <span className={accessToken ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-slate-500 dark:text-slate-400'}>
                                         {accessToken ? t('statusModal.connected') : t('statusModal.notSignedIn')}
                                     </span>
                                 </div>
-                                <p className="text-slate-400 text-[11px] leading-relaxed">
+                                <p className="text-slate-600 dark:text-slate-400 text-[11px] leading-relaxed">
                                     {t('statusModal.googleDesc')}
                                 </p>
                             </div>
                             {configWarnings && configWarnings.length > 0 && (
-                                <div className="bg-amber-950/30 p-3 rounded-xl border border-amber-500/30 text-amber-200">
-                                    <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-300">
+                                <div className="bg-amber-50 dark:bg-amber-950/30 p-3 rounded-xl border border-amber-200 dark:border-amber-500/30 text-amber-800 dark:text-amber-200">
+                                    <div className="font-bold flex items-center gap-1.5 mb-1 text-amber-900 dark:text-amber-300">
                                         <Info className="w-3.5 h-3.5" /> {t('statusModal.configNotices')}
                                     </div>
                                     <ul className="list-disc pl-4 space-y-1 text-[11px]">
@@ -1595,7 +1597,7 @@ export default function TrekHeader() {
                                 </div>
                             )}
                         </div>
-                        <div className="mt-5 pt-3 border-t border-slate-700 flex justify-end">
+                        <div className="mt-5 pt-3 border-t border-slate-100 dark:border-slate-800 flex justify-end">
                             <button
                                 onClick={() => setIsStatusModalOpen(false)}
                                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs transition"
