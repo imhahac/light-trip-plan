@@ -22,6 +22,47 @@ import {
 } from '../db';
 import { assembleTripDays } from '../trips/tripExportAssembler';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
+import { FALLBACK_RATES_TO_TWD } from '../costs/currencyService';
+import { splitEqual } from '../costs/splitCalculator';
+
+const IMPORT_DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
+
+function resolveImportExchangeRate(rawRate, fromCurrency, toCurrency = 'TWD', rateSource = '') {
+    const from = String(fromCurrency || toCurrency || 'TWD').toUpperCase();
+    const to = String(toCurrency || 'TWD').toUpperCase();
+    if (from === to) return 1;
+    const fromToTwd = FALLBACK_RATES_TO_TWD[from] || 1;
+    const toToTwd = FALLBACK_RATES_TO_TWD[to] || 1;
+    const fallback = fromToTwd / toToTwd;
+    const num = Number(rawRate);
+    if (Number.isFinite(num) && num > 0) {
+        const isDefaultOneOnForeign = Math.abs(num - 1) < 0.0001
+            && rateSource !== 'custom'
+            && Math.abs(fallback - 1) > 0.15;
+        return isDefaultOneOnForeign ? fallback : num;
+    }
+    return fallback;
+}
+
+function resolveImportPriceTwd(raw, rawAmount, currency) {
+    const num = Number(rawAmount) || 0;
+    const cur = String(currency || 'TWD').toUpperCase();
+    const rate = resolveImportExchangeRate(raw.exchangeRate, cur, 'TWD', raw.rateSource);
+    const explicitTwd = raw.priceTWD !== undefined && raw.priceTWD !== null && raw.priceTWD !== ''
+        ? Number(raw.priceTWD)
+        : NaN;
+    if (Number.isFinite(explicitTwd) && explicitTwd > 0) {
+        const fallback = FALLBACK_RATES_TO_TWD[cur] || 1;
+        const isCorrupted1To1 = cur !== 'TWD'
+            && num > 0
+            && Math.abs(explicitTwd - num) < 0.01
+            && (!Number(raw.exchangeRate) || Math.abs(Number(raw.exchangeRate) - 1) < 0.0001)
+            && raw.rateSource !== 'custom'
+            && Math.abs(fallback - 1) > 0.15;
+        return { exchangeRate: rate, priceTWD: isCorrupted1To1 ? Math.round(num * rate) : explicitTwd };
+    }
+    return { exchangeRate: rate, priceTWD: Math.round(num * rate) };
+}
 
 const makeId = (prefix, idx = 0) =>
     `${prefix}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
@@ -82,17 +123,15 @@ function resolveDayIndex(item, tripStartDate, fallbackIdx = 0) {
 function normalizeTicket(raw, idx) {
     if (!raw || typeof raw !== 'object') return null;
     const price = Number(raw.price ?? raw.priceTotal ?? 0) || 0;
-    const exchangeRate = Number(raw.exchangeRate) > 0 ? Number(raw.exchangeRate) : 1;
-    const priceTWD = raw.priceTWD !== undefined && raw.priceTWD !== null
-        ? Number(raw.priceTWD) || 0
-        : Math.round(price * exchangeRate);
+    const currency = raw.currency || 'TWD';
+    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, price, currency);
 
     return {
         ...raw,
         id: String(raw.id || makeId('ticket', idx)),
         type: ['normal', 'reverse', 'oneway'].includes(raw.type) ? raw.type : 'normal',
         airline: raw.airline || '',
-        currency: raw.currency || 'TWD',
+        currency,
         exchangeRate,
         price,
         priceTWD,
@@ -116,10 +155,8 @@ function normalizeTicket(raw, idx) {
 function normalizeHotel(raw, idx) {
     if (!raw || typeof raw !== 'object') return null;
     const priceTotal = Number(raw.priceTotal ?? raw.price ?? 0) || 0;
-    const exchangeRate = Number(raw.exchangeRate) > 0 ? Number(raw.exchangeRate) : 1;
-    const priceTWD = raw.priceTWD !== undefined && raw.priceTWD !== null
-        ? Number(raw.priceTWD) || 0
-        : Math.round(priceTotal * exchangeRate);
+    const currency = raw.currency || 'TWD';
+    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, priceTotal, currency);
     const lat = toFiniteNumber(raw.lat);
     const lng = toFiniteNumber(raw.lng);
 
@@ -130,7 +167,8 @@ function normalizeHotel(raw, idx) {
         address: raw.address || '',
         checkIn: toDateOnly(raw.checkIn || raw.checkInDate || ''),
         checkOut: toDateOnly(raw.checkOut || raw.checkOutDate || ''),
-        currency: raw.currency || 'TWD',
+        currency,
+        exchangeRate,
         priceTotal,
         priceTWD,
         confirmationNo: raw.confirmationNo || raw.confirmationCode || '',
@@ -144,10 +182,8 @@ function normalizeHotel(raw, idx) {
 function normalizeActivity(raw, idx) {
     if (!raw || typeof raw !== 'object') return null;
     const price = Number(raw.price ?? raw.cost ?? 0) || 0;
-    const exchangeRate = Number(raw.exchangeRate) > 0 ? Number(raw.exchangeRate) : 1;
-    const priceTWD = raw.priceTWD !== undefined && raw.priceTWD !== null
-        ? Number(raw.priceTWD) || 0
-        : Math.round(price * exchangeRate);
+    const currency = raw.currency || 'TWD';
+    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, price, currency);
     const lat = toFiniteNumber(raw.lat);
     const lng = toFiniteNumber(raw.lng);
 
@@ -160,7 +196,7 @@ function normalizeActivity(raw, idx) {
         endDate: toDateOnly(raw.endDate || ''),
         time: raw.time || '',
         location: raw.location || raw.address || '',
-        currency: raw.currency || 'TWD',
+        currency,
         exchangeRate,
         price,
         priceTWD,
@@ -219,22 +255,58 @@ function normalizeReservation(raw, idx, defaultCurrency = 'TWD') {
 function normalizeExpense(raw, idx, defaultCurrency = 'TWD') {
     if (!raw || typeof raw !== 'object') return null;
     const amount = Number(raw.amount ?? raw.price ?? 0) || 0;
-    const rateToTripBase = Number(raw.rateToTripBase ?? raw.exchangeRate) > 0
-        ? Number(raw.rateToTripBase ?? raw.exchangeRate)
-        : 1;
-    const baseAmount = raw.baseAmount !== undefined && raw.baseAmount !== null
-        ? Number(raw.baseAmount) || 0
-        : Math.round(amount * rateToTripBase);
+    const currency = String(raw.currency || defaultCurrency).toUpperCase();
+    const baseCurrency = String(raw.baseCurrency || defaultCurrency).toUpperCase();
+    const rateToTripBase = resolveImportExchangeRate(
+        raw.rateToTripBase ?? raw.exchangeRate,
+        currency,
+        baseCurrency,
+        raw.rateSource
+    );
+    const isDecimal = IMPORT_DECIMAL_CURRENCIES.has(baseCurrency);
+    const scale = isDecimal ? 100 : 1;
+    const roundBase = (val) => (isDecimal ? Math.round(val * 100) / 100 : Math.round(val));
+
+    const explicitBase = raw.baseAmount !== undefined && raw.baseAmount !== null && raw.baseAmount !== ''
+        ? Number(raw.baseAmount)
+        : NaN;
+    const fallbackRate = currency === baseCurrency
+        ? 1
+        : (FALLBACK_RATES_TO_TWD[currency] || 1) / (FALLBACK_RATES_TO_TWD[baseCurrency] || 1);
+    const isCorrupted1To1 = Number.isFinite(explicitBase)
+        && explicitBase > 0
+        && currency !== baseCurrency
+        && amount > 0
+        && Math.abs(explicitBase - amount) < 0.01
+        && (!Number(raw.rateToTripBase ?? raw.exchangeRate) || Math.abs(Number(raw.rateToTripBase ?? raw.exchangeRate) - 1) < 0.0001)
+        && raw.rateSource !== 'custom'
+        && Math.abs(fallbackRate - 1) > 0.15;
+    const baseAmount = (Number.isFinite(explicitBase) && !isCorrupted1To1)
+        ? roundBase(explicitBase)
+        : roundBase(amount * rateToTripBase);
+
     const paidBy = raw.paidBy || '我';
-    const participants = Array.isArray(raw.participants) && raw.participants.length > 0
-        ? raw.participants
+    const participants = Array.isArray(raw.participants) && raw.participants.filter(Boolean).length > 0
+        ? raw.participants.filter(Boolean)
         : [paidBy];
-    const shares = raw.shares && typeof raw.shares === 'object'
-        ? raw.shares
-        : participants.reduce((acc, member) => {
-            acc[member] = Math.round((baseAmount / participants.length) * 100) / 100;
-            return acc;
-        }, {});
+    const hasShares = raw.shares && typeof raw.shares === 'object' && Object.keys(raw.shares).length > 0;
+    let shares = raw.shares;
+    if (!hasShares) {
+        const rawShares = splitEqual(Math.round(baseAmount * scale), participants);
+        shares = {};
+        Object.entries(rawShares).forEach(([member, val]) => {
+            shares[member] = scale === 1 ? val : val / scale;
+        });
+    } else if (isCorrupted1To1) {
+        const oldSum = Object.values(raw.shares).reduce((s, v) => s + (Number(v) || 0), 0);
+        if (Math.abs(oldSum - amount) < 1 && Math.abs(oldSum - baseAmount) > 1) {
+            const rawShares = splitEqual(Math.round(baseAmount * scale), participants);
+            shares = {};
+            Object.entries(rawShares).forEach(([member, val]) => {
+                shares[member] = scale === 1 ? val : val / scale;
+            });
+        }
+    }
 
     return {
         ...raw,
@@ -242,9 +314,9 @@ function normalizeExpense(raw, idx, defaultCurrency = 'TWD') {
         title: raw.title || raw.name || '未命名支出',
         category: raw.category || 'other',
         amount,
-        currency: raw.currency || defaultCurrency,
+        currency,
         rateToTripBase,
-        baseCurrency: raw.baseCurrency || defaultCurrency,
+        baseCurrency,
         baseAmount,
         date: toDateOnly(raw.date || ''),
         paidBy,

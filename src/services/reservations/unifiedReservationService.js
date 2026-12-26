@@ -1,4 +1,30 @@
 import { normalizeMembers } from '../../utils/memberFilter';
+import { FALLBACK_RATES_TO_TWD } from '../costs/currencyService';
+
+function resolveCostTwd(item, rawAmount, currency) {
+    const cur = String(currency || 'TWD').toUpperCase();
+    const fallback = FALLBACK_RATES_TO_TWD[cur] || 1;
+    const rawNum = Number(rawAmount) || 0;
+    const explicitTwd = Number(item?.priceTWD);
+    const explicitRate = Number(item?.exchangeRate);
+    const isForeignDiff = cur !== 'TWD' && Math.abs(fallback - 1) > 0.15;
+
+    if (Number.isFinite(explicitTwd) && explicitTwd > 0) {
+        const isCorrupted1To1 = isForeignDiff
+            && rawNum > 0
+            && Math.abs(explicitTwd - rawNum) < 0.01
+            && (!explicitRate || Math.abs(explicitRate - 1) < 0.0001)
+            && item?.rateSource !== 'custom';
+        return isCorrupted1To1 ? Math.round(rawNum * fallback) : explicitTwd;
+    }
+    if (rawNum > 0) {
+        const rate = (Number.isFinite(explicitRate) && explicitRate > 0 && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && item?.rateSource !== 'custom'))
+            ? explicitRate
+            : fallback;
+        return Math.round(rawNum * rate);
+    }
+    return 0;
+}
 
 /**
  * unifiedReservationService.js
@@ -138,9 +164,9 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             if (existingTitleSet.has(title.toLowerCase())) return;
 
             const segDivisor = ticket.type === 'oneway' ? 1 : (segs.length || 1);
-            const rawPriceTWD = Number(ticket.priceTWD ?? ticket.price) || 0;
-            const rawOriginalPrice = Number(ticket.price ?? ticket.priceTWD) || 0;
             const originalCurrency = ticket.currency || 'TWD';
+            const rawOriginalPrice = Number(ticket.price ?? ticket.priceTWD) || 0;
+            const rawPriceTWD = resolveCostTwd(ticket, rawOriginalPrice, originalCurrency);
             const costPerSegTWD = Math.round(rawPriceTWD / segDivisor);
             const originalCostPerSeg = Math.round(rawOriginalPrice / segDivisor);
 
@@ -155,7 +181,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
                 confirmationCode: code,
                 status: ticket.isPaid || ticket.paid ? 'confirmed' : 'pending',
                 cost: costPerSegTWD,
-                currency: (ticket.priceTWD !== undefined || originalCurrency === 'TWD') ? 'TWD' : originalCurrency,
+                currency: (rawPriceTWD > 0 || originalCurrency === 'TWD') ? 'TWD' : originalCurrency,
                 costTWD: costPerSegTWD,
                 originalCost: originalCostPerSeg,
                 originalCurrency,
@@ -190,9 +216,9 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
         const title = hotel.name || '飯店住宿';
         if (existingTitleSet.has(title.toLowerCase())) return;
 
-        const hotelCostTWD = Number(hotel.priceTWD ?? hotel.priceTotal) || 0;
-        const hotelOriginalCost = Number(hotel.priceTotal ?? hotel.price ?? hotel.priceTWD) || 0;
         const hotelOriginalCurrency = hotel.currency || 'TWD';
+        const hotelOriginalCost = Number(hotel.priceTotal ?? hotel.price ?? hotel.priceTWD) || 0;
+        const hotelCostTWD = resolveCostTwd(hotel, hotelOriginalCost, hotelOriginalCurrency);
 
         list.push({
             id: `unified_hotel_${hotel.id}`,
@@ -205,7 +231,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             confirmationCode: code,
             status: 'confirmed',
             cost: hotelCostTWD,
-            currency: (hotel.priceTWD !== undefined || hotelOriginalCurrency === 'TWD') ? 'TWD' : hotelOriginalCurrency,
+            currency: (hotelCostTWD > 0 || hotelOriginalCurrency === 'TWD') ? 'TWD' : hotelOriginalCurrency,
             costTWD: hotelCostTWD,
             originalCost: hotelOriginalCost,
             originalCurrency: hotelOriginalCurrency,
@@ -242,9 +268,9 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
         else if (act.category === 'dining') mappedType = 'restaurant';
         else if (act.category === 'voucher') mappedType = 'ticket';
 
-        const actCostTWD = Number(act.priceTWD ?? act.cost ?? act.price) || 0;
-        const actOriginalCost = Number(act.price ?? act.cost ?? act.priceTWD) || 0;
         const actOriginalCurrency = act.currency || 'TWD';
+        const actOriginalCost = Number(act.price ?? act.cost ?? act.priceTWD) || 0;
+        const actCostTWD = resolveCostTwd(act, actOriginalCost, actOriginalCurrency);
 
         list.push({
             id: `unified_act_${act.id}`,
@@ -257,7 +283,7 @@ export function getUnifiedReservations(trip, trekReservations = [], tickets = []
             confirmationCode: code,
             status: 'confirmed',
             cost: actCostTWD,
-            currency: (act.priceTWD !== undefined || actOriginalCurrency === 'TWD') ? 'TWD' : actOriginalCurrency,
+            currency: (actCostTWD > 0 || actOriginalCurrency === 'TWD') ? 'TWD' : actOriginalCurrency,
             costTWD: actCostTWD,
             originalCost: actOriginalCost,
             originalCurrency: actOriginalCurrency,

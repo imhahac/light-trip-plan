@@ -58,6 +58,7 @@ import {
     useOverrideDataContext,
 } from '../../contexts/DataContext';
 import { getUnifiedReservations } from '../../services/reservations/unifiedReservationService';
+import { appendSystemLinkedExpenses, filterScopedTripItems } from '../../services/costs/unifiedExpenseAggregator';
 import { placeItemRepo, collabItemRepo, savedTourRepo, expenseRepo, withRemoteSyncGuard } from '../../services/db';
 import { pushToIngestApi, pullFromIngestApi } from '../../services/api/ingestApiService';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
@@ -1103,12 +1104,25 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
                                 </span>
                             </div>
-                            {/* 預算水位進度條（含手動記帳 tripExpenses） */}
+                            {/* 預算水位進度條（與財務中心共用唯一真實計算引擎，杜絕 $0 或重複計算） */}
                             {Number(activeTrip.budget) > 0 && (() => {
                                 const budget = Number(activeTrip.budget);
-                                const resTotal = (unifiedReservations || []).reduce((sum, r) => sum + (Number(r.priceTWD ?? r.baseAmount ?? 0) || 0), 0);
-                                const expTotal = (tripExpenses || []).reduce((sum, e) => sum + (Number(e.baseAmount ?? e.amountTWD ?? e.amount ?? 0) || 0), 0);
-                                const spent = Math.round(resTotal + expTotal);
+                                const scoped = filterScopedTripItems({
+                                    activeTrip,
+                                    tickets,
+                                    hotels: rawHotels,
+                                    activities,
+                                    scope: 'trip',
+                                });
+                                const unifiedCosts = appendSystemLinkedExpenses({
+                                    baseList: tripExpenses,
+                                    ...scoped,
+                                    reservations,
+                                    activeTripId: activeTrip.id,
+                                    scope: 'trip',
+                                    tripBaseCurrency: activeTrip.baseCurrency || 'TWD',
+                                });
+                                const spent = Math.round(unifiedCosts.reduce((sum, e) => sum + (Number(e.baseAmount) || 0), 0));
                                 const pct = Math.min(100, Math.round((spent / budget) * 100));
                                 const remaining = budget - spent;
                                 const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';

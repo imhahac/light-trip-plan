@@ -56,10 +56,9 @@ import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
 import { expenseRepo, settlementLogRepo } from '../../services/db';
 import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../services/ai/byokVisionService';
-import { isDateOverlap } from '../../services/reservations/unifiedReservationService';
 import { SUPPORTED_CURRENCIES, getExchangeRateWithMeta, freezeExchangeRate } from '../../services/costs/currencyService';
 import { useAccessibleDialog } from '../common/AccessibleModal';
-import { appendSystemLinkedExpenses } from '../../services/costs/unifiedExpenseAggregator';
+import { appendSystemLinkedExpenses, filterScopedTripItems } from '../../services/costs/unifiedExpenseAggregator';
 import { splitEqual, splitByWeights, calculateNetBalances, calculatePerPersonSummary } from '../../services/costs/splitCalculator';
 import { calculateSettleUpReport } from '../../services/costs/settleUpService';
 import { exportExpensesToCSV } from '../../services/costs/csvExportService';
@@ -307,30 +306,17 @@ export default function CostManager() {
         return () => { cancelled = true; };
     }, [formCurrency, activeTrip?.baseCurrency]);
 
-    // 3. 依 Scope 篩選歸屬的機票、飯店、活動
-    const scopedTickets = useMemo(() => {
-        if (scope === 'all' || !activeTrip) return safeTickets || [];
-        return (safeTickets || []).filter(ticket => {
-            if (ticket.tripId && ticket.tripId === activeTrip.id) return true;
-            return isDateOverlap(ticket.outboundDate, ticket.returnDate, activeTrip.startDate, activeTrip.endDate);
-        });
-    }, [scope, safeTickets, activeTrip]);
-
-    const scopedHotels = useMemo(() => {
-        if (scope === 'all' || !activeTrip) return safeHotels || [];
-        return (safeHotels || []).filter(hotel => {
-            if (hotel.tripId && hotel.tripId === activeTrip.id) return true;
-            return isDateOverlap(hotel.checkIn, hotel.checkOut, activeTrip.startDate, activeTrip.endDate);
-        });
-    }, [scope, safeHotels, activeTrip]);
-
-    const scopedActivities = useMemo(() => {
-        if (scope === 'all' || !activeTrip) return safeActivities || [];
-        return (safeActivities || []).filter(act => {
-            if (act.tripId && act.tripId === activeTrip.id) return true;
-            return isDateOverlap(act.startDate, act.endDate, activeTrip.startDate, activeTrip.endDate);
-        });
-    }, [scope, safeActivities, activeTrip]);
+    // 3. 依 Scope 嚴格篩選歸屬的機票、飯店、活動（排除他趟 tripId、無日期雜項與外站長天期倒裝票中間區間）
+    const { scopedTickets, scopedHotels, scopedActivities } = useMemo(
+        () => filterScopedTripItems({
+            activeTrip,
+            tickets: safeTickets,
+            hotels: safeHotels,
+            activities: safeActivities,
+            scope,
+        }),
+        [scope, safeTickets, safeHotels, safeActivities, activeTrip]
+    );
 
     // 4. 核心：將機票、飯店、活動無縫聚合進支出與拆帳項目
     const unifiedExpenses = useMemo(() => {

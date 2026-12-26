@@ -14,6 +14,38 @@ export { normalizeMembers, matchesMemberPerspective };
 const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
 const ALLOWED_PLACE_CATEGORIES = new Set(["attraction", "food", "transport", "lodging", "shopping", "other"]);
 const ALLOWED_PLACE_STATUSES = new Set(["active", "cancelled"]);
+const MCP_FALLBACK_RATES_TO_TWD = {
+  TWD: 1,
+  JPY: 0.21,
+  USD: 32.2,
+  EUR: 34.8,
+  KRW: 0.024,
+  THB: 0.92,
+  HKD: 4.12,
+  SGD: 24.1,
+  GBP: 41.5,
+  CNY: 4.45,
+  AUD: 21.3,
+  CAD: 23.5,
+};
+const MCP_DECIMAL_CURRENCIES = new Set(["USD", "EUR", "GBP", "SGD", "AUD", "CAD", "HKD", "CNY", "THB"]);
+
+function computeBalancedEqualShares(baseAmount, participants, baseCurrency) {
+  const safeParticipants = Array.isArray(participants) && participants.filter(Boolean).length > 0
+    ? participants.filter(Boolean)
+    : ["我"];
+  const scale = MCP_DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
+  const intTotal = Math.round((Number(baseAmount) || 0) * scale);
+  const n = safeParticipants.length;
+  const baseShare = Math.floor(intTotal / n);
+  const rem = intTotal - baseShare * n;
+  const shares = {};
+  safeParticipants.forEach((p, idx) => {
+    const val = baseShare + (idx < rem ? 1 : 0);
+    shares[p] = scale === 1 ? val : val / scale;
+  });
+  return shares;
+}
 
 function parseStrictCoord(latVal, lngVal) {
   if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return null;
@@ -1356,6 +1388,16 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const paidBy = String(args.paidBy || "我").trim().slice(0, 24) || "我";
         const parsedParticipants = normalizeMembers(args.participants);
         const participants = parsedParticipants.length > 0 ? parsedParticipants : [paidBy];
+        const state = await readChannel(channel);
+        const baseCurrency = String(state?.payload?.trip?.baseCurrency || "TWD").toUpperCase();
+        const fromToTwd = MCP_FALLBACK_RATES_TO_TWD[currency] || 1;
+        const baseToTwd = MCP_FALLBACK_RATES_TO_TWD[baseCurrency] || 1;
+        const rateToTripBase = currency === baseCurrency ? 1 : fromToTwd / baseToTwd;
+        const rawBase = amount * rateToTripBase;
+        const baseAmount = MCP_DECIMAL_CURRENCIES.has(baseCurrency)
+          ? Math.round(rawBase * 100) / 100
+          : Math.round(rawBase);
+        const shares = computeBalancedEqualShares(baseAmount, participants, baseCurrency);
         const expRand = crypto.randomUUID().slice(0, 6);
         payload = {
           expenses: [
@@ -1364,9 +1406,14 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               title: String(args.title).trim().slice(0, 120),
               amount,
               currency,
+              rateToTripBase,
+              baseCurrency,
+              baseAmount,
               category,
               paidBy,
               participants,
+              shares,
+              splitType: "equal",
               date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10),
               notes: String(args.notes || "").slice(0, 300),
               ...(args.isTaxFree ? { isTaxFree: true } : {}),

@@ -114,7 +114,7 @@ describe("MCP 19 Tools Upgrade + Multi-Image Vision AI Extract + Recap SSOT Plac
     expect(skytree.linkedMediaIds).toEqual(["med_qr_1"]);
     expect(skytree.googlePlaceId).toBe("ChIJ35ov0dCOGGARKvdDH7NPHX0");
 
-    // 4. MCP add_expense with Japan Tax-Free metadata
+    // 4. MCP add_expense with Japan Tax-Free metadata (must populate rateToTripBase, baseAmount & balanced shares)
     const expRes = await mcp("tools/call", {
       name: "add_expense",
       arguments: {
@@ -123,11 +123,28 @@ describe("MCP 19 Tools Upgrade + Multi-Image Vision AI Extract + Recap SSOT Plac
         amount: 6600,
         currency: "JPY",
         category: "shopping",
+        paidBy: "我",
+        participants: ["我", "旅伴A", "旅伴B"],
         isTaxFree: true,
         taxFreeStore: "唐吉訶德 新宿店",
       },
     });
     expect(expRes.error).toBeUndefined();
+
+    const ingestGet = await worker.fetch(
+      new Request("https://worker.test/api/v1/ingest?channel=mcp-upgrade", {
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      { waitUntil: () => {} }
+    );
+    const ingestJson = await ingestGet.json();
+    const mcpExp = (ingestJson.data?.expenses || []).find((e) => e.title === "藥妝採買");
+    expect(mcpExp).toBeTruthy();
+    expect(mcpExp.rateToTripBase).toBeCloseTo(0.21, 4);
+    expect(mcpExp.baseCurrency).toBe("TWD");
+    expect(mcpExp.baseAmount).toBe(1386);
+    expect(mcpExp.shares).toEqual({ "我": 462, "旅伴A": 462, "旅伴B": 462 });
 
     // 5. MCP add_journal & list_journals
     const jAddRes = await mcp("tools/call", {

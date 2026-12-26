@@ -66,6 +66,33 @@ export function splitByWeights(totalCents, weightsMap) {
     return result;
 }
 
+const BALANCE_SCALE = 100;
+
+/**
+ * 解析單筆支出有效分攤份額（以最小整數分 scaled 表示）：
+ * 若 shares 缺漏或為空物件 `{}`（常見於 MCP 或歷史快記帳目），自動依 participants / payers / paidBy
+ * 採最大餘數法等額補算，杜絕實付 > 0 但應攤 = 0 造成之假性大額差額。
+ */
+function resolveEffectiveShares(exp, paidTotalScaled) {
+    if (exp?.shares && typeof exp.shares === 'object') {
+        const entries = Object.entries(exp.shares);
+        if (entries.length > 0) {
+            return entries.map(([user, shareAmt]) => {
+                const num = Number(shareAmt);
+                return [user, Number.isFinite(num) ? Math.round(num * BALANCE_SCALE) : 0];
+            });
+        }
+    }
+    if (paidTotalScaled <= 0) return [];
+    const fallbackParticipants = Array.isArray(exp?.participants) && exp.participants.filter(Boolean).length > 0
+        ? exp.participants.filter(Boolean)
+        : (Array.isArray(exp?.payers) && exp.payers.length > 0
+            ? exp.payers.map((p) => p?.userId).filter(Boolean)
+            : [exp?.paidBy].filter(Boolean));
+    if (fallbackParticipants.length === 0) return [];
+    return Object.entries(splitEqual(paidTotalScaled, fallbackParticipants));
+}
+
 /**
  * 計算一群支出項目的各人淨餘額 (Net Balances)
  * 正數代表他人欠他 (Creditor，應收)，負數代表他欠他人 (Debtor，應付)
@@ -74,40 +101,45 @@ export function splitByWeights(totalCents, weightsMap) {
  */
 export function calculateNetBalances(expenses) {
     // FE-P0-7：以分（scale = 100）整數累計，同時相容整數幣別（TWD/JPY）與小數幣別（USD/EUR/GBP/THB），徹底消除逐筆 Math.round 漂移
-    const SCALE = 100;
     const balancesScaled = {};
 
-    const addBalance = (user, amount) => {
-        if (!user) return;
-        const num = Number(amount);
-        if (!Number.isFinite(num)) return;
-        balancesScaled[user] = (balancesScaled[user] || 0) + Math.round(num * SCALE);
+    const addScaled = (user, scaledAmt) => {
+        if (!user || !Number.isFinite(scaledAmt)) return;
+        balancesScaled[user] = (balancesScaled[user] || 0) + scaledAmt;
     };
 
     for (const exp of expenses) {
-        if (exp.settled) continue; // 已結清的不計入當前欠款
+        if (!exp || exp.settled) continue; // 已結清的不計入當前欠款
 
         // 1. 付款人 (加餘額)
+        let paidTotalScaled = 0;
         if (Array.isArray(exp.payers) && exp.payers.length > 0) {
             for (const p of exp.payers) {
-                addBalance(p.userId, p.amount);
+                const num = Number(p.amount);
+                if (p.userId && Number.isFinite(num)) {
+                    const scaled = Math.round(num * BALANCE_SCALE);
+                    addScaled(p.userId, scaled);
+                    paidTotalScaled += scaled;
+                }
             }
         } else if (exp.paidBy) {
-            // 單一付款人相容
-            addBalance(exp.paidBy, exp.baseAmount ?? exp.amount);
+            const num = Number(exp.baseAmount ?? exp.amount);
+            if (Number.isFinite(num)) {
+                const scaled = Math.round(num * BALANCE_SCALE);
+                addScaled(exp.paidBy, scaled);
+                paidTotalScaled += scaled;
+            }
         }
 
-        // 2. 分攤人 (扣份額)
-        if (exp.shares && typeof exp.shares === 'object') {
-            for (const [user, shareAmount] of Object.entries(exp.shares)) {
-                addBalance(user, -shareAmount);
-            }
+        // 2. 分攤人 (扣份額，含缺漏／空 shares 防呆)
+        for (const [user, scaledShare] of resolveEffectiveShares(exp, paidTotalScaled)) {
+            addScaled(user, -scaledShare);
         }
     }
 
     const balances = {};
     for (const user of Object.keys(balancesScaled)) {
-        const val = balancesScaled[user] / SCALE;
+        const val = balancesScaled[user] / BALANCE_SCALE;
         if (Math.abs(val) >= 0.001) {
             balances[user] = val;
         }
@@ -123,7 +155,6 @@ export function calculateNetBalances(expenses) {
  * @returns {Array<{ user: string, totalPaid: number, totalShare: number, netBalance: number }>}
  */
 export function calculatePerPersonSummary(expenses = []) {
-    const SCALE = 100;
     const map = {};
     const ensure = (u) => {
         if (!u) return null;
@@ -133,33 +164,39 @@ export function calculatePerPersonSummary(expenses = []) {
 
     for (const exp of expenses) {
         if (!exp) continue;
+        let paidTotalScaled = 0;
         if (Array.isArray(exp.payers) && exp.payers.length > 0) {
             for (const p of exp.payers) {
                 const row = ensure(p.userId);
                 const num = Number(p.amount) || 0;
-                if (row && Number.isFinite(num)) row.totalPaidScaled += Math.round(num * SCALE);
+                if (row && Number.isFinite(num)) {
+                    const scaled = Math.round(num * BALANCE_SCALE);
+                    row.totalPaidScaled += scaled;
+                    paidTotalScaled += scaled;
+                }
             }
         } else if (exp.paidBy) {
             const row = ensure(exp.paidBy);
             const num = Number(exp.baseAmount ?? exp.amount) || 0;
-            if (row && Number.isFinite(num)) row.totalPaidScaled += Math.round(num * SCALE);
+            if (row && Number.isFinite(num)) {
+                const scaled = Math.round(num * BALANCE_SCALE);
+                row.totalPaidScaled += scaled;
+                paidTotalScaled += scaled;
+            }
         }
 
-        if (exp.shares && typeof exp.shares === 'object') {
-            for (const [u, shareAmt] of Object.entries(exp.shares)) {
-                const row = ensure(u);
-                const num = Number(shareAmt) || 0;
-                if (row && Number.isFinite(num)) row.totalShareScaled += Math.round(num * SCALE);
-            }
+        for (const [u, scaledShare] of resolveEffectiveShares(exp, paidTotalScaled)) {
+            const row = ensure(u);
+            if (row && Number.isFinite(scaledShare)) row.totalShareScaled += scaledShare;
         }
     }
 
     return Object.values(map)
         .map((row) => ({
             user: row.user,
-            totalPaid: row.totalPaidScaled / SCALE,
-            totalShare: row.totalShareScaled / SCALE,
-            netBalance: (row.totalPaidScaled - row.totalShareScaled) / SCALE,
+            totalPaid: row.totalPaidScaled / BALANCE_SCALE,
+            totalShare: row.totalShareScaled / BALANCE_SCALE,
+            netBalance: (row.totalPaidScaled - row.totalShareScaled) / BALANCE_SCALE,
         }))
         .sort((a, b) => b.totalPaid - a.totalPaid);
 }
