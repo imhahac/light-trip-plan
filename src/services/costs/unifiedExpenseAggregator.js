@@ -5,51 +5,23 @@
  * - 嚴格排除已取消項目、他趟 tripId 項目與跨來源重複憑證
  * - 自動修正舊版外幣 1:1 誤植匯率，並補齊缺漏／空白 shares 以杜絕假性不平衡
  */
-import { FALLBACK_RATES_TO_TWD } from './currencyService';
-import { splitEqual } from './splitCalculator';
+import {
+    FALLBACK_RATES_TO_TWD,
+    isCancelledItem,
+    roundForCurrency,
+    buildBalancedShares,
+} from '@shared';
 import { isDateOverlap } from '../reservations/unifiedReservationService';
 
-const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
-const CANCELLED_TITLE_RE = /^(\[已取消\]|已取消[：:])/;
-
-function isCancelledItem(item) {
-    if (!item || typeof item !== 'object') return true;
-    if (item.cancelled === true) return true;
-    const status = String(item.status || '').toLowerCase();
-    if (status === 'cancelled' || status === 'canceled') return true;
-    const label = String(item.title || item.name || '').trim();
-    return CANCELLED_TITLE_RE.test(label);
-}
-
-function roundForCurrency(val, currencyCode) {
-    const num = Number(val) || 0;
-    const cur = String(currencyCode || 'TWD').toUpperCase();
-    return DECIMAL_CURRENCIES.has(cur)
-        ? Math.round(num * 100) / 100
-        : Math.round(num);
-}
-
-function buildBalancedShares(baseAmount, participants, baseCur) {
-    const safeParticipants = Array.isArray(participants) && participants.filter(Boolean).length > 0
-        ? participants.filter(Boolean)
-        : ['我'];
-    const cur = String(baseCur || 'TWD').toUpperCase();
-    const scale = DECIMAL_CURRENCIES.has(cur) ? 100 : 1;
-    const scaledTotal = Math.round((Number(baseAmount) || 0) * scale);
-    const rawShares = splitEqual(scaledTotal, safeParticipants);
-    const shares = {};
-    Object.entries(rawShares).forEach(([member, val]) => {
-        shares[member] = scale === 1 ? val : val / scale;
-    });
-    return shares;
-}
-
-function resolveItemAmountInTwd(item, rawAmount, rawCurrency) {
+function resolveItemAmountInTwd(item, rawAmount, rawCurrency, baseCur = 'TWD') {
     const cur = String(rawCurrency || 'TWD').toUpperCase();
     const fallback = FALLBACK_RATES_TO_TWD[cur] || 1;
     const rawNum = Number(rawAmount) || 0;
     const explicitTwd = Number(item?.priceTWD);
-    const explicitRate = Number(item?.exchangeRate ?? item?.rateToTripBase);
+    const hasExchangeRate = item?.exchangeRate !== undefined && item?.exchangeRate !== null && item?.exchangeRate !== '';
+    const explicitRate = hasExchangeRate
+        ? Number(item.exchangeRate)
+        : (baseCur === 'TWD' ? Number(item?.rateToTripBase) : NaN);
     const isCustomRate = item?.rateSource === 'custom';
     const isForeignWithMaterialDiff = cur !== 'TWD' && Math.abs(fallback - 1) > 0.15;
 
@@ -72,6 +44,13 @@ function resolveItemAmountInTwd(item, rawAmount, rawCurrency) {
                 && Math.abs(explicitRate - 1) < 0.0001
                 && !isCustomRate;
             rate = isDefaultOneOnForeign ? fallback : explicitRate;
+        } else if (baseCur !== 'TWD' && Number(item?.rateToTripBase) > 0) {
+            const baseToTwd = FALLBACK_RATES_TO_TWD[baseCur] || 1;
+            const rBase = Number(item.rateToTripBase);
+            const isDefaultOne = cur !== baseCur && Math.abs((fallback / baseToTwd) - 1) > 0.15 && Math.abs(rBase - 1) < 0.0001 && !isCustomRate;
+            if (!isDefaultOne) {
+                return Math.round(rawNum * rBase * baseToTwd * 100) / 100;
+            }
         }
         return Math.round(rawNum * rate * 100) / 100;
     }
@@ -224,6 +203,26 @@ export function appendSystemLinkedExpenses({
                     nextShares = buildBalancedShares(nextBaseAmount, participants, baseCur);
                 }
             }
+            let nextPayers = e.payers;
+            if (wasHealed && e.payers && typeof e.payers === 'object' && !Array.isArray(e.payers)) {
+                const oldPayersSum = Object.values(e.payers).reduce((sum, v) => sum + (Number(v) || 0), 0);
+                if (oldPayersSum > 0 && Math.abs(oldPayersSum - amt) < 1 && Math.abs(oldPayersSum - nextBaseAmount) > 1) {
+                    const scaleFactor = nextBaseAmount / oldPayersSum;
+                    const entries = Object.entries(e.payers);
+                    const scaled = {};
+                    let allocated = 0;
+                    entries.forEach(([member, val], i) => {
+                        if (i === entries.length - 1) {
+                            scaled[member] = roundForCurrency(nextBaseAmount - allocated, baseCur);
+                        } else {
+                            const part = roundForCurrency((Number(val) || 0) * scaleFactor, baseCur);
+                            scaled[member] = part;
+                            allocated += part;
+                        }
+                    });
+                    nextPayers = scaled;
+                }
+            }
 
             recordDedupeKey(e.confirmationCode || e.confirmationNo, e.title, e.date);
             return {
@@ -234,6 +233,7 @@ export function appendSystemLinkedExpenses({
                 paidBy,
                 participants,
                 shares: nextShares,
+                ...(nextPayers !== undefined ? { payers: nextPayers } : {}),
             };
         });
 
@@ -245,7 +245,7 @@ export function appendSystemLinkedExpenses({
         if (isCancelledItem(ticket)) return;
         const id = `ticket_${ticket.id}`;
         if (existingIds.has(id)) return;
-        const amtTWD = resolveItemAmountInTwd(ticket, ticket.price, ticket.currency);
+        const amtTWD = resolveItemAmountInTwd(ticket, ticket.price, ticket.currency, baseCur);
         if (amtTWD <= 0) return;
         const amtBase = convertTwdToBase(amtTWD);
         const outboundDate = ticket.outboundDate ? ticket.outboundDate.slice(0, 10) : '';
@@ -285,7 +285,7 @@ export function appendSystemLinkedExpenses({
         if (isCancelledItem(hotel)) return;
         const id = `hotel_${hotel.id}`;
         if (existingIds.has(id)) return;
-        const amtTWD = resolveItemAmountInTwd(hotel, hotel.priceTotal ?? hotel.price, hotel.currency);
+        const amtTWD = resolveItemAmountInTwd(hotel, hotel.priceTotal ?? hotel.price, hotel.currency, baseCur);
         if (amtTWD <= 0) return;
         const amtBase = convertTwdToBase(amtTWD);
         const checkIn = hotel.checkIn ? hotel.checkIn.slice(0, 10) : '';
@@ -330,7 +330,7 @@ export function appendSystemLinkedExpenses({
         if (isCancelledItem(act)) return;
         const id = `act_${act.id}`;
         if (existingIds.has(id)) return;
-        const amtTWD = resolveItemAmountInTwd(act, act.price ?? act.cost, act.currency);
+        const amtTWD = resolveItemAmountInTwd(act, act.price ?? act.cost, act.currency, baseCur);
         if (amtTWD <= 0) return;
         const amtBase = convertTwdToBase(amtTWD);
         const actStart = (act.startDate || act.date || '').slice(0, 10);

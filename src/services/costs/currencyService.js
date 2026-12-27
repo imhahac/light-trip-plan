@@ -21,21 +21,9 @@ export const SUPPORTED_CURRENCIES = [
     { code: 'CAD', name: '加幣', symbol: 'C$' }
 ];
 
-// 離線備援基準匯率 (相對 TWD)
-export const FALLBACK_RATES_TO_TWD = {
-    TWD: 1,
-    JPY: 0.21,
-    USD: 32.2,
-    EUR: 34.8,
-    KRW: 0.024,
-    THB: 0.92,
-    HKD: 4.12,
-    SGD: 24.1,
-    GBP: 41.5,
-    CNY: 4.45,
-    AUD: 21.3,
-    CAD: 23.5
-};
+// 離線備援基準匯率 (相對 TWD，前後端共用 @shared SSOT)
+import { FALLBACK_RATES_TO_TWD } from '@shared';
+export { FALLBACK_RATES_TO_TWD };
 
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 

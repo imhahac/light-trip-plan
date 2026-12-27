@@ -8,7 +8,37 @@ import {
   extractJsonObjectFromText,
   extractPartialReplyFromText,
   cleanAiChatReply,
+  parseOptionalDayIndex,
 } from "./sharedPure.js";
+
+/**
+ * 嚴格限制位元組大小後再解析 JSON body（防 chunked transfer encoding 繞過 Content-Length 的 DoS）
+ */
+async function readJsonBodyWithLimit(request, maxBytes = 1024 * 1024) {
+  const declared = parseInt(request.headers.get("content-length") || "0", 10);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    return { ok: false, status: 413, error: `Payload Too Large (max ${maxBytes} bytes)` };
+  }
+  let rawText = "";
+  try {
+    rawText = await request.text();
+  } catch {
+    return { ok: false, status: 400, error: "讀取請求內容失敗" };
+  }
+  const actualBytes = new TextEncoder().encode(rawText).byteLength;
+  if (actualBytes > maxBytes) {
+    return { ok: false, status: 413, error: `Payload Too Large (max ${maxBytes} bytes)` };
+  }
+  if (!rawText.trim()) {
+    return { ok: true, data: {} };
+  }
+  try {
+    const data = JSON.parse(rawText);
+    return { ok: true, data: data && typeof data === "object" ? data : {} };
+  } catch {
+    return { ok: false, status: 400, error: "無效的 JSON 請求內容" };
+  }
+}
 
 function uuid() {
   return crypto.randomUUID();
@@ -680,7 +710,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
       const normTitle = String(act.title || "").trim().toLowerCase();
       const allPlaces = Array.isArray(merged.places) ? merged.places : [];
       const sameDayPlaces = allPlaces
-        .filter((pl) => Number(pl?.dayIndex) === dayIndex)
+        .filter((pl) => parseOptionalDayIndex(pl?.dayIndex) === dayIndex)
         .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
       if (normTitle && sameDayPlaces.some((pl) => String(pl?.name || "").trim().toLowerCase() === normTitle)) {
         continue;
@@ -716,7 +746,7 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
         newPlace,
         ...sameDayPlaces.slice(insertAt),
       ].map((pl, idx) => ({ ...pl, orderIndex: idx }));
-      const otherDayPlaces = allPlaces.filter((pl) => Number(pl?.dayIndex) !== dayIndex);
+      const otherDayPlaces = allPlaces.filter((pl) => parseOptionalDayIndex(pl?.dayIndex) !== dayIndex);
       merged.places = [...otherDayPlaces, ...reorderedDay];
     }
   }
@@ -916,4 +946,5 @@ export {
   inferErrorCode,
   buildWeakEtag,
   isEtagMatch,
+  readJsonBodyWithLimit,
 };

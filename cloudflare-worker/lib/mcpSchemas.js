@@ -1,0 +1,428 @@
+/**
+ * mcpSchemas.js
+ * MCP 2025-06-18 協定常數、21 項 Tools Schema + Annotations、5 Resources、4 Prompts 與系統規範
+ */
+
+export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
+export const MCP_PROTOCOL_VERSION = MCP_SUPPORTED_PROTOCOL_VERSIONS[0];
+
+export const MCP_RAW_TOOLS = [
+  {
+    name: "list_channels",
+    description: "List active trip sync channels accessible to the current token (excludes _global).",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_trip_summary",
+    description: "Get trip metadata, revision, and item counts for a channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channel: { type: "string", description: "Channel name (e.g. tokyo-2026)" } },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_day_plan",
+    description: "Get places, activities, hotels, and todos for a specific date (YYYY-MM-DD) in a channel. Supports optional member perspective filtering.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        date: { type: "string", description: "Date in YYYY-MM-DD format" },
+        member: { type: "string", description: "Optional member name to filter perspective (untagged shared items are always included)." },
+      },
+      required: ["channel", "date"],
+    },
+  },
+  {
+    name: "list_bookings",
+    description: "List tickets, hotels, and reservations in a channel. Supports optional member perspective filtering.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        member: { type: "string", description: "Optional member name to filter perspective (untagged shared bookings are always included)." },
+      },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_budget_summary",
+    description: "Get trip budget and expense summary for a channel.",
+    inputSchema: {
+      type: "object",
+      properties: { channel: { type: "string" } },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "get_global_collections",
+    description: "Read cross-trip Collections place library, Vacay leaves, and Atlas bucket from _global channel.",
+    inputSchema: { type: "object", properties: {} },
+  },
+  {
+    name: "get_weather_forecast",
+    description: "Fetch 7-day Open-Meteo weather forecast for a latitude/longitude.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        lat: { type: "number" },
+        lng: { type: "number" },
+      },
+      required: ["lat", "lng"],
+    },
+  },
+  {
+    name: "add_activity",
+    description: "Add or merge a new activity into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        startDate: { type: "string", description: "YYYY-MM-DD" },
+        time: { type: "string", description: "HH:mm" },
+        location: { type: "string" },
+        notes: { type: "string" },
+        lat: { type: "number", description: "Optional latitude (auto-synced to linked timeline place; (0,0) ignored)" },
+        lng: { type: "number", description: "Optional longitude (auto-synced to linked timeline place; (0,0) ignored)" },
+        members: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional member names assigned to this activity (omit or empty = shared by all members).",
+        },
+      },
+      required: ["channel", "title", "startDate"],
+    },
+  },
+  {
+    name: "add_hotel",
+    description: "Add or merge a hotel stay into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        name: { type: "string" },
+        checkIn: { type: "string", description: "YYYY-MM-DD" },
+        checkOut: { type: "string", description: "YYYY-MM-DD" },
+        address: { type: "string" },
+        confirmationNo: { type: "string" },
+        lat: { type: "number", description: "Optional latitude ((0,0) ignored)" },
+        lng: { type: "number", description: "Optional longitude ((0,0) ignored)" },
+        members: {
+          type: "array",
+          items: { type: "string" },
+          description: "Optional member names assigned to this hotel stay (omit or empty = shared by all members).",
+        },
+      },
+      required: ["channel", "name", "checkIn", "checkOut"],
+    },
+  },
+  {
+    name: "add_todo",
+    description: "Add a pre-trip todo item into a trip channel (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        dueDate: { type: "string" },
+        priority: { type: "string", enum: ["low", "medium", "high"] },
+      },
+      required: ["channel", "title"],
+    },
+  },
+  {
+    name: "patch_item",
+    description: "Partially update an existing item by type and id (requires write permission). For daily stops use type='places' (auto-syncs date/sourceDate/dayIndex); for trip metadata use type='trips' (id='default', sets title/startDate/endDate/budget/members); updating type='activities' automatically syncs title/time/location/notes/lat/lng to its linked timeline place.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        type: { type: "string", description: "e.g. places, trips, activities, tickets, hotels, reservations, todos, expenses" },
+        item: { type: "object", description: "Must include id and fields to update (e.g. members: ['Alice', 'Bob'])" },
+      },
+      required: ["channel", "type", "item"],
+    },
+  },
+  {
+    name: "delete_item",
+    description: "Delete a single item by type and id using tombstone (requires delete permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        type: { type: "string" },
+        id: { type: "string" },
+      },
+      required: ["channel", "type", "id"],
+    },
+  },
+  {
+    name: "search_trip_docs",
+    description: "Semantic search over uploaded R2 PDFs, booking confirmations, and journal docs strictly scoped to a single trip channel (requires Cloudflare AI Search binding).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string", description: "Target trip channel" },
+        query: { type: "string", description: "Natural language question or keywords to search" },
+      },
+      required: ["channel", "query"],
+    },
+  },
+  {
+    name: "add_place",
+    description: "Preferred tool to add a stop to a specific day's timeline (SSOT for daily itinerary; requires write permission). Accepts date (YYYY-MM-DD, recommended) or 0-based dayIndex; automatically inserts in chronological HH:mm order and stamps sourceDate.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        date: { type: "string", description: "Recommended: calendar date in YYYY-MM-DD (auto-computes dayIndex & sourceDate)" },
+        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0); optional when date is provided" },
+        name: { type: "string", description: "Place name" },
+        time: { type: "string", description: "Optional HH:mm (used for automatic chronological insertion)" },
+        address: { type: "string" },
+        notes: { type: "string" },
+        lat: { type: "number" },
+        lng: { type: "number" },
+        durationMin: { type: "number" },
+        category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"], description: "Optional category (use 'transport' for transit-only notes)" },
+        status: { type: "string", enum: ["active", "cancelled"], description: "Optional status ('cancelled' skips stop in transit routing)" },
+        members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
+        linkedReservationIds: { type: "array", items: { type: "string" }, description: "Optional linked reservation/ticket IDs for One-Tap Ticket Drawer" },
+        linkedMediaIds: { type: "array", items: { type: "string" }, description: "Optional linked R2 media IDs (QR code / PDF)" },
+        googlePlaceId: { type: "string", description: "Optional Google Place ID for on-demand enrichment" },
+        googleMapsUri: { type: "string", description: "Optional Google Maps URI (https://maps.google.com, www.google.com/maps, or maps.app.goo.gl only)" },
+      },
+      required: ["channel", "name"],
+    },
+  },
+  {
+    name: "reorder_day_places",
+    description: "Reorder places within a specific day by orderedPlaceIds while losslessly preserving all existing fields including members and alternatives (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0)" },
+        orderedPlaceIds: {
+          type: "array",
+          items: { type: "string" },
+          description: "Ordered list of place IDs for that day; unlisted places on that day are preserved after them.",
+        },
+      },
+      required: ["channel", "dayIndex", "orderedPlaceIds"],
+    },
+  },
+  {
+    name: "add_expense",
+    description: "Add a day-to-day expense record (food, transit fare, shopping, etc.) into a trip channel (requires write permission). Do NOT duplicate priced items already stored in `tickets`, `hotels`, `activities`, or `reservations`—`get_budget_summary` automatically aggregates them.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        amount: { type: "number" },
+        currency: { type: "string", description: "3-letter ISO currency code e.g. JPY, TWD, USD" },
+        category: { type: "string", enum: ["food", "transport", "lodging", "ticket", "shopping", "other"] },
+        paidBy: { type: "string" },
+        participants: { type: "array", items: { type: "string" }, description: "Split participants (defaults to ['我'])" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        notes: { type: "string" },
+        isTaxFree: { type: "boolean", description: "Optional flag for Japan JPY Tax-Free store shopping tracker" },
+        taxFreeStore: { type: "string", description: "Optional Tax-Free store name (e.g. Don Quijote Shinjuku)" },
+      },
+      required: ["channel", "title", "amount"],
+    },
+  },
+  {
+    name: "get_packing_and_todos",
+    description: "Get packing list items and pre-trip todos for a trip channel (optionally filtered to incomplete items only).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        onlyIncomplete: { type: "boolean", description: "If true, returns only unpacked / uncompleted items" },
+      },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "list_journals",
+    description: "List travel journal entries (journalEntries) for a trip channel (requires read permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+      },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "add_journal",
+    description: "Create a travel journal entry (journalEntries) in a trip channel with instant WebSocket sync (requires write permission).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        date: { type: "string", description: "YYYY-MM-DD" },
+        title: { type: "string", description: "Journal entry title" },
+        mood: { type: "string", enum: ["amazing", "happy", "foodie", "tired", "rainy"] },
+        bodyMarkdown: { type: "string", description: "Journal body text / markdown" },
+      },
+      required: ["channel", "title"],
+    },
+  },
+  {
+    name: "batch_upsert_places",
+    description: "Atomically insert or update up to 50 daily timeline places in a single revision (requires write permission). Auto-resolves date/dayIndex/sourceDate, strips invalid (0,0) coords and non-Google URIs, preserves existing fields on matching id, and sorts chronologically by HH:mm when orderIndex is omitted.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        places: {
+          type: "array",
+          minItems: 1,
+          maxItems: 50,
+          items: {
+            type: "object",
+            properties: {
+              id: { type: "string" },
+              date: { type: "string", description: "YYYY-MM-DD" },
+              dayIndex: { type: "integer" },
+              orderIndex: { type: "integer" },
+              name: { type: "string" },
+              time: { type: "string" },
+              address: { type: "string" },
+              notes: { type: "string" },
+              lat: { type: "number" },
+              lng: { type: "number" },
+              durationMin: { type: "number" },
+              category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"] },
+              status: { type: "string", enum: ["active", "cancelled"] },
+              members: { type: "array", items: { type: "string" } },
+              googlePlaceId: { type: "string" },
+              googleMapsUri: { type: "string" },
+            },
+            required: ["name"],
+          },
+        },
+      },
+      required: ["channel", "places"],
+    },
+  },
+  {
+    name: "get_trip_health",
+    description: "Read-only diagnostic health check for a trip channel. Reports missing coordinates (excluding cancelled stops), same-day HH:mm time inversions, trip nights without hotel coverage, unscheduled stops, and an overall 0-100 healthScore.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+      },
+      required: ["channel"],
+    },
+  },
+];
+
+const TOOL_ANNOTATIONS = {
+  list_channels: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_trip_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_day_plan: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_bookings: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_budget_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_global_collections: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_weather_forecast: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+  search_trip_docs: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_packing_and_todos: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_journals: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  get_trip_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  add_activity: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_hotel: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_todo: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_place: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_expense: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_journal: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  patch_item: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  reorder_day_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  batch_upsert_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  delete_item: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+};
+
+export const MCP_TOOLS = MCP_RAW_TOOLS.map((tool) => ({
+  ...tool,
+  annotations: TOOL_ANNOTATIONS[tool.name] || { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+}));
+
+export const MCP_RESOURCE_TEMPLATES = [
+  {
+    uriTemplate: "trip://{channel}/summary",
+    name: "Trip Summary",
+    description: "Trip metadata, members roster, revision, and item counts.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/day/{date}",
+    name: "Day Plan",
+    description: "Stops, activities, hotels, and todos for a specific YYYY-MM-DD date.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/bookings",
+    name: "Trip Bookings",
+    description: "Tickets, hotels, and reservations for a trip channel.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/budget",
+    name: "Trip Budget Summary",
+    description: "Budget ceiling, base currency, and expense totals.",
+    mimeType: "application/json",
+  },
+  {
+    uriTemplate: "trip://{channel}/packing",
+    name: "Packing & Todos",
+    description: "Packing checklist and pre-trip todos.",
+    mimeType: "application/json",
+  },
+];
+
+export const MCP_PROMPTS = [
+  {
+    name: "trip_health_audit",
+    description: "Audit a trip channel for missing coordinates, time inversions, missing hotel nights, and unscheduled stops.",
+    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
+  },
+  {
+    name: "optimize_day_route",
+    description: "Suggest and apply an optimal stop order for a single day while preserving locked stops.",
+    arguments: [
+      { name: "channel", description: "Trip sync channel name", required: true },
+      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
+    ],
+  },
+  {
+    name: "rainy_day_plan_b",
+    description: "Generate indoor rainy-day backup plans for outdoor stops on a target date.",
+    arguments: [
+      { name: "channel", description: "Trip sync channel name", required: true },
+      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
+    ],
+  },
+  {
+    name: "budget_review",
+    description: "Review trip budget burn rate, currency exposure, and split fairness.",
+    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
+  },
+];
+
+
+export const MCP_SERVER_INSTRUCTIONS = [
+  "Light Trip Plan MCP Rules:",
+  "1. Read first: call list_channels -> get_trip_summary -> get_day_plan before editing so you have exact IDs and trip startDate.",
+  "2. Daily timeline SSOT is `places`: prefer `add_place` (pass `date: YYYY-MM-DD` and `time: HH:mm` for auto chronological sorting) or `patch_item(type: 'places')` / `reorder_day_places`.",
+  "3. `activities` automatically syncs to `places` on write/update/delete; never duplicate the same stop in both `add_activity` and `add_place`.",
+  "4. Never write embedded `places` inside `days`.",
+  "5. For a new trip channel, prefer owner-prefixed naming `<ownerSlug>-<tripSlug>` (e.g. `imhahac-osaka-2027`) to avoid cross-user collisions, and first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
+  "6. `get_budget_summary` automatically aggregates scoped `tickets`, `hotels`, `activities`, `reservations`, AND `expenses` (converted to `baseCurrency`, excluding cancelled items). Use `add_expense` ONLY for day-to-day spending not already priced in tickets/hotels/activities.",
+].join("\n");
+

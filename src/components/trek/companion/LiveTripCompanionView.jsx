@@ -25,6 +25,7 @@ import {
     FastForward,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import { DECIMAL_CURRENCIES } from '@shared';
 import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
@@ -163,11 +164,11 @@ export default function LiveTripCompanionView({
         }
         setIsSavingExp(true);
         try {
-            const baseCurrency = activeTrip.baseCurrency || 'TWD';
+            const baseCurrency = String(activeTrip.baseCurrency || 'TWD').toUpperCase();
             const frozen = await freezeExchangeRate(amt, expCurrency, baseCurrency);
-            const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
             const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
             const scaledTotal = Math.round(frozen.baseAmount * scale);
+            const roundedBaseAmount = scaledTotal / scale;
             const isSplitAll = quickSplitScope === 'all' && tripMembers.length > 1;
             const participants = isSplitAll ? tripMembers : ['我'];
             const payer = isSplitAll && tripMembers.includes('我') ? '我' : (participants[0] || '我');
@@ -186,7 +187,7 @@ export default function LiveTripCompanionView({
                 amount: amt,
                 currency: expCurrency,
                 baseCurrency,
-                baseAmount: frozen.baseAmount,
+                baseAmount: roundedBaseAmount,
                 rateToTripBase: frozen.rateToTripBase ?? frozen.frozenRate,
                 frozenRate: frozen.frozenRate ?? frozen.rateToTripBase,
                 rateSource: frozen.rateSource || 'live',

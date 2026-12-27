@@ -1,791 +1,53 @@
 /**
  * mcpHandler.js
- * T2-3：零依賴 Cloudflare Worker 輕量 MCP Server (Streamable HTTP · JSON-RPC 2.0)
- * - 嚴格沿用既有 Master / Sub-Key Bearer 認證與 checkKeyAuthorization(auth, perm, channel) 頻道隔離
- * - 提供 19 個核心 Tools，讓 Claude Desktop / Cursor / Antigravity 原生讀寫行程
+ * 零依賴 Cloudflare Worker 輕量 MCP Server (Streamable HTTP · JSON-RPC 2.0)
+ * - 已模組化拆分 Schema (mcpSchemas.js) 與分析引擎 (mcpAnalytics.js)，本檔保留薄路由分發與完整具名匯出
  */
 
-import { normalizeMembers, matchesMemberPerspective } from "./sharedPure.js";
+import {
+  normalizeMembers,
+  matchesMemberPerspective,
+  FALLBACK_RATES_TO_TWD,
+  DECIMAL_CURRENCIES,
+  isCancelledItem,
+  buildBalancedShares,
+  parseOptionalDayIndex,
+} from "./sharedPure.js";
+import {
+  MCP_SUPPORTED_PROTOCOL_VERSIONS,
+  MCP_PROTOCOL_VERSION,
+  MCP_RAW_TOOLS,
+  MCP_TOOLS,
+  MCP_RESOURCE_TEMPLATES,
+  MCP_PROMPTS,
+  MCP_SERVER_INSTRUCTIONS,
+} from "./mcpSchemas.js";
+import {
+  parseStrictCoord,
+  sanitizeGoogleMapsUri,
+  collectChannelMembers,
+  resolveDayIndexForDate,
+  parseHHmmMinutes,
+  calcDayIndexFromTripStart,
+  calcDateFromTripStart,
+  insertDayPlaceChronologically,
+  computeTripHealth,
+  computeBudgetSummary,
+} from "./mcpAnalytics.js";
 
-export const MCP_SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26", "2024-11-05"];
-export const MCP_PROTOCOL_VERSION = MCP_SUPPORTED_PROTOCOL_VERSIONS[0];
-export { normalizeMembers, matchesMemberPerspective };
+export {
+  MCP_SUPPORTED_PROTOCOL_VERSIONS,
+  MCP_PROTOCOL_VERSION,
+  MCP_RAW_TOOLS,
+  MCP_TOOLS,
+  MCP_RESOURCE_TEMPLATES,
+  MCP_PROMPTS,
+  normalizeMembers,
+  matchesMemberPerspective,
+};
 
-const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
 const ALLOWED_PLACE_CATEGORIES = new Set(["attraction", "food", "transport", "lodging", "shopping", "other"]);
 const ALLOWED_PLACE_STATUSES = new Set(["active", "cancelled"]);
-const MCP_FALLBACK_RATES_TO_TWD = {
-  TWD: 1,
-  JPY: 0.21,
-  USD: 32.2,
-  EUR: 34.8,
-  KRW: 0.024,
-  THB: 0.92,
-  HKD: 4.12,
-  SGD: 24.1,
-  GBP: 41.5,
-  CNY: 4.45,
-  AUD: 21.3,
-  CAD: 23.5,
-};
-const MCP_DECIMAL_CURRENCIES = new Set(["USD", "EUR", "GBP", "SGD", "AUD", "CAD", "HKD", "CNY", "THB"]);
-
-function computeBalancedEqualShares(baseAmount, participants, baseCurrency) {
-  const safeParticipants = Array.isArray(participants) && participants.filter(Boolean).length > 0
-    ? participants.filter(Boolean)
-    : ["我"];
-  const scale = MCP_DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
-  const intTotal = Math.round((Number(baseAmount) || 0) * scale);
-  const n = safeParticipants.length;
-  const baseShare = Math.floor(intTotal / n);
-  const rem = intTotal - baseShare * n;
-  const shares = {};
-  safeParticipants.forEach((p, idx) => {
-    const val = baseShare + (idx < rem ? 1 : 0);
-    shares[p] = scale === 1 ? val : val / scale;
-  });
-  return shares;
-}
-
-function parseStrictCoord(latVal, lngVal) {
-  if (latVal === null || latVal === undefined || lngVal === null || lngVal === undefined) return null;
-  if (typeof latVal === "string" && latVal.trim() === "") return null;
-  if (typeof lngVal === "string" && lngVal.trim() === "") return null;
-  if (typeof latVal === "boolean" || typeof lngVal === "boolean") return null;
-  const lat = Number(latVal);
-  const lng = Number(lngVal);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
-  if (Math.abs(lat) > 90 || Math.abs(lng) > 180) return null;
-  if (Math.abs(lat) < 0.0001 && Math.abs(lng) < 0.0001) return null;
-  return { lat, lng };
-}
-
-function sanitizeGoogleMapsUri(raw) {
-  const s = String(raw || "").trim();
-  if (!s || !SAFE_GOOGLE_MAPS_URI_RE.test(s)) return "";
-  return s.slice(0, 300);
-}
-
-function collectChannelMembers(payload = {}) {
-  const all = [];
-  const push = (arr) => {
-    for (const m of normalizeMembers(arr)) all.push(m);
-  };
-  push(payload.trip?.members);
-  for (const key of ["places", "tickets", "hotels", "activities", "reservations"]) {
-    const items = Array.isArray(payload[key]) ? payload[key] : [];
-    for (const item of items) {
-      push(item?.members ?? item?.travellers);
-    }
-  }
-  return normalizeMembers(all);
-}
-
-function resolveDayIndexForDate(tripStartDate, dateStr) {
-  const start = String(tripStartDate || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) return null;
-  const [sy, sm, sd] = start.split("-").map(Number);
-  const [dy, dm, dd] = dateStr.split("-").map(Number);
-  const diff = Math.round((Date.UTC(dy, dm - 1, dd) - Date.UTC(sy, sm - 1, sd)) / 86400000);
-  return diff >= 0 ? diff : null;
-}
-
-export const MCP_RAW_TOOLS = [
-  {
-    name: "list_channels",
-    description: "List active trip sync channels accessible to the current token (excludes _global).",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "get_trip_summary",
-    description: "Get trip metadata, revision, and item counts for a channel.",
-    inputSchema: {
-      type: "object",
-      properties: { channel: { type: "string", description: "Channel name (e.g. tokyo-2026)" } },
-      required: ["channel"],
-    },
-  },
-  {
-    name: "get_day_plan",
-    description: "Get places, activities, hotels, and todos for a specific date (YYYY-MM-DD) in a channel. Supports optional member perspective filtering.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        date: { type: "string", description: "Date in YYYY-MM-DD format" },
-        member: { type: "string", description: "Optional member name to filter perspective (untagged shared items are always included)." },
-      },
-      required: ["channel", "date"],
-    },
-  },
-  {
-    name: "list_bookings",
-    description: "List tickets, hotels, and reservations in a channel. Supports optional member perspective filtering.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        member: { type: "string", description: "Optional member name to filter perspective (untagged shared bookings are always included)." },
-      },
-      required: ["channel"],
-    },
-  },
-  {
-    name: "get_budget_summary",
-    description: "Get trip budget and expense summary for a channel.",
-    inputSchema: {
-      type: "object",
-      properties: { channel: { type: "string" } },
-      required: ["channel"],
-    },
-  },
-  {
-    name: "get_global_collections",
-    description: "Read cross-trip Collections place library, Vacay leaves, and Atlas bucket from _global channel.",
-    inputSchema: { type: "object", properties: {} },
-  },
-  {
-    name: "get_weather_forecast",
-    description: "Fetch 7-day Open-Meteo weather forecast for a latitude/longitude.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        lat: { type: "number" },
-        lng: { type: "number" },
-      },
-      required: ["lat", "lng"],
-    },
-  },
-  {
-    name: "add_activity",
-    description: "Add or merge a new activity into a trip channel (requires write permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        title: { type: "string" },
-        startDate: { type: "string", description: "YYYY-MM-DD" },
-        time: { type: "string", description: "HH:mm" },
-        location: { type: "string" },
-        notes: { type: "string" },
-        lat: { type: "number", description: "Optional latitude (auto-synced to linked timeline place; (0,0) ignored)" },
-        lng: { type: "number", description: "Optional longitude (auto-synced to linked timeline place; (0,0) ignored)" },
-        members: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional member names assigned to this activity (omit or empty = shared by all members).",
-        },
-      },
-      required: ["channel", "title", "startDate"],
-    },
-  },
-  {
-    name: "add_hotel",
-    description: "Add or merge a hotel stay into a trip channel (requires write permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        name: { type: "string" },
-        checkIn: { type: "string", description: "YYYY-MM-DD" },
-        checkOut: { type: "string", description: "YYYY-MM-DD" },
-        address: { type: "string" },
-        confirmationNo: { type: "string" },
-        lat: { type: "number", description: "Optional latitude ((0,0) ignored)" },
-        lng: { type: "number", description: "Optional longitude ((0,0) ignored)" },
-        members: {
-          type: "array",
-          items: { type: "string" },
-          description: "Optional member names assigned to this hotel stay (omit or empty = shared by all members).",
-        },
-      },
-      required: ["channel", "name", "checkIn", "checkOut"],
-    },
-  },
-  {
-    name: "add_todo",
-    description: "Add a pre-trip todo item into a trip channel (requires write permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        title: { type: "string" },
-        dueDate: { type: "string" },
-        priority: { type: "string", enum: ["low", "medium", "high"] },
-      },
-      required: ["channel", "title"],
-    },
-  },
-  {
-    name: "patch_item",
-    description: "Partially update an existing item by type and id (requires write permission). For daily stops use type='places' (auto-syncs date/sourceDate/dayIndex); for trip metadata use type='trips' (id='default', sets title/startDate/endDate/budget/members); updating type='activities' automatically syncs title/time/location/notes/lat/lng to its linked timeline place.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        type: { type: "string", description: "e.g. places, trips, activities, tickets, hotels, reservations, todos, expenses" },
-        item: { type: "object", description: "Must include id and fields to update (e.g. members: ['Alice', 'Bob'])" },
-      },
-      required: ["channel", "type", "item"],
-    },
-  },
-  {
-    name: "delete_item",
-    description: "Delete a single item by type and id using tombstone (requires delete permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        type: { type: "string" },
-        id: { type: "string" },
-      },
-      required: ["channel", "type", "id"],
-    },
-  },
-  {
-    name: "search_trip_docs",
-    description: "Semantic search over uploaded R2 PDFs, booking confirmations, and journal docs strictly scoped to a single trip channel (requires Cloudflare AI Search binding).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string", description: "Target trip channel" },
-        query: { type: "string", description: "Natural language question or keywords to search" },
-      },
-      required: ["channel", "query"],
-    },
-  },
-  {
-    name: "add_place",
-    description: "Preferred tool to add a stop to a specific day's timeline (SSOT for daily itinerary; requires write permission). Accepts date (YYYY-MM-DD, recommended) or 0-based dayIndex; automatically inserts in chronological HH:mm order and stamps sourceDate.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        date: { type: "string", description: "Recommended: calendar date in YYYY-MM-DD (auto-computes dayIndex & sourceDate)" },
-        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0); optional when date is provided" },
-        name: { type: "string", description: "Place name" },
-        time: { type: "string", description: "Optional HH:mm (used for automatic chronological insertion)" },
-        address: { type: "string" },
-        notes: { type: "string" },
-        lat: { type: "number" },
-        lng: { type: "number" },
-        durationMin: { type: "number" },
-        category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"], description: "Optional category (use 'transport' for transit-only notes)" },
-        status: { type: "string", enum: ["active", "cancelled"], description: "Optional status ('cancelled' skips stop in transit routing)" },
-        members: { type: "array", items: { type: "string" }, description: "Optional member tags (empty = shared by all)" },
-        linkedReservationIds: { type: "array", items: { type: "string" }, description: "Optional linked reservation/ticket IDs for One-Tap Ticket Drawer" },
-        linkedMediaIds: { type: "array", items: { type: "string" }, description: "Optional linked R2 media IDs (QR code / PDF)" },
-        googlePlaceId: { type: "string", description: "Optional Google Place ID for on-demand enrichment" },
-        googleMapsUri: { type: "string", description: "Optional Google Maps URI (https://maps.google.com, www.google.com/maps, or maps.app.goo.gl only)" },
-      },
-      required: ["channel", "name"],
-    },
-  },
-  {
-    name: "reorder_day_places",
-    description: "Reorder places within a specific day by orderedPlaceIds while losslessly preserving all existing fields including members and alternatives (requires write permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        dayIndex: { type: "integer", description: "0-based day index (Day 1 = 0)" },
-        orderedPlaceIds: {
-          type: "array",
-          items: { type: "string" },
-          description: "Ordered list of place IDs for that day; unlisted places on that day are preserved after them.",
-        },
-      },
-      required: ["channel", "dayIndex", "orderedPlaceIds"],
-    },
-  },
-  {
-    name: "add_expense",
-    description: "Add a day-to-day expense record (food, transit fare, shopping, etc.) into a trip channel (requires write permission). Do NOT duplicate priced items already stored in `tickets`, `hotels`, `activities`, or `reservations`—`get_budget_summary` automatically aggregates them.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        title: { type: "string" },
-        amount: { type: "number" },
-        currency: { type: "string", description: "3-letter ISO currency code e.g. JPY, TWD, USD" },
-        category: { type: "string", enum: ["food", "transport", "lodging", "ticket", "shopping", "other"] },
-        paidBy: { type: "string" },
-        participants: { type: "array", items: { type: "string" }, description: "Split participants (defaults to ['我'])" },
-        date: { type: "string", description: "YYYY-MM-DD" },
-        notes: { type: "string" },
-        isTaxFree: { type: "boolean", description: "Optional flag for Japan JPY Tax-Free store shopping tracker" },
-        taxFreeStore: { type: "string", description: "Optional Tax-Free store name (e.g. Don Quijote Shinjuku)" },
-      },
-      required: ["channel", "title", "amount"],
-    },
-  },
-  {
-    name: "get_packing_and_todos",
-    description: "Get packing list items and pre-trip todos for a trip channel (optionally filtered to incomplete items only).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        onlyIncomplete: { type: "boolean", description: "If true, returns only unpacked / uncompleted items" },
-      },
-      required: ["channel"],
-    },
-  },
-  {
-    name: "list_journals",
-    description: "List travel journal entries (journalEntries) for a trip channel (requires read permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-      },
-      required: ["channel"],
-    },
-  },
-  {
-    name: "add_journal",
-    description: "Create a travel journal entry (journalEntries) in a trip channel with instant WebSocket sync (requires write permission).",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        date: { type: "string", description: "YYYY-MM-DD" },
-        title: { type: "string", description: "Journal entry title" },
-        mood: { type: "string", enum: ["amazing", "happy", "foodie", "tired", "rainy"] },
-        bodyMarkdown: { type: "string", description: "Journal body text / markdown" },
-      },
-      required: ["channel", "title"],
-    },
-  },
-  {
-    name: "batch_upsert_places",
-    description: "Atomically insert or update up to 50 daily timeline places in a single revision (requires write permission). Auto-resolves date/dayIndex/sourceDate, strips invalid (0,0) coords and non-Google URIs, preserves existing fields on matching id, and sorts chronologically by HH:mm when orderIndex is omitted.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-        places: {
-          type: "array",
-          minItems: 1,
-          maxItems: 50,
-          items: {
-            type: "object",
-            properties: {
-              id: { type: "string" },
-              date: { type: "string", description: "YYYY-MM-DD" },
-              dayIndex: { type: "integer" },
-              orderIndex: { type: "integer" },
-              name: { type: "string" },
-              time: { type: "string" },
-              address: { type: "string" },
-              notes: { type: "string" },
-              lat: { type: "number" },
-              lng: { type: "number" },
-              durationMin: { type: "number" },
-              category: { type: "string", enum: ["attraction", "food", "transport", "lodging", "shopping", "other"] },
-              status: { type: "string", enum: ["active", "cancelled"] },
-              members: { type: "array", items: { type: "string" } },
-              googlePlaceId: { type: "string" },
-              googleMapsUri: { type: "string" },
-            },
-            required: ["name"],
-          },
-        },
-      },
-      required: ["channel", "places"],
-    },
-  },
-  {
-    name: "get_trip_health",
-    description: "Read-only diagnostic health check for a trip channel. Reports missing coordinates (excluding cancelled stops), same-day HH:mm time inversions, trip nights without hotel coverage, unscheduled stops, and an overall 0-100 healthScore.",
-    inputSchema: {
-      type: "object",
-      properties: {
-        channel: { type: "string" },
-      },
-      required: ["channel"],
-    },
-  },
-];
-
-const TOOL_ANNOTATIONS = {
-  list_channels: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_trip_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_day_plan: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  list_bookings: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_budget_summary: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_global_collections: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_weather_forecast: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
-  search_trip_docs: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_packing_and_todos: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  list_journals: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  get_trip_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  add_activity: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  add_hotel: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  add_todo: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  add_place: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  add_expense: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  add_journal: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  patch_item: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  reorder_day_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  batch_upsert_places: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-  delete_item: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
-};
-
-export const MCP_TOOLS = MCP_RAW_TOOLS.map((tool) => ({
-  ...tool,
-  annotations: TOOL_ANNOTATIONS[tool.name] || { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-}));
-
-export const MCP_RESOURCE_TEMPLATES = [
-  {
-    uriTemplate: "trip://{channel}/summary",
-    name: "Trip Summary",
-    description: "Trip metadata, members roster, revision, and item counts.",
-    mimeType: "application/json",
-  },
-  {
-    uriTemplate: "trip://{channel}/day/{date}",
-    name: "Day Plan",
-    description: "Stops, activities, hotels, and todos for a specific YYYY-MM-DD date.",
-    mimeType: "application/json",
-  },
-  {
-    uriTemplate: "trip://{channel}/bookings",
-    name: "Trip Bookings",
-    description: "Tickets, hotels, and reservations for a trip channel.",
-    mimeType: "application/json",
-  },
-  {
-    uriTemplate: "trip://{channel}/budget",
-    name: "Trip Budget Summary",
-    description: "Budget ceiling, base currency, and expense totals.",
-    mimeType: "application/json",
-  },
-  {
-    uriTemplate: "trip://{channel}/packing",
-    name: "Packing & Todos",
-    description: "Packing checklist and pre-trip todos.",
-    mimeType: "application/json",
-  },
-];
-
-export const MCP_PROMPTS = [
-  {
-    name: "trip_health_audit",
-    description: "Audit a trip channel for missing coordinates, time inversions, missing hotel nights, and unscheduled stops.",
-    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
-  },
-  {
-    name: "optimize_day_route",
-    description: "Suggest and apply an optimal stop order for a single day while preserving locked stops.",
-    arguments: [
-      { name: "channel", description: "Trip sync channel name", required: true },
-      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
-    ],
-  },
-  {
-    name: "rainy_day_plan_b",
-    description: "Generate indoor rainy-day backup plans for outdoor stops on a target date.",
-    arguments: [
-      { name: "channel", description: "Trip sync channel name", required: true },
-      { name: "date", description: "Target date (YYYY-MM-DD)", required: true },
-    ],
-  },
-  {
-    name: "budget_review",
-    description: "Review trip budget burn rate, currency exposure, and split fairness.",
-    arguments: [{ name: "channel", description: "Trip sync channel name", required: true }],
-  },
-];
-
-function computeTripHealth(channel, p = {}) {
-  const places = Array.isArray(p.places) ? p.places : [];
-  const hotels = Array.isArray(p.hotels) ? p.hotels : [];
-  const tripStart = String(p.trip?.startDate || "").slice(0, 10);
-  const tripEnd = String(p.trip?.endDate || "").slice(0, 10);
-
-  const isCancelledPlace = (pl) =>
-    String(pl?.status || "").toLowerCase() === "cancelled" ||
-    /^(已取消|取消|\[已取消\]|cancelled\b)/i.test(String(pl?.name || "").trim());
-
-  const missingCoordPlaces = places
-    .filter((pl) => !isCancelledPlace(pl) && !parseStrictCoord(pl?.lat, pl?.lng))
-    .map((pl) => ({ id: pl.id, name: pl.name || "", dayIndex: pl.dayIndex ?? null, sourceDate: pl.sourceDate || null }));
-
-  const unscheduledPlaces = places
-    .filter((pl) => !isCancelledPlace(pl) && (pl.dayIndex === undefined || pl.dayIndex === null || pl.dayIndex === "") && !pl.sourceDate)
-    .map((pl) => ({ id: pl.id, name: pl.name || "" }));
-
-  const byDay = new Map();
-  for (const pl of places) {
-    if (isCancelledPlace(pl)) continue;
-    const key = pl.dayIndex !== undefined && pl.dayIndex !== null && pl.dayIndex !== ""
-      ? `d:${Number(pl.dayIndex)}`
-      : (pl.sourceDate ? `s:${String(pl.sourceDate).slice(0, 10)}` : null);
-    if (!key) continue;
-    if (!byDay.has(key)) byDay.set(key, []);
-    byDay.get(key).push(pl);
-  }
-  const timeInversions = [];
-  for (const [dayKey, dayList] of byDay.entries()) {
-    const sorted = [...dayList].sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
-    let prev = null;
-    let prevMin = null;
-    for (const cur of sorted) {
-      const curMin = parseHHmmMinutes(cur.time);
-      if (curMin !== null) {
-        if (prevMin !== null && curMin < prevMin) {
-          timeInversions.push({
-            dayKey,
-            prevId: prev.id,
-            prevName: prev.name || "",
-            prevTime: prev.time,
-            currId: cur.id,
-            currName: cur.name || "",
-            currTime: cur.time,
-          });
-        }
-        prev = cur;
-        prevMin = curMin;
-      }
-    }
-  }
-
-  const missingHotelNights = [];
-  if (/^\d{4}-\d{2}-\d{2}$/.test(tripStart) && /^\d{4}-\d{2}-\d{2}$/.test(tripEnd) && tripEnd > tripStart) {
-    const startDt = new Date(`${tripStart}T00:00:00Z`);
-    const endDt = new Date(`${tripEnd}T00:00:00Z`);
-    const maxNights = Math.min(60, Math.round((endDt - startDt) / 86400000));
-    for (let i = 0; i < maxNights; i++) {
-      const nightStr = new Date(startDt.getTime() + i * 86400000).toISOString().slice(0, 10);
-      const covered = hotels.some((h) => h?.checkIn && h?.checkOut && nightStr >= String(h.checkIn).slice(0, 10) && nightStr < String(h.checkOut).slice(0, 10));
-      if (!covered) missingHotelNights.push(nightStr);
-    }
-  }
-
-  const penalty =
-    missingCoordPlaces.length * 8 +
-    timeInversions.length * 10 +
-    missingHotelNights.length * 10 +
-    unscheduledPlaces.length * 5;
-  const healthScore = Math.max(0, Math.min(100, 100 - penalty));
-
-  return {
-    channel,
-    healthScore,
-    counts: {
-      totalPlaces: places.length,
-      missingCoords: missingCoordPlaces.length,
-      timeInversions: timeInversions.length,
-      missingHotelNights: missingHotelNights.length,
-      unscheduledPlaces: unscheduledPlaces.length,
-    },
-    missingCoordPlaces,
-    timeInversions,
-    missingHotelNights,
-    unscheduledPlaces,
-  };
-}
-
-function computeBudgetSummary(channel, p = {}) {
-  const trip = p.trip || {};
-  const tripId = trip.id || "";
-  const tripStart = String(trip.startDate || "").slice(0, 10);
-  const tripEnd = String(trip.endDate || tripStart || "").slice(0, 10);
-  const baseCur = String(trip.baseCurrency || "TWD").toUpperCase();
-  const baseToTwd = MCP_FALLBACK_RATES_TO_TWD[baseCur] || 1;
-  const isDecimal = MCP_DECIMAL_CURRENCIES.has(baseCur);
-  const roundBase = (val) => (isDecimal ? Math.round((Number(val) || 0) * 100) / 100 : Math.round(Number(val) || 0));
-  const convertTwdToBase = (twdVal) => roundBase(baseCur === "TWD" ? twdVal : twdVal / baseToTwd);
-
-  const isCancelled = (item) => {
-    if (!item || typeof item !== "object") return true;
-    if (item.cancelled === true) return true;
-    const st = String(item.status || "").toLowerCase();
-    if (st === "cancelled" || st === "canceled") return true;
-    const label = String(item.title || item.name || "").trim();
-    return /^(\[已取消\]|已取消[：:])/.test(label);
-  };
-
-  const overlapsTrip = (startStr, endStr) => {
-    if (!tripStart || !startStr) return false;
-    const s1 = String(startStr).slice(0, 10);
-    const e1 = String(endStr || startStr).slice(0, 10);
-    const ds = new Date(`${tripStart}T00:00:00Z`);
-    const de = new Date(`${(tripEnd || tripStart)}T00:00:00Z`);
-    if (Number.isNaN(ds.getTime()) || Number.isNaN(de.getTime())) return s1 <= tripEnd && e1 >= tripStart;
-    ds.setUTCDate(ds.getUTCDate() - 1);
-    de.setUTCDate(de.getUTCDate() + 1);
-    const bufStart = ds.toISOString().slice(0, 10);
-    const bufEnd = de.toISOString().slice(0, 10);
-    return s1 <= bufEnd && e1 >= bufStart;
-  };
-
-  const inTripScope = (item, startStr, endStr) => {
-    if (item.tripId && tripId) return item.tripId === tripId;
-    if (!tripStart) return true;
-    return overlapsTrip(startStr, endStr);
-  };
-
-  const ticketInTripScope = (ticket) => {
-    if (ticket.tripId && tripId) return ticket.tripId === tripId;
-    if (!tripStart) return true;
-    const legDates = [];
-    if (Array.isArray(ticket.segments) && ticket.segments.length > 0) {
-      ticket.segments.forEach((s) => {
-        const d = String(s?.date || "").slice(0, 10);
-        if (d) legDates.push(d);
-      });
-    } else {
-      const out = String(ticket.outboundDate || "").slice(0, 10);
-      const ret = String(ticket.inboundDate || ticket.returnDate || "").slice(0, 10);
-      if (out) legDates.push(out);
-      if (ret) legDates.push(ret);
-    }
-    return legDates.some((d) => overlapsTrip(d, d));
-  };
-
-  const resolveTwd = (item, rawAmt, rawCur) => {
-    const cur = String(rawCur || "TWD").toUpperCase();
-    const fallback = MCP_FALLBACK_RATES_TO_TWD[cur] || 1;
-    const rawNum = Number(rawAmt) || 0;
-    const explicitTwd = Number(item?.priceTWD);
-    const explicitRate = Number(item?.exchangeRate ?? item?.rateToTripBase);
-    const isForeignDiff = cur !== "TWD" && Math.abs(fallback - 1) > 0.15;
-    if (Number.isFinite(explicitTwd) && explicitTwd > 0) {
-      const isCorrupt = isForeignDiff && rawNum > 0 && Math.abs(explicitTwd - rawNum) < 0.01 && (!explicitRate || Math.abs(explicitRate - 1) < 0.0001) && item?.rateSource !== "custom";
-      return isCorrupt ? rawNum * fallback : explicitTwd;
-    }
-    if (rawNum > 0) {
-      const rate = Number.isFinite(explicitRate) && explicitRate > 0 && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && item?.rateSource !== "custom")
-        ? explicitRate
-        : fallback;
-      return rawNum * rate;
-    }
-    return 0;
-  };
-
-  const seenIds = new Set();
-  const seenResIds = new Set();
-  const seenCodes = new Set();
-  const seenTitleDates = new Set();
-  const trackKey = (code, title, date) => {
-    const c = String(code || "").trim().toUpperCase();
-    if (c) seenCodes.add(c);
-    const t = String(title || "").trim().toLowerCase();
-    if (t) seenTitleDates.add(`${t}|${String(date || "").slice(0, 10)}`);
-  };
-
-  const expenses = (Array.isArray(p.expenses) ? p.expenses : []).filter((e) => !isCancelled(e));
-  let expensesTotal = 0;
-  expenses.forEach((e) => {
-    if (e.id) seenIds.add(e.id);
-    if (e.reservationId) seenResIds.add(e.reservationId);
-    const amt = Number(e.amount) || 0;
-    const cur = String(e.currency || baseCur).toUpperCase();
-    const curToTwd = MCP_FALLBACK_RATES_TO_TWD[cur] || 1;
-    const fallbackRate = cur === baseCur ? 1 : curToTwd / baseToTwd;
-    const rawRate = Number(e.rateToTripBase);
-    const explicitBase = e.baseAmount !== null && e.baseAmount !== undefined && e.baseAmount !== "" ? Number(e.baseAmount) : NaN;
-    const isForeignDiff = cur !== baseCur && Math.abs(fallbackRate - 1) > 0.15;
-    const isCorrupt = Number.isFinite(explicitBase) && isForeignDiff && amt > 0 && Math.abs(explicitBase - amt) < 0.01 && (!rawRate || Math.abs(rawRate - 1) < 0.0001) && e.rateSource !== "custom";
-    let baseVal = explicitBase;
-    if (!Number.isFinite(baseVal) || isCorrupt) {
-      const rate = Number.isFinite(rawRate) && rawRate > 0 && !(isForeignDiff && Math.abs(rawRate - 1) < 0.0001 && e.rateSource !== "custom") ? rawRate : fallbackRate;
-      baseVal = amt * rate;
-    }
-    expensesTotal += roundBase(baseVal);
-    trackKey(e.confirmationCode || e.confirmationNo, e.title, e.date);
-  });
-
-  let ticketsTotal = 0;
-  let ticketsCount = 0;
-  (Array.isArray(p.tickets) ? p.tickets : []).forEach((tk) => {
-    if (isCancelled(tk) || !ticketInTripScope(tk) || seenIds.has(`ticket_${tk.id}`)) return;
-    const twd = resolveTwd(tk, tk.price, tk.currency);
-    if (twd <= 0) return;
-    ticketsTotal += convertTwdToBase(twd);
-    ticketsCount += 1;
-    trackKey(tk.confirmationCode || tk.bookingRef || tk.outboundFlightNo, tk.airline, tk.outboundDate);
-  });
-
-  let hotelsTotal = 0;
-  let hotelsCount = 0;
-  (Array.isArray(p.hotels) ? p.hotels : []).forEach((ht) => {
-    if (isCancelled(ht) || !inTripScope(ht, ht.checkIn || ht.checkOut, ht.checkOut || ht.checkIn) || seenIds.has(`hotel_${ht.id}`)) return;
-    const twd = resolveTwd(ht, ht.priceTotal ?? ht.price, ht.currency);
-    if (twd <= 0) return;
-    hotelsTotal += convertTwdToBase(twd);
-    hotelsCount += 1;
-    trackKey(ht.confirmationNo || ht.confirmationCode || ht.bookingRef, ht.name, ht.checkIn);
-  });
-
-  let activitiesTotal = 0;
-  let activitiesCount = 0;
-  (Array.isArray(p.activities) ? p.activities : []).forEach((act) => {
-    if (isCancelled(act) || !inTripScope(act, act.startDate || act.date, act.endDate || act.startDate || act.date) || seenIds.has(`act_${act.id}`)) return;
-    const twd = resolveTwd(act, act.price ?? act.cost, act.currency);
-    if (twd <= 0) return;
-    activitiesTotal += convertTwdToBase(twd);
-    activitiesCount += 1;
-    trackKey(act.confirmationNo || act.confirmationCode || act.bookingRef, act.title, act.startDate || act.date);
-  });
-
-  let reservationsTotal = 0;
-  let reservationsCount = 0;
-  (Array.isArray(p.reservations) ? p.reservations : []).forEach((res) => {
-    if (!res || res.source || isCancelled(res)) return;
-    if (res.tripId && tripId && res.tripId !== tripId) return;
-    const rid = `res_${res.id}`;
-    if (seenIds.has(rid) || seenIds.has(`exp_${rid}`) || seenResIds.has(res.id)) return;
-    const resDate = String(res.startDate || res.flightDetails?.departureTime || res.accommodationDetails?.checkInDate || res.activityDetails?.date || "").slice(0, 10);
-    const rCode = String(res.confirmationCode || res.confirmationNo || "").trim().toUpperCase();
-    if (rCode && seenCodes.has(rCode)) return;
-    const tKey = String(res.title || "").trim().toLowerCase();
-    if (tKey && seenTitleDates.has(`${tKey}|${resDate}`)) return;
-    const cost = Number(res.cost) || 0;
-    if (cost <= 0) return;
-    const rCur = String(res.currency || "TWD").toUpperCase();
-    const fallbackRate = (MCP_FALLBACK_RATES_TO_TWD[rCur] || 1) / baseToTwd;
-    const explicitRate = Number(res.rateToTripBase);
-    const isForeignDiff = rCur !== baseCur && Math.abs(fallbackRate - 1) > 0.15;
-    const rate = rCur === baseCur
-      ? 1
-      : (explicitRate > 0 && baseCur === "TWD" && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && res.rateSource !== "custom") ? explicitRate : fallbackRate);
-    reservationsTotal += roundBase(cost * rate);
-    reservationsCount += 1;
-    trackKey(rCode, res.title, resDate);
-  });
-
-  const budget = Number(trip.budget) || 0;
-  const manualExpenseTotal = roundBase(expensesTotal);
-  const linkedBookingsTotal = roundBase(ticketsTotal + hotelsTotal + activitiesTotal + reservationsTotal);
-  const linkedBookingsCount = ticketsCount + hotelsCount + activitiesCount + reservationsCount;
-  const totalSpent = roundBase(manualExpenseTotal + linkedBookingsTotal);
-
-  return {
-    channel,
-    budget,
-    baseCurrency: baseCur,
-    expenseCount: expenses.length,
-    linkedBookingsCount,
-    totalItemCount: expenses.length + linkedBookingsCount,
-    manualExpenseTotal,
-    linkedBookingsTotal,
-    totalSpent,
-    totalExpenseTWD: totalSpent,
-    remainingBudget: budget > 0 ? roundBase(budget - totalSpent) : null,
-    breakdown: {
-      expenses: manualExpenseTotal,
-      tickets: roundBase(ticketsTotal),
-      hotels: roundBase(hotelsTotal),
-      activities: roundBase(activitiesTotal),
-      reservations: roundBase(reservationsTotal),
-    },
-    note: "Includes manual expenses + scoped tickets/hotels/activities/reservations (cancelled excluded). Do not duplicate bookings via add_expense.",
-  };
-}
 
 function rpcOk(id, result) {
   return { jsonrpc: "2.0", id: id ?? null, result };
@@ -811,62 +73,6 @@ function toolText(payload, isError = false) {
 /**
  * 處理單筆 MCP JSON-RPC 2.0 請求
  */
-const MCP_SERVER_INSTRUCTIONS = [
-  "Light Trip Plan MCP Rules:",
-  "1. Read first: call list_channels -> get_trip_summary -> get_day_plan before editing so you have exact IDs and trip startDate.",
-  "2. Daily timeline SSOT is `places`: prefer `add_place` (pass `date: YYYY-MM-DD` and `time: HH:mm` for auto chronological sorting) or `patch_item(type: 'places')` / `reorder_day_places`.",
-  "3. `activities` automatically syncs to `places` on write/update/delete; never duplicate the same stop in both `add_activity` and `add_place`.",
-  "4. Never write embedded `places` inside `days`.",
-  "5. For a new trip channel, prefer owner-prefixed naming `<ownerSlug>-<tripSlug>` (e.g. `imhahac-osaka-2027`) to avoid cross-user collisions, and first call `patch_item(type: 'trips', item: { id: 'default', title, startDate, endDate })` before adding stops.",
-  "6. `get_budget_summary` automatically aggregates scoped `tickets`, `hotels`, `activities`, `reservations`, AND `expenses` (converted to `baseCurrency`, excluding cancelled items). Use `add_expense` ONLY for day-to-day spending not already priced in tickets/hotels/activities.",
-].join("\n");
-
-function parseHHmmMinutes(timeStr) {
-  const m = String(timeStr || "").trim().match(/^(\d{1,2}):(\d{2})/);
-  if (!m) return null;
-  const hh = Number(m[1]);
-  const mm = Number(m[2]);
-  if (!Number.isInteger(hh) || !Number.isInteger(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
-  return hh * 60 + mm;
-}
-
-function calcDayIndexFromTripStart(tripStart, dateStr) {
-  const s = String(tripStart || "").slice(0, 10);
-  const d = String(dateStr || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return null;
-  const d1 = new Date(`${s}T00:00:00Z`);
-  const d2 = new Date(`${d}T00:00:00Z`);
-  if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
-  const diff = Math.round((d2 - d1) / 86400000);
-  return diff >= 0 ? diff : null;
-}
-
-function calcDateFromTripStart(tripStart, dayIndex) {
-  const s = String(tripStart || "").slice(0, 10);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(s) || !Number.isInteger(dayIndex) || dayIndex < 0) return "";
-  const dt = new Date(`${s}T00:00:00Z`);
-  if (Number.isNaN(dt.getTime())) return "";
-  dt.setUTCDate(dt.getUTCDate() + dayIndex);
-  return dt.toISOString().slice(0, 10);
-}
-
-function insertDayPlaceChronologically(existingDayPlaces, newPlace) {
-  const sorted = [...(existingDayPlaces || [])].sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
-  const newMin = parseHHmmMinutes(newPlace?.time);
-  if (newMin === null) {
-    return [...sorted, newPlace].map((pl, idx) => ({ ...pl, orderIndex: idx }));
-  }
-  let insertAt = sorted.length;
-  for (let i = 0; i < sorted.length; i++) {
-    const curMin = parseHHmmMinutes(sorted[i]?.time);
-    if (curMin !== null && newMin < curMin) {
-      insertAt = i;
-      break;
-    }
-  }
-  const next = [...sorted.slice(0, insertAt), newPlace, ...sorted.slice(insertAt)];
-  return next.map((pl, idx) => ({ ...pl, orderIndex: idx }));
-}
 
 export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
   if (!rpcReq || rpcReq.jsonrpc !== "2.0" || typeof rpcReq.method !== "string") {
@@ -1046,7 +252,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
       const places = (p.places || [])
         .filter((pl) => {
           const plDate = String(pl?.sourceDate || pl?.date || "").slice(0, 10);
-          return plDate === date || (targetDayIndex !== null && Number(pl?.dayIndex) === targetDayIndex);
+          return plDate === date || (targetDayIndex !== null && parseOptionalDayIndex(pl?.dayIndex) === targetDayIndex);
         })
         .sort((a, b) => (Number(a?.orderIndex) || 0) - (Number(b?.orderIndex) || 0));
       payload = {
@@ -1202,12 +408,12 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const places = (p.places || [])
           .filter((pl) => {
             const plDate = String(pl?.sourceDate || pl?.date || "").slice(0, 10);
-            const dateMatch = plDate === date || (targetDayIndex !== null && Number(pl?.dayIndex) === targetDayIndex);
+            const dateMatch = plDate === date || (targetDayIndex !== null && parseOptionalDayIndex(pl?.dayIndex) === targetDayIndex);
             return dateMatch && matchesMemberPerspective(pl, memberFilter);
           })
           .sort((a, b) => (Number(a?.orderIndex) || 0) - (Number(b?.orderIndex) || 0));
         const missingCoordPlaceIds = places
-          .filter((pl) => String(pl?.status || "").toLowerCase() !== "cancelled" && !/^(已取消|取消|\[已取消\]|cancelled\b)/i.test(String(pl?.name || "").trim()) && !parseStrictCoord(pl?.lat, pl?.lng))
+          .filter((pl) => !isCancelledItem(pl) && !parseStrictCoord(pl?.lat, pl?.lng))
           .map((pl) => pl.id)
           .filter(Boolean);
         const activities = (p.activities || []).filter(
@@ -1383,14 +589,12 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const state = await readChannel(channel);
         const tripStart = String(state?.payload?.trip?.startDate || "").slice(0, 10);
         const cleanDate = String(args.date || args.sourceDate || "").slice(0, 10);
-        let dayIndex = Number.isInteger(Number(args.dayIndex)) && args.dayIndex !== undefined && args.dayIndex !== null && args.dayIndex !== ""
-          ? Number(args.dayIndex)
-          : null;
+        let dayIndex = parseOptionalDayIndex(args.dayIndex);
         if (cleanDate) {
           const fromDate = calcDayIndexFromTripStart(tripStart, cleanDate);
           if (fromDate !== null) dayIndex = fromDate;
         }
-        if (!Number.isInteger(dayIndex) || dayIndex < 0) {
+        if (dayIndex === null) {
           return { status: 200, body: rpcErr(id, -32602, "add_place 需要合法 date (YYYY-MM-DD) 或 dayIndex (>=0)") };
         }
         const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
@@ -1409,9 +613,9 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           ? Math.round(Number(args.durationMin))
           : null;
         const existingDayPlaces = (Array.isArray(state?.payload?.places) ? state.payload.places : [])
-          .filter((pl) => Number(pl?.dayIndex) === dayIndex);
+          .filter((pl) => parseOptionalDayIndex(pl?.dayIndex) === dayIndex);
         const normCleanName = cleanName.toLowerCase();
-        const dupExisting = existingDayPlaces.find((pl) => String(pl?.name || "").trim().toLowerCase() === normCleanName) || null;
+        const dupExisting = existingDayPlaces.find((pl) => !isCancelledItem(pl) && String(pl?.name || "").trim().toLowerCase() === normCleanName) || null;
         const randSuffix = crypto.randomUUID().slice(0, 6);
         const newPlace = {
           ...(dupExisting || {}),
@@ -1462,15 +666,17 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             return { status: 200, body: rpcErr(id, -32602, "batch_upsert_places 每筆 place 皆需非空 name") };
           }
           const existing = rawPl.id ? existingById.get(String(rawPl.id)) || null : null;
-          const cleanDate = String(rawPl.date || rawPl.sourceDate || existing?.sourceDate || "").slice(0, 10);
-          let dayIndex = rawPl.dayIndex !== undefined && rawPl.dayIndex !== null && rawPl.dayIndex !== "" && Number.isInteger(Number(rawPl.dayIndex))
-            ? Number(rawPl.dayIndex)
-            : (existing?.dayIndex !== undefined ? Number(existing.dayIndex) : null);
+          const hasExplicitDate = Boolean(rawPl.date || rawPl.sourceDate);
+          const explicitDayIndex = parseOptionalDayIndex(rawPl.dayIndex);
+          const cleanDate = hasExplicitDate
+            ? String(rawPl.date || rawPl.sourceDate || "").slice(0, 10)
+            : (explicitDayIndex === null ? String(existing?.sourceDate || "").slice(0, 10) : "");
+          let dayIndex = explicitDayIndex !== null ? explicitDayIndex : parseOptionalDayIndex(existing?.dayIndex);
           if (cleanDate && /^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
             const fromDate = calcDayIndexFromTripStart(tripStart, cleanDate);
             if (fromDate !== null) dayIndex = fromDate;
           }
-          if (!Number.isInteger(dayIndex) || dayIndex < 0) {
+          if (dayIndex === null) {
             return { status: 200, body: rpcErr(id, -32602, `batch_upsert_places 項目「${cleanName}」缺少合法 date 或 dayIndex`) };
           }
           const sourceDate = (/^\d{4}-\d{2}-\d{2}$/.test(cleanDate) ? cleanDate : "") || calcDateFromTripStart(tripStart, dayIndex);
@@ -1501,15 +707,16 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             ...(safeUri ? { googleMapsUri: safeUri } : {}),
           };
           touchedDays.add(dayIndex);
-          if (!upsertedByDay.has(dayIndex)) upsertedByDay.set(dayIndex, []);
-          upsertedByDay.get(dayIndex).push({ item: itemObj, hasExplicitOrder: rawPl.orderIndex !== undefined && Number.isInteger(Number(rawPl.orderIndex)) });
+          if (!upsertedByDay.has(dayIndex)) upsertedByDay.set(dayIndex, new Map());
+          upsertedByDay.get(dayIndex).set(String(itemObj.id), { item: itemObj, hasExplicitOrder: rawPl.orderIndex !== undefined && Number.isInteger(Number(rawPl.orderIndex)) });
         }
 
         const mergedBatch = [];
         for (const dayIndex of touchedDays) {
-          const dayIncoming = upsertedByDay.get(dayIndex) || [];
-          const incomingIds = new Set(dayIncoming.map((x) => String(x.item.id)));
-          const untouched = existingAll.filter((pl) => Number(pl?.dayIndex) === dayIndex && !incomingIds.has(String(pl.id)));
+          const dayIncomingMap = upsertedByDay.get(dayIndex) || new Map();
+          const dayIncoming = Array.from(dayIncomingMap.values());
+          const incomingIds = new Set(dayIncomingMap.keys());
+          const untouched = existingAll.filter((pl) => parseOptionalDayIndex(pl?.dayIndex) === dayIndex && !incomingIds.has(String(pl.id)));
           const anyExplicit = dayIncoming.some((x) => x.hasExplicitOrder);
           const combined = [...untouched, ...dayIncoming.map((x) => x.item)];
           if (anyExplicit) {
@@ -1528,17 +735,17 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         }
         payload = { places: mergedBatch };
       } else if (toolName === "reorder_day_places") {
-        const dayIndex = Number(args.dayIndex);
+        const dayIndex = parseOptionalDayIndex(args.dayIndex);
         const orderedIds = Array.isArray(args.orderedPlaceIds)
           ? args.orderedPlaceIds.map((x) => String(x || "").trim()).filter(Boolean)
           : [];
-        if (!Number.isInteger(dayIndex) || dayIndex < 0 || orderedIds.length === 0) {
+        if (dayIndex === null || orderedIds.length === 0) {
           return { status: 200, body: rpcErr(id, -32602, "reorder_day_places 需要合法 dayIndex 與非空 orderedPlaceIds") };
         }
         const state = await readChannel(channel);
         const allPlaces = Array.isArray(state?.payload?.places) ? state.payload.places : [];
         const dayPlaces = allPlaces
-          .filter((pl) => Number(pl?.dayIndex) === dayIndex)
+          .filter((pl) => parseOptionalDayIndex(pl?.dayIndex) === dayIndex)
           .sort((a, b) => (a.orderIndex ?? 0) - (b.orderIndex ?? 0));
         const byId = new Map(dayPlaces.map((pl) => [String(pl.id), pl]));
         const reordered = [];
@@ -1573,22 +780,36 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
         const paidBy = String(args.paidBy || "我").trim().slice(0, 24) || "我";
         const parsedParticipants = normalizeMembers(args.participants);
         const participants = parsedParticipants.length > 0 ? parsedParticipants : [paidBy];
+        const cleanTitle = String(args.title).trim().slice(0, 120);
+        const cleanDate = /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10);
         const state = await readChannel(channel);
         const baseCurrency = String(state?.payload?.trip?.baseCurrency || "TWD").toUpperCase();
-        const fromToTwd = MCP_FALLBACK_RATES_TO_TWD[currency] || 1;
-        const baseToTwd = MCP_FALLBACK_RATES_TO_TWD[baseCurrency] || 1;
+        const fromToTwd = FALLBACK_RATES_TO_TWD[currency] || 1;
+        const baseToTwd = FALLBACK_RATES_TO_TWD[baseCurrency] || 1;
         const rateToTripBase = currency === baseCurrency ? 1 : fromToTwd / baseToTwd;
         const rawBase = amount * rateToTripBase;
-        const baseAmount = MCP_DECIMAL_CURRENCIES.has(baseCurrency)
+        const baseAmount = DECIMAL_CURRENCIES.has(baseCurrency)
           ? Math.round(rawBase * 100) / 100
           : Math.round(rawBase);
-        const shares = computeBalancedEqualShares(baseAmount, participants, baseCurrency);
-        const expRand = crypto.randomUUID().slice(0, 6);
+        const shares = buildBalancedShares(baseAmount, participants, baseCurrency);
+        // 冪等去重：避免外部 AI Agent 網路重試時重複寫入同一筆支出（排除已取消與不同付款人）
+        const existingExpenses = Array.isArray(state?.payload?.expenses) ? state.payload.expenses : [];
+        const dupExpense = existingExpenses.find((ex) =>
+          ex &&
+          !isCancelledItem(ex) &&
+          String(ex.paidBy || "我").trim() === paidBy &&
+          String(ex.title || "").trim().toLowerCase() === cleanTitle.toLowerCase() &&
+          String(ex.date || "").slice(0, 10) === cleanDate &&
+          Number(ex.amount) === amount &&
+          String(ex.currency || "TWD").toUpperCase() === currency
+        );
+        const expId = dupExpense?.id || `exp_mcp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`;
         payload = {
           expenses: [
             {
-              id: `exp_mcp_${Date.now()}_${expRand}`,
-              title: String(args.title).trim().slice(0, 120),
+              ...(dupExpense || {}),
+              id: expId,
+              title: cleanTitle,
               amount,
               currency,
               rateToTripBase,
@@ -1599,7 +820,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               participants,
               shares,
               splitType: "equal",
-              date: /^\d{4}-\d{2}-\d{2}$/.test(String(args.date || "")) ? String(args.date) : new Date().toISOString().slice(0, 10),
+              date: cleanDate,
               notes: String(args.notes || "").slice(0, 300),
               ...(args.isTaxFree ? { isTaxFree: true } : {}),
               ...(args.taxFreeStore ? { taxFreeStore: String(args.taxFreeStore).trim().slice(0, 80) } : {}),
@@ -1650,15 +871,20 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
               sourceDate: itemDate,
               ...(resolvedIdx !== null ? { dayIndex: resolvedIdx } : {}),
             };
-          } else if (
-            normalizedItem.dayIndex !== undefined &&
-            normalizedItem.dayIndex !== null &&
-            normalizedItem.dayIndex !== "" &&
-            Number.isInteger(Number(normalizedItem.dayIndex))
-          ) {
-            const derivedDate = calcDateFromTripStart(tripStart, Number(normalizedItem.dayIndex));
-            if (derivedDate) {
-              normalizedItem = { ...normalizedItem, sourceDate: derivedDate };
+          } else if (normalizedItem.dayIndex !== undefined) {
+            if (normalizedItem.dayIndex === null || normalizedItem.dayIndex === "") {
+              normalizedItem = { ...normalizedItem, dayIndex: null };
+            } else {
+              const parsedDayIdx = parseOptionalDayIndex(normalizedItem.dayIndex);
+              if (parsedDayIdx === null) {
+                return { status: 200, body: rpcErr(id, -32602, "patch_item places 的 dayIndex 須為 0～3650 整數或 null") };
+              }
+              const derivedDate = calcDateFromTripStart(tripStart, parsedDayIdx);
+              normalizedItem = {
+                ...normalizedItem,
+                dayIndex: parsedDayIdx,
+                ...(derivedDate ? { sourceDate: derivedDate } : {}),
+              };
             }
           }
           if (normalizedItem.lat !== undefined || normalizedItem.lng !== undefined) {

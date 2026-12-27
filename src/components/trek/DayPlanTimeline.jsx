@@ -8,7 +8,8 @@
  * - 支援景點搜尋 (OSM Nominatim) 與維基百科圖文富化
  */
 
-import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef, Suspense } from 'react';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { Sparkles, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
@@ -18,49 +19,43 @@ import {
     filterItemsByMember,
     matchesMemberPerspective,
     areDisjointMemberGroups,
-    mergeFilteredDayPlaces,
     normalizeMembers,
 } from '../../utils/memberFilter';
 import { placeItemRepo, packingRepo, collectionRepo, expenseRepo, fileRepo, withRemoteSyncGuard } from '../../services/db';
-import { addMemberToTrip } from '../../services/trips/tripMemberService';
-import { sanitizeImageUrl, compressPlacePhoto } from '../../utils/imageSafety';
-import { getStoredApiSyncConfig, uploadMediaToR2, listMediaFromR2 } from '../../services/api/ingestApiService';
+import { listMediaFromR2 } from '../../services/api/ingestApiService';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
 import {
     checkGoogleMapsProxyAvailable,
-    searchPlacesWithGoogle,
-    enrichPlaceWithGoogle,
     queryGoogleTransitRoute,
     saveTransitCache,
     buildCompactLegTransitSummary,
     parseFareText,
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
-import { resolvePlannedDepartureIso, cleanPlaceQueryText, isCancelledPlace } from '../../services/map/transitousService';
+import { resolvePlannedDepartureIso, isCancelledPlace } from '../../services/map/transitousService';
 import { freezeExchangeRate } from '../../services/costs/currencyService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
-import { searchPlaces, buildGeocodeQueryQueue, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
+import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES, parseValidCoordPair, isValidCoordPair } from '../../utils/geoUtils';
 import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
 import { sortPlacesByTime, insertPlaceByTime } from '../../utils/placeTimeSort';
-import { recalculateDayTimeline } from '../../utils/placeDurationCascade';
-import { normalizeOpeningHours, fetchOsmOpeningHours } from '../../services/places/openingHoursService';
-import { TaxiCardModal } from './TaxiCardModal';
 import RainyPlanBBanner from './RainyPlanBBanner';
 import DayTabsStrip from './DayTabsStrip';
 import DayTimelineToolbar from './DayTimelineToolbar';
 import DayTransitPanel from './DayTransitPanel';
 import DayPlaceCard from './DayPlaceCard';
 import { useDayTimelineActions } from '../../hooks/useDayTimelineActions';
+import { useEditPlaceModalState } from '../../hooks/useEditPlaceModalState';
 import DayWeatherAndHotelHeader from './timeline/DayWeatherAndHotelHeader';
 import DayReservationsBanner from './timeline/DayReservationsBanner';
-import AddPlaceModal from './timeline/AddPlaceModal';
-import EditPlaceModal from './timeline/EditPlaceModal';
-import PlaceTicketDrawer from './timeline/PlaceTicketDrawer';
-import LiveTripCompanionView from './companion/LiveTripCompanionView';
+const TaxiCardModal = lazyWithRetry(() => import('./TaxiCardModal').then((m) => ({ default: m.TaxiCardModal })));
+const AddPlaceModal = lazyWithRetry(() => import('./timeline/AddPlaceModal'));
+const EditPlaceModal = lazyWithRetry(() => import('./timeline/EditPlaceModal'));
+const PlaceTicketDrawer = lazyWithRetry(() => import('./timeline/PlaceTicketDrawer'));
+const LiveTripCompanionView = lazyWithRetry(() => import('./companion/LiveTripCompanionView'));
 import { isTripOngoing, resolveTodayDayIndex, getTodayIsoDate, inferDestinationTimeZone } from '../../services/trips/companionModeService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
@@ -154,34 +149,6 @@ export default function DayPlanTimeline({
         });
     }, [activeTrip?.id, setSelectedDayByTrip]);
 
-    // 景點修改狀態 (支援改名、時間、停留時間、營業時間、備註、星等評分、安全自訂照片與更換所屬日程)
-    const [editingPlace, setEditingPlace] = useState(null);
-    const [editPlaceName, setEditPlaceName] = useState('');
-    const [editPlaceTime, setEditPlaceTime] = useState('');
-    const [editPlaceDurationMin, setEditPlaceDurationMin] = useState('');
-    const [editCascadeFollowing, setEditCascadeFollowing] = useState(false);
-    const [editOhOpen, setEditOhOpen] = useState('');
-    const [editOhClose, setEditOhClose] = useState('');
-    const [editOhClosedDays, setEditOhClosedDays] = useState([]);
-    const [editOhIs24h, setEditOhIs24h] = useState(false);
-    const [editOhRawOsm, setEditOhRawOsm] = useState('');
-    const [showOhSection, setShowOhSection] = useState(false);
-    const [isFetchingOsmOh, setIsFetchingOsmOh] = useState(false);
-    const [editPlaceAddress, setEditPlaceAddress] = useState('');
-    const [editPlaceLat, setEditPlaceLat] = useState('');
-    const [editPlaceLng, setEditPlaceLng] = useState('');
-    const [isGeocodingEditPlace, setIsGeocodingEditPlace] = useState(false);
-    const [isGoogleGeocodingEditPlace, setIsGoogleGeocodingEditPlace] = useState(false);
-    const [editGeocodeCandidates, setEditGeocodeCandidates] = useState([]);
-    const [editGeocodeQueryUsed, setEditGeocodeQueryUsed] = useState('');
-    const [editGeocodeTarget, setEditGeocodeTarget] = useState('destination');
-    const geocodeSeqRef = useRef(0);
-    const [editPlaceDayIndex, setEditPlaceDayIndex] = useState(0);
-    const [editPlaceRating, setEditPlaceRating] = useState(0);
-    const [editPlacePhotoUrl, setEditPlacePhotoUrl] = useState('');
-    const [editPlaceMembers, setEditPlaceMembers] = useState([]);
-    const [editLinkedReservationIds, setEditLinkedReservationIds] = useState([]);
-    const [editLinkedMediaIds, setEditLinkedMediaIds] = useState([]);
     const [tripMediaFiles, setTripMediaFiles] = useState([]);
     const [ticketDrawerPlace, setTicketDrawerPlace] = useState(null);
 
@@ -224,16 +191,7 @@ export default function DayPlanTimeline({
     }, [selectedDayIndex]);
 
     const [googleProxyEnabled, setGoogleProxyEnabled] = useState(false);
-    const [isFetchingGoogleEnrich, setIsFetchingGoogleEnrich] = useState(false);
     const [queryingGoogleLegIndex, setQueryingGoogleLegIndex] = useState(null);
-    const [editGoogleRating, setEditGoogleRating] = useState(null);
-    const [editGoogleRatingCount, setEditGoogleRatingCount] = useState(null);
-    const [editGooglePlaceId, setEditGooglePlaceId] = useState('');
-    const [editGoogleMapsUri, setEditGoogleMapsUri] = useState('');
-    const [editGoogleEnrichedAt, setEditGoogleEnrichedAt] = useState('');
-    const [editOhWeekdayDescriptions, setEditOhWeekdayDescriptions] = useState([]);
-    const [editOhRanges, setEditOhRanges] = useState([]);
-    const [editOhSource, setEditOhSource] = useState('');
 
     const googleTransitSeqRef = useRef(0);
     useEffect(() => {
@@ -282,6 +240,89 @@ export default function DayPlanTimeline({
         }
     };
 
+    const searchBiasCenter = useMemo(() => {
+        const collectValid = (arr) => (arr || []).filter((p) => isValidCoordPair(p));
+        const activeBiasDay = isAddModalOpen ? addPlaceTargetDayIndex : selectedDayIndex;
+        const targetDayValid = collectValid(dayPlacesMap[activeBiasDay]);
+        const allTripValid =
+            targetDayValid.length > 0
+                ? targetDayValid
+                : collectValid(Object.values(dayPlacesMap).flat());
+        if (allTripValid.length > 0) {
+            const lat =
+                allTripValid.reduce((s, p) => s + Number(p.lat), 0) / allTripValid.length;
+            const lng =
+                allTripValid.reduce((s, p) => s + Number(p.lng), 0) / allTripValid.length;
+            return { lat, lng };
+        }
+        const hotelWithCoord = (unifiedReservations || []).find((r) => isValidCoordPair(r));
+        if (hotelWithCoord) {
+            const hCoords = parseValidCoordPair(hotelWithCoord.lat, hotelWithCoord.lng);
+            if (hCoords) return hCoords;
+        }
+        const region = extractRegionName(activeTrip?.title || '');
+        const fallback = region ? getCityDefaultCoordinates(region) : null;
+        return fallback ? { lat: fallback.lat, lng: fallback.lng } : null;
+    }, [dayPlacesMap, isAddModalOpen, addPlaceTargetDayIndex, selectedDayIndex, unifiedReservations, activeTrip?.title]);
+
+    const editState = useEditPlaceModalState({
+        activeTrip,
+        updateTrip,
+        tripDays,
+        selectedDayIndex,
+        dayPlacesMap,
+        setDayPlacesMap,
+        activeMemberFilter,
+        legStatsMap,
+        undoManagerRef,
+        setCascadeWarningsMap,
+        searchBiasCenter,
+        googleProxyEnabled,
+        lang,
+        t,
+    });
+    const {
+        editingPlace,
+        editPlaceName, setEditPlaceName,
+        editPlaceTime, setEditPlaceTime,
+        editPlaceDurationMin, setEditPlaceDurationMin,
+        editCascadeFollowing, setEditCascadeFollowing,
+        editOhOpen, setEditOhOpen,
+        editOhClose, setEditOhClose,
+        editOhClosedDays, setEditOhClosedDays,
+        editOhIs24h, setEditOhIs24h,
+        editOhRawOsm,
+        showOhSection, setShowOhSection,
+        isFetchingOsmOh,
+        isFetchingGoogleEnrich,
+        editGoogleRating,
+        editGoogleRatingCount,
+        editGoogleEnrichedAt,
+        editPlaceAddress, setEditPlaceAddress,
+        editPlaceLat, setEditPlaceLat,
+        editPlaceLng, setEditPlaceLng,
+        isGeocodingEditPlace,
+        isGoogleGeocodingEditPlace,
+        editGeocodeCandidates,
+        editGeocodeQueryUsed,
+        editGeocodeTarget,
+        editPlaceDayIndex, setEditPlaceDayIndex,
+        editPlaceRating, setEditPlaceRating,
+        editPlacePhotoUrl, setEditPlacePhotoUrl,
+        editPlaceMembers, setEditPlaceMembers,
+        editLinkedReservationIds, setEditLinkedReservationIds,
+        editLinkedMediaIds, setEditLinkedMediaIds,
+        handleOpenEditPlace,
+        handleCloseEditPlace,
+        handleRegeocodeEditPlace,
+        handleGoogleGeocodeEditPlace,
+        handleApplyGeocodeCandidate,
+        handleUploadCustomPhoto,
+        handleLookupOsmHours,
+        handleLookupGoogleEnrich,
+        handleSaveEditPlace,
+    } = editState;
+
     useEffect(() => {
         if (isSharedView || (!editingPlace && !transitResult)) return undefined;
         let cancelled = false;
@@ -291,45 +332,31 @@ export default function DayPlanTimeline({
         return () => { cancelled = true; };
     }, [isSharedView, editingPlace, transitResult]);
 
-    const handleOpenEditPlace = (place) => {
-        setEditingPlace(place);
-        setEditPlaceName(place.name || '');
-        setEditPlaceTime(place.time || '');
-        setEditPlaceDurationMin(place.durationMin ? String(place.durationMin) : '');
-        setEditCascadeFollowing(false);
-        const normOh = normalizeOpeningHours(place.openingHours);
-        setEditOhOpen(normOh?.open || '');
-        setEditOhClose(normOh?.close || '');
-        setEditOhClosedDays(normOh?.closedDays || []);
-        setEditOhIs24h(Boolean(normOh?.is24h));
-        setEditOhRawOsm(normOh?.rawOsm || '');
-        setEditOhWeekdayDescriptions(Array.isArray(normOh?.weekdayDescriptions) ? normOh.weekdayDescriptions : []);
-        setEditOhRanges(Array.isArray(normOh?.ranges) ? normOh.ranges : []);
-        setEditOhSource(normOh?.source || '');
-        setEditGoogleRating(Number.isFinite(Number(place.googleRating)) ? Number(place.googleRating) : null);
-        setEditGoogleRatingCount(Number.isFinite(Number(place.googleRatingCount)) ? Number(place.googleRatingCount) : null);
-        setEditGooglePlaceId(place.googlePlaceId || '');
-        setEditGoogleMapsUri(place.googleMapsUri || '');
-        setEditGoogleEnrichedAt(place.googleEnrichedAt || '');
-        setShowOhSection(Boolean(normOh && (normOh.open || normOh.close || normOh.closedDays.length > 0 || normOh.is24h || normOh.rawOsm)));
-        setEditPlaceAddress(place.address || '');
-        const hasLat = place.lat !== '' && place.lat !== null && place.lat !== undefined && Number.isFinite(Number(place.lat));
-        const hasLng = place.lng !== '' && place.lng !== null && place.lng !== undefined && Number.isFinite(Number(place.lng));
-        setEditPlaceLat(hasLat && !(Number(place.lat) === 0 && Number(place.lng) === 0) ? String(place.lat) : '');
-        setEditPlaceLng(hasLng && !(Number(place.lat) === 0 && Number(place.lng) === 0) ? String(place.lng) : '');
-        setEditPlaceDayIndex(place.dayIndex ?? selectedDayIndex);
-        setEditPlaceRating(Number(place.rating) || 0);
-        setEditPlacePhotoUrl(place.customPhotoUrl || '');
-        setEditPlaceMembers(normalizeMembers(place.members));
-        setEditLinkedReservationIds(Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.map(String) : []);
-        setEditLinkedMediaIds(Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.map(String) : []);
-        geocodeSeqRef.current += 1;
-        setEditGeocodeCandidates([]);
-        setEditGeocodeQueryUsed('');
-        setEditGeocodeTarget('destination');
-        setIsGeocodingEditPlace(false);
-        setIsGoogleGeocodingEditPlace(false);
-    };
+    // 桌面版導航／交通模式下拉選單：點擊外部或按 Escape 自動收合
+    useEffect(() => {
+        if (!openNavPlaceId && !openLegPickerId) return undefined;
+        const onDocMouseDown = (e) => {
+            const target = e.target;
+            if (openNavPlaceId && !(target?.closest?.('[data-nav-menu-root]'))) {
+                setOpenNavPlaceId(null);
+            }
+            if (openLegPickerId && !(target?.closest?.('[data-leg-picker-root]'))) {
+                setOpenLegPickerId(null);
+            }
+        };
+        const onKeyDown = (e) => {
+            if (e.key === 'Escape') {
+                setOpenNavPlaceId(null);
+                setOpenLegPickerId(null);
+            }
+        };
+        document.addEventListener('mousedown', onDocMouseDown);
+        document.addEventListener('keydown', onKeyDown);
+        return () => {
+            document.removeEventListener('mousedown', onDocMouseDown);
+            document.removeEventListener('keydown', onKeyDown);
+        };
+    }, [openNavPlaceId, openLegPickerId]);
 
     // 由外部（如地圖缺座標氣泡或健檢跳轉）指定直接開啟編輯特定景點
     useEffect(() => {
@@ -344,246 +371,6 @@ export default function DayPlanTimeline({
             onExternalEditPlaceHandled?.();
         }
     }, [externalEditPlaceId, dayPlacesMap, selectedDayIndex, setSelectedDayIndex, onExternalEditPlaceHandled]);
-
-    const handleRegeocodeEditPlace = async (overrideTarget = null) => {
-        const target = (overrideTarget === 'origin' || overrideTarget === 'destination')
-            ? overrideTarget
-            : editGeocodeTarget;
-        if (overrideTarget === 'origin' || overrideTarget === 'destination') {
-            setEditGeocodeTarget(overrideTarget);
-        }
-        if (isEffectivelyOffline()) {
-            toast.info('目前為離線模式，無法執行線上定位搜尋');
-            return;
-        }
-        const queue = buildGeocodeQueryQueue({
-            name: editPlaceName || editingPlace?.name || '',
-            address: editPlaceAddress || '',
-            targetEndpoint: target,
-        });
-        if (queue.length === 0) {
-            toast.info('請先輸入景點名稱或地址再執行自動定位');
-            return;
-        }
-        const seq = ++geocodeSeqRef.current;
-        setIsGeocodingEditPlace(true);
-        setEditGeocodeCandidates([]);
-        setEditGeocodeQueryUsed('');
-        try {
-            const biasOpts = searchBiasCenter
-                ? { biasLat: searchBiasCenter.lat, biasLng: searchBiasCenter.lng }
-                : undefined;
-            let matched = [];
-            let matchedQuery = '';
-            for (const q of queue.slice(0, 3)) {
-                const results = await searchPlaces(q, biasOpts);
-                if (seq !== geocodeSeqRef.current) return;
-                const validHits = Array.isArray(results)
-                    ? results.filter((r) => isValidCoordPair(r?.lat, r?.lng))
-                    : [];
-                if (validHits.length > 0) {
-                    matched = validHits.slice(0, 5).map((r) => ({ ...r, source: r.source || 'osm' }));
-                    matchedQuery = q;
-                    break;
-                }
-            }
-            if (seq !== geocodeSeqRef.current) return;
-            if (matched.length === 0) {
-                setEditGeocodeQueryUsed(queue[0]);
-                toast.info(
-                    googleProxyEnabled
-                        ? '免費地圖查無符合座標，可嘗試「Google 精準定位」或手動輸入經緯度'
-                        : '找不到符合的座標，請嘗試更精確的地標名稱或手動輸入經緯度'
-                );
-                return;
-            }
-            setEditGeocodeCandidates(matched);
-            setEditGeocodeQueryUsed(matchedQuery);
-        } catch (err) {
-            if (seq !== geocodeSeqRef.current) return;
-            toast.error(`定位搜尋失敗：${err?.message || '請稍後再試'}`);
-        } finally {
-            if (seq === geocodeSeqRef.current) {
-                setIsGeocodingEditPlace(false);
-            }
-        }
-    };
-
-    const handleGoogleGeocodeEditPlace = async (overrideTarget = null) => {
-        const target = (overrideTarget === 'origin' || overrideTarget === 'destination')
-            ? overrideTarget
-            : editGeocodeTarget;
-        if (isEffectivelyOffline()) {
-            toast.info('目前為離線模式，無法呼叫 Google 精準定位');
-            return;
-        }
-        const queue = buildGeocodeQueryQueue({
-            name: editPlaceName || editingPlace?.name || '',
-            address: editPlaceAddress || '',
-            targetEndpoint: target,
-        });
-        const q = queue[0];
-        if (!q || isGoogleGeocodingEditPlace) return;
-        const seq = ++geocodeSeqRef.current;
-        setIsGoogleGeocodingEditPlace(true);
-        try {
-            const res = await searchPlacesWithGoogle({
-                query: q,
-                biasLat: searchBiasCenter?.lat ?? null,
-                biasLng: searchBiasCenter?.lng ?? null,
-                lang: 'zh-TW',
-                maxResultCount: 5,
-            });
-            if (seq !== geocodeSeqRef.current) return;
-            const hits = (Array.isArray(res?.places) ? res.places : [])
-                .filter((p) => isValidCoordPair(p?.lat, p?.lng))
-                .slice(0, 5)
-                .map((p) => ({
-                    id: p.googlePlaceId || `${p.lat}_${p.lng}`,
-                    name: p.name || q,
-                    cleanAddress: p.address || '',
-                    address: p.address || '',
-                    lat: Number(p.lat),
-                    lng: Number(p.lng),
-                    googlePlaceId: p.googlePlaceId || '',
-                    googleMapsUri: p.googleMapsUri || '',
-                    categoryIcon: '📍',
-                    source: 'google',
-                }));
-            if (hits.length === 0) {
-                toast.info('Google 地圖查無符合地點，請嘗試更精確的關鍵字');
-                return;
-            }
-            setEditGeocodeCandidates(hits);
-            setEditGeocodeQueryUsed(q);
-        } catch (err) {
-            if (seq !== geocodeSeqRef.current) return;
-            toast.error(`Google 精準定位失敗：${err?.message || '請稍後再試'}`);
-        } finally {
-            if (seq === geocodeSeqRef.current) {
-                setIsGoogleGeocodingEditPlace(false);
-            }
-        }
-    };
-
-    const handleApplyGeocodeCandidate = (cand) => {
-        if (!cand || !isValidCoordPair(cand.lat, cand.lng)) return;
-        setEditPlaceLat(String(Number(cand.lat).toFixed(6)));
-        setEditPlaceLng(String(Number(cand.lng).toFixed(6)));
-        if (!editPlaceAddress.trim() && (cand.cleanAddress || cand.address)) {
-            setEditPlaceAddress(cand.cleanAddress || cand.address);
-        }
-        if (cand.googlePlaceId) setEditGooglePlaceId(cand.googlePlaceId);
-        if (cand.googleMapsUri) setEditGoogleMapsUri(cand.googleMapsUri);
-        setEditGeocodeCandidates([]);
-        toast.success(`已套用座標：${cand.name} (${Number(cand.lat).toFixed(4)}, ${Number(cand.lng).toFixed(4)})`);
-    };
-
-    const handleUploadCustomPhoto = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        try {
-            const apiCfg = getStoredApiSyncConfig();
-            if (apiCfg.endpointUrl && apiCfg.apiToken) {
-                try {
-                    const r2Res = await uploadMediaToR2({
-                        endpointUrl: apiCfg.endpointUrl,
-                        apiToken: apiCfg.apiToken,
-                        channel: apiCfg.channel,
-                        file,
-                    });
-                    if (r2Res?.signedUrl) {
-                        setEditPlacePhotoUrl(r2Res.signedUrl);
-                        toast.success('☁️ 已上傳高畫質照片至 Cloudflare R2');
-                        return;
-                    }
-                } catch {
-                    // R2 未綁定或離線時無縫回退本地壓縮 Base64
-                }
-            }
-            const compressed = await compressPlacePhoto(file, 480, 0.75);
-            setEditPlacePhotoUrl(compressed);
-            toast.success('已壓縮並套用自訂景點照片');
-        } catch (err) {
-            toast.error(`圖片處理失敗：${err.message}`);
-        } finally {
-            e.target.value = '';
-        }
-    };
-
-    const handleLookupOsmHours = async () => {
-        if (!editingPlace) return;
-        const lat = Number(editingPlace.lat);
-        const lng = Number(editingPlace.lng);
-        if (!Number.isFinite(lat) || !Number.isFinite(lng)) {
-            toast.info('此景點尚無座標，請手動填寫營業時間');
-            return;
-        }
-        setIsFetchingOsmOh(true);
-        try {
-            const found = await fetchOsmOpeningHours(lat, lng, editPlaceName || editingPlace.name);
-            if (!found) {
-                toast.info('OSM 暫無此地點營業時間資料，請直接手動填寫');
-                return;
-            }
-            setEditOhOpen(found.open || '');
-            setEditOhClose(found.close || '');
-            setEditOhClosedDays(found.closedDays || []);
-            setEditOhIs24h(Boolean(found.is24h));
-            setEditOhRawOsm(found.rawOsm || '');
-            setShowOhSection(true);
-            toast.success(found.is24h ? '已帶入 OSM 24 小時營業資訊' : `已帶入 OSM 營業時間${found.open && found.close ? ` (${found.open}–${found.close})` : ''}`);
-        } finally {
-            setIsFetchingOsmOh(false);
-        }
-    };
-
-    const handleLookupGoogleEnrich = async () => {
-        if (!editingPlace || isFetchingGoogleEnrich) return;
-        setIsFetchingGoogleEnrich(true);
-        try {
-            const parsedEditCoords = parseValidCoordPair(editPlaceLat, editPlaceLng) || parseValidCoordPair(editingPlace.lat, editingPlace.lng);
-            const res = await enrichPlaceWithGoogle({
-                googlePlaceId: editGooglePlaceId || editingPlace.googlePlaceId || '',
-                name: cleanPlaceQueryText(editPlaceName || editingPlace.name) || editPlaceName || editingPlace.name,
-                ...(parsedEditCoords ? { lat: parsedEditCoords.lat, lng: parsedEditCoords.lng } : {}),
-                address: cleanPlaceQueryText(editPlaceAddress || editingPlace.address || '') || editPlaceAddress || editingPlace.address || '',
-                lang,
-            });
-            if (!res.found || !res.enriched) {
-                toast.info(t('mapsProxy.googleEnrichNotFound'));
-                return;
-            }
-            const en = res.enriched;
-            if (en.openingHours) {
-                setEditOhOpen(en.openingHours.open || '');
-                setEditOhClose(en.openingHours.close || '');
-                setEditOhClosedDays(en.openingHours.closedDays || []);
-                setEditOhIs24h(Boolean(en.openingHours.is24h));
-                setEditOhWeekdayDescriptions(Array.isArray(en.openingHours.weekdayDescriptions) ? en.openingHours.weekdayDescriptions : []);
-                setEditOhRanges(Array.isArray(en.openingHours.ranges) ? en.openingHours.ranges : []);
-                setEditOhSource('google');
-                setShowOhSection(true);
-            }
-            if (Number.isFinite(en.googleRating)) setEditGoogleRating(en.googleRating);
-            if (Number.isFinite(en.googleRatingCount)) setEditGoogleRatingCount(en.googleRatingCount);
-            if (en.googlePlaceId) setEditGooglePlaceId(en.googlePlaceId);
-            if (en.googleMapsUri) setEditGoogleMapsUri(en.googleMapsUri);
-            if (en.googleEnrichedAt) setEditGoogleEnrichedAt(en.googleEnrichedAt);
-            if (!editPlaceAddress.trim() && en.formattedAddress) {
-                setEditPlaceAddress(en.formattedAddress);
-            }
-            toast.success(
-                en.googleRating
-                    ? t('mapsProxy.googleEnrichSuccessWithRating', { rating: en.googleRating.toFixed(1) })
-                    : t('mapsProxy.googleEnrichSuccess')
-            );
-        } catch (err) {
-            toast.error(err.message || t('mapsProxy.googleEnrichFailed'));
-        } finally {
-            setIsFetchingGoogleEnrich(false);
-        }
-    };
 
     const handleQueryGoogleTransitLeg = async (legRes) => {
         if (!legRes?.fromPlace || !legRes?.toPlace || queryingGoogleLegIndex !== null) return;
@@ -697,159 +484,6 @@ export default function DayPlanTimeline({
         }
     };
 
-    const handleSaveEditPlace = async (e) => {
-        e.preventDefault();
-        if (!editingPlace || !editPlaceName.trim()) return;
-
-        const safePhoto = editPlacePhotoUrl.trim() ? sanitizeImageUrl(editPlacePhotoUrl) : '';
-        if (editPlacePhotoUrl.trim() && !safePhoto) {
-            toast.error('圖片網址僅支援 https:// 或壓縮圖片格式');
-            return;
-        }
-
-        const originDayIndex = editingPlace.dayIndex ?? selectedDayIndex;
-        const targetDayIndex = Number(editPlaceDayIndex);
-        const isDayChanged = targetDayIndex !== originDayIndex;
-        const trimmedTime = editPlaceTime.trim();
-        const isTimeChanged = trimmedTime !== String(editingPlace.time || '').trim();
-        const parsedDuration = editPlaceDurationMin !== '' && Number.isFinite(Number(editPlaceDurationMin)) && Number(editPlaceDurationMin) > 0
-            ? Math.min(1440, Math.round(Number(editPlaceDurationMin)))
-            : null;
-
-        const hasOpeningHours = Boolean(editOhIs24h || editOhOpen.trim() || editOhClose.trim() || editOhClosedDays.length > 0 || editOhRawOsm.trim() || editOhWeekdayDescriptions.length > 0);
-        const preserveRanges = !editOhIs24h && editOhRanges.length > 1
-            && editOhRanges[0]?.open === editOhOpen.trim()
-            && editOhRanges[editOhRanges.length - 1]?.close === editOhClose.trim();
-        const openingHoursObj = hasOpeningHours
-            ? {
-                open: editOhIs24h ? '00:00' : editOhOpen.trim(),
-                close: editOhIs24h ? '23:59' : editOhClose.trim(),
-                ...(preserveRanges ? { ranges: editOhRanges } : {}),
-                closedDays: editOhIs24h ? [] : [...editOhClosedDays].sort((a, b) => a - b),
-                is24h: Boolean(editOhIs24h),
-                ...(editOhRawOsm.trim() ? { rawOsm: editOhRawOsm.trim() } : {}),
-                ...(editOhWeekdayDescriptions.length > 0 ? { weekdayDescriptions: editOhWeekdayDescriptions } : {}),
-                ...(editOhSource ? { source: editOhSource } : {}),
-            }
-            : null;
-
-        const targetPlaces = dayPlacesMap[targetDayIndex] || [];
-        const normalizedPlaceMembers = normalizeMembers(editPlaceMembers);
-        // 若在編輯景點時新增了尚未收錄於旅程名單的成員，靜默回寫至 activeTrip.members
-        if (activeTrip?.id && typeof updateTrip === 'function' && normalizedPlaceMembers.length > 0) {
-            const existingSet = new Set(normalizeMembers(activeTrip.members).map((m) => m.toLowerCase()));
-            const newcomers = normalizedPlaceMembers.filter((m) => !existingSet.has(m.toLowerCase()));
-            if (newcomers.length > 0) {
-                const next = addMemberToTrip(activeTrip, newcomers);
-                updateTrip({ ...activeTrip, ...next }, { silent: true });
-            }
-        }
-        const parsedLat = editPlaceLat.trim() === '' ? null : Number(editPlaceLat);
-        const parsedLng = editPlaceLng.trim() === '' ? null : Number(editPlaceLng);
-        const validCoords = parsedLat !== null && parsedLng !== null
-            && Number.isFinite(parsedLat) && Number.isFinite(parsedLng)
-            && Math.abs(parsedLat) <= 90 && Math.abs(parsedLng) <= 180
-            && !(parsedLat === 0 && parsedLng === 0);
-        if ((editPlaceLat.trim() !== '' || editPlaceLng.trim() !== '') && !validCoords) {
-            toast.error('請輸入有效的經緯度（緯度 -90~90、經度 -180~180，不可皆為 0）');
-            return;
-        }
-        const updated = {
-            ...editingPlace,
-            name: editPlaceName.trim(),
-            time: trimmedTime,
-            durationMin: parsedDuration,
-            openingHours: openingHoursObj,
-            address: editPlaceAddress.trim(),
-            lat: validCoords ? parsedLat : null,
-            lng: validCoords ? parsedLng : null,
-            rating: Number(editPlaceRating) || 0,
-            linkedReservationIds: editLinkedReservationIds,
-            linkedMediaIds: editLinkedMediaIds,
-            ...(Number.isFinite(editGoogleRating) ? { googleRating: editGoogleRating } : {}),
-            ...(Number.isFinite(editGoogleRatingCount) ? { googleRatingCount: editGoogleRatingCount } : {}),
-            ...(editGooglePlaceId ? { googlePlaceId: editGooglePlaceId } : {}),
-            ...(editGoogleMapsUri ? { googleMapsUri: editGoogleMapsUri } : {}),
-            ...(editGoogleEnrichedAt ? { googleEnrichedAt: editGoogleEnrichedAt } : {}),
-            customPhotoUrl: safePhoto || null,
-            members: normalizedPlaceMembers,
-            dayIndex: targetDayIndex,
-            orderIndex: isDayChanged ? targetPlaces.length : (editingPlace.orderIndex || 0)
-        };
-
-        // R-06：若同日修改時間/停留且勾選「順延後續未鎖定景點」，先依原順序執行骨牌重算（避免被 insertPlaceByTime 跳位）
-        if (!isDayChanged && editCascadeFollowing) {
-            const beforeSnapshot = targetPlaces.map((p) => ({ ...p }));
-            const replacedFull = targetPlaces.map((p) => (p.id === updated.id ? updated : p));
-            const visibleList = filterItemsByMember(replacedFull, activeMemberFilter);
-            const editIdx = visibleList.findIndex((p) => p.id === updated.id);
-            const cascadeRes = recalculateDayTimeline(visibleList, legStatsMap, {
-                startIndex: editIdx >= 0 ? editIdx : 0,
-            });
-            const afterSnapshot = mergeFilteredDayPlaces(replacedFull, cascadeRes.places, activeMemberFilter);
-            await undoManagerRef.current.push({
-                label: '修改景點並順延時間軸',
-                execute: async () => {
-                    await placeItemRepo.saveBatch(afterSnapshot);
-                    setDayPlacesMap((prev) => ({ ...prev, [originDayIndex]: afterSnapshot }));
-                },
-                undo: async () => {
-                    await placeItemRepo.saveBatch(beforeSnapshot);
-                    setDayPlacesMap((prev) => ({ ...prev, [originDayIndex]: beforeSnapshot }));
-                },
-            }, true);
-            const warnMap = {};
-            cascadeRes.warnings.forEach((w) => { warnMap[w.placeId] = w; });
-            setCascadeWarningsMap(warnMap);
-            setEditingPlace(null);
-            toast.success(
-                cascadeRes.warnings.length > 0
-                    ? `已更新並順延後續站點（另有 ${cascadeRes.warnings.length} 處鎖定/跨日提醒，可 Ctrl+Z 復原）`
-                    : `已更新「${updated.name}」並順延後續未鎖定站點（可 Ctrl+Z 復原）`
-            );
-            return;
-        }
-
-        const shouldAutoPosition = (isDayChanged && parseTimeToMinutes(trimmedTime) !== null)
-            || (!isDayChanged && isTimeChanged && parseTimeToMinutes(trimmedTime) !== null);
-
-        if (isDayChanged) {
-            const updatedTarget = shouldAutoPosition
-                ? insertPlaceByTime(targetPlaces, updated)
-                : [...targetPlaces.filter((p) => p.id !== updated.id), updated].map((p, idx) => ({ ...p, orderIndex: idx }));
-            await placeItemRepo.saveBatch(updatedTarget);
-            setDayPlacesMap((prev) => ({
-                ...prev,
-                [originDayIndex]: (prev[originDayIndex] || []).filter((p) => p.id !== updated.id),
-                [targetDayIndex]: updatedTarget,
-            }));
-        } else if (shouldAutoPosition) {
-            const reordered = insertPlaceByTime(targetPlaces, updated);
-            await placeItemRepo.saveBatch(reordered);
-            setDayPlacesMap((prev) => ({
-                ...prev,
-                [originDayIndex]: reordered,
-            }));
-        } else {
-            await placeItemRepo.save(updated);
-            setDayPlacesMap((prev) => ({
-                ...prev,
-                [originDayIndex]: (prev[originDayIndex] || []).map((p) => (p.id === updated.id ? updated : p)),
-            }));
-        }
-
-        setEditingPlace(null);
-        if (isDayChanged) {
-            const targetDayInfo = tripDays[targetDayIndex];
-            const dayLabel = targetDayInfo ? `Day ${targetDayInfo.dayIndex} (${targetDayInfo.date})` : `Day ${targetDayIndex + 1}`;
-            toast.success(`已將「${updated.name}」移至 ${dayLabel}`);
-        } else if (shouldAutoPosition) {
-            toast.success(`已更新景點並依時間排入順序：${updated.name}`);
-        } else {
-            toast.success(`已更新景點：${updated.name}`);
-        }
-    };
-
     // ── 依停留重算、Plan B、穿搭、排序、最佳化與路線動作（U4 抽離為 useDayTimelineActions） ──
 
     // 快速換日（直接由卡片選取，若有時間則自動依時間插入，支援 Ctrl+Z 復原）
@@ -860,9 +494,12 @@ export default function DayPlanTimeline({
         const targetPlaces = dayPlacesMap[targetDayIndex] || [];
         const beforePlace = { ...place, dayIndex: originDayIndex };
         const beforeTargetSnapshot = targetPlaces.map((p, idx) => ({ ...p, orderIndex: idx }));
+        const nextDayDate = tripDays[targetDayIndex]?.date || '';
         const movedPlace = {
             ...place,
             dayIndex: targetDayIndex,
+            ...(nextDayDate ? { sourceDate: nextDayDate } : {}),
+            ...(nextDayDate && place.date !== undefined ? { date: nextDayDate } : {}),
             orderIndex: targetPlaces.length
         };
         const afterTargetSnapshot = insertPlaceByTime(beforeTargetSnapshot, movedPlace);
@@ -1396,30 +1033,6 @@ export default function DayPlanTimeline({
         };
     }, [isAddModalOpen]);
 
-    const searchBiasCenter = useMemo(() => {
-        const collectValid = (arr) => (arr || []).filter((p) => isValidCoordPair(p));
-        const targetDayValid = collectValid(dayPlacesMap[addPlaceTargetDayIndex]);
-        const allTripValid =
-            targetDayValid.length > 0
-                ? targetDayValid
-                : collectValid(Object.values(dayPlacesMap).flat());
-        if (allTripValid.length > 0) {
-            const lat =
-                allTripValid.reduce((s, p) => s + Number(p.lat), 0) / allTripValid.length;
-            const lng =
-                allTripValid.reduce((s, p) => s + Number(p.lng), 0) / allTripValid.length;
-            return { lat, lng };
-        }
-        const hotelWithCoord = (unifiedReservations || []).find((r) => isValidCoordPair(r));
-        if (hotelWithCoord) {
-            const hCoords = parseValidCoordPair(hotelWithCoord.lat, hotelWithCoord.lng);
-            if (hCoords) return hCoords;
-        }
-        const region = extractRegionName(activeTrip?.title || '');
-        const fallback = region ? getCityDefaultCoordinates(region) : null;
-        return fallback ? { lat: fallback.lat, lng: fallback.lng } : null;
-    }, [dayPlacesMap, addPlaceTargetDayIndex, unifiedReservations, activeTrip?.title]);
-
     const runPlaceSearch = useCallback(
         async (rawQuery) => {
             const q = String(rawQuery || '').trim();
@@ -1596,6 +1209,7 @@ export default function DayPlanTimeline({
 
     if (isCompanionMode && activeTrip) {
         return (
+            <Suspense fallback={null}>
             <LiveTripCompanionView
                 activeTrip={activeTrip}
                 dayDate={activeDayInfo.date}
@@ -1622,6 +1236,7 @@ export default function DayPlanTimeline({
                     }
                 }}
             />
+            </Suspense>
         );
     }
 
@@ -1884,116 +1499,127 @@ export default function DayPlanTimeline({
                 )}
             </div>
 
-            {/* 5. 新增景點 Modal */}
-            <AddPlaceModal
-                isOpen={isAddModalOpen}
-                onClose={() => setIsAddModalOpen(false)}
-                tripDays={tripDays}
-                targetDayIndex={addPlaceTargetDayIndex}
-                onTargetDayChange={setAddPlaceTargetDayIndex}
-                searchQuery={searchQuery}
-                onSearchQueryChange={setSearchQuery}
-                isSearching={isSearching}
-                searchResults={searchResults}
-                onSearchSubmit={handleSearch}
-                onAutoSearch={runPlaceSearch}
-                onSelectResult={handleAddPlace}
-                collections={modalCollections}
-                onAddManualPlace={handleAddManualPlace}
-                biasLat={searchBiasCenter?.lat}
-                biasLng={searchBiasCenter?.lng}
-            />
+            {/* 5. 新增景點 Modal（按需懶載入瘦身首屏） */}
+            {isAddModalOpen && (
+                <Suspense fallback={null}>
+                    <AddPlaceModal
+                        isOpen={isAddModalOpen}
+                        onClose={() => setIsAddModalOpen(false)}
+                        tripDays={tripDays}
+                        targetDayIndex={addPlaceTargetDayIndex}
+                        onTargetDayChange={setAddPlaceTargetDayIndex}
+                        searchQuery={searchQuery}
+                        onSearchQueryChange={setSearchQuery}
+                        isSearching={isSearching}
+                        searchResults={searchResults}
+                        onSearchSubmit={handleSearch}
+                        onAutoSearch={runPlaceSearch}
+                        onSelectResult={handleAddPlace}
+                        collections={modalCollections}
+                        onAddManualPlace={handleAddManualPlace}
+                        biasLat={searchBiasCenter?.lat}
+                        biasLng={searchBiasCenter?.lng}
+                    />
+                </Suspense>
+            )}
 
-            {/* 6. 修改景點 Modal */}
-            <EditPlaceModal
-                editingPlace={editingPlace}
-                onClose={() => {
-                    geocodeSeqRef.current += 1;
-                    setEditGeocodeCandidates([]);
-                    setEditGeocodeQueryUsed('');
-                    setEditingPlace(null);
-                }}
-                onSubmit={handleSaveEditPlace}
-                tripDays={tripDays}
-                selectedDayIndex={selectedDayIndex}
-                editPlaceDayIndex={editPlaceDayIndex}
-                setEditPlaceDayIndex={setEditPlaceDayIndex}
-                editPlaceTime={editPlaceTime}
-                setEditPlaceTime={setEditPlaceTime}
-                editPlaceDurationMin={editPlaceDurationMin}
-                setEditPlaceDurationMin={setEditPlaceDurationMin}
-                editCascadeFollowing={editCascadeFollowing}
-                setEditCascadeFollowing={setEditCascadeFollowing}
-                editPlaceName={editPlaceName}
-                setEditPlaceName={setEditPlaceName}
-                editPlaceAddress={editPlaceAddress}
-                setEditPlaceAddress={setEditPlaceAddress}
-                editPlaceLat={editPlaceLat}
-                setEditPlaceLat={setEditPlaceLat}
-                editPlaceLng={editPlaceLng}
-                setEditPlaceLng={setEditPlaceLng}
-                isGeocodingEditPlace={isGeocodingEditPlace}
-                onRegeocodePlace={handleRegeocodeEditPlace}
-                isGoogleGeocodingEditPlace={isGoogleGeocodingEditPlace}
-                onGoogleGeocodePlace={handleGoogleGeocodeEditPlace}
-                geocodeCandidates={editGeocodeCandidates}
-                geocodeQueryUsed={editGeocodeQueryUsed}
-                geocodeTarget={editGeocodeTarget}
-                onApplyGeocodeCandidate={handleApplyGeocodeCandidate}
-                searchBiasCenter={searchBiasCenter}
-                showOhSection={showOhSection}
-                setShowOhSection={setShowOhSection}
-                editOhIs24h={editOhIs24h}
-                setEditOhIs24h={setEditOhIs24h}
-                editOhOpen={editOhOpen}
-                setEditOhOpen={setEditOhOpen}
-                editOhClose={editOhClose}
-                setEditOhClose={setEditOhClose}
-                editOhClosedDays={editOhClosedDays}
-                setEditOhClosedDays={setEditOhClosedDays}
-                editOhRawOsm={editOhRawOsm}
-                isFetchingOsmOh={isFetchingOsmOh}
-                onLookupOsmHours={handleLookupOsmHours}
-                googleProxyEnabled={googleProxyEnabled}
-                isFetchingGoogleEnrich={isFetchingGoogleEnrich}
-                onLookupGoogleEnrich={handleLookupGoogleEnrich}
-                editGoogleRating={editGoogleRating}
-                editGoogleRatingCount={editGoogleRatingCount}
-                editGoogleEnrichedAt={editGoogleEnrichedAt}
-                editPlaceRating={editPlaceRating}
-                setEditPlaceRating={setEditPlaceRating}
-                editPlacePhotoUrl={editPlacePhotoUrl}
-                setEditPlacePhotoUrl={setEditPlacePhotoUrl}
-                onUploadCustomPhoto={handleUploadCustomPhoto}
-                availableMembers={availableMembers}
-                editPlaceMembers={editPlaceMembers}
-                setEditPlaceMembers={setEditPlaceMembers}
-                availableReservations={unifiedReservations || reservations}
-                availableMediaFiles={tripMediaFiles}
-                editLinkedReservationIds={editLinkedReservationIds}
-                setEditLinkedReservationIds={setEditLinkedReservationIds}
-                editLinkedMediaIds={editLinkedMediaIds}
-                setEditLinkedMediaIds={setEditLinkedMediaIds}
-            />
+            {/* 6. 修改景點 Modal（按需懶載入瘦身首屏） */}
+            {editingPlace && (
+                <Suspense fallback={null}>
+                    <EditPlaceModal
+                        editingPlace={editingPlace}
+                        onClose={handleCloseEditPlace}
+                        onSubmit={handleSaveEditPlace}
+                        tripDays={tripDays}
+                        selectedDayIndex={selectedDayIndex}
+                        editPlaceDayIndex={editPlaceDayIndex}
+                        setEditPlaceDayIndex={setEditPlaceDayIndex}
+                        editPlaceTime={editPlaceTime}
+                        setEditPlaceTime={setEditPlaceTime}
+                        editPlaceDurationMin={editPlaceDurationMin}
+                        setEditPlaceDurationMin={setEditPlaceDurationMin}
+                        editCascadeFollowing={editCascadeFollowing}
+                        setEditCascadeFollowing={setEditCascadeFollowing}
+                        editPlaceName={editPlaceName}
+                        setEditPlaceName={setEditPlaceName}
+                        editPlaceAddress={editPlaceAddress}
+                        setEditPlaceAddress={setEditPlaceAddress}
+                        editPlaceLat={editPlaceLat}
+                        setEditPlaceLat={setEditPlaceLat}
+                        editPlaceLng={editPlaceLng}
+                        setEditPlaceLng={setEditPlaceLng}
+                        isGeocodingEditPlace={isGeocodingEditPlace}
+                        onRegeocodePlace={handleRegeocodeEditPlace}
+                        isGoogleGeocodingEditPlace={isGoogleGeocodingEditPlace}
+                        onGoogleGeocodePlace={handleGoogleGeocodeEditPlace}
+                        geocodeCandidates={editGeocodeCandidates}
+                        geocodeQueryUsed={editGeocodeQueryUsed}
+                        geocodeTarget={editGeocodeTarget}
+                        onApplyGeocodeCandidate={handleApplyGeocodeCandidate}
+                        searchBiasCenter={searchBiasCenter}
+                        showOhSection={showOhSection}
+                        setShowOhSection={setShowOhSection}
+                        editOhIs24h={editOhIs24h}
+                        setEditOhIs24h={setEditOhIs24h}
+                        editOhOpen={editOhOpen}
+                        setEditOhOpen={setEditOhOpen}
+                        editOhClose={editOhClose}
+                        setEditOhClose={setEditOhClose}
+                        editOhClosedDays={editOhClosedDays}
+                        setEditOhClosedDays={setEditOhClosedDays}
+                        editOhRawOsm={editOhRawOsm}
+                        isFetchingOsmOh={isFetchingOsmOh}
+                        onLookupOsmHours={handleLookupOsmHours}
+                        googleProxyEnabled={googleProxyEnabled}
+                        isFetchingGoogleEnrich={isFetchingGoogleEnrich}
+                        onLookupGoogleEnrich={handleLookupGoogleEnrich}
+                        editGoogleRating={editGoogleRating}
+                        editGoogleRatingCount={editGoogleRatingCount}
+                        editGoogleEnrichedAt={editGoogleEnrichedAt}
+                        editPlaceRating={editPlaceRating}
+                        setEditPlaceRating={setEditPlaceRating}
+                        editPlacePhotoUrl={editPlacePhotoUrl}
+                        setEditPlacePhotoUrl={setEditPlacePhotoUrl}
+                        onUploadCustomPhoto={handleUploadCustomPhoto}
+                        availableMembers={availableMembers}
+                        editPlaceMembers={editPlaceMembers}
+                        setEditPlaceMembers={setEditPlaceMembers}
+                        availableReservations={unifiedReservations || reservations}
+                        availableMediaFiles={tripMediaFiles}
+                        editLinkedReservationIds={editLinkedReservationIds}
+                        setEditLinkedReservationIds={setEditLinkedReservationIds}
+                        editLinkedMediaIds={editLinkedMediaIds}
+                        setEditLinkedMediaIds={setEditLinkedMediaIds}
+                    />
+                </Suspense>
+            )}
 
             {/* ⭐2 原地全螢幕高亮驗票抽屜 */}
-            <PlaceTicketDrawer
-                isOpen={Boolean(ticketDrawerPlace)}
-                onClose={() => setTicketDrawerPlace(null)}
-                place={ticketDrawerPlace}
-                reservations={unifiedReservations || reservations}
-                mediaFiles={tripMediaFiles}
-            />
-            {/* 7. 給計程車司機看大字地址卡 */}
-            <TaxiCardModal
-                isOpen={Boolean(taxiCardTarget)}
-                onClose={() => setTaxiCardTarget(null)}
-                title={taxiCardTarget?.title}
-                address={taxiCardTarget?.address}
-                confirmationNo={taxiCardTarget?.confirmationNo}
-                subtitle={taxiCardTarget?.subtitle}
-                trip={activeTrip}
-            />
+            {ticketDrawerPlace && (
+                <Suspense fallback={null}>
+                    <PlaceTicketDrawer
+                        isOpen={Boolean(ticketDrawerPlace)}
+                        onClose={() => setTicketDrawerPlace(null)}
+                        place={ticketDrawerPlace}
+                        reservations={unifiedReservations || reservations}
+                        mediaFiles={tripMediaFiles}
+                    />
+                </Suspense>
+            )}
+            {/* 7. 給計程車司機看大字地址卡（含 1,271 行指指通語料，按需懶載入） */}
+            {taxiCardTarget && (
+                <Suspense fallback={null}>
+                    <TaxiCardModal
+                        isOpen={Boolean(taxiCardTarget)}
+                        onClose={() => setTaxiCardTarget(null)}
+                        title={taxiCardTarget?.title}
+                        address={taxiCardTarget?.address}
+                        confirmationNo={taxiCardTarget?.confirmationNo}
+                        subtitle={taxiCardTarget?.subtitle}
+                        trip={activeTrip}
+                    />
+                </Suspense>
+            )}
         </div>
     );
 }

@@ -18,19 +18,11 @@ import {
     Ticket,
     MapPin,
 } from 'lucide-react';
+import { haversineMeters } from '@shared';
 import { normalizeMembers } from '../../../utils/memberFilter';
 import { parseRouteEndpoints } from '../../../services/map/transitousService';
 import { useAccessibleDialog } from '../../common/AccessibleModal';
 import { useI18n } from '../../../i18n';
-
-function quickKmBetween(lat1, lng1, lat2, lng2) {
-    const toRad = (d) => (d * Math.PI) / 180;
-    const R = 6371;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-}
 
 export default function EditPlaceModal({
     editingPlace,
@@ -324,7 +316,7 @@ export default function EditPlaceModal({
                                         <div className="space-y-1 max-h-44 overflow-y-auto">
                                             {geocodeCandidates.map((cand, cIdx) => {
                                                 const distKm = searchBiasCenter && Number.isFinite(Number(cand.lat)) && Number.isFinite(Number(cand.lng))
-                                                    ? quickKmBetween(searchBiasCenter.lat, searchBiasCenter.lng, Number(cand.lat), Number(cand.lng))
+                                                    ? haversineMeters(searchBiasCenter.lat, searchBiasCenter.lng, Number(cand.lat), Number(cand.lng)) / 1000
                                                     : null;
                                                 return (
                                                     <button

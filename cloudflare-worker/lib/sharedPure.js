@@ -176,3 +176,15 @@ export function cleanAiChatReply(rawText, parsed = null) {
   }
   return result;
 }
+
+export {
+  FALLBACK_RATES_TO_TWD,
+  DECIMAL_CURRENCIES,
+  SAFE_GOOGLE_MAPS_URI_RE,
+  isCancelledItem,
+  roundForCurrency,
+  splitEqualScaled,
+  buildBalancedShares,
+  parseOptionalDayIndex,
+  haversineMeters,
+} from "./sharedFinance.js";

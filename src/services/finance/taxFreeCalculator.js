@@ -1,7 +1,8 @@
 /**
  * taxFreeCalculator.js
- * ⭐6.1 日本免稅門檻湊單計算機（嚴格僅統計 currency === 'JPY'，防跨幣別混算）
+ * ⭐6.1 日本免稅門檻湊單計算機（嚴格僅統計 currency === 'JPY'，防跨幣別混算，排除已取消項目）
  */
+import { isCancelledItem } from '@shared';
 
 export const TAX_FREE_THRESHOLD_TAX_INCLUDED = 5500;
 export const TAX_FREE_THRESHOLD_TAX_EXCLUDED = 5000;
@@ -12,7 +13,7 @@ export const TAX_FREE_THRESHOLD_TAX_EXCLUDED = 5000;
 export function calculateJapanTaxFreeProgress(expenses = [], { taxIncluded = true } = {}) {
     const threshold = taxIncluded ? TAX_FREE_THRESHOLD_TAX_INCLUDED : TAX_FREE_THRESHOLD_TAX_EXCLUDED;
     const jpyShopping = (expenses || []).filter((e) => {
-        if (!e) return false;
+        if (!e || isCancelledItem(e)) return false;
         const curr = String(e.currency || '').trim().toUpperCase();
         if (curr !== 'JPY') return false;
         return Boolean(e.isTaxFree) || String(e.category || '').toLowerCase() === 'shopping';

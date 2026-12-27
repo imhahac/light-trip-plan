@@ -204,6 +204,13 @@ export default defineConfig({
                     ) {
                         return 'vendor'
                     }
+                    if (
+                        id.includes('node_modules/lucide-react') ||
+                        id.includes('node_modules/sonner') ||
+                        id.includes('node_modules/idb')
+                    ) {
+                        return 'ui-vendor'
+                    }
                     return undefined
                 }
             }

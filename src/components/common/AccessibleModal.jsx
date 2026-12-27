@@ -29,6 +29,8 @@ let previousBodyOverflow = '';
 export function useAccessibleDialog({ isOpen, onClose, trapFocus = true, lockBodyScroll = true }) {
     const dialogRef = useRef(null);
     const prevFocusRef = useRef(null);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
 
     useEffect(() => {
         if (!isOpen) return undefined;
@@ -45,7 +47,7 @@ export function useAccessibleDialog({ isOpen, onClose, trapFocus = true, lockBod
         const handleKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
-                onClose?.();
+                onCloseRef.current?.();
                 return;
             }
             if (trapFocus && e.key === 'Tab' && dialogRef.current) {
@@ -79,7 +81,7 @@ export function useAccessibleDialog({ isOpen, onClose, trapFocus = true, lockBod
                 try { prev.focus(); } catch { /* ignore */ }
             }
         };
-    }, [isOpen, onClose, trapFocus, lockBodyScroll]);
+    }, [isOpen, trapFocus, lockBodyScroll]);
 
     return {
         dialogRef,

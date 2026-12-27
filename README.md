@@ -4,7 +4,7 @@
 [![Node.js Version](https://img.shields.io/badge/Node.js-22%2B-brightgreen)](https://nodejs.org/)
 [![React 18](https://img.shields.io/badge/React-18.2-blue)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-7.3-purple)](https://vitejs.dev/)
-[![Tests](https://img.shields.io/badge/Tests-100%20Suites%20%C2%B7%20407%20Tests-emerald)](https://vitest.dev/)
+[![Tests](https://img.shields.io/badge/Tests-105%20Suites%20%C2%B7%20452%20Tests-emerald)](https://vitest.dev/)
 [![PWA Ready](https://img.shields.io/badge/PWA-Ready-orange)](https://web.dev/progressive-web-apps/)
 [![IndexedDB](https://img.shields.io/badge/Storage-IndexedDB%20v5%20(23%20Stores)-indigo)](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 [![Version](https://img.shields.io/badge/Version-v0.5.1%20(Beta)-blue)](./docs/release-notes.md)
@@ -33,7 +33,7 @@
 ```
 
 ### 1. 🗺️ 智能行程規劃與戶外向量地圖 (Planning & Map Workspace)
-* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞，並內建**座標覆蓋狀態條與缺座標站點清單、Zoom 感知螢幕像素重疊堆疊 `groupPlacesByScreenProximity` 與跨區快跳膠囊 `clusterGeographicZones`、選中置頂自動 `flyTo` 放大與聚合泡泡點擊自動展開**）、**智慧 Google Maps 搜尋 (`buildPlaceSearchQuery`)**、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
+* **零前端 Google Key 全免費用地圖棧 ＋ Pay-as-you-go 按需 Google 強化**：每日地圖（`MapLibreView`）與航線地圖（`TripMap`）全面採用免 Key **MapLibre GL**（內嵌 Esri / OSM 圖資樣式，零外部樣式阻塞，並內建**座標覆蓋狀態條與缺座標站點清單、Zoom 感知螢幕像素重疊堆疊 `groupPlacesByScreenProximity` 與跨區快跳膠囊 `clusterGeographicZones`、選中置頂自動 `flyTo` 放大與聚合泡泡點擊自動展開**）、**智慧起訖點導航 (`getPlaceDirectionsUrl` / `getPlaceNavigationContext`，支援 `→`/`->`/`>` 等路線卡自動拆解與「從上一站出發」)**、**多階段自動定位 (`buildGeocodeQueryQueue`，繁中→日文新字體、單字 `站→駅` 轉換與候選清單重設保護)**、**Photon + Nominatim** 融合搜尋、**OSRM** 路線與 **Transitous** 大眾運輸，前端（GitHub Pages 與 `trip.imcloud.dev`）完全無須 `VITE_GOOGLE_MAPS_API_KEY`；並提供 Cloudflare Worker 加密代理（`GOOGLE_MAPS_SERVER_KEY`）於使用者明確點擊時按需觸發 **Google Places Pro 精準搜尋**、**Enterprise 單點營業時間／獨立 `googleRating` 富化**（不覆寫自評 `place.rating`）與 **Google Routes 日本大眾運輸轉乘估算（含色票／站名／車資）**，搭配 Edge Cache ＋ D1 月／日 Fail-Closed 雙層配額護欄。
 * **行程／頻道擁有者命名空間（`<ownerSlug>-<tripSlug>`）**：已登入帳號新建或首次綁定雲端頻道自動帶入 Email `@` 前綴（例：`imhahac-osaka-2027`），既有歷史頻道（如 `tokyo-2026`）100% 原名保留；`TripSwitcher` 與 `TrekHeader` 即時顯示「我的」／「共享 · {{owner}} · 編輯／檢視」徽章；Master Token 攜帶有效 `ltp_session` Cookie 建立新頻道自動寫入 `trips.owner_id` 與 `trip_members(owner)`。
 * **原生拖曳排序、時間順序防呆與貼心管家**：支援同日/跨日拖曳排序 + IndexedDB 持久化 Undo / Redo；全站日期統一顯示**三語系星期與週末色標**（六藍／日紅）及出發倒數；當日自動提示**今晚住宿與換宿日提醒**、**景點時間緊湊／倒掛預警**（點擊警示膠囊或工具列「依時間排序」一鍵排順；跨日移動、編輯時間、JSON 合併匯入與 AI 加入皆自動依 `HH:mm` 插入正確順位），並內建一鍵複製地址／確認號與 **「🚕 給計程車司機看」全螢幕大字地址卡**。
 * **Per-Leg OSRM 逐段實際路徑 & 跨鎖定時段 2-opt TSP 最佳化**：逐段支援 **開車 / 大眾運輸 / 步行 / 單車** 4 選 1 直選氣泡與實際道路距離/耗時計算（逾時自動降級 Haversine），並可一鍵以 **2-opt TSP（保留已鎖定時間景點不動）** 最佳化當日動線。
@@ -78,8 +78,8 @@
 
 ```mermaid
 flowchart TD
-    UI["Light Trip Plan SPA / PWA (lazyWithRetry · 2.1 MB SW Precache · 嚴格 CSP ＋ 語系按需載入)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Outbox 並發鎖 / BroadcastChannel 多分頁同步"]
-    UI --> V4Modules["i18n JSON (zh-TW/en/ja) / 行程健檢 / 雨天 Plan B / 旅遊指指通 4語×68句＋發音 / WCAG 2.1 AA / GDPR 匯出"]
+    UI["Light Trip Plan SPA / PWA (lazyWithRetry · ui-vendor · 2.34 MB SW Precache / 70 entries · 嚴格 CSP ＋ 語系按需載入)"] --> Context["React Context / Undo-Redo / 800ms Auto-Push / Outbox 並發鎖 / BroadcastChannel 多分頁同步"]
+    UI --> V4Modules["i18n JSON (zh-TW/en/ja) / @shared (sharedPure + sharedFinance) / 行程健檢 / 雨天 Plan B / 旅遊指指通 / WCAG 2.1 AA / GDPR 匯出"]
     Context --> DB[("IndexedDB v5 - 23 Stores 本地優先 + Dirty Guard + tripId 對齊")]
     Context --> OfflineAirport[("7,917+ 全球機場離線庫 - Lazy IANA")]
 
@@ -131,17 +131,19 @@ npm run dev
 npm run build
 ```
 
+* **模組化架構與 Bundle 瘦身（v0.5.1）**：前後端共用純函式集中於 `cloudflare-worker/lib/sharedFinance.js`＋`sharedPure.js`（前端透過 `@shared` 引用）；後端 MCP 拆分為 `mcpHandler.js`、`mcpSchemas.js` 與 `mcpAnalytics.js`；前端匯入器抽離 `entityNormalizers.js`，巨型元件拆出 `useEditPlaceModalState.js`、`TaxFreeTrackerCard.jsx`、`ExpenseListItem.jsx`、`SettleUpModal.jsx`、`SystemStatusModal.jsx`、`EditTripModal.jsx`；搭配 `ui-vendor` 分包與延遲載入 5 個重型彈窗，主入口 `index-*.js` 壓至 **`457.70 kB`**、`SplitPlannerView-*.js` 壓至 **`226.05 kB`**（PWA Precache **`70 entries` / `2,391.99 KiB`**）。
+
 ### 2. 品質門禁與自動化測試 (CI Gate)
-本專案透過 `.github/workflows/pr-ci.yml`（PR 阻斷式門禁，含 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` 手機 E2E，全面升級 `actions/checkout@v7` / `setup-node@v6` / Node 24）與 `.github/workflows/deploy.yml`（`cancel-in-progress: false` 防部署中斷，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）執行嚴格發布門禁，並透過 `.github/workflows/d1-weekly-backup.yml` 每週自動將 D1 匯出驗證歸檔至 R2：
+本專案透過 `.github/workflows/pr-ci.yml`（PR 阻斷式門禁，含 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` 手機 E2E，全面升級 `actions/checkout@v7` / `setup-node@v6` / Node 24 與 `sudo env "PATH=$PATH"`）與 `.github/workflows/deploy.yml`（`cancel-in-progress: false`，執行 `npm run test:coverage`、`deploy-cf-pages` `cache: 'npm'`，通過後部署 Pages 與 Worker 並執行 `/api/v1/health` 冒煙檢查）執行嚴格發布門禁，並透過 `.github/workflows/d1-weekly-backup.yml` 每週自動將 D1 匯出驗證歸檔至 R2：
 ```bash
-# 靜態代碼檢查 (含前端 ESLint ＋ Worker ESM 模組 lint:worker，強制 0 錯誤、0 警告)
+# 靜態代碼檢查 (含前端 ESLint ＋ 強化版 Worker ESM lint:worker，強制 0 錯誤、0 警告)
 npm run lint
 
 # D1 Migration 命名與排序治理檢查
 npm run check:migrations
 
-# 單元與整合測試 (100 個測試套件 · 407 項測試，含 D1 node:sqlite、GA 資安、API/MCP 2025-06-18 商業合約、Google 雙向同步與地圖標記測試)
-npm test -- --run
+# 單元與整合測試 + 覆蓋率 (105 個測試套件 · 452 項測試 · Lines 76.11% / Branches 60.24%)
+npm run test:coverage
 
 # 正式依賴弱點掃描 (0 vulnerabilities)
 npm audit --omit=dev --audit-level=moderate

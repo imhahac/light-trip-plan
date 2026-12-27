@@ -69,7 +69,7 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          sudo ./node_modules/.bin/playwright install-deps chromium
+          sudo env "PATH=$PATH" ./node_modules/.bin/playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             ./node_modules/.bin/playwright install chromium
           fi

@@ -3,11 +3,7 @@ import {
     Calendar, 
     MapPin, 
     Plus, 
-    FileText, 
     Ticket, 
-    Utensils, 
-    Hotel, 
-    Plane, 
     Maximize2, 
     Minimize2,
     Map as MapIcon,
@@ -25,8 +21,6 @@ import {
     Users,
     ShieldCheck,
     MoreHorizontal,
-    ChevronDown,
-    ChevronUp,
     Navigation,
 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -35,6 +29,7 @@ import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
+import EditTripModal from './planner/EditTripModal';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
 import DayPlanTimeline from './DayPlanTimeline';
@@ -90,18 +85,30 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
     useEffect(() => {
         let cancelled = false;
-        if (!activeTrip?.id) {
-            setTripExpenses([]);
-            return undefined;
+        const reloadExpenses = () => {
+            if (!activeTrip?.id) {
+                setTripExpenses([]);
+                return;
+            }
+            if (isSharedView && Array.isArray(sharedTripData?.expenses)) {
+                setTripExpenses(sharedTripData.expenses);
+                return;
+            }
+            expenseRepo.getByTrip(activeTrip.id)
+                .then((rows) => { if (!cancelled) setTripExpenses(Array.isArray(rows) ? rows : []); })
+                .catch(() => { if (!cancelled) setTripExpenses([]); });
+        };
+        reloadExpenses();
+        const onExpenseUpdated = () => reloadExpenses();
+        if (typeof window !== 'undefined') {
+            window.addEventListener('treklite:expense-updated', onExpenseUpdated);
         }
-        if (isSharedView && Array.isArray(sharedTripData?.expenses)) {
-            setTripExpenses(sharedTripData.expenses);
-            return undefined;
-        }
-        expenseRepo.getByTrip(activeTrip.id)
-            .then((rows) => { if (!cancelled) setTripExpenses(Array.isArray(rows) ? rows : []); })
-            .catch(() => { if (!cancelled) setTripExpenses([]); });
-        return () => { cancelled = true; };
+        return () => {
+            cancelled = true;
+            if (typeof window !== 'undefined') {
+                window.removeEventListener('treklite:expense-updated', onExpenseUpdated);
+            }
+        };
     }, [activeTrip?.id, dataVersion, isSharedView, sharedTripData?.expenses]);
 
     useEffect(() => {
@@ -127,7 +134,6 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const setMobileActiveView = setMobilePlannerPane;
     const [isDesktopLg, setIsDesktopLg] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
     const [hasMountedMap, setHasMountedMap] = useState(() => (typeof window !== 'undefined' ? window.innerWidth >= 1024 : true));
-    const [isHeroExpanded, setIsHeroExpanded] = useState(false);
     const [isMobileActionsOpen, setIsMobileActionsOpen] = useState(false);
     const { dialogProps: mobileActionsDialogProps } = useAccessibleDialog({
         isOpen: isMobileActionsOpen,
@@ -230,6 +236,10 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const handleSaveTrip = async (e) => {
         e.preventDefault();
         if (!activeTrip || !editTripForm.title.trim()) return;
+        if (editTripForm.startDate && editTripForm.endDate && editTripForm.endDate < editTripForm.startDate) {
+            toast.error('結束日期不可早於開始日期');
+            return;
+        }
         await updateTrip({
             ...activeTrip,
             title: editTripForm.title.trim(),
@@ -264,6 +274,32 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const unifiedReservations = useMemo(() => {
         return getUnifiedReservations(activeTrip, reservations, tickets, rawHotels, activities);
     }, [activeTrip, reservations, tickets, rawHotels, activities]);
+
+    // 預算水位進度條（memoized，避免任何暫態 UI 操作重跑完整財務聚合）
+    const heroBudgetSummary = useMemo(() => {
+        const budget = Number(activeTrip?.budget) || 0;
+        if (budget <= 0 || !activeTrip) return null;
+        const scoped = filterScopedTripItems({
+            activeTrip,
+            tickets,
+            hotels: rawHotels,
+            activities,
+            scope: 'trip',
+        });
+        const unifiedCosts = appendSystemLinkedExpenses({
+            baseList: tripExpenses,
+            ...scoped,
+            reservations,
+            activeTripId: activeTrip.id,
+            scope: 'trip',
+            tripBaseCurrency: activeTrip.baseCurrency || 'TWD',
+        });
+        const spent = Math.round(unifiedCosts.reduce((sum, e) => sum + (Number(e.baseAmount) || 0), 0));
+        const pct = Math.min(100, Math.round((spent / budget) * 100));
+        const remaining = budget - spent;
+        const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+        return { budget, spent, pct, remaining, barColor };
+    }, [activeTrip, tickets, rawHotels, activities, reservations, tripExpenses]);
 
     // 當切換到全景時間軸或全行程總覽模式時，抓取該旅程所有景點呈現於右側地圖
     const loadAllTripPlaces = useCallback(async () => {
@@ -1104,28 +1140,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     {t('splitPlanner.bookingCount', { count: unifiedReservations.length })}
                                 </span>
                             </div>
-                            {/* 預算水位進度條（與財務中心共用唯一真實計算引擎，杜絕 $0 或重複計算） */}
-                            {Number(activeTrip.budget) > 0 && (() => {
-                                const budget = Number(activeTrip.budget);
-                                const scoped = filterScopedTripItems({
-                                    activeTrip,
-                                    tickets,
-                                    hotels: rawHotels,
-                                    activities,
-                                    scope: 'trip',
-                                });
-                                const unifiedCosts = appendSystemLinkedExpenses({
-                                    baseList: tripExpenses,
-                                    ...scoped,
-                                    reservations,
-                                    activeTripId: activeTrip.id,
-                                    scope: 'trip',
-                                    tripBaseCurrency: activeTrip.baseCurrency || 'TWD',
-                                });
-                                const spent = Math.round(unifiedCosts.reduce((sum, e) => sum + (Number(e.baseAmount) || 0), 0));
-                                const pct = Math.min(100, Math.round((spent / budget) * 100));
-                                const remaining = budget - spent;
-                                const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
+                            {/* 預算水位進度條（memoized，與財務中心共用唯一真實計算引擎） */}
+                            {heroBudgetSummary && (() => {
+                                const { budget, spent, pct, remaining, barColor } = heroBudgetSummary;
                                 return (
                                     <div className="mt-3 pt-2.5 border-t border-white/10">
                                         <div className="flex items-center justify-between text-[11px] font-semibold text-indigo-100/90 mb-1 tabular-nums">
@@ -1521,154 +1538,19 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             )}
 
             {/* 編輯旅程 Modal */}
-            {isEditTripModalOpen && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4" onClick={() => setIsEditTripModalOpen(false)}>
-                    <div
-                        {...editTripDialogProps}
-                        aria-label="編輯旅程資訊"
-                        onClick={(e) => e.stopPropagation()}
-                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-md w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150"
-                    >
-                        <div className="flex items-center justify-between mb-4 border-b border-gray-100 dark:border-slate-800 pb-3">
-                            <h3 className="font-bold text-base flex items-center gap-2">
-                                <Edit2 className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
-                                <span>編輯旅程資訊</span>
-                            </h3>
-                            <button 
-                                type="button"
-                                aria-label={t('common.close', '關閉')}
-                                onClick={() => setIsEditTripModalOpen(false)} 
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-                            >
-                                <X className="w-4 h-4" />
-                            </button>
-                        </div>
-
-                        <form onSubmit={handleSaveTrip} className="space-y-3.5">
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">旅程名稱</label>
-                                <input
-                                    type="text"
-                                    value={editTripForm.title}
-                                    onChange={(e) => setEditTripForm(p => ({ ...p, title: e.target.value }))}
-                                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                                    required
-                                />
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">開始日期</label>
-                                    <input
-                                        type="date"
-                                        value={editTripForm.startDate}
-                                        onChange={(e) => setEditTripForm(p => ({ ...p, startDate: e.target.value }))}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                                        required
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">結束日期</label>
-                                    <input
-                                        type="date"
-                                        value={editTripForm.endDate}
-                                        onChange={(e) => setEditTripForm(p => ({ ...p, endDate: e.target.value }))}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                                        required
-                                    />
-                                </div>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3">
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">基準幣別</label>
-                                    <select
-                                        value={editTripForm.baseCurrency}
-                                        onChange={(e) => setEditTripForm(p => ({ ...p, baseCurrency: e.target.value }))}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 bg-white"
-                                    >
-                                        <option value="TWD">TWD 新台幣</option>
-                                        <option value="JPY">JPY 日圓</option>
-                                        <option value="USD">USD 美元</option>
-                                        <option value="EUR">EUR 歐元</option>
-                                        <option value="KRW">KRW 韓圓</option>
-                                        <option value="THB">THB 泰銖</option>
-                                    </select>
-                                </div>
-                                <div>
-                                    <label className="block text-xs font-bold text-slate-700 mb-1">旅程狀態</label>
-                                    <select
-                                        value={editTripForm.status}
-                                        onChange={(e) => setEditTripForm(p => ({ ...p, status: e.target.value }))}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500 bg-white"
-                                    >
-                                        <option value="planning">規劃中 (依行程日期自動運作)</option>
-                                        <option value="ongoing">進行中 (手動指定)</option>
-                                        <option value="completed">已結束 (Completed)</option>
-                                        <option value="archived">已封存 (Archived)</option>
-                                    </select>
-                                </div>
-                            </div>
-
-                            <div>
-                                <label className="block text-xs font-bold text-slate-700 mb-1">預算金額</label>
-                                <input
-                                    type="number"
-                                    min="0"
-                                    value={editTripForm.budget}
-                                    onChange={(e) => setEditTripForm(p => ({ ...p, budget: e.target.value }))}
-                                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
-                                />
-                            </div>
-
-                            <div>
-                                <div className="flex items-center justify-between mb-1.5">
-                                    <label className="block text-xs font-bold text-slate-700">
-                                        👥 {t('tripMembers.title')}
-                                    </label>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            setIsEditTripModalOpen(false);
-                                            setIsMembersModalOpen(true);
-                                        }}
-                                        className="text-xs font-bold text-indigo-600 hover:text-indigo-800 transition"
-                                    >
-                                        {t('tripMembers.manageBtn')} →
-                                    </button>
-                                </div>
-                                <div className="flex flex-wrap gap-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200 min-h-[40px]">
-                                    {availableMembers.length > 0 ? (
-                                        availableMembers.map((m) => (
-                                            <span key={m} className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 border border-indigo-200 text-xs font-semibold">
-                                                {m}
-                                            </span>
-                                        ))
-                                    ) : (
-                                        <span className="text-xs text-slate-400">{t('tripMembers.emptyRoster')}</span>
-                                    )}
-                                </div>
-                            </div>
-
-                            <div className="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
-                                <button
-                                    type="button"
-                                    onClick={() => setIsEditTripModalOpen(false)}
-                                    className="px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100 rounded-xl transition"
-                                >
-                                    取消
-                                </button>
-                                <button
-                                    type="submit"
-                                    className="px-5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold rounded-xl shadow-sm transition"
-                                >
-                                    儲存修改
-                                </button>
-                            </div>
-                        </form>
-                    </div>
-                </div>
-            )}
+            <EditTripModal
+                isOpen={isEditTripModalOpen}
+                dialogProps={editTripDialogProps}
+                onClose={() => setIsEditTripModalOpen(false)}
+                onSubmit={handleSaveTrip}
+                editTripForm={editTripForm}
+                setEditTripForm={setEditTripForm}
+                availableMembers={availableMembers}
+                onManageMembers={() => {
+                    setIsEditTripModalOpen(false);
+                    setIsMembersModalOpen(true);
+                }}
+            />
             {isMembersModalOpen && activeTrip && (
                 <Suspense fallback={null}>
                     <TripMembersModal

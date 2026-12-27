@@ -110,7 +110,7 @@ flowchart TD
 2. 在 GitHub 儲存庫設定：
    * **Secret**: `CLOUDFLARE_API_TOKEN` = 您的 Cloudflare API Token。
    * **Variable**: `SHARED_TRIPS_KV_ID` = 剛才複製的 KV Namespace ID。
-3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`，全面採用 `actions/checkout@v7`、`setup-node@v6`、`cloudflare/wrangler-action@v4` 與 Node 24）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ `lint:worker` 0 錯誤、`npm run check:migrations`、`100 Suites / 407 Tests` 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0008`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；PR 另由 `.github/workflows/pr-ci.yml` 執行阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
+3. 每次推送到 `main` 分支時，CI/CD（`cancel-in-progress: false`，全面採用 `actions/checkout@v7`、`setup-node@v6`、`cloudflare/wrangler-action@v4` 與 Node 24；`deploy-cf-pages` 已補齊 `cache: 'npm'`）會通過 `build` 門禁（`npm audit` 0 漏洞、`eslint` ＋ 強化版 `lint:worker` 0 錯誤、`npm run check:migrations`、`npm run test:coverage` **`105 Suites / 452 Tests` · Lines `76.11%`** 全綠）後自動注入 KV ID 與 `GOOGLE_CLIENT_ID`、執行 D1 Migrations (`0001` ～ `0008`) 與 `wrangler deploy --dry-run` 驗證、完成發布並執行 `/api/v1/health` 冒煙檢查；PR 另由 `.github/workflows/pr-ci.yml` 執行阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E（全部 workflow 之 Playwright 依賴安裝均使用 `sudo env "PATH=$PATH"` 保留 Node 22，`e2e-smoke.yml` 失敗時自動上傳 report artifact）；前端（GitHub Pages 與 Cloudflare Pages）皆清空 `VITE_GOOGLE_MAPS_API_KEY: ""`（免 Key 地圖），Google Places / Routes 統一由 Worker Secret `GOOGLE_MAPS_SERVER_KEY` 控管。
 4. **設定 Cloudflare Worker 端 Secrets / Variables（⚠️ CI 不會自動同步）**：
    * 前往 Cloudflare Dashboard ➔ 您的 Worker (`flight-api-proxy`) ➔ **Settings** ➔ **Variables and Secrets**，依需求設定：
      * `API_SECRET_TOKEN` (Secret)：啟用 `/api/v1/*` 外部寫入與雲端同步 API 必備（支援逗號分隔多把金鑰零停機輪替）。
@@ -185,9 +185,9 @@ flowchart TD
 當代碼推送到 `main` 分支時，`.github/workflows/deploy.yml` 將自動執行嚴格防線：
 
 1. **依賴鎖定與安全稽核**：`npm ci` 依賴鎖定與 `npm audit --omit=dev --audit-level=high` SCA 安全檢查（0 漏洞）。
-2. **語法與 Migration 治理門禁**：`npm run lint`（涵蓋前端 ESLint ＋ Worker ESM 模組 `lint:worker`，強制 **0 錯誤、0 警告**）與 `npm run check:migrations`。
-3. **單元測試與 PR 阻斷式 E2E 門禁**：`npm test`（強制 **100 個測試套件 / 407 項測試** 100% 通過，涵蓋 IndexedDB v5、SSOT `trips / trip_items`、API & MCP 2025-06-18 商業合約、GA 零信任認證與 Refresh Token 輪替、CSRF、FinOps 配額、SRE/GDPR 與 Worker 全棧資安整合測試）；PR 流程（`.github/workflows/pr-ci.yml`）另執行阻斷式 Playwright 桌面＋iPhone＋Pixel E2E（**27/27 PASS**）。
-4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、PWA Service Worker 瘦身至 **2.1 MB precache** 與 `version.json`）。
+2. **語法與 Migration 治理門禁**：`npm run lint`（涵蓋前端 ESLint ＋ 強化版 `lint:worker`，納入 `no-const-assign`、`no-dupe-keys`、`no-duplicate-case`、`no-unreachable`、`valid-typeof`、`no-eval`、`no-implied-eval`、`no-new-func`，強制 **0 錯誤、0 警告**）與 `npm run check:migrations`。
+3. **單元測試覆蓋率與 PR 阻斷式 E2E 門禁**：`deploy.yml` 與 `pr-ci.yml` 皆統一執行 `npm run test:coverage`（強制 **105 個測試套件 / 452 項測試** 100% 通過，Lines **`76.11%`** / Branches **`60.24%`**，涵蓋 IndexedDB v5、SSOT `trips / trip_items`、API & MCP 2025-06-18 商業合約、GA 零信任認證與 Refresh Token 輪替、CSRF、FinOps 配額、SRE/GDPR 與 Worker 全棧資安整合測試）；PR 流程（`.github/workflows/pr-ci.yml`）另執行阻斷式 Playwright 桌面＋iPhone＋Pixel E2E（**27/27 PASS**）。
+4. **生產環境打包**：`npm run build`（注入環境變數、支援 `VITE_BASE_PATH` 雙軌路徑、拆出 `ui-vendor` chunk 與延遲載入重型 Modal，主入口 `index-*.js` **`457.70 kB`**、PWA Precache **`70 entries` / `2,391.99 KiB`** 與 `version.json`）。
 5. **發布至 GitHub Pages**：調用官方 `actions/deploy-pages@v5` 進行零停機熱發布（Cloudflare Pages 另由 `VITE_BASE_PATH=/` 自動建置發布至 `trip.<domain>`）。
 6. **(條件式) D1 Migrations 與邊緣綁定注入**：依 GitHub Variables 動態寫入 D1 / R2 / AI / Durable Objects / Analytics Engine 綁定並執行 `wrangler d1 migrations apply --remote`（`0001` ～ `0008`），另支援 `wrangler.toml` `[env.staging]` 預發環境。
 7. **(選用) Cloudflare Worker 乾跑防線、發布與每週備份**：執行 `wrangler deploy --dry-run` 驗證通過後正式發布 Worker v0.5.1（保留既有 Vars/Secrets）；每週由 `.github/workflows/d1-weekly-backup.yml` 自動匯出 D1 並驗證歸檔至 R2（詳見 [`docs/disaster-recovery-runbook.md`](./disaster-recovery-runbook.md)）。

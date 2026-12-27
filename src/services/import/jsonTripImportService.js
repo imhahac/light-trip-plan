@@ -22,351 +22,22 @@ import {
 } from '../db';
 import { assembleTripDays } from '../trips/tripExportAssembler';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
-import { FALLBACK_RATES_TO_TWD } from '../costs/currencyService';
-import { splitEqual } from '../costs/splitCalculator';
+import {
+    makeId,
+    stripCodeFences,
+    toDateOnly,
+    calcDayDiff,
+    resolveDayIndex,
+    normalizeTicket,
+    normalizeHotel,
+    normalizeActivity,
+    normalizePlace,
+    normalizeReservation,
+    normalizeExpense,
+    normalizePackingItem,
+    normalizeTodo,
+} from './entityNormalizers';
 
-const IMPORT_DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
-
-function resolveImportExchangeRate(rawRate, fromCurrency, toCurrency = 'TWD', rateSource = '') {
-    const from = String(fromCurrency || toCurrency || 'TWD').toUpperCase();
-    const to = String(toCurrency || 'TWD').toUpperCase();
-    if (from === to) return 1;
-    const fromToTwd = FALLBACK_RATES_TO_TWD[from] || 1;
-    const toToTwd = FALLBACK_RATES_TO_TWD[to] || 1;
-    const fallback = fromToTwd / toToTwd;
-    const num = Number(rawRate);
-    if (Number.isFinite(num) && num > 0) {
-        const isDefaultOneOnForeign = Math.abs(num - 1) < 0.0001
-            && rateSource !== 'custom'
-            && Math.abs(fallback - 1) > 0.15;
-        return isDefaultOneOnForeign ? fallback : num;
-    }
-    return fallback;
-}
-
-function resolveImportPriceTwd(raw, rawAmount, currency) {
-    const num = Number(rawAmount) || 0;
-    const cur = String(currency || 'TWD').toUpperCase();
-    const rate = resolveImportExchangeRate(raw.exchangeRate, cur, 'TWD', raw.rateSource);
-    const explicitTwd = raw.priceTWD !== undefined && raw.priceTWD !== null && raw.priceTWD !== ''
-        ? Number(raw.priceTWD)
-        : NaN;
-    if (Number.isFinite(explicitTwd) && explicitTwd > 0) {
-        const fallback = FALLBACK_RATES_TO_TWD[cur] || 1;
-        const isCorrupted1To1 = cur !== 'TWD'
-            && num > 0
-            && Math.abs(explicitTwd - num) < 0.01
-            && (!Number(raw.exchangeRate) || Math.abs(Number(raw.exchangeRate) - 1) < 0.0001)
-            && raw.rateSource !== 'custom'
-            && Math.abs(fallback - 1) > 0.15;
-        return { exchangeRate: rate, priceTWD: isCorrupted1To1 ? Math.round(num * rate) : explicitTwd };
-    }
-    return { exchangeRate: rate, priceTWD: Math.round(num * rate) };
-}
-
-const makeId = (prefix, idx = 0) =>
-    `${prefix}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
-
-/**
- * 去除可能由 AI 對話複製而來的 Markdown ```json ... ``` 圍欄
- */
-function stripCodeFences(rawText) {
-    const trimmed = String(rawText || '').trim();
-    const fenceMatch = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
-    return fenceMatch ? fenceMatch[1].trim() : trimmed;
-}
-
-function toFiniteNumber(val) {
-    if (val === null || val === undefined || val === '') return null;
-    const n = Number(val);
-    return Number.isFinite(n) ? n : null;
-}
-
-function toDateOnly(val) {
-    if (!val || typeof val !== 'string') return '';
-    return val.trim().slice(0, 10);
-}
-
-function calcDayDiff(baseDateStr, targetDateStr) {
-    const base = toDateOnly(baseDateStr);
-    const target = toDateOnly(targetDateStr);
-    if (!base || !target) return null;
-    const d1 = new Date(`${base}T00:00:00Z`);
-    const d2 = new Date(`${target}T00:00:00Z`);
-    if (Number.isNaN(d1.getTime()) || Number.isNaN(d2.getTime())) return null;
-    return Math.round((d2 - d1) / 86400000);
-}
-
-function resolveDayIndex(item, tripStartDate, fallbackIdx = 0) {
-    // 若明確帶有日曆日期 (date / sourceDate) 且可相對 tripStartDate 算出有效非負天數，優先以日曆日期為準，
-    // 防止跨裝置暫時日期偏移時殘留的過期 dayIndex（如 68..79）覆蓋真實日期
-    const explicitDate = toDateOnly(item?.date || item?.sourceDate || '');
-    if (explicitDate && tripStartDate) {
-        const diff = calcDayDiff(tripStartDate, explicitDate);
-        if (diff !== null && diff >= 0) return diff;
-    }
-    if (Number.isInteger(item?.dayIndex) && item.dayIndex >= 0) {
-        return item.dayIndex;
-    }
-    if (item?.dayIndex !== undefined && item?.dayIndex !== null && item?.dayIndex !== '') {
-        const parsed = Number(item.dayIndex);
-        if (Number.isInteger(parsed) && parsed >= 0) return parsed;
-    }
-    const oneBased = item?.day ?? item?.dayNumber;
-    if (oneBased !== undefined && oneBased !== null && oneBased !== '') {
-        const parsed = Number(oneBased);
-        if (Number.isInteger(parsed) && parsed >= 1) return parsed - 1;
-    }
-    return fallbackIdx;
-}
-
-function normalizeTicket(raw, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const price = Number(raw.price ?? raw.priceTotal ?? 0) || 0;
-    const currency = raw.currency || 'TWD';
-    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, price, currency);
-
-    return {
-        ...raw,
-        id: String(raw.id || makeId('ticket', idx)),
-        type: ['normal', 'reverse', 'oneway'].includes(raw.type) ? raw.type : 'normal',
-        airline: raw.airline || '',
-        currency,
-        exchangeRate,
-        price,
-        priceTWD,
-        departRegion: raw.departRegion || raw.from || '',
-        returnRegion: raw.returnRegion || raw.to || '',
-        outboundDate: toDateOnly(raw.outboundDate || raw.date || ''),
-        outboundTime: raw.outboundTime || '',
-        outboundArrivalDate: toDateOnly(raw.outboundArrivalDate || raw.outboundDate || ''),
-        outboundArrivalTime: raw.outboundArrivalTime || '',
-        outboundFlightNo: String(raw.outboundFlightNo || raw.flightNo || '').toUpperCase(),
-        inboundDate: toDateOnly(raw.inboundDate || ''),
-        inboundTime: raw.inboundTime || '',
-        inboundArrivalDate: toDateOnly(raw.inboundArrivalDate || raw.inboundDate || ''),
-        inboundArrivalTime: raw.inboundArrivalTime || '',
-        inboundFlightNo: String(raw.inboundFlightNo || '').toUpperCase(),
-        isPaid: Boolean(raw.isPaid),
-        ...(Array.isArray(raw.members) && raw.members.length > 0 ? { members: raw.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
-    };
-}
-
-function normalizeHotel(raw, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const priceTotal = Number(raw.priceTotal ?? raw.price ?? 0) || 0;
-    const currency = raw.currency || 'TWD';
-    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, priceTotal, currency);
-    const lat = toFiniteNumber(raw.lat);
-    const lng = toFiniteNumber(raw.lng);
-
-    return {
-        ...raw,
-        id: String(raw.id || makeId('hotel', idx)),
-        name: raw.name || raw.title || '未命名飯店',
-        address: raw.address || '',
-        checkIn: toDateOnly(raw.checkIn || raw.checkInDate || ''),
-        checkOut: toDateOnly(raw.checkOut || raw.checkOutDate || ''),
-        currency,
-        exchangeRate,
-        priceTotal,
-        priceTWD,
-        confirmationNo: raw.confirmationNo || raw.confirmationCode || '',
-        notes: raw.notes || '',
-        isPaid: Boolean(raw.isPaid),
-        ...(lat !== null ? { lat } : {}),
-        ...(lng !== null ? { lng } : {}),
-    };
-}
-
-function normalizeActivity(raw, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const price = Number(raw.price ?? raw.cost ?? 0) || 0;
-    const currency = raw.currency || 'TWD';
-    const { exchangeRate, priceTWD } = resolveImportPriceTwd(raw, price, currency);
-    const lat = toFiniteNumber(raw.lat);
-    const lng = toFiniteNumber(raw.lng);
-
-    return {
-        ...raw,
-        id: String(raw.id || makeId('activity', idx)),
-        title: raw.title || raw.name || '未命名活動',
-        category: raw.category || 'attraction',
-        startDate: toDateOnly(raw.startDate || raw.date || ''),
-        endDate: toDateOnly(raw.endDate || ''),
-        time: raw.time || '',
-        location: raw.location || raw.address || '',
-        currency,
-        exchangeRate,
-        price,
-        priceTWD,
-        notes: raw.notes || '',
-        isPaid: Boolean(raw.isPaid),
-        ...(lat !== null ? { lat } : {}),
-        ...(lng !== null ? { lng } : {}),
-    };
-}
-
-function normalizePlace(raw, dayIndex, orderIndex, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const name = String(raw.name || raw.title || '').trim();
-    if (!name) return null;
-    const lat = toFiniteNumber(raw.lat ?? raw.latitude);
-    const lng = toFiniteNumber(raw.lng ?? raw.lon ?? raw.longitude);
-
-    return {
-        ...raw,
-        id: String(raw.id || makeId('place', idx)),
-        dayIndex,
-        name,
-        lat,
-        lng,
-        address: raw.address || raw.location || '',
-        notes: raw.notes || raw.desc || raw.description || '',
-        time: raw.time || raw.startTime || '',
-        category: raw.category || '',
-        isLocked: Boolean(raw.isLocked),
-        ...(Array.isArray(raw.members) && raw.members.length > 0 ? { members: raw.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
-        orderIndex: Number.isInteger(raw.orderIndex) ? raw.orderIndex : orderIndex,
-        createdAt: raw.createdAt || Date.now(),
-    };
-}
-
-function normalizeReservation(raw, idx, defaultCurrency = 'TWD') {
-    if (!raw || typeof raw !== 'object') return null;
-    return {
-        ...raw,
-        id: String(raw.id || makeId('res', idx)),
-        type: raw.type || 'other',
-        status: raw.status || 'confirmed',
-        title: raw.title || raw.name || '預訂項目',
-        confirmationCode: raw.confirmationCode || raw.confirmationNo || '',
-        cost: Number(raw.cost ?? raw.price ?? 0) || 0,
-        currency: raw.currency || defaultCurrency,
-        startDate: raw.startDate || '',
-        endDate: raw.endDate || '',
-        notes: raw.notes || '',
-        travellers: Array.isArray(raw.travellers) ? raw.travellers : [],
-        createdAt: raw.createdAt || Date.now(),
-        updatedAt: Date.now(),
-    };
-}
-
-function normalizeExpense(raw, idx, defaultCurrency = 'TWD') {
-    if (!raw || typeof raw !== 'object') return null;
-    const amount = Number(raw.amount ?? raw.price ?? 0) || 0;
-    const currency = String(raw.currency || defaultCurrency).toUpperCase();
-    const baseCurrency = String(raw.baseCurrency || defaultCurrency).toUpperCase();
-    const rateToTripBase = resolveImportExchangeRate(
-        raw.rateToTripBase ?? raw.exchangeRate,
-        currency,
-        baseCurrency,
-        raw.rateSource
-    );
-    const isDecimal = IMPORT_DECIMAL_CURRENCIES.has(baseCurrency);
-    const scale = isDecimal ? 100 : 1;
-    const roundBase = (val) => (isDecimal ? Math.round(val * 100) / 100 : Math.round(val));
-
-    const explicitBase = raw.baseAmount !== undefined && raw.baseAmount !== null && raw.baseAmount !== ''
-        ? Number(raw.baseAmount)
-        : NaN;
-    const fallbackRate = currency === baseCurrency
-        ? 1
-        : (FALLBACK_RATES_TO_TWD[currency] || 1) / (FALLBACK_RATES_TO_TWD[baseCurrency] || 1);
-    const isCorrupted1To1 = Number.isFinite(explicitBase)
-        && explicitBase > 0
-        && currency !== baseCurrency
-        && amount > 0
-        && Math.abs(explicitBase - amount) < 0.01
-        && (!Number(raw.rateToTripBase ?? raw.exchangeRate) || Math.abs(Number(raw.rateToTripBase ?? raw.exchangeRate) - 1) < 0.0001)
-        && raw.rateSource !== 'custom'
-        && Math.abs(fallbackRate - 1) > 0.15;
-    const baseAmount = (Number.isFinite(explicitBase) && !isCorrupted1To1)
-        ? roundBase(explicitBase)
-        : roundBase(amount * rateToTripBase);
-
-    const paidBy = raw.paidBy || '我';
-    const participants = Array.isArray(raw.participants) && raw.participants.filter(Boolean).length > 0
-        ? raw.participants.filter(Boolean)
-        : [paidBy];
-    const hasShares = raw.shares && typeof raw.shares === 'object' && Object.keys(raw.shares).length > 0;
-    let shares = raw.shares;
-    if (!hasShares) {
-        const rawShares = splitEqual(Math.round(baseAmount * scale), participants);
-        shares = {};
-        Object.entries(rawShares).forEach(([member, val]) => {
-            shares[member] = scale === 1 ? val : val / scale;
-        });
-    } else if (isCorrupted1To1) {
-        const oldSum = Object.values(raw.shares).reduce((s, v) => s + (Number(v) || 0), 0);
-        if (Math.abs(oldSum - amount) < 1 && Math.abs(oldSum - baseAmount) > 1) {
-            const rawShares = splitEqual(Math.round(baseAmount * scale), participants);
-            shares = {};
-            Object.entries(rawShares).forEach(([member, val]) => {
-                shares[member] = scale === 1 ? val : val / scale;
-            });
-        }
-    }
-
-    return {
-        ...raw,
-        id: String(raw.id || makeId('exp', idx)),
-        title: raw.title || raw.name || '未命名支出',
-        category: raw.category || 'other',
-        amount,
-        currency,
-        rateToTripBase,
-        baseCurrency,
-        baseAmount,
-        date: toDateOnly(raw.date || ''),
-        paidBy,
-        participants,
-        shares,
-        splitType: raw.splitType || 'equal',
-        settled: Boolean(raw.settled),
-        createdAt: raw.createdAt || Date.now(),
-    };
-}
-
-function normalizePackingItem(raw, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const itemName = String(raw.itemName || raw.name || raw.title || '').trim();
-    if (!itemName) return null;
-    return {
-        ...raw,
-        id: String(raw.id || makeId('pack', idx)),
-        category: raw.category || 'essential',
-        itemName,
-        notes: raw.notes || '',
-        isPacked: Boolean(raw.isPacked ?? raw.packed),
-        assignee: raw.assignee || '全體',
-        visibilityTier: raw.visibilityTier || 'all',
-        weightGrams: Number(raw.weightGrams ?? raw.weight ?? 0) || 0,
-        createdAt: raw.createdAt || Date.now(),
-    };
-}
-
-function normalizeTodo(raw, idx) {
-    if (!raw || typeof raw !== 'object') return null;
-    const title = String(raw.title || raw.name || '').trim();
-    if (!title) return null;
-    return {
-        ...raw,
-        id: String(raw.id || makeId('todo', idx)),
-        title,
-        priority: ['high', 'medium', 'low'].includes(raw.priority) ? raw.priority : 'medium',
-        dueDate: toDateOnly(raw.dueDate || ''),
-        assignee: raw.assignee || '我',
-        completed: Boolean(raw.completed ?? raw.done ?? raw.isDone),
-        createdAt: raw.createdAt || Date.now(),
-    };
-}
-
-/**
- * 解析並標準化使用者上傳或貼上的 JSON 字串
- * @param {string} rawText
- * @param {{ activeTrip?: Object }} [options]
- */
 export function parseUnifiedJsonInput(rawText, options = {}) {
     const cleaned = stripCodeFences(rawText);
     if (!cleaned) {
@@ -565,6 +236,7 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             ...(Array.isArray(data.trip.members) ? { members: data.trip.members.map((m) => String(m).trim()).filter(Boolean) } : {}),
             ...(Array.isArray(data.trip.memberProfiles) ? { memberProfiles: data.trip.memberProfiles } : {}),
             ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
+            ...(data.trip.baggageAllowance && typeof data.trip.baggageAllowance === 'object' ? { baggageAllowance: data.trip.baggageAllowance } : {}),
         }
         : inferredTripMeta;
 
@@ -717,9 +389,10 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
     const expenses = Array.isArray(data.expenses)
         ? data.expenses.map((e, i) => normalizeExpense(e, i, baseCurrency)).filter(Boolean)
         : [];
-    const packingItems = Array.isArray(data.packingItems)
-        ? data.packingItems.map(normalizePackingItem).filter(Boolean)
-        : [];
+    const rawPackingItems = Array.isArray(data.packingItems)
+        ? data.packingItems
+        : (Array.isArray(data.packing) ? data.packing : []);
+    const packingItems = rawPackingItems.map(normalizePackingItem).filter(Boolean);
     const todos = Array.isArray(data.todos)
         ? data.todos.map(normalizeTodo).filter(Boolean)
         : [];
@@ -767,10 +440,17 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
         });
     const settlementLogs = Array.isArray(data.settlementLogs)
         ? data.settlementLogs
-            .filter((item) => item && typeof item === 'object' && (item.from || item.to || Number(item.amount) > 0))
+            .filter((item) => item && typeof item === 'object' && (
+                (Array.isArray(item.transactions) && item.transactions.length > 0)
+                || item.from
+                || item.to
+                || Number(item.amount) > 0
+            ))
             .map((item, idx) => ({
                 ...item,
                 id: item.id || makeId('settle', idx),
+                ...(Array.isArray(item.transactions) ? { transactions: item.transactions } : {}),
+                ...(item.settledCount !== undefined ? { settledCount: Number(item.settledCount) || 0 } : {}),
                 from: String(item.from || '').trim(),
                 to: String(item.to || '').trim(),
                 amount: Number(item.amount) || 0,
@@ -928,6 +608,7 @@ export async function executeUnifiedJsonImport({
                 ...(Array.isArray(normalized.trip?.members) ? { members: normalized.trip.members } : {}),
                 ...(Array.isArray(normalized.trip?.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip?.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
+                ...(normalized.trip?.baggageAllowance && typeof normalized.trip.baggageAllowance === 'object' ? { baggageAllowance: normalized.trip.baggageAllowance } : {}),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
             };
@@ -956,6 +637,7 @@ export async function executeUnifiedJsonImport({
                 ...(Array.isArray(normalized.trip.members) ? { members: normalized.trip.members } : {}),
                 ...(Array.isArray(normalized.trip.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
+                ...(normalized.trip.baggageAllowance && typeof normalized.trip.baggageAllowance === 'object' ? { baggageAllowance: normalized.trip.baggageAllowance } : {}),
                 updatedAt: Date.now(),
             };
             await repos.tripRepo.save(nextTrip);
@@ -1240,13 +922,19 @@ export async function executeUnifiedJsonImport({
             });
         }
 
-        // 7.7 寫入 SettlementLogs（分帳結算紀錄：確保跨裝置拉取完整保留還款歷史）
+        // 7.7 寫入 SettlementLogs（分帳結算紀錄：確保跨裝置拉取完整保留還款歷史與 transactions 格式）
         if ((normalized.settlementLogs || []).length > 0 && repos.settlementLogRepo) {
             await saveWithContentDedup({
                 repo: repos.settlementLogRepo,
                 incoming: normalized.settlementLogs.map((l) => ({ ...l, tripId: targetTripId })),
                 prefix: 'settle',
-                getKey: (l) => `${String(l.from || '').trim().toLowerCase()}|${String(l.to || '').trim().toLowerCase()}|${Number(l.amount) || 0}|${String(l.settledAt || '')}`,
+                getKey: (l) => {
+                    const txSig = Array.isArray(l.transactions) && l.transactions.length > 0
+                        ? l.transactions.map((tx) => `${String(tx.from || '').trim()}>${String(tx.to || '').trim()}:${Number(tx.amount) || 0}`).join(',')
+                        : `${String(l.from || '').trim().toLowerCase()}|${String(l.to || '').trim().toLowerCase()}|${Number(l.amount) || 0}`;
+                    return `${txSig}|${String(l.settledAt || '')}`;
+                },
+                allowKeyReplace: false,
             });
         }
     }
@@ -1341,6 +1029,9 @@ export function buildFullJsonExport({
                 ...(p.googleMapsUri ? { googleMapsUri: p.googleMapsUri } : {}),
                 ...(Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
                 ...(Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
+                ...(p.googleEnrichedAt ? { googleEnrichedAt: p.googleEnrichedAt } : {}),
+                ...(p.status ? { status: p.status } : {}),
+                ...(p.cancelled === true ? { cancelled: true } : {}),
                 ...(p.travelModeToNext ? { travelModeToNext: p.travelModeToNext } : {}),
                 ...(p.customPhotoUrl ? { customPhotoUrl: p.customPhotoUrl } : {}),
                 ...(p.enrichment ? { enrichment: p.enrichment } : {}),
@@ -1371,6 +1062,7 @@ export function buildFullJsonExport({
                 return {
                     ...act,
                     title: linked.name || act.title,
+                    ...(linked.sourceDate ? { startDate: linked.sourceDate } : {}),
                     time: linked.time !== undefined && linked.time !== '' ? linked.time : act.time,
                     notes: linked.notes !== undefined && linked.notes !== '' ? linked.notes : act.notes,
                     location: linked.address || act.location,

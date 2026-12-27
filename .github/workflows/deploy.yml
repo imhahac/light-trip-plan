@@ -34,6 +34,7 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
+          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         run: npm ci
@@ -47,8 +48,8 @@ jobs:
       - name: Check D1 Migration Sequence Governance
         run: npm run check:migrations
 
-      - name: Run Unit & Integration Tests (Deterministic CI Gate)
-        run: npm test
+      - name: Run Unit & Integration Tests with Coverage (Deterministic CI Gate)
+        run: npm run test:coverage
 
       - name: Build project
         env:
@@ -94,7 +95,7 @@ jobs:
 
       - name: Install Playwright Chromium & OS Dependencies
         run: |
-          sudo ./node_modules/.bin/playwright install-deps chromium
+          sudo env "PATH=$PATH" ./node_modules/.bin/playwright install-deps chromium
           if [ "${{ steps.pw-cache.outputs.cache-hit }}" != "true" ]; then
             ./node_modules/.bin/playwright install chromium
           fi
@@ -114,7 +115,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 4
         run: |
-          sudo ./node_modules/.bin/playwright install-deps webkit
+          sudo env "PATH=$PATH" ./node_modules/.bin/playwright install-deps webkit
           ./node_modules/.bin/playwright install webkit
           ./node_modules/.bin/playwright test --project=webkit-iphone
 
@@ -296,6 +297,7 @@ jobs:
         uses: actions/setup-node@v6
         with:
           node-version: 24
+          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         if: steps.check-pages.outputs.configured == 'true'

@@ -21,6 +21,7 @@ import {
   checkNativeRateLimit,
   buildWeakEtag,
   isEtagMatch,
+  readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
 import {
   replayChannelInbox,
@@ -842,12 +843,11 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ success: true, userId, data: grouped });
       }
 
-      const declaredGlobalLen = parseInt(request.headers.get("content-length") || "0", 10);
-      if (declaredGlobalLen > 1024 * 1024) {
-        return json({ error: "Payload Too Large (max 1MB)" }, 413);
+      const parsedGlobal = await readJsonBodyWithLimit(request, 512 * 1024);
+      if (!parsedGlobal.ok) {
+        return json({ error: parsedGlobal.error }, parsedGlobal.status);
       }
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
+      const body = parsedGlobal.data;
       const ops = Array.isArray(body.ops) ? body.ops : [];
       if (ops.length === 0 || ops.length > MAX_OPS_PER_BATCH) {
         return json({ error: `ops 必須為 1 至 ${MAX_OPS_PER_BATCH} 筆` }, 400);
@@ -930,16 +930,11 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ success: true, ...readRes }, 200, { "ETag": opsEtag });
       }
 
-      const declaredOpsLen = parseInt(request.headers.get("content-length") || "0", 10);
-      if (declaredOpsLen > 1024 * 1024) {
-        return json({ error: "Payload Too Large (max 1MB)" }, 413);
+      const parsedOps = await readJsonBodyWithLimit(request, 1024 * 1024);
+      if (!parsedOps.ok) {
+        return json({ error: parsedOps.error }, parsedOps.status);
       }
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "無效的 JSON 請求內容" }, 400);
-      }
+      const body = parsedOps.data;
       if (Array.isArray(body.ops) && body.ops.some((o) => o?.op === "delete")) {
         const delAccess = await checkTripMemberAccess(env, auth, channel, "delete");
         if (!delAccess.allowed) return json({ error: delAccess.error }, delAccess.status);

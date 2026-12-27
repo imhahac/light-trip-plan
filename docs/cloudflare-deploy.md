@@ -16,7 +16,7 @@
 
 ```mermaid
 flowchart LR
-    Push["git push main / PR"] --> Gate["CI 門禁 (pr-ci + deploy): npm ci + audit (0 vuln) + lint + check:migrations + vitest (100 Suites / 407 Tests) + build + Playwright E2E (27/27 PASS)"]
+    Push["git push main / PR"] --> Gate["CI 門禁 (pr-ci + deploy): npm ci + audit (0 vuln) + lint + check:migrations + test:coverage (105 Suites / 452 Tests · 76.11% lines) + build + Playwright E2E (27/27 PASS)"]
     Gate --> GHPages["GitHub Pages 備援 (/light-trip-plan/ · 零前端 Google Key)"]
     Gate --> CFPages["Cloudflare Pages 主站 (trip.domain, VITE_BASE_PATH=/ · 零前端 Google Key)"]
     Gate --> Inject["條件式注入 wrangler.toml (含 [env.staging]): KV + D1 + R2 + AI + DO + ANALYTICS + GOOGLE_CLIENT_ID"]
@@ -52,7 +52,10 @@ flowchart LR
 
 ## 共通步驟 2：設定 Worker 機密與環境變數 (Cloudflare 端)
 
-> ⚠️ **重要提醒**：`.github/workflows/deploy.yml` 僅負責將程式碼與條件式資源綁定（KV / D1 / R2 / AI / Durable Objects）部署至 Cloudflare，**不會**自動把 GitHub Secrets 同步為 Worker Secrets。請務必在 **Cloudflare Dashboard → 您的 Worker (`flight-api-proxy`) → Settings → Variables and Secrets**（或本機執行 `wrangler secret put`）設定以下變數：
+> ⚠️ **重要提醒（正式站啟用 `ENVIRONMENT = "production"` 前必檢）**：
+> - `.github/workflows/deploy.yml` 僅負責將程式碼與條件式資源綁定部署至 Cloudflare，**不會**自動同步 Worker Secrets。
+> - `cloudflare-worker/wrangler.toml` 頂層目前**未硬寫** `ENVIRONMENT = "production"`（僅 `[env.staging.vars]` 設有 `ENVIRONMENT = "staging"`）。啟用 `ENVIRONMENT = "production"` 後，Worker 會強制停用 `API_SECRET_TOKEN` 回退（要求獨立 `JWT_SECRET` 與 `MEDIA_SIGNING_SECRET`）、阻斷缺 `Origin`/`Referer` 的 Cookie 變更請求（CSRF），並移除預設 `localhost` CORS。**請務必先於 Cloudflare Dashboard 確認已設定獨立 `JWT_SECRET`、`MEDIA_SIGNING_SECRET` 與 `ALLOWED_ORIGINS` Secrets/Vars 後再啟用**，以免正式站登入與 R2 簽章中斷。
+> - 此外，若未來於 `wrangler.toml` 新增靜態頂層 `[vars]` 區塊，請一併調整 `.github/workflows/deploy.yml` 的 `GOOGLE_CLIENT_ID` 注入腳本，避免額外附加第二個 `[vars]` 造成 Wrangler TOML 重複表頭錯誤。
 
 | 變數名稱 | 類型 | 必填 | 說明 |
 | :--- | :--- | :---: | :--- |
@@ -108,7 +111,7 @@ npx wrangler secret put AIRLABS_API_KEY
 ### 2. CI/CD 部署流程與門禁原理
 - 本機端 `cloudflare-worker/wrangler.toml` 使用 `id = "__KV_ID__"` 作為安全佔位符，不會將真實 ID 暴露在 Git 紀錄中。
 - 當程式碼推送至 `main` 分支時，`.github/workflows/deploy.yml`（已設定 `cancel-in-progress: false` 防止部署中途被取消）會依序執行：
-  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含 `lint:worker`）→ `npm run check:migrations` → `npm test -- --run`（100 Suites / 407 Tests）→ `npm run build`（PR 另跑 `.github/workflows/pr-ci.yml` 阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E，全面採用 `actions/checkout@v7`、`setup-node@v6` 與 Node 24）。
+  1. **`build` 門禁**：`npm ci` → `npm audit --omit=dev --audit-level=high` → `npm run lint`（含強化版 `lint:worker`）→ `npm run check:migrations` → `npm run test:coverage`（105 Suites / 452 Tests · Lines `76.11%`）→ `npm run build`（PR 另跑 `.github/workflows/pr-ci.yml` 阻斷式 Playwright 桌面＋iPhone `390×844`＋Google Pixel `412×915` E2E，全部 workflow Playwright 依賴安裝採 `sudo env "PATH=$PATH"` 保留 Node 22）。
   2. **`deploy-worker`（`needs: build`）**：
      - 檢查 `CLOUDFLARE_API_TOKEN` 與 `SHARED_TRIPS_KV_ID` 是否已設定（未設定則優雅跳過，不影響 Pages 部署）。
      - 注入 `SHARED_TRIPS_KV_ID` 與 `GOOGLE_CLIENT_ID`（若有設定），並依 GitHub Variables 條件式附加 D1 (`TRIPS_D1_DATABASE_ID`)、R2 (`TRIPS_R2_BUCKET_NAME`)、Workers AI (`ENABLE_WORKERS_AI=true`)、Durable Objects (`ENABLE_DURABLE_OBJECTS=true`) 與 Analytics Engine (`ENABLE_ANALYTICS_ENGINE=true`) 綁定（支援 `wrangler.toml` `[env.staging]` 預發環境）。
@@ -119,7 +122,7 @@ npx wrangler secret put AIRLABS_API_KEY
 
 ## 🛠️ 路徑 B：透過 Wrangler CLI 本機手動部署
 
-> ⚠️ **注意**：v0.5.1 Worker 採 **19 檔案 ESM 模組化架構**（`worker.js` 入口分發層，匯入 `lib/` 12 個核心模組：`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`types.js`、`mediaAndAi.js`、`notifyAndDurable.js`、`openapiSpec.js`、`sharedUtils.js`、`mcpHandler.js`、`mimeParser.js`，以及 `routes/` 6 個領域路由與排程模組：`realtimeAndMediaRoutes.js`、`aiRoutes.js`、`authAndTripsRoutes.js`、`mapsProxyRoutes.js`、`ingestAndKeysRoutes.js`、`cronAndEmailHandlers.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
+> ⚠️ **注意**：v0.5.1 Worker 採 **26 檔案 ESM 模組化架構**（`worker.js` 入口分發層，匯入 `lib/` 18 個核心模組：`aiGrounding.js`、`authGuard.js`、`auth.js`、`d1Storage.js`、`d1SubKeysRepo.js`、`kvLegacyReplay.js`、`mcpAnalytics.js`、`mcpHandler.js`、`mcpSchemas.js`、`mediaAndAi.js`、`mimeParser.js`、`notifyAndDurable.js`、`openapiSpec.js`、`preFlightReminder.js`、`sharedFinance.js`、`sharedPure.js`、`sharedUtils.js`、`types.js`，以及 `routes/` 7 個領域路由與排程模組：`aiRoutes.js`、`authAndTripsRoutes.js`、`cronAndEmailHandlers.js`、`ingestAndKeysRoutes.js`、`mapsProxyRoutes.js`、`realtimeAndMediaRoutes.js`、`recapRoutes.js`）。**請勿**在 Cloudflare Dashboard 網頁單檔複製貼上 `worker.js`；本機手動發布請一律使用 Wrangler CLI 打包上傳：
 
 ```bash
 cd cloudflare-worker

@@ -78,7 +78,8 @@ npx wrangler secret put API_SECRET_TOKEN
 - **Master Admin Token (`API_SECRET_TOKEN`)**：全通道 `read / write / delete / admin` 權限，且有權呼叫 `/api/v1/keys`、`/api/v1/channels` 與 `/api/v1/invites`。
 - **動態子金鑰 (`ltp_sk_...`)**：於 D1（未綁定時回退 KV）僅存 **SHA-256 雜湊值**，可細粒度限定 `permissions`（`read` / `write` / `delete`）、`allowedChannels` 與 `expiresInDays`；支援一鍵即時撤銷。
 - **多租戶 User Session JWT (`ltp_session` Cookie 或 `Authorization: Bearer <jwt>`) ＋ 輪替 Refresh Token**：透過 Google OAuth（RS256 JWKS 驗證，強制 `GOOGLE_CLIENT_ID` Fail-Closed）或 Resend Email Magic Link（發信前預檢帳號／邀請碼、`redirectOrigin` 強制通過 `ALLOWED_ORIGINS` 白名單防釣魚）登入，核發 **30 分鐘 Access JWT** 與可撤銷輪替 **Refresh Token**（`ltp_refresh` Cookie / `POST /api/v1/auth/refresh`，支援 15 秒多分頁寬限期與重放偵測撤銷整族；`/auth/logout` 即時遞增 `users.token_version` 令既有 JWT 失效）；所有 Cookie 變更請求強制檢核 CSRF `Origin` 白名單；正式環境（`ENVIRONMENT="production"`）強制獨立 `JWT_SECRET` / `MEDIA_SIGNING_SECRET` 隔離並禁止 `localhost` CORS。針對單一行程受 `authGuard.js` **Fail-Closed RBAC** 管控，個人全域資料強制隔離於 `/api/v1/user/global`（含子金鑰 `read/write` 與 64KB 大小上限）。
-- **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
+- **唯一主庫 SSOT (`trips + trip_items`)、單批原子 SQL CAS 與離線刪除補送**：所有 `/ingest`、`/mcp`、`/ops` 與 Email Workers 統一寫入 `trips + trip_items`（無 `channels.payload_json` 雙寫與 1 MB 上限）；`mergeIngestPayload` 嚴格使用 `parseOptionalDayIndex` 隔離未排程景點（`dayIndex: null/""` 不會誤併入 Day 0）；`PATCH /api/v1/trips/:channel/ops` 採前置檢核＋單批原子 `db.batch()` CAS（`MAX_OPS_PER_BATCH = 80`）；前端 `autoPushSyncService` 追蹤 `_remoteVersion` / `baseVersion`，遇 `409` 觸發 `ConflictResolutionModal`、離線自動入列 `syncOutbox`（完整保留並補送 `deleteOps` 刪除操作）。
+- **JSON 實際位元組上限防 DoS (`readJsonBodyWithLimit`)**：所有關鍵寫入／AI 端點皆於 `JSON.parse` 前同時驗證 `Content-Length` 與實際 UTF-8 `byteLength`（防範 chunked transfer encoding 繞過標頭攻擊），超限立即回傳 **`413 Payload Too Large`**：`/api/v1/ai/parse-receipt` (`4 MB`)、`/api/v1/ai/parse-booking` (`128 KB`)、`/api/v1/ai/extract-places` (`128 KB`)、`/api/v1/ai/chat` (`64 KB`)、`/api/v1/ai/search` (`16 KB`)、`/api/v1/user/global` (`512 KB`)、`/api/v1/trips/:channel/ops` (`1 MB`)、`/mcp` (`512 KB`)、`/api/v1/ingest` (`900 KB`)。
 - **防暴力破解速率限制 (Rate Limit)**：對同一真實來源 IP (`CF-Connecting-IP`) 在 60 秒內累積 20 次 `401` 認證失敗，自動回傳 **`429 Too Many Requests`**（附 `Retry-After: 60`）；Magic Link 另設 15 分鐘內同一信箱最多 2 封速率保護。
 - **CORS 嚴格白名單與 Credentials 安全**：僅對白名單內之非萬用字元精確 Origin 回傳 `Access-Control-Allow-Credentials: true`，允許 `GET, POST, PUT, PATCH, DELETE, OPTIONS`；`Access-Control-Allow-Headers` 涵蓋 `If-None-Match, X-Request-Id, MCP-Protocol-Version, Mcp-Session-Id`，`Access-Control-Expose-Headers` 暴露 `ETag, X-Request-Id, Retry-After, MCP-Protocol-Version, X-API-Version`。
 
@@ -142,16 +143,16 @@ curl -X DELETE "https://<YOUR_WORKER_URL>/api/v1/keys?id=key_xxxx" \
 | `POST` | `/api/v1/trips/:channel/invite-link` | `owner` / Admin | 產生綁定行程頻道與角色（`editor`/`viewer`）之一鍵邀請碼連結 (`?invite=&ch=`) |
 | `POST` | `/api/v1/invites/accept` | User Session | 已登入成員兌換行程邀請碼並自動加入 `trip_members`（受 `AUTH_RATE_LIMITER` 保護） |
 | `GET / POST / DELETE` | `/api/v1/trips/:channel/members` | `owner` / Admin | 管理單一行程成員角色（`owner` / `editor` / `viewer`；移除時保護 `owner_id` 並通知 `TripRoomDO` 即時踢出 `4003`） |
-| `GET / PATCH` | `/api/v1/user/global` | User JWT | 嚴格依 `user_id` 隔離之個人全域資料（口袋景點庫、特休、世界足跡） |
+| `GET / PATCH` | `/api/v1/user/global` | User JWT | 嚴格依 `user_id` 隔離之個人全域資料（口袋景點庫、特休、世界足跡；`PATCH` 實際位元組上限 `512 KB`） |
 | `GET` | `/api/v1/export` | `read` | 直接匯出標準檔案（`format=ics \| gpx \| csv \| json`，支援 `ETag` / `304 Not Modified`） |
 | `GET / POST / DELETE` | `/api/v1/keys` | Master Admin | 子金鑰清單、簽發與撤銷 |
 | `POST` | `/api/v1/notify/test` | Master Admin | 手動觸發／預覽 (`dryRun=true`) 每日 LINE & Resend 行程摘要推播 |
 | `POST / GET / DELETE` | `/api/v1/media` | `write` / `read` / HMAC / `delete` | R2 憑證與附件上傳（單檔 ≤ 10MB、每頻道配額 `50MB` 超限回 `413`）、`?channel=` 列出頻道附件並簽發 24h `signedUrl`、HMAC 簽名讀取（支援 `ETag` / `304`）與刪除 |
 | `POST` | `/api/v1/media/sign-batch` | `read` | 單次 SQL `IN (...)` ＋ HMAC Key 複用批次續簽最多 50 筆 R2 `r2Id`（強制頻道隔離） |
-| `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI（優先 `@cf/google/gemma-4-26b-a4b-it` 多模態 Data URI ＋ Magic Bytes MIME 判別 ＋ 舊視覺模型降級，回傳 `receipt.notes` 品項與免稅標記） |
-| `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON |
-| `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（支援 `includeDocs: true` 融合 AI Search R2 憑證） |
-| `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（強制鎖定 `folder = media/<channel>/`） |
+| `POST` | `/api/v1/ai/parse-receipt` | `write` | AI Gateway → Workers AI（`readJsonBodyWithLimit` 4MB；優先 `@cf/google/gemma-4-26b-a4b-it` 多模態 Data URI ＋ Magic Bytes MIME 判別 ＋ 舊視覺模型降級，回傳 `receipt.notes` 品項與免稅標記） |
+| `POST` | `/api/v1/ai/parse-booking` | `write` | AI Gateway → Workers AI 訂房／機票文字抽取為標準化行程 JSON（上限 `128 KB`） |
+| `POST` | `/api/v1/ai/chat` | `read` | AI Gateway → Workers AI 旅遊規劃助手（上限 `64 KB`，支援 `includeDocs: true` 融合 AI Search R2 憑證） |
+| `POST` | `/api/v1/ai/search` | `read` + RBAC | Cloudflare AI Search 單頻道 R2 憑證與日誌語意檢索（上限 `16 KB`，強制鎖定 `folder = media/<channel>/`） |
 | `GET` | `/api/v1/workflows/digest/:id` | Master Admin | 查詢 `DailyDigestWorkflow` 批次推播執行狀態（搭配 `POST /api/v1/notify/test?async=true`） |
 | `POST` | `/mcp` | 任一有效 Token | Streamable HTTP MCP Server（JSON-RPC 2.0 · Protocol `2025-06-18` / `2025-03-26` / `2024-11-05`，限流＋512KB 上限，**21 Tools w/ Annotations + `structuredContent` + 5 Resources + 4 Prompts**；`GET`/`DELETE` → `405`、Notification → `202`） |
 | `POST` | `/api/v1/realtime/ticket` | `read` | 申請 60 秒一次性 WebSocket 連線票券（存 D1 `ws_tickets`） |

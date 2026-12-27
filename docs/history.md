@@ -4,7 +4,7 @@
 
 ---
 
-## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、Google 雙向同步、手機 UX v2、商業級 UI/UX 與 API/MCP 2025-06-18 強化 · 2026-12-07 ～ 2026-12-26
+## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、Google 雙向同步、手機 UX v2、智慧導航與定位、Wave 1–4 模組化及深度 Code Review 修復 · 2026-12-07 ～ 2026-12-27
 
 - **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。
 - **Phase 2（F1 / F2 / F3 / F6）**：實作成員分帳連動與個人版 PDF 手冊／`.ics` 匯出；雨天（≥ 60%）Plan B 預覽勾選與 `Ctrl+Z` 原子批次切換；輕量離線旅遊包（穩定 Cache Key 免疫 24h R2 簽名過期 ＋ 離線計程車地址卡）；本地 0 成本 5 大規則行程健檢引擎（含複合公休日偵測、不同成員分組豁免、嚴格經緯度防 `(0,0)` Null Island 誤報、交通轉乘豁免與跨午夜修正）與按需 AI 修正建議。
@@ -62,6 +62,19 @@
 - **2026-12-26（API & MCP 2025-06-18 商業級強化升級）**：
   - **REST API 可觀測性、契約與快取**：全站回應統一附加 `X-Request-Id` 並於 CORS `Allow-Headers`/`Expose-Headers` 暴露追蹤與條件標頭（防 Log Injection 消毒）；錯誤格式標準化為 `{ error, code, requestId }`；`/api/v1/ingest`、`/api/v1/trips/:channel/export`、`/api/v1/trips/:channel/ops` 與 `/api/v1/openapi.json` 全面支援 `ETag` / `If-None-Match` → **`304 Not Modified`**；`openapiSpec.js` 補齊 OpenAPI 3.1 `components.schemas`。
   - **MCP Server 升級 `2025-06-18`（21 Tools + 5 Resources + 4 Prompts）**：支援多版本協定協商（`2025-06-18` / `2025-03-26` / `2024-11-05`）、Streamable HTTP 規範（`GET`/`DELETE /mcp` → `405 Method Not Allowed`、Notification → `202 Accepted`、`MCP-Protocol-Version` 回傳標頭）；工具擴充至 **21 項**（新增 `batch_upsert_places` 與 `get_trip_health`），全工具附帶 `annotations` 與 `structuredContent`；新增 **5 個唯讀 Resources**（`trip://{channel}/...`）與 **4 個 Prompts**（行程規劃、健檢、花費稽核、隨身手冊）；新增 `apiMcpCommercialUpgrade.test.mjs`，全倉驗證達 **100 Suites / 407 Tests PASS（`71.48%` lines）**、`npm run lint` 0/0、`npm run build` clean（88 precache entries）。
+- **2026-12-26 ～ 2026-12-27（Header 雙主題修正、財務精準對帳、WebKit E2E、智慧起訖點導航 × 多階段定位、Wave 1–4 模組化與深度 Code Review 修復）**：
+  - **Header 雙主題與財務精度對帳 (`4a3b32e` / `779c402` / `fb55010`)**：修正 `TrekHeader.jsx` 白底下拉與系統狀態視窗之深淺雙主題高對比樣式；修復 `unifiedExpenseAggregator.js`、`splitCalculator.js`、`jsonTripImportService.js`、`mcpHandler.js` 與 `CostManager.jsx` 外幣 1:1 自癒、缺漏 `shares` 補齊、已取消排除、確認碼去重與 Hero 預算 SSOT；並清理實盤重複 `exp_mcp_*` 資料。
+  - **WebKit E2E Fixture 強化 (`4d06118`)**：`e2e/fixtures.js` 補齊 CORS/`OPTIONS` preflight、良性外部 CORS `pageerror` 過濾與天氣 API 確定性 stub。
+  - **智慧起訖點導航 × 多階段自動定位 (`c9aa87d`)**：升級 `transitousService.js`（支援 `→/➔/->/=>/⇒/➡/➜/⟶/>/＞` 等路線拆解與文字清洗）、`navigationLinks.js`（`getPlaceDirectionsUrl` / `getPlaceNavigationContext` 支援路線起訖導航與「從上一站出發」）、`placeSearchService.js`（繁中→日文新字體、單字 `站→駅` 轉換、`buildGeocodeQueryQueue`），並連動 `DayPlaceCard`、`DayPlanTimeline`、`EditPlaceModal`、`LiveTripCompanionView` 與三語 i18n。
+  - **Wave 1–4 深度重構與覆蓋率提升**：
+    - 建立前後端 `@shared` 財務／地理純函式 SSOT [sharedFinance.js](../cloudflare-worker/lib/sharedFinance.js)（由 `sharedPure.js` 統一匯出）；`DayPlanTimeline` 5 個重型 Modal／視圖改採 `lazyWithRetry()` + `<Suspense>` 並於 `vite.config.js` 拆分 `ui-vendor` chunk，主入口 `index-*.js` 由 `509.49 kB` 壓至 **`457.70 kB`**、`SplitPlannerView-*.js` 由 `369.04 kB` 壓至 **`226.05 kB`**，PWA Precache 由 `88` 精簡為 **`70 entries` (`2,391.99 KiB`)**。
+    - 模組化拆解：`DayPlanTimeline.jsx` 抽離 `useEditPlaceModalState.js`；`CostManager.jsx` 抽離 `TaxFreeTrackerCard.jsx`、`ExpenseListItem.jsx`、`SettleUpModal.jsx`；`TrekHeader.jsx` 抽離 `SystemStatusModal.jsx`；`SplitPlannerView.jsx` 抽離 `EditTripModal.jsx`；`mcpHandler.js`（`1,752 → 968` 行）拆出 `mcpSchemas.js` 與 `mcpAnalytics.js`；`jsonTripImportService.js` 抽離 `entityNormalizers.js`。
+    - 補齊 `ingestApiServiceExtended.test.js`、`routeServiceExtended.test.js`、`uncoveredServicesCoverage.test.js` 與 `codeReviewFixes.test.jsx`，並以 E2E 捕獲並修復 `DayPlanTimeline.jsx` 兩處 TDZ 宣告順序問題。
+  - **雙軌深度 Code Review P0–P2 修復與 CI/CD 加固**：
+    - **P0**：修復 `DayPlaceCard.jsx` `data-leg-picker-root` 位置使交通模式選單恢復可點；修復 `AccessibleModal.jsx` `useAccessibleDialog` 改用 `onCloseRef` 杜絕輸入框每打一字失焦。
+    - **P1/P2 前端**：修復 `jsonTripImportService.js` 保留 `settlementLogs.transactions`、`data.packing`、`trip.baggageAllowance` 與景點 `status`/`cancelled`/`googleEnrichedAt`；跨日移動同步更新 `sourceDate`；`useEditPlaceModalState.js` 防 Null-Island `(0,0)` OSM 誤查、加入 `modalSessionRef` 防競態並清除過期 Google 評分；`CostManager.jsx` 與 `LiveTripCompanionView.jsx` 對齊 `baseAmount` 與 `shares` 尺度、補齊 `isSubmittingExpense` 防雙擊、動態 `baseCurrency`、`handleSettleAll` 限縮當前旅程與深色模式樣式；`taxFreeCalculator.js` 排除已取消項目；`entityNormalizers.js` / `unifiedExpenseAggregator.js` 補齊多付款人 `1:1` 修復縮放並防非 TWD 行程重複除以 `baseToTwd`；`SplitPlannerView`/`EditTripModal` 阻擋 `endDate < startDate`、補齊 12 幣別並監聽 `treklite:expense-updated`；`TrekHeader` `testNotify` 改走 `resolveSyncAuthContext`；`navigationLinks` 處理無座標 `A → B` 上一站；`placeSearchService` `enrichPlaceWithWikipedia` 離線短路。
+    - **Worker / MCP / CI**：`sharedFinance` `buildBalancedShares` 成員去重並新增 `parseOptionalDayIndex` 杜絕未排程 `dayIndex: null/""` 滲入 Day 0；`mcpHandler` 修復 `batch_upsert_places` 支援 `dayIndex` 改日與同批 ID 去重、`patch_item` 嚴格驗證 `dayIndex`、`add_expense` 區分 `paidBy` 且排除已取消；`mcpAnalytics` 修正 `totalExpenseTWD` 非 TWD 換算與排除已取消住宿；`sharedUtils.js` 新增 `readJsonBodyWithLimit` 套用至 `aiRoutes.js` 與 `authAndTripsRoutes.js` 防 chunked DoS；`deploy.yml` 改跑 `npm run test:coverage`、`deploy-cf-pages` 補 `cache: 'npm'`、三份 workflow Playwright 安裝補 `sudo env "PATH=$PATH"`、`e2e-smoke.yml` 補失敗 artifact 上傳、`package.json` 強化 `lint:worker` 規則。
+    - 最終驗證：**`npm run lint` 0/0**、**`npm run check:migrations` OK**、**`105/105 Suites · 452/452 Tests PASS`（Lines `76.11%` / Stmts `71.96%` / Funcs `70.91%` / Branches `60.24%`）**、**Playwright Chromium E2E `27/27 PASS`**。
 
 ---
 

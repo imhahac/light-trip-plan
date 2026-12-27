@@ -3,6 +3,8 @@
 Light Trip Plan 內建零依賴 **Streamable HTTP MCP Server (`POST /mcp`, JSON-RPC 2.0 · 支援協定版本協商 `2025-06-18` / `2025-03-26` / `2024-11-05`)**，具備完整 **Tool Annotations**、**`structuredContent`**、**MCP Resources** 與 **MCP Prompts**；讓 **Claude Desktop、Claude Code、Cursor、Windsurf、Antigravity 與 Cloudflare AI / MCP Portal** 直接安全讀寫您的雲端行程，並透過 Durable Objects WebSocket 秒級同步到所有旅伴瀏覽器。
 
 > **Streamable HTTP 合規行為**：`GET /mcp` 與 `DELETE /mcp` 回傳 `405 Method Not Allowed`（附 `Allow: POST, OPTIONS`）；無 `id` 的 JSON-RPC Notification（如 `notifications/initialized`）回傳 `202 Accepted`（空 Body）；所有回應標頭附帶協商後的 `MCP-Protocol-Version` 與 `X-Request-Id`。
+>
+> **模組化後端結構（v0.5.1）**：MCP 核心已由單體拆分為 [mcpHandler.js](../cloudflare-worker/lib/mcpHandler.js)（薄路由分發與具名匯出，`968` 行）、[mcpSchemas.js](../cloudflare-worker/lib/mcpSchemas.js)（21 Tools / Resources / Prompts 定義與 `instructions`）與 [mcpAnalytics.js](../cloudflare-worker/lib/mcpAnalytics.js)（嚴格座標／URI 消毒、健檢與統一預算引擎），並共用 `@shared`（`sharedFinance.js` / `sharedPure.js`）純函式。
 
 ---
 
@@ -109,10 +111,10 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | :--- | :--- | :--- | :--- |
 | **`list_channels`** | 無 | 無 | 列出憑證有權存取的頻道（排除 `_global`），同時回傳 `channels: string[]` 與經 RBAC 嚴格過濾之 `items[]`（含 `title`、`ownerName`、`startDate`、`endDate`、`revision`，絕不暴露 `ownerEmail`）。 |
 | **`get_trip_summary`** | `channel` | 無 | 取得指定頻道的旅程標題、起迄日期、版本號與各類別項目總數。 |
-| **`get_day_plan`** | `channel`, `date` (`YYYY-MM-DD`) | `member` | 讀取指定日期的景點、活動、住宿與待辦（同時回傳 `missingCoordCount` / `missingCoordPlaceIds`，自動排除已取消站點）；支援依 `member` 成員視角篩選。 |
-| **`get_trip_health`** | `channel` | 無 | **唯讀行程健檢**：一次回傳缺座標站點（排除已取消站）、同日時間倒掛、缺住宿夜、未排日站點與 `0–100` `healthScore`。 |
+| **`get_day_plan`** | `channel`, `date` (`YYYY-MM-DD`) | `member` | 讀取指定日期的景點、活動、住宿與待辦（使用 `parseOptionalDayIndex` 嚴格隔離未排程 `dayIndex: null` 站點，避免誤入 Day 0；`missingCoordPlaceIds` 改用 `@shared` `isCancelledItem` 排除已取消站點）；支援依 `member` 成員視角篩選。 |
+| **`get_trip_health`** | `channel` | 無 | **唯讀行程健檢**：一次回傳缺座標站點（排除已取消站）、同日時間倒掛、缺住宿夜（排除已取消飯店）、未排日站點與 `0–100` `healthScore`。 |
 | **`list_bookings`** | `channel` | `member` | 列出機票、飯店與各式預訂憑證（支援 `member` 視角篩選）。 |
-| **`get_budget_summary`** | `channel` | 無 | 取得旅程總預算與目前已記錄花費統計。 |
+| **`get_budget_summary`** | `channel` | 無 | 取得旅程總預算、手動支出與作用域內機票／住宿／活動／預訂合計（排除已取消與確認碼重複項；對非 TWD 行程正確換算 `totalExpenseTWD` 並修復 `rateToTripBase` 重複除匯率）。 |
 | **`get_packing_and_todos`** | `channel` | `onlyIncomplete` | 讀取行李清單與行前待辦（設 `onlyIncomplete: true` 僅回傳未完成項目）。 |
 | **`get_global_collections`** | 無 | 無 | 讀取 `_global` 跨旅程口袋景點庫、特休紀錄與世界足跡 Bucket List（需授權 `_global`）。 |
 | **`get_weather_forecast`** | `lat`, `lng` | 無 | 透過 Open-Meteo 查詢指定座標 7 天天氣預報（嚴格過濾空值與 `(0,0)`；`openWorldHint: true`）。 |
@@ -124,14 +126,14 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | Tool 名稱 | 權限 | 必填參數 | 選填參數 | 功能說明 |
 | :--- | :---: | :--- | :--- | :--- |
 | **`add_place`** | `write` | `channel`, `name` | `date` (`YYYY-MM-DD`, **推薦**), `dayIndex`, `time` (`HH:mm`), `address`, `notes`, `lat`, `lng`, `durationMin`, `category`, `status`, `members`, `linkedReservationIds`, `linkedMediaIds`, `googlePlaceId`, `googleMapsUri` | **每日時間軸首選寫入工具（SSOT）**：傳入 `date` 與 `time` 會自動換算 `dayIndex`、標記 `sourceDate`、依時間順序插入正確順位，並支援 `category`（`attraction`/`food`/`transport`/`lodging`/`shopping`/`other`）、`status`（`active`/`cancelled`）、憑證綁定與嚴格 Google Maps URI 白名單。 |
-| **`batch_upsert_places`** | `write` | `channel`, `places` (1–50 筆) | 每筆支援 `id`, `date`, `dayIndex`, `orderIndex`, `name`, `time`, `address`, `notes`, `lat`, `lng`, `durationMin`, `category`, `status`, `members`, `googlePlaceId`, `googleMapsUri` | **單次原子批次排程**：將建立一整天行程從多次寫入壓縮為 **1 次 Revision**，自動推導日期、過濾 `(0,0)` 與非法 URI、保留既有欄位並依時間自動排序。 |
+| **`batch_upsert_places`** | `write` | `channel`, `places` (1–50 筆) | 每筆支援 `id`, `date`, `dayIndex`, `orderIndex`, `name`, `time`, `address`, `notes`, `lat`, `lng`, `durationMin`, `category`, `status`, `members`, `googlePlaceId`, `googleMapsUri` | **單次原子批次排程**：將建立一整天行程從多次寫入壓縮為 **1 次 Revision**，支援既有站點直接傳入新 `dayIndex` 改日並重算 `sourceDate`、同批次重複 `id` 以 Map 去重（last-write-wins）、嚴格排除未排程 `dayIndex: null` 滲入 Day 0、過濾 `(0,0)` 與非法 URI。 |
 | **`reorder_day_places`** | `write` | `channel`, `dayIndex`, `orderedPlaceIds` | 無 | 依指定 ID 順序重排當日景點，**無損保留**未列於清單中的其他成員景點及 `members` / `alternatives` 等所有欄位。 |
 | **`add_activity`** | `write` | `channel`, `title`, `startDate` | `time`, `location`, `notes`, `lat`, `lng`, `members` | 新增票券／活動項目，後端會**自動同步建立對應的 `place_<actId>` 景點卡片**並同步有效座標（請勿重複再呼叫 `add_place`）。 |
 | **`add_hotel`** | `write` | `channel`, `name`, `checkIn`, `checkOut` | `address`, `confirmationNo`, `lat`, `lng`, `members` | 新增或合併住宿紀錄（支援嚴格座標與指派特定成員分房）。 |
 | **`add_todo`** | `write` | `channel`, `title` | `dueDate`, `priority` (`low`/`medium`/`high`) | 新增行前待辦事項。 |
-| **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes`, `isTaxFree`, `taxFreeStore` | 新增旅途花費分帳紀錄（支援多幣別、指定分攤成員與日本 JPY 免稅店湊單標記）。 |
+| **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes`, `isTaxFree`, `taxFreeStore` | 新增旅途花費分帳紀錄（支援多幣別、`buildBalancedShares` 成員去重等額分攤與日本 JPY 免稅店湊單標記；內建依 `title + date + amount + currency + paidBy` 冪等防重並排除已取消支出，不覆寫不同付款人亦不復活已取消紀錄）。 |
 | **`add_journal`** | `write` | `channel`, `title` | `date` (`YYYY-MM-DD`), `mood` (`amazing`/`happy`/`foodie`/`tired`/`rainy`), `bodyMarkdown` | 新增一篇旅途日誌（`journalEntries`），並透過 Durable Objects WebSocket 秒級同步至網頁與手機。 |
-| **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點（含座標）。 |
+| **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。`places` 嚴格驗證 `dayIndex`（僅允許 `0～3650` 整數或 `null`，否則回 `-32602`）；更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點（含座標）。 |
 | **`delete_item`** | `delete` | `channel`, `type`, `id` | 無 | 以 Tombstone 刪除單筆項目（`destructiveHint: true`）；刪除 `activities` 時會自動連動軟刪除關聯的 `places` 卡片。 |
 
 ---

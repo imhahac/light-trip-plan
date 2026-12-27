@@ -21,6 +21,7 @@ import {
     MoreHorizontal,
     X,
 } from 'lucide-react';
+import { SAFE_GOOGLE_MAPS_URI_RE } from '@shared';
 import { getPlaceNavigationContext, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getGoogleMapsTransitUrl, cleanPlaceQueryText } from '../../services/map/transitousService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
@@ -159,7 +160,7 @@ export default function DayPlaceCard({
                                 </span>
                             )}
                             {navLinks.length > 0 && (
-                                <div className="hidden sm:inline-block relative">
+                                <div className="hidden sm:inline-block relative" data-nav-menu-root="true">
                                     <button
                                         type="button"
                                         onClick={() => onToggleNavMenu(place.id)}
@@ -216,7 +217,7 @@ export default function DayPlaceCard({
                             )}
                             <span className="font-bold text-sm text-slate-800 dark:text-slate-100 break-words sm:truncate">{place.name}</span>
                             {Number.isFinite(Number(place.googleRating)) && Number(place.googleRating) > 0 && (() => {
-                                const safeGoogleUri = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i.test(String(place.googleMapsUri || ''))
+                                const safeGoogleUri = SAFE_GOOGLE_MAPS_URI_RE.test(String(place.googleMapsUri || ''))
                                     ? place.googleMapsUri
                                     : '';
                                 const ratingLabel = (
@@ -518,7 +519,7 @@ export default function DayPlaceCard({
 
             {/* 段間垂直時間軸連接線與交通標籤 */}
             {idx < totalPlaces - 1 && (
-                <div className="relative pl-8 sm:pl-10 flex flex-col items-start justify-center gap-1 py-1">
+                <div className="relative pl-8 sm:pl-10 flex flex-col items-start justify-center gap-1 py-1" data-leg-picker-root="true">
                     <span
                         aria-hidden="true"
                         className="absolute left-[1.15rem] sm:left-[1.85rem] -top-2.5 -bottom-2.5 w-0.5 bg-indigo-200/70 dark:bg-slate-700"

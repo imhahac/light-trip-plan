@@ -7,6 +7,7 @@
 import { logger } from '../../utils/logger';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
 import { isValidCoordPair } from '../../utils/geoUtils';
+import { isCancelledItem } from '@shared';
 
 const TRANSITOUS_API = 'https://api.transitous.org/api/v1/plan';
 const TIMEOUT_MS = 8000;
@@ -180,9 +181,7 @@ export function buildPlaceSearchQuery(place) {
  */
 export function isCancelledPlace(place) {
     if (!place) return false;
-    if (String(place.status || '').toLowerCase() === 'cancelled') return true;
-    const name = String(place.name || '').trim();
-    return /^(已取消|取消|\[已取消\]|cancelled\b)/i.test(name);
+    return isCancelledItem(place);
 }
 
 /**

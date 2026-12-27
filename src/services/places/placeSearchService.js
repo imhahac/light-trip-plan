@@ -7,6 +7,7 @@
  * 4. Wikipedia / Wikimedia 景點圖文富化 (免 Key)
  */
 
+import { haversineMeters as quickHaversineMeters } from '@shared';
 import { logger } from '../../utils/logger';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
 import {
@@ -112,17 +113,6 @@ export function buildGeocodeQueryQueue({ name = '', address = '', targetEndpoint
 
 export function clearSearchCache() {
     searchCache.clear();
-}
-
-function quickHaversineMeters(lat1, lng1, lat2, lng2) {
-    const toRad = (deg) => (deg * Math.PI) / 180;
-    const R = 6371000;
-    const dLat = toRad(lat2 - lat1);
-    const dLng = toRad(lng2 - lng1);
-    const a =
-        Math.sin(dLat / 2) ** 2 +
-        Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
-    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
 function isValidCoord(lat, lng) {
@@ -824,7 +814,7 @@ export async function fetchViewportPOIs(bbox, category = 'sights', limit = 25) {
  * @param {string} placeName
  */
 export async function enrichPlaceWithWikipedia(placeName) {
-    if (!placeName) return null;
+    if (!placeName || isEffectivelyOffline()) return null;
     const cleanTitle = placeName.split('(')[0].split('（')[0].trim();
     if (!cleanTitle) return null;
 

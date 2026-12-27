@@ -19,6 +19,7 @@ import {
   sanitizeChannel,
   checkNativeRateLimit,
   validateSafePublicUrl,
+  readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
 import { d1ReadChannel, replayChannelInbox } from "../lib/d1Storage.js";
 import { authenticateApiRequest } from "../lib/auth.js";
@@ -52,17 +53,11 @@ export async function handleAiRoutes({ request, env, url, json }) {
       if (!rlReceipt.allowed) {
         return json({ error: "AI 辨識請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
-      const receiptLen = Number(request.headers.get("Content-Length") || 0);
-      if (Number.isFinite(receiptLen) && receiptLen > MAX_PAYLOAD_BYTES + 16 * 1024) {
-        return json({ error: "圖片請求超過 900KB 上限 (413)" }, 413);
+      const parsedReceipt = await readJsonBodyWithLimit(request, 4 * 1024 * 1024);
+      if (!parsedReceipt.ok) {
+        return json({ error: parsedReceipt.status === 413 ? "圖片請求超過上限 (413)" : "請以 JSON 傳入 { imageBase64 }" }, parsedReceipt.status);
       }
-
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "請以 JSON 傳入 { imageBase64 }" }, 400);
-      }
+      const body = parsedReceipt.data;
       if (!body.imageBase64 || String(body.imageBase64).length > MAX_PAYLOAD_BYTES) {
         return json({ error: "缺少 imageBase64 或圖片壓縮後仍超過 900KB 上限" }, 400);
       }
@@ -179,17 +174,11 @@ export async function handleAiRoutes({ request, env, url, json }) {
       if (!rlBooking.allowed) {
         return json({ error: "AI 辨識請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
-      const bookingLen = Number(request.headers.get("Content-Length") || 0);
-      if (Number.isFinite(bookingLen) && bookingLen > 100 * 1024) {
-        return json({ error: "訂房信解析請求超過 100KB 上限 (413)" }, 413);
+      const parsedBooking = await readJsonBodyWithLimit(request, 128 * 1024);
+      if (!parsedBooking.ok) {
+        return json({ error: parsedBooking.error }, parsedBooking.status);
       }
-
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "無效的 JSON 請求內容" }, 400);
-      }
+      const body = parsedBooking.data;
       const text = String(body.text || "").trim();
       if (!text || text.length > 64 * 1024) {
         return json({ error: "text 內容不可為空且上限為 64KB" }, 400);
@@ -276,11 +265,6 @@ export async function handleAiRoutes({ request, env, url, json }) {
         }
       }
 
-      const declaredAiLen = parseInt(request.headers.get("content-length") || "0", 10);
-      if (declaredAiLen > 2 * 1024 * 1024) {
-        return json({ error: "Payload Too Large (max 2MB)" }, 413);
-      }
-
       const aiRlKey = auth.userId || auth.keyId || getClientIp(request);
       const aiRl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${aiRlKey}`);
       if (!aiRl.allowed) {
@@ -288,12 +272,11 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
 
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "無效的 JSON 請求內容" }, 400);
+      const parsedExtract = await readJsonBodyWithLimit(request, 128 * 1024);
+      if (!parsedExtract.ok) {
+        return json({ error: parsedExtract.error }, parsedExtract.status);
       }
+      const body = parsedExtract.data;
 
       const rawTextInput = String(body.text || "").trim();
       const rawUrlInput = String(body.url || "").trim();
@@ -578,12 +561,11 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
 
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "無效的 JSON 請求內容" }, 400);
+      const parsedChat = await readJsonBodyWithLimit(request, 64 * 1024);
+      if (!parsedChat.ok) {
+        return json({ error: parsedChat.error }, parsedChat.status);
       }
+      const body = parsedChat.data;
       const userMessage = String(body.message || "").trim();
       if (!userMessage || userMessage.length > 8000) {
         return json({ error: "message 不可為空且上限為 8KB" }, 400);
@@ -722,8 +704,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
         if (auth.status === 401) recordAuthFailure(request);
         return json({ error: auth.error }, auth.status);
       }
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求內容" }, 400); }
+      const parsedSearch = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedSearch.ok) return json({ error: parsedSearch.error }, parsedSearch.status);
+      const body = parsedSearch.data;
       const channel = sanitizeChannel(body.channel || url.searchParams.get("channel"));
       const access = await checkTripMemberAccess(env, auth, channel, "read");
       if (!access.allowed) return json({ error: access.error }, access.status);

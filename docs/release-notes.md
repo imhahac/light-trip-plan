@@ -13,13 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm test -- --run`（**100 Suites / 407 Tests 100% 通過 · 71.48% lines**）、`npm run build`（PWA precache **88 entries · 2,362 KiB**）與阻斷式 Playwright E2E 測試（**27/27 PASS**，含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含強化版 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm run test:coverage`（**105 Suites / 452 Tests 100% 通過 · Lines `76.11%` / Branches `60.24%`**）、`npm run build`（`index` `457.70 kB`、`SplitPlannerView` `226.05 kB`、PWA precache **`70 entries · 2,391.99 KiB`**）與阻斷式 Playwright E2E 測試（**27/27 PASS**，含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
 
 ---
 
 ## 🚀 v0.5.1 (Beta) — 商業級 UI/UX、API & MCP 2025-06-18、Gemma 4 AI、Google 雙向同步、手機 UX v2 與安全加固
 
-- **更新日期**：2026-12-07 ～ 2026-12-26
+- **更新日期**：2026-12-07 ～ 2026-12-27
 - **定位**：100% 向下相容既有 IndexedDB v5 與 D1 資料，全面完成系統升級（U1–U6）、功能擴充（F1–F6）與多租戶協作可靠性加固。
 - **核心亮點**：
   1. **U1 / U2 — Workers AI 升級 Gemma 4 (`@cf/google/gemma-4-26b-a4b-it`)、6 輪對話記憶與多模態收據 OCR**：
@@ -84,6 +84,11 @@
       - **REST API 標準化**：全端點導入 `X-Request-Id`、`X-API-Version: 0.5.1`、統一錯誤結構 `{ error, code, requestId }`、CORS `Expose-Headers` 完整暴露；`GET /api/v1/ingest`、`GET /api/v1/export`、`GET /api/v1/trips/:channel/ops` 與 `GET /api/v1/openapi.json` 支援 **`ETag` / `If-None-Match` → `304 Not Modified`**；完整補齊 OpenAPI 3.1 `components.schemas` 與標準錯誤回應。
       - **MCP Server 升級（`2025-06-18` · 19 → 21 Tools + Resources + Prompts）**：支援 `2025-06-18` / `2025-03-26` / `2024-11-05` 向下協商、`GET`/`DELETE /mcp` → `405`、Notification → `202`；全部 21 個工具附標準 `annotations` 與 `structuredContent`；新增 **`batch_upsert_places`**（單次 Revision 批次排程）與 **`get_trip_health`**（唯讀行程健檢）；新增 **5 種唯讀 MCP Resources (`trip://{channel}/...`)** 與 **4 組專家 MCP Prompts**。
       - 全倉自動化驗證達 **100 Suites / 407 Tests PASS（`71.48%` lines）**、Playwright E2E **27/27 PASS**、`npm audit --omit=dev` **0 vulnerabilities**。
+  12. **智慧起訖點導航 × 多階段定位、Wave 1–4 模組化瘦身與深度 Code Review 修復（2026-12-26 ～ 2026-12-27）**：
+      - **智慧導航與自動定位**：`transitousService.js` 支援 `→`/`->`/`=>`/`>` 路線卡拆解與雜訊清洗；`navigationLinks.js` 支援單站／起訖導航與「從上一站出發」（含無座標 `A → B` 上一站自動取終點 `B`）；`placeSearchService.js` 強化繁中→日文新字體、單字 `站→駅` 與 `buildGeocodeQueryQueue`，並為 `enrichPlaceWithWikipedia` 補上離線短路。
+      - **Wave 1–4 `@shared` 收斂與巨型元件模組化**：新增 `sharedFinance.js`（由 `@shared` 統一匯出）；`mcpHandler.js`（`1,752 → 968` 行）拆出 `mcpSchemas.js` / `mcpAnalytics.js`；`jsonTripImportService.js` 抽離 `entityNormalizers.js`；前端拆出 `useEditPlaceModalState.js`、`TaxFreeTrackerCard.jsx`、`ExpenseListItem.jsx`、`SettleUpModal.jsx`、`SystemStatusModal.jsx`、`EditTripModal.jsx`；`DayPlanTimeline` 5 個重型 Modal／視圖改採 `lazyWithRetry()` + `ui-vendor` 分包，使 `index-*.js` 降至 **`457.70 kB`**、`SplitPlannerView-*.js` 降至 **`226.05 kB`**，PWA Precache 精簡至 **`70 entries` (`2,391.99 KiB`)**。
+      - **P0–P2 深度 Code Review 修復與安全強化**：修復 `DayPlaceCard` 路段模式選單 `data-leg-picker-root` 無法點擊與 `AccessibleModal` 輸入框失焦（`onCloseRef`）；修正 `jsonTripImportService` 保留 `settlementLogs.transactions`、`data.packing`、`trip.baggageAllowance` 及景點 `status`/`cancelled`/`googleEnrichedAt`；跨日移動同步更新 `sourceDate`；修正 `useEditPlaceModalState` Null-Island `(0,0)` 誤查與競態；`CostManager`／`LiveTripCompanionView` 對齊 `baseAmount` 與 `shares`、防雙擊鎖、動態 `baseCurrency`、限縮一鍵結清與深色模式對比；`taxFreeCalculator` 排除已取消項目；`sharedFinance` 新增 `parseOptionalDayIndex` 與去重 `buildBalancedShares`；MCP 全面排除未排程 `dayIndex: null` 滲入 Day 0、`batch_upsert_places` 支援 `dayIndex` 改日與 ID 去重、`patch_item` 嚴格驗證 `dayIndex`、`add_expense` 區分 `paidBy` 並排除已取消、`computeBudgetSummary` 正確換算非 TWD `totalExpenseTWD` 且不重複除匯率、`computeTripHealth` 排除已取消住宿；Worker `sharedUtils.js` 新增 `readJsonBodyWithLimit` 防 chunked DoS 套用至 `aiRoutes.js` 與 `authAndTripsRoutes.js`。
+      - **CI/CD 與測試覆蓋率躍升**：`deploy.yml` 改跑 `npm run test:coverage`、`deploy-cf-pages` 補 `cache: 'npm'`、三份 workflow Playwright 安裝補 `sudo env "PATH=$PATH"`、`e2e-smoke.yml` 補失敗 artifact 上傳、`package.json` 強化 `lint:worker` 規則；新增 `ingestApiServiceExtended.test.js`、`routeServiceExtended.test.js`、`uncoveredServicesCoverage.test.js` 與 `codeReviewFixes.test.jsx`，最終達 **105/105 Suites · 452/452 Tests PASS（Lines `76.11%` / Stmts `71.96%` / Funcs `70.91%` / Branches `60.24%`）** 與 Playwright Chromium E2E **27/27 PASS**。
 
 ---
 

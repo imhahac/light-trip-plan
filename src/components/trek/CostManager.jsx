@@ -11,13 +11,7 @@ import {
     DollarSign, 
     Plus, 
     Download, 
-    ArrowRight, 
-    CheckCircle2, 
-    Circle, 
-    Trash2, 
     Users, 
-    Lock, 
-    RefreshCw, 
     Split, 
     PieChart as PieIcon,
     Wallet,
@@ -25,18 +19,13 @@ import {
     Edit2,
     X,
     Calendar,
-    Plane,
-    Hotel,
-    Ticket,
     MapPin,
     Globe,
-    Scale,
     Minus,
     Check,
     Info,
     ArrowUpDown,
     Camera,
-    History,
     Loader2
 } from 'lucide-react';
 import { 
@@ -56,6 +45,7 @@ import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
 import { expenseRepo, settlementLogRepo } from '../../services/db';
 import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../services/ai/byokVisionService';
+import { DECIMAL_CURRENCIES } from '@shared';
 import { SUPPORTED_CURRENCIES, getExchangeRateWithMeta, freezeExchangeRate } from '../../services/costs/currencyService';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import { appendSystemLinkedExpenses, filterScopedTripItems } from '../../services/costs/unifiedExpenseAggregator';
@@ -66,7 +56,9 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { addMemberToTrip } from '../../services/trips/tripMemberService';
-import { calculateJapanTaxFreeProgress } from '../../services/finance/taxFreeCalculator';
+import TaxFreeTrackerCard from './costs/TaxFreeTrackerCard';
+import ExpenseListItem from './costs/ExpenseListItem';
+import SettleUpModal from './costs/SettleUpModal';
 
 export const EXPENSE_CATEGORIES = [
     { key: 'food', label: '餐飲美食', emoji: '🍽️' },
@@ -86,12 +78,21 @@ const COLORS = {
 
 const NT = (n) => `NT$${Math.round(n ?? 0).toLocaleString()}`;
 
-const CustomTooltip = ({ active, payload }) => {
+const formatBaseCurrency = (n, currency = 'TWD') => {
+    const cur = String(currency || 'TWD').toUpperCase();
+    const num = Number(n) || 0;
+    if (cur === 'TWD') return `NT$${Math.round(num).toLocaleString()}`;
+    return DECIMAL_CURRENCIES.has(cur)
+        ? `${cur} ${num.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+        : `${cur} ${Math.round(num).toLocaleString()}`;
+};
+
+const CustomTooltip = ({ active, payload, currency = 'TWD' }) => {
     if (!active || !payload?.length) return null;
     return (
         <div className="bg-white dark:bg-slate-900 border border-gray-200 dark:border-slate-700 rounded-xl px-3 py-2 text-xs shadow-lg">
             <p className="font-bold text-slate-700 dark:text-slate-100">{payload[0].name}</p>
-            <p className="text-indigo-600 dark:text-indigo-300 tabular-nums font-semibold">{NT(payload[0].value)}</p>
+            <p className="text-indigo-600 dark:text-indigo-300 tabular-nums font-semibold">{formatBaseCurrency(payload[0].value, currency)}</p>
         </div>
     );
 };
@@ -207,6 +208,7 @@ export default function CostManager() {
     const [showByokPanel, setShowByokPanel] = useState(false);
     const [byokConfig, setByokConfig] = useState(() => getByokAiConfig());
     const [isScanningReceipt, setIsScanningReceipt] = useState(false);
+    const [isSubmittingExpense, setIsSubmittingExpense] = useState(false);
 
     const loadSettlementLogs = useCallback(async () => {
         if (!activeTrip?.id) {
@@ -544,7 +546,6 @@ export default function CostManager() {
         });
     };
 
-    const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
     const isDecimalBase = DECIMAL_CURRENCIES.has(String(baseCurrency || 'TWD').toUpperCase());
     const effectiveRate = (formCurrency !== baseCurrency && Number(formCustomRate) > 0 ? Number(formCustomRate) : liveRate);
     const rawEstimatedBase = (parseFloat(formAmount) || 0) * (formCurrency === baseCurrency ? 1 : effectiveRate);
@@ -583,6 +584,7 @@ export default function CostManager() {
     // ── 提交新增手動支出 ──────────────────────────────────────────────────
     const handleAddExpenseSubmit = async (e) => {
         e.preventDefault();
+        if (isSubmittingExpense) return;
         const amt = parseFloat(formAmount);
         if (isNaN(amt) || amt <= 0) {
             toast.error('請輸入有效金額');
@@ -603,11 +605,14 @@ export default function CostManager() {
             }
         }
 
+        setIsSubmittingExpense(true);
+        try {
         const frozen = await freezeExchangeRate(amt, formCurrency, baseCurrency, formCustomRate || null);
         // 支援二位小數幣別 (USD/EUR/GBP/SGD/AUD/CAD) 以整數分 (cents) 精準分攤，避免四捨五入誤差
-        const DECIMAL_CURRENCIES = new Set(['USD', 'EUR', 'GBP', 'SGD', 'AUD', 'CAD', 'HKD', 'CNY', 'THB']);
-        const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
+        const normBaseCur = String(baseCurrency || 'TWD').toUpperCase();
+        const scale = DECIMAL_CURRENCIES.has(normBaseCur) ? 100 : 1;
         const scaledTotal = Math.round(frozen.baseAmount * scale);
+        const alignedBaseAmount = scaledTotal / scale;
 
         if (splitMode === 'equal') {
             const rawShares = splitEqual(scaledTotal, participants);
@@ -691,7 +696,7 @@ export default function CostManager() {
             rateSource: frozen.rateSource,
             paymentMethod: formPaymentMethod || 'cash',
             baseCurrency,
-            baseAmount: frozen.baseAmount,
+            baseAmount: alignedBaseAmount,
             frozenAt: frozen.frozenAt,
             paidBy: payersList ? payersList.map((p) => p.userId).join(' + ') : (formPaidBy.trim() || '我'),
             payers: payersList,
@@ -717,6 +722,9 @@ export default function CostManager() {
         setFormPaymentMethod('cash');
         setIsAddModalOpen(false);
         await loadCustomExpenses();
+        } finally {
+            setIsSubmittingExpense(false);
+        }
     };
 
     // ── 打開建立新支出 Modal (保證清空殘留狀態) ──────────────────────────────
@@ -835,12 +843,17 @@ export default function CostManager() {
 
     // ── 一鍵結清所有債務 (改採單一 IndexedDB saveBatch 原子交易 + 寫入 Settlement Log) ──
     const handleSettleAll = async () => {
+        if (scope === 'all' && !activeTrip?.id) {
+            toast.info('請先切換至單一旅程範圍再執行一鍵結清');
+            return;
+        }
+        const scopeLabel = scope === 'all' && activeTrip?.title ? `（僅限「${activeTrip.title}」）` : '';
         const ok = await requestConfirm({
-            message: '確定要將當前所有未結清支出標記為已結清並寫入結算日誌嗎？',
+            message: `確定要將當前${scopeLabel}所有未結清支出標記為已結清並寫入結算日誌嗎？`,
         });
         if (ok) {
             const unsettled = customExpenses
-                .filter((exp) => !exp.settled)
+                .filter((exp) => !exp.settled && (!activeTrip?.id || scope === 'trip' || exp.tripId === activeTrip.id))
                 .map((exp) => ({ ...exp, settled: true }));
             if (unsettled.length > 0) {
                 await expenseRepo.saveBatch(unsettled);
@@ -951,42 +964,7 @@ export default function CostManager() {
             )}
 
             {/* ⭐6.1 日本免稅門檻湊單計算機（嚴格僅統計 JPY 購物） */}
-            {(() => {
-                const taxFree = calculateJapanTaxFreeProgress(customExpenses, { taxIncluded: true });
-                if (taxFree.groups.length === 0) return null;
-                return (
-                    <div className="bg-amber-50/70 dark:bg-amber-950/35 border border-amber-200 dark:border-amber-800/70 rounded-2xl p-3.5 space-y-2.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-extrabold text-amber-900 dark:text-amber-200">
-                                🏷️ 日本免稅門檻湊單計算機（¥5,500 含稅 · 僅計 JPY 購物）
-                            </span>
-                            {taxFree.totalEligibleRefundJpy > 0 && (
-                                <span className="text-xs font-mono font-extrabold px-2.5 py-0.5 rounded-full bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border border-emerald-200 dark:border-emerald-800">
-                                    預估可退稅 ≈ ¥{taxFree.totalEligibleRefundJpy.toLocaleString()}
-                                </span>
-                            )}
-                        </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-                            {taxFree.groups.slice(0, 6).map((g) => (
-                                <div key={g.key} className="bg-white dark:bg-slate-900 rounded-xl p-2.5 border border-amber-100 dark:border-amber-900/60 space-y-1 text-xs">
-                                    <div className="flex items-center justify-between gap-2">
-                                        <span className="font-bold text-slate-800 dark:text-slate-100 truncate">{g.storeName}</span>
-                                        <span className="font-mono font-extrabold text-slate-900 dark:text-slate-100 shrink-0">¥{g.totalJpy.toLocaleString()}</span>
-                                    </div>
-                                    <div className="w-full h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                                        <div className={`h-full rounded-full ${g.reached ? 'bg-emerald-500' : 'bg-amber-400'}`} style={{ width: `${g.progressPct}%` }} />
-                                    </div>
-                                    <div className={`text-[10px] font-bold ${g.reached ? 'text-emerald-700 dark:text-emerald-300' : 'text-amber-700 dark:text-amber-300'}`}>
-                                        {g.reached
-                                            ? `✅ 已達門檻 · 預估退稅 ¥${g.estimatedRefundJpy.toLocaleString()}（僅供參考）`
-                                            : `還差 ¥${g.remainingJpy.toLocaleString()} 達免稅門檻`}
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-                );
-            })()}
+            <TaxFreeTrackerCard customExpenses={customExpenses} />
 
             {/* ── 模組 A：成本與 CP 值分析儀表板 ── */}
             {subView === 'analytics' && (
@@ -995,34 +973,34 @@ export default function CostManager() {
                     <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
                         <div className="bg-gradient-to-tr from-indigo-900 via-indigo-950 to-slate-950 rounded-2xl p-4 text-white shadow-md">
                             <span className="text-xs text-indigo-300 font-bold uppercase tracking-wider">💰 旅費總計</span>
-                            <div className="text-2xl font-black mt-1 font-mono">{NT(totalSpentTWD)}</div>
-                            <p className="text-[11px] text-indigo-200/80 mt-1">已付: {NT(totalPaidTWD)}</p>
+                            <div className="text-2xl font-black mt-1 font-mono">{formatBaseCurrency(totalSpentTWD, baseCurrency)}</div>
+                            <p className="text-[11px] text-indigo-200/80 mt-1">已付: {formatBaseCurrency(totalPaidTWD, baseCurrency)}</p>
                         </div>
 
-                        <div className={`rounded-2xl border p-4 shadow-sm ${totalPendingTWD > 0 ? 'bg-rose-50/80 border-rose-200' : 'bg-white border-slate-200/80'}`}>
-                            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">⏳ 待付款項</span>
-                            <div className={`text-2xl font-black mt-1 font-mono ${totalPendingTWD > 0 ? 'text-rose-600' : 'text-slate-800'}`}>
-                                {NT(totalPendingTWD)}
+                        <div className={`rounded-2xl border p-4 shadow-sm ${totalPendingTWD > 0 ? 'bg-rose-50/80 dark:bg-rose-950/30 border-rose-200 dark:border-rose-800/60' : 'bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-700/80'}`}>
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">⏳ 待付款項</span>
+                            <div className={`text-2xl font-black mt-1 font-mono ${totalPendingTWD > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-slate-800 dark:text-slate-100'}`}>
+                                {formatBaseCurrency(totalPendingTWD, baseCurrency)}
                             </div>
                             <p className="text-[11px] text-slate-400 mt-1">{totalPendingTWD > 0 ? '需留意付款截止日' : '目前無待付款'}</p>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
-                            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">✈️ 機票支出</span>
-                            <div className="text-2xl font-black text-indigo-600 mt-1 font-mono">{NT(breakdownCategoryTWD.flights)}</div>
+                        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 shadow-sm">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">✈️ 機票支出</span>
+                            <div className="text-2xl font-black text-indigo-600 dark:text-indigo-400 mt-1 font-mono">{formatBaseCurrency(breakdownCategoryTWD.flights, baseCurrency)}</div>
                             <p className="text-[11px] text-slate-400 mt-1">共 {scopedTickets.length} 筆機票訂單</p>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
-                            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">🏨 住宿支出</span>
-                            <div className="text-2xl font-black text-teal-600 mt-1 font-mono">{NT(breakdownCategoryTWD.lodging)}</div>
+                        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 shadow-sm">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">🏨 住宿支出</span>
+                            <div className="text-2xl font-black text-teal-600 dark:text-teal-400 mt-1 font-mono">{formatBaseCurrency(breakdownCategoryTWD.lodging, baseCurrency)}</div>
                             <p className="text-[11px] text-slate-400 mt-1">共 {scopedHotels.length} 筆飯店住宿</p>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 shadow-sm">
-                            <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">🎫 活動與雜支</span>
-                            <div className="text-2xl font-black text-orange-600 mt-1 font-mono">
-                                {NT(breakdownCategoryTWD.other)}
+                        <div className="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-4 shadow-sm">
+                            <span className="text-xs text-slate-500 dark:text-slate-400 font-bold uppercase tracking-wider">🎫 活動與雜支</span>
+                            <div className="text-2xl font-black text-orange-600 dark:text-orange-400 mt-1 font-mono">
+                                {formatBaseCurrency(breakdownCategoryTWD.other, baseCurrency)}
                             </div>
                             <p className="text-[11px] text-slate-400 mt-1">活動 {scopedActivities.length} 項 · 雜支 {customExpenses.length} 筆</p>
                         </div>
@@ -1031,9 +1009,9 @@ export default function CostManager() {
                     {/* 圖表分析區：圓餅圖佔比 + 柱狀圖各趟日均支出 */}
                     <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
                         {/* 圓餅圖：支出佔比 */}
-                        <div className="lg:col-span-6 bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm">
-                            <h3 className="font-extrabold text-slate-700 mb-3 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                                <PieIcon className="w-4 h-4 text-indigo-600" /> 支出類別佔比
+                        <div className="lg:col-span-6 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200/80 dark:border-slate-700/80 p-5 shadow-sm">
+                            <h3 className="font-extrabold text-slate-700 dark:text-slate-200 mb-3 text-xs uppercase tracking-wider flex items-center gap-1.5">
+                                <PieIcon className="w-4 h-4 text-indigo-600 dark:text-indigo-400" /> 支出類別佔比
                             </h3>
                             {pieData.length === 0 ? (
                                 <div className="h-[220px] flex items-center justify-center text-slate-400 text-xs">
@@ -1057,7 +1035,7 @@ export default function CostManager() {
                                                     <Cell key={entry.key} fill={COLORS[entry.key] || '#94a3b8'} />
                                                 ))}
                                             </Pie>
-                                            <Tooltip content={<CustomTooltip />} />
+                                            <Tooltip content={<CustomTooltip currency={baseCurrency} />} />
                                         </PieChart>
                                     </ResponsiveContainer>
                                     <div className="flex flex-wrap justify-center gap-3.5 mt-2">
@@ -1408,110 +1386,18 @@ export default function CostManager() {
                                 </button>
                             </div>
                         ) : (
-                            displayedExpenses.map(exp => {
-                                const cat = EXPENSE_CATEGORIES.find(c => c.key === exp.category) || EXPENSE_CATEGORIES[0];
+                            displayedExpenses.map((exp) => {
+                                const cat = EXPENSE_CATEGORIES.find((c) => c.key === exp.category) || EXPENSE_CATEGORIES[0];
                                 return (
-                                    <div
+                                    <ExpenseListItem
                                         key={exp.id}
-                                        className={`bg-white rounded-xl p-4 border transition-all shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
-                                            exp.settled ? 'opacity-70 border-gray-100 bg-slate-50/50' : 'border-slate-200/80 hover:border-indigo-300'
-                                        }`}
-                                    >
-                                        <div className="flex items-center gap-3.5 flex-1 min-w-0">
-                                            <div className="w-10 h-10 rounded-xl bg-slate-100 flex items-center justify-center text-lg shrink-0">
-                                                {exp.isSystemLinked ? (
-                                                    exp.category === 'lodging' ? '🏨' : exp.category === 'ticket' && exp.title.includes('機票') ? '✈️' : '🎫'
-                                                ) : (
-                                                    cat.emoji
-                                                )}
-                                            </div>
-                                            <div className="min-w-0 flex-1">
-                                                <div className="flex flex-wrap items-center gap-2">
-                                                    <span className="font-bold text-sm text-slate-800 truncate">{exp.title}</span>
-                                                    {(exp.dateRange || exp.date) && (
-                                                        <span className="text-[11px] font-mono font-bold bg-indigo-50/80 text-indigo-700 px-2 py-0.5 rounded-md border border-indigo-200/60 flex items-center gap-1 shrink-0">
-                                                            <Calendar className="w-3 h-3 text-indigo-500" />
-                                                            <span>{exp.dateRange || exp.date}</span>
-                                                        </span>
-                                                    )}
-                                                    {exp.sourceLabel && (
-                                                        <span className="text-[10px] bg-indigo-50 text-indigo-700 font-bold px-1.5 py-0.5 rounded border border-indigo-200/60">
-                                                            🔗 {exp.sourceLabel}
-                                                        </span>
-                                                    )}
-                                                    {exp.paymentMethod && exp.paymentMethod !== 'cash' && (
-                                                        <span className="text-[10px] bg-sky-50 dark:bg-sky-950/50 text-sky-700 dark:text-sky-300 font-bold px-1.5 py-0.5 rounded border border-sky-200/60 dark:border-sky-800/60">
-                                                            {exp.paymentMethod === 'card' ? '💳 刷卡' : exp.paymentMethod === 'ic' ? '🚃 IC' : exp.paymentMethod === 'mobile' ? '📱 行動支付' : exp.paymentMethod}
-                                                        </span>
-                                                    )}
-                                                    {exp.hasCustomSplit && (
-                                                        <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 font-bold px-1.5 py-0.5 rounded border border-emerald-200/60 dark:border-emerald-800/60 flex items-center gap-0.5">
-                                                            ✨ 自訂分帳
-                                                        </span>
-                                                    )}
-                                                    {exp.settled ? (
-                                                        <span className="text-[10px] bg-slate-200 text-slate-600 font-bold px-1.5 py-0.5 rounded">已結清</span>
-                                                    ) : (
-                                                        <span className="text-[10px] bg-amber-100 text-amber-700 font-bold px-1.5 py-0.5 rounded">未結清</span>
-                                                    )}
-                                                </div>
-                                                <div className="text-xs text-slate-400 mt-1 flex flex-wrap items-center gap-2">
-                                                    <span>由 <strong>{exp.paidBy}</strong> 先付</span>
-                                                    <span>·</span>
-                                                    <span>分攤人: {exp.participants?.join(', ') || '全員'}</span>
-                                                    {exp.currency !== baseCurrency && (
-                                                        <span className="text-[10px] bg-indigo-50 text-indigo-600 px-1.5 py-0.2 rounded font-mono">
-                                                            匯率 {exp.rateToTripBase} 已凍結
-                                                        </span>
-                                                    )}
-                                                </div>
-                                            </div>
-                                        </div>
-
-                                        <div className="flex items-center justify-between sm:justify-end w-full sm:w-auto gap-2.5 sm:gap-3 shrink-0 border-t sm:border-t-0 pt-2 sm:pt-0">
-                                            <div className="text-left sm:text-right">
-                                                <div className="font-bold text-base text-slate-900 font-mono">
-                                                    ${Math.round(exp.baseAmount).toLocaleString()}
-                                                    <span className="text-xs font-normal text-slate-400 ml-1">{baseCurrency}</span>
-                                                </div>
-                                                {exp.currency !== baseCurrency && (
-                                                    <div className="text-[11px] text-slate-400 font-mono">
-                                                        {exp.currency} {exp.amount?.toLocaleString()}
-                                                    </div>
-                                                )}
-                                            </div>
-
-                                            {/* 分帳設定按鈕 (支援所有手動與自動同步項目) */}
-                                            <button
-                                                onClick={() => handleOpenSplitModal(exp)}
-                                                title={exp.isSystemLinked ? '設定此票券之付款人與分攤對象' : '編輯分帳設定'}
-                                                className={`px-2.5 py-1.5 rounded-lg border transition flex items-center gap-1 text-xs font-bold ${
-                                                    exp.hasCustomSplit
-                                                        ? 'bg-indigo-50 border-indigo-200 text-indigo-700 hover:bg-indigo-100'
-                                                        : 'bg-white border-slate-200 text-slate-600 hover:text-indigo-600 hover:border-indigo-300'
-                                                }`}
-                                            >
-                                                <Split className="w-3.5 h-3.5 text-indigo-600" />
-                                                <span>分帳</span>
-                                            </button>
-
-                                            <button
-                                                onClick={() => handleToggleSettled(exp)}
-                                                title={exp.settled ? '標記為未結清' : '標記為已結清'}
-                                                className="p-1.5 rounded-lg text-slate-400 hover:text-indigo-600 transition"
-                                            >
-                                                {exp.settled ? <CheckCircle2 className="w-4 h-4 text-emerald-600" /> : <Circle className="w-4 h-4" />}
-                                            </button>
-
-                                            <button
-                                                onClick={() => handleDeleteExpense(exp)}
-                                                title={exp.isSystemLinked ? (exp.hasCustomSplit ? '清除自訂分帳，恢復為預設狀態' : '全域票券管理項目提示') : '刪除支出'}
-                                                className="p-1.5 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-                                            >
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        </div>
-                                    </div>
+                                        exp={exp}
+                                        categoryMeta={cat}
+                                        baseCurrency={baseCurrency}
+                                        onEditSplit={handleOpenSplitModal}
+                                        onToggleSettled={handleToggleSettled}
+                                        onDelete={handleDeleteExpense}
+                                    />
                                 );
                             })
                         )}
@@ -1567,14 +1453,14 @@ export default function CostManager() {
                                         <select
                                             value={byokConfig.provider}
                                             onChange={(e) => setByokConfig((p) => ({ ...p, provider: e.target.value }))}
-                                            className="border border-indigo-200 rounded-lg px-2 py-1 bg-white"
+                                            className="border border-indigo-200 dark:border-indigo-700 rounded-lg px-2 py-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100"
                                         >
                                             <option value="workers-ai">☁️ Workers AI (免填 Key)</option>
                                             <option value="gemini">Gemini Flash (BYOK)</option>
                                             <option value="openai">OpenAI / 相容 (BYOK)</option>
                                         </select>
                                         {byokConfig.provider === 'workers-ai' ? (
-                                            <div className="sm:col-span-2 px-2.5 py-1 rounded-lg bg-sky-50 border border-sky-200 text-sky-800 font-semibold flex items-center">
+                                            <div className="sm:col-span-2 px-2.5 py-1 rounded-lg bg-sky-50 dark:bg-sky-950/40 border border-sky-200 dark:border-sky-800 text-sky-800 dark:text-sky-200 font-semibold flex items-center">
                                                 使用您的 Cloudflare Worker 內建免費 AI，無需填寫外部 API Key
                                             </div>
                                         ) : (
@@ -1583,7 +1469,7 @@ export default function CostManager() {
                                                 placeholder="貼上 API Key (sessionStorage)"
                                                 value={byokConfig.apiKey}
                                                 onChange={(e) => setByokConfig((p) => ({ ...p, apiKey: e.target.value }))}
-                                                className="sm:col-span-2 border border-indigo-200 rounded-lg px-2 py-1 bg-white font-mono"
+                                                className="sm:col-span-2 border border-indigo-200 dark:border-indigo-700 rounded-lg px-2 py-1 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 font-mono"
                                             />
                                         )}
                                     </div>
@@ -1591,34 +1477,34 @@ export default function CostManager() {
                             </div>
 
                             <div>
-                                <label className="block text-xs font-bold text-slate-500 mb-1">消費項目</label>
+                                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">消費項目</label>
                                 <input
                                     type="text"
                                     required
                                     placeholder="例如：居酒屋晚餐、晴空塔門票、計程車"
                                     value={formTitle}
                                     onChange={(e) => setFormTitle(e.target.value)}
-                                    className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                    className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                 />
                             </div>
 
                             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 mb-1">消費日期</label>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">消費日期</label>
                                     <input
                                         type="date"
                                         required
                                         value={formDate}
                                         onChange={(e) => setFormDate(e.target.value)}
-                                        className="w-full border border-gray-300 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 mb-1">分類</label>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">分類</label>
                                     <select
                                         value={formCategory}
                                         onChange={(e) => setFormCategory(e.target.value)}
-                                        className="w-full border border-gray-300 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                     >
                                         {EXPENSE_CATEGORIES.map(c => (
                                             <option key={c.key} value={c.key}>{c.emoji} {c.label}</option>
@@ -1627,11 +1513,11 @@ export default function CostManager() {
                                 </div>
                                 <div>
                                     <div className="flex items-center justify-between mb-1">
-                                        <label className="block text-xs font-bold text-slate-500">付款人</label>
+                                        <label className="block text-xs font-bold text-slate-500 dark:text-slate-400">付款人</label>
                                         <button
                                             type="button"
                                             onClick={() => setUseMultiPayer((v) => !v)}
-                                            className="text-[10px] font-bold text-indigo-600 hover:underline"
+                                            className="text-[10px] font-bold text-indigo-600 dark:text-indigo-400 hover:underline"
                                         >
                                             {useMultiPayer ? '切回單人' : '多人墊付'}
                                         </button>
@@ -1642,20 +1528,20 @@ export default function CostManager() {
                                             required
                                             value={formPaidBy}
                                             onChange={(e) => setFormPaidBy(e.target.value)}
-                                            className="w-full border border-gray-300 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                            className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-2.5 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                         />
                                     ) : (
-                                        <div className="text-[11px] text-indigo-700 font-bold py-2">請於下方輸入各付款人金額</div>
+                                        <div className="text-[11px] text-indigo-700 dark:text-indigo-300 font-bold py-2">請於下方輸入各付款人金額</div>
                                     )}
                                 </div>
                             </div>
 
                             {useMultiPayer && (
-                                <div className="bg-slate-50 border border-slate-200 rounded-xl p-2.5 space-y-1.5 text-xs">
-                                    <div className="font-bold text-slate-700">多人共同墊付金額 ({formCurrency})</div>
+                                <div className="bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 rounded-xl p-2.5 space-y-1.5 text-xs">
+                                    <div className="font-bold text-slate-700 dark:text-slate-200">多人共同墊付金額 ({formCurrency})</div>
                                     <div className="grid grid-cols-2 gap-2">
                                         {allMembers.map((m) => (
-                                            <label key={m} className="flex items-center justify-between gap-1.5 bg-white border border-slate-200 rounded-lg px-2 py-1">
+                                            <label key={m} className="flex items-center justify-between gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-lg px-2 py-1">
                                                 <span className="truncate font-semibold">{m}</span>
                                                 <input
                                                     type="number"
@@ -1664,7 +1550,7 @@ export default function CostManager() {
                                                     placeholder="0"
                                                     value={multiPayerAmounts[m] || ''}
                                                     onChange={(e) => setMultiPayerAmounts((prev) => ({ ...prev, [m]: e.target.value }))}
-                                                    className="w-20 text-right border border-slate-200 rounded px-1.5 py-0.5 font-mono"
+                                                    className="w-20 text-right border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded px-1.5 py-0.5 font-mono"
                                                 />
                                             </label>
                                         ))}
@@ -1674,7 +1560,7 @@ export default function CostManager() {
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 mb-1">金額</label>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">金額</label>
                                     <input
                                         type="number"
                                         inputMode="decimal"
@@ -1683,15 +1569,15 @@ export default function CostManager() {
                                         placeholder="0.00"
                                         value={formAmount}
                                         onChange={(e) => setFormAmount(e.target.value)}
-                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl px-3 py-2.5 text-base sm:text-sm font-mono focus:outline-none focus:border-indigo-500"
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-3 py-2.5 text-base sm:text-sm font-mono focus:outline-none focus:border-indigo-500"
                                     />
                                 </div>
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 mb-1">幣別</label>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">幣別</label>
                                     <select
                                         value={formCurrency}
                                         onChange={(e) => setFormCurrency(e.target.value)}
-                                        className="w-full border border-gray-300 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-indigo-500"
                                     >
                                         {SUPPORTED_CURRENCIES.map(curr => (
                                             <option key={curr.code} value={curr.code}>
@@ -1754,10 +1640,10 @@ export default function CostManager() {
                             </div>
 
                             {/* ── 分帳設定面板 ── */}
-                            <div className="bg-slate-50 p-3.5 rounded-xl border border-slate-200 space-y-3">
+                            <div className="bg-slate-50 dark:bg-slate-800/70 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 space-y-3">
                                 <div className="flex items-center justify-between">
-                                    <label className="text-xs font-bold text-slate-700 flex items-center gap-1.5">
-                                        <Users className="w-3.5 h-3.5 text-indigo-600" />
+                                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
+                                        <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
                                         <span>分帳設定方式</span>
                                     </label>
                                     <span className="text-[11px] text-slate-400">
@@ -1769,7 +1655,7 @@ export default function CostManager() {
                                 </div>
 
                                 {/* 分帳模式選擇器 */}
-                                <div className="grid grid-cols-4 gap-1.5 bg-white p-1 rounded-xl border border-slate-200 text-xs font-bold">
+                                <div className="grid grid-cols-4 gap-1.5 bg-white dark:bg-slate-900 p-1 rounded-xl border border-slate-200 dark:border-slate-700 text-xs font-bold">
                                     {[
                                         { key: 'equal', label: '👥 等額平分' },
                                         { key: 'ratio', label: '⚖️ 依比例' },
@@ -1783,7 +1669,7 @@ export default function CostManager() {
                                             className={`py-1.5 rounded-lg text-center transition ${
                                                 splitMode === m.key
                                                     ? 'bg-indigo-600 text-white shadow-sm'
-                                                    : 'text-slate-600 hover:bg-slate-50'
+                                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800'
                                             }`}
                                         >
                                             {m.label}
@@ -1793,9 +1679,9 @@ export default function CostManager() {
 
                                 {splitMode !== 'personal' && (
                                     <div className="space-y-2">
-                                        <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                                        <div className="flex items-center justify-between text-xs font-semibold text-slate-600 dark:text-slate-300">
                                             <span>參與分攤旅伴：</span>
-                                            <span className="text-[11px] text-indigo-600">已選 {selectedMembers.length} 人</span>
+                                            <span className="text-[11px] text-indigo-600 dark:text-indigo-400">已選 {selectedMembers.length} 人</span>
                                         </div>
 
                                         {/* 快速標籤 Chips */}
@@ -1809,11 +1695,11 @@ export default function CostManager() {
                                                         onClick={() => handleToggleMember(m)}
                                                         className={`px-2.5 py-1 rounded-lg text-xs font-bold transition flex items-center gap-1 border ${
                                                             isSelected
-                                                                ? 'bg-indigo-50 border-indigo-300 text-indigo-700'
-                                                                : 'bg-white border-slate-200 text-slate-400 hover:border-slate-300'
+                                                                ? 'bg-indigo-50 dark:bg-indigo-950/60 border-indigo-300 dark:border-indigo-700 text-indigo-700 dark:text-indigo-200'
+                                                                : 'bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-400 hover:border-slate-300 dark:hover:border-slate-500'
                                                         }`}
                                                     >
-                                                        {isSelected && <Check className="w-3 h-3 text-indigo-600" />}
+                                                        {isSelected && <Check className="w-3 h-3 text-indigo-600 dark:text-indigo-400" />}
                                                         <span>{m}</span>
                                                     </button>
                                                 );
@@ -1828,12 +1714,12 @@ export default function CostManager() {
                                                 value={newMemberName}
                                                 onChange={(e) => setNewMemberName(e.target.value)}
                                                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); handleAddMember(); } }}
-                                                className="flex-1 bg-white border border-slate-200 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-indigo-500"
+                                                className="flex-1 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded-lg px-2.5 py-1 text-xs focus:outline-none focus:border-indigo-500"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={handleAddMember}
-                                                className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-lg text-xs font-bold transition flex items-center gap-0.5"
+                                                className="px-2.5 py-1 bg-slate-100 dark:bg-slate-700 hover:bg-slate-200 dark:hover:bg-slate-600 text-slate-700 dark:text-slate-100 rounded-lg text-xs font-bold transition flex items-center gap-0.5"
                                             >
                                                 <Plus className="w-3 h-3" />
                                                 <span>加入</span>
@@ -1842,17 +1728,17 @@ export default function CostManager() {
 
                                         {/* 依比例模式：調整各人權重份額 */}
                                         {splitMode === 'ratio' && (
-                                            <div className="pt-2 border-t border-slate-200 space-y-1.5">
-                                                <div className="text-[11px] text-slate-500 font-bold">設定每位成員的負擔份額 (例: 1 份、2 份)：</div>
+                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
+                                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-bold">設定每位成員的負擔份額 (例: 1 份、2 份)：</div>
                                                 <div className="grid grid-cols-2 gap-2">
                                                     {selectedMembers.map(m => (
-                                                        <div key={m} className="flex items-center justify-between bg-white px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs">
-                                                            <span className="font-bold text-slate-700 truncate">{m}</span>
+                                                        <div key={m} className="flex items-center justify-between bg-white dark:bg-slate-900 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+                                                            <span className="font-bold text-slate-700 dark:text-slate-200 truncate">{m}</span>
                                                             <div className="flex items-center gap-1.5">
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => setMemberWeights(p => ({ ...p, [m]: Math.max(1, (p[m] || 1) - 1) }))}
-                                                                    className="w-5 h-5 flex items-center justify-center bg-slate-100 hover:bg-slate-200 rounded text-slate-600"
+                                                                    className="w-5 h-5 flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-600 dark:text-slate-200"
                                                                 >
                                                                     <Minus className="w-3 h-3" />
                                                                 </button>
@@ -1860,7 +1746,7 @@ export default function CostManager() {
                                                                 <button
                                                                     type="button"
                                                                     onClick={() => setMemberWeights(p => ({ ...p, [m]: (p[m] || 1) + 1 }))}
-                                                                    className="w-5 h-5 flex items-center justify-center bg-slate-100 hover:bg-slate-200 rounded text-slate-600"
+                                                                    className="w-5 h-5 flex items-center justify-center bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded text-slate-600 dark:text-slate-200"
                                                                 >
                                                                     <Plus className="w-3 h-3" />
                                                                 </button>
@@ -1874,17 +1760,17 @@ export default function CostManager() {
 
                                         {/* 自訂金額模式：手動輸入固定負擔金額 */}
                                         {splitMode === 'exact' && (
-                                            <div className="pt-2 border-t border-slate-200 space-y-1.5">
+                                            <div className="pt-2 border-t border-slate-200 dark:border-slate-700 space-y-1.5">
                                                 <div className="flex items-center justify-between text-[11px] font-bold">
-                                                    <span className="text-slate-500">輸入每位成員各自負擔金額 ({baseCurrency})：</span>
-                                                    <span className={exactDiff === 0 ? 'text-emerald-600 font-bold' : 'text-rose-600 font-bold'}>
+                                                    <span className="text-slate-500 dark:text-slate-400">輸入每位成員各自負擔金額 ({baseCurrency})：</span>
+                                                    <span className={exactDiff === 0 ? 'text-emerald-600 dark:text-emerald-400 font-bold' : 'text-rose-600 dark:text-rose-400 font-bold'}>
                                                         {exactDiff === 0 ? '✓ 完全平衡' : `差額: ${exactDiff > 0 ? `+${exactDiff}` : exactDiff}`}
                                                     </span>
                                                 </div>
                                                 <div className="grid grid-cols-2 gap-2">
                                                     {selectedMembers.map(m => (
-                                                        <div key={m} className="flex items-center justify-between bg-white px-2.5 py-1 rounded-lg border border-slate-200 text-xs">
-                                                            <span className="font-bold text-slate-700 truncate mr-2">{m}</span>
+                                                        <div key={m} className="flex items-center justify-between bg-white dark:bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-700 text-xs">
+                                                            <span className="font-bold text-slate-700 dark:text-slate-200 truncate mr-2">{m}</span>
                                                             <div className="flex items-center gap-1">
                                                                 <span className="text-[10px] text-slate-400">$</span>
                                                                 <input
@@ -1893,7 +1779,7 @@ export default function CostManager() {
                                                                     value={memberExactAmounts[m] ?? ''}
                                                                     onChange={(e) => setMemberExactAmounts(p => ({ ...p, [m]: e.target.value }))}
                                                                     placeholder="0"
-                                                                    className="w-16 font-mono text-right bg-slate-50 border border-slate-200 rounded px-1.5 py-0.5 text-xs focus:outline-none focus:border-indigo-500"
+                                                                    className="w-16 font-mono text-right bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-100 rounded px-1.5 py-0.5 text-xs focus:outline-none focus:border-indigo-500"
                                                                 />
                                                             </div>
                                                         </div>
@@ -1914,16 +1800,16 @@ export default function CostManager() {
 
                                 {/* 即時試算預覽 */}
                                 {liveEstimatedBase > 0 && Object.keys(previewShares).length > 0 && (
-                                    <div className="pt-2 border-t border-slate-200/80">
-                                        <div className="text-[11px] font-bold text-slate-500 mb-1.5 flex items-center justify-between">
+                                    <div className="pt-2 border-t border-slate-200/80 dark:border-slate-700">
+                                        <div className="text-[11px] font-bold text-slate-500 dark:text-slate-400 mb-1.5 flex items-center justify-between">
                                             <span>即時試算預覽 ({baseCurrency})：</span>
-                                            <span className="font-mono text-indigo-600 font-bold">總計 ${liveEstimatedBase.toLocaleString()}</span>
+                                            <span className="font-mono text-indigo-600 dark:text-indigo-400 font-bold">總計 ${liveEstimatedBase.toLocaleString()}</span>
                                         </div>
                                         <div className="flex flex-wrap gap-1.5">
                                             {Object.entries(previewShares).map(([m, amt]) => (
-                                                <span key={m} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white border border-slate-200 rounded text-xs text-slate-700 font-medium">
-                                                    <span className="text-slate-500">{m}:</span>
-                                                    <span className="font-mono font-bold text-indigo-700">${amt.toLocaleString()}</span>
+                                                <span key={m} className="inline-flex items-center gap-1 px-2 py-0.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded text-xs text-slate-700 dark:text-slate-200 font-medium">
+                                                    <span className="text-slate-500 dark:text-slate-400">{m}:</span>
+                                                    <span className="font-mono font-bold text-indigo-700 dark:text-indigo-300">${amt.toLocaleString()}</span>
                                                 </span>
                                             ))}
                                         </div>
@@ -1934,16 +1820,17 @@ export default function CostManager() {
                             <div className="flex gap-2 pt-3">
                                 <button
                                     type="button"
-                                    onClick={() => setIsAddModalOpen(false)}
-                                    className="flex-1 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 transition"
+                                    onClick={() => { setIsAddModalOpen(false); setEditingExpense(null); }}
+                                    className="flex-1 py-2 rounded-xl text-xs font-bold text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
                                 >
                                     取消
                                 </button>
                                 <button
                                     type="submit"
-                                    className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 transition"
+                                    disabled={isSubmittingExpense}
+                                    className="flex-1 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 disabled:cursor-not-allowed text-white rounded-xl text-xs font-bold shadow-md shadow-indigo-600/20 transition"
                                 >
-                                    確定儲存並鎖定匯率
+                                    {isSubmittingExpense ? '儲存中...' : '確定儲存並鎖定匯率'}
                                 </button>
                             </div>
                         </form>
@@ -1952,102 +1839,16 @@ export default function CostManager() {
             )}
 
             {/* ── Modal 2: Settle-up 還款結算方案 ────────────────────────────── */}
-            {isSettleModalOpen && (
-                <div
-                    className="fixed inset-0 bg-black/60 backdrop-blur-sm z-[80] flex items-center justify-center p-4"
-                    onClick={(e) => { if (e.target === e.currentTarget) setIsSettleModalOpen(false); }}
-                >
-                    <div {...settleDialogProps} aria-label="旅伴清帳與還款建議方案" className="bg-white dark:bg-slate-900 rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150">
-                        <div className="flex items-center justify-between mb-4">
-                            <h3 className="font-bold text-base flex items-center gap-2">
-                                <Split className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
-                                <span>旅伴清帳與還款建議方案</span>
-                            </h3>
-                            <span className="text-[10px] bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 px-2 py-0.5 rounded font-bold">
-                                債務路徑最小化演算法
-                            </span>
-                        </div>
-
-                        {settleReport.hasUnresolvedImbalance && (
-                            <div className="mt-3 p-3 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 font-medium">
-                                ⚠️ 偵測到帳務不平衡差額（{settleReport.imbalance > 0 ? `+${settleReport.imbalance}` : settleReport.imbalance} {baseCurrency}），系統已略過靜默吸收，請檢查各筆消費的「實付」與「分攤總額」是否一致。
-                            </div>
-                        )}
-
-                        {settleTransactions.length === 0 ? (
-                            <div className="p-8 text-center text-slate-400">
-                                <CheckCircle2 className="w-12 h-12 mx-auto mb-2 text-emerald-500" />
-                                <p className="text-sm font-semibold text-slate-700">太棒了！目前無任何待清償債務</p>
-                                <p className="text-xs text-slate-400 mt-1">所有旅伴的預付與分攤金額已完全平衡</p>
-                            </div>
-                        ) : (
-                            <div className="space-y-3 my-4 max-h-[60vh] overflow-y-auto">
-                                <p className="text-xs text-slate-500">
-                                    依據所有人預付與應付額度，以下為最簡轉帳路徑（共需 {settleTransactions.length} 筆轉帳）：
-                                </p>
-                                {settleTransactions.map((tx, idx) => (
-                                    <div
-                                        key={idx}
-                                        className="p-3.5 bg-slate-50 border border-slate-200/80 rounded-xl flex items-center justify-between"
-                                    >
-                                        <div className="flex items-center gap-2 text-xs font-bold">
-                                            <span className="text-rose-600 bg-rose-50 px-2 py-1 rounded">{tx.from}</span>
-                                            <ArrowRight className="w-3.5 h-3.5 text-slate-400" />
-                                            <span className="text-emerald-600 bg-emerald-50 px-2 py-1 rounded">{tx.to}</span>
-                                        </div>
-                                        <div className="font-black text-sm text-slate-900 font-mono">
-                                            ${tx.amount.toLocaleString()} <span className="text-xs font-normal text-slate-400">{baseCurrency}</span>
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-
-                        {/* 結算歷史日誌 (Settlement Log) */}
-                        {settlementLogs.length > 0 && (
-                            <div className="mt-3 pt-3 border-t border-slate-100 space-y-1.5 max-h-36 overflow-y-auto">
-                                <div className="text-[11px] font-extrabold text-slate-500 flex items-center gap-1">
-                                    <History className="w-3.5 h-3.5" />
-                                    <span>結算歷史日誌 ({settlementLogs.length})</span>
-                                </div>
-                                {settlementLogs.map((log) => (
-                                    <div key={log.id} className="text-[11px] bg-slate-50 border border-slate-200/70 rounded-lg px-2.5 py-1.5 space-y-0.5">
-                                        <div className="flex items-center justify-between text-slate-500">
-                                            <span>{new Date(log.settledAt).toLocaleString()}</span>
-                                            <span>結清 {log.settledCount || 0} 筆帳目</span>
-                                        </div>
-                                        <div className="flex flex-wrap gap-1.5">
-                                            {(log.transactions || []).map((tx, ti) => (
-                                                <span key={ti} className="bg-white border border-slate-200 rounded px-1.5 py-0.5 font-mono text-[10px] text-slate-700">
-                                                    {tx.from} → {tx.to}: {tx.amount.toLocaleString()} {log.currency}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-
-                        <div className="flex gap-2 pt-3 border-t border-gray-100">
-                            <button
-                                onClick={() => setIsSettleModalOpen(false)}
-                                className="flex-1 py-2 rounded-xl text-xs font-bold text-slate-500 hover:bg-slate-100 transition"
-                            >
-                                關閉
-                            </button>
-                            {settleTransactions.length > 0 && (
-                                <button
-                                    onClick={handleSettleAll}
-                                    className="flex-1 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold shadow-md shadow-emerald-600/20 transition flex items-center justify-center gap-1.5"
-                                >
-                                    <CheckCircle2 className="w-4 h-4" />
-                                    <span>一鍵標記全部結清</span>
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                </div>
-            )}
+            <SettleUpModal
+                isOpen={isSettleModalOpen}
+                dialogProps={settleDialogProps}
+                onClose={() => setIsSettleModalOpen(false)}
+                settleReport={settleReport}
+                settleTransactions={settleTransactions}
+                settlementLogs={settlementLogs}
+                baseCurrency={baseCurrency}
+                onSettleAll={handleSettleAll}
+            />
             {ConfirmDialogElement}
         </div>
     );

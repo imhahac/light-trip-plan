@@ -3,6 +3,7 @@
  * Multi-navigation-app deep links for single places (7 apps) and full-day routes (Google Maps & CoMaps).
  */
 
+import { SAFE_GOOGLE_MAPS_URI_RE } from '@shared';
 import { isValidCoordPair, parseValidCoordPair } from '../../utils/geoUtils';
 import { buildPlaceSearchQuery, cleanPlaceQueryText, isCancelledPlace, parseRouteEndpoints } from './transitousService';
 
@@ -10,7 +11,6 @@ function isValidCoord(lat, lng) {
     return isValidCoordPair(lat, lng);
 }
 
-const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
 const SAFE_PLACE_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
 const TRANSIT_KEYWORD_RE = /(新幹線|JR|電車|地鐵|地鉄|捷運|火車|特急|快線|巴士|公車|纜車|渡輪|郵輪|船|廣域券|周遊券|Pass|Express|Shinkansen|Line|Train|Subway|Metro|Bus)/i;
 
@@ -61,6 +61,18 @@ function formatGooglePlaceEndpoint(place, idParamName, valueParamName) {
         return `${valueParamName}=${encodeURIComponent(queryText)}`;
     }
     return '';
+}
+
+function resolveOriginPlaceForPrev(prevPlace) {
+    if (!prevPlace) return null;
+    if (isValidCoord(prevPlace.lat, prevPlace.lng) || normalizePlaceId(prevPlace.googlePlaceId)) {
+        return prevPlace;
+    }
+    const route = parseRouteEndpoints(prevPlace);
+    if (route?.destination) {
+        return { ...prevPlace, name: route.destination, address: '' };
+    }
+    return prevPlace;
 }
 
 function formatApplePlaceEndpoint(place) {
@@ -181,16 +193,17 @@ export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' }
             url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(routeEndpoints.origin)}`,
         };
     } else if (prevPlace && !isCancelledPlace(prevPlace) && prevPlace.id !== place.id) {
+        const effectiveOrigin = resolveOriginPlaceForPrev(prevPlace);
         const prevUrl = getPlaceDirectionsUrl(place, {
-            originPlace: prevPlace,
+            originPlace: effectiveOrigin,
             mode: prevPlace.travelModeToNext || mode,
             ignoreEmbeddedRoute: true,
         });
-        const hasPrevTarget = isValidCoord(prevPlace.lat, prevPlace.lng) || Boolean(buildPlaceSearchQuery(prevPlace));
+        const hasPrevTarget = isValidCoord(effectiveOrigin.lat, effectiveOrigin.lng) || Boolean(buildPlaceSearchQuery(effectiveOrigin));
         if (prevUrl && hasPrevTarget) {
             secondaryAction = {
                 type: 'from_prev',
-                originLabel: cleanPlaceQueryText(prevPlace.name || '') || prevPlace.name || '',
+                originLabel: cleanPlaceQueryText(effectiveOrigin.name || '') || effectiveOrigin.name || '',
                 destLabel: cleanPlaceQueryText(place.name || '') || place.name || '',
                 url: prevUrl,
             };
