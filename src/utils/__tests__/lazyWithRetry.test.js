@@ -1,6 +1,9 @@
+import React, { Suspense } from 'react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, waitFor } from '@testing-library/react';
 import {
     isChunkLoadError,
+    lazyWithRetry,
     recoverFromStaleChunkError,
     RELOAD_GUARD_KEY,
 } from '../lazyWithRetry.js';
@@ -105,5 +108,73 @@ describe('lazyWithRetry stale chunk recovery', () => {
         expect(forced).toBe(true);
         expect(unregisterMock).toHaveBeenCalledTimes(1);
         expect(replaceMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('shares a single in-flight recovery across concurrent chunk failures', async () => {
+        const [first, second] = await Promise.all([
+            recoverFromStaleChunkError(),
+            recoverFromStaleChunkError(),
+        ]);
+
+        expect(first).toBe(true);
+        expect(second).toBe(true);
+        expect(unregisterMock).toHaveBeenCalledTimes(1);
+        expect(replaceMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('retries when dynamic importer resolves undefined and recovers as ChunkLoadError if still empty', async () => {
+        const Dummy = () => React.createElement('div', null, 'loaded-ok');
+        const flakyImporter = vi.fn()
+            .mockResolvedValueOnce(undefined)
+            .mockResolvedValueOnce({ default: Dummy });
+
+        const LazyFlaky = lazyWithRetry(flakyImporter);
+        const { getByText } = render(
+            React.createElement(
+                Suspense,
+                { fallback: React.createElement('div', null, 'loading') },
+                React.createElement(LazyFlaky)
+            )
+        );
+        await waitFor(() => expect(getByText('loaded-ok')).toBeTruthy(), { timeout: 2000 });
+        expect(flakyImporter).toHaveBeenCalledTimes(2);
+
+        // Always undefined during cooldown -> throws ChunkLoadError (never reading 'default')
+        const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        window.sessionStorage.setItem(RELOAD_GUARD_KEY, String(Date.now()));
+        const emptyImporter = vi.fn().mockResolvedValue(undefined);
+        const LazyEmpty = lazyWithRetry(emptyImporter);
+        let caught = null;
+        class CatchBoundary extends React.Component {
+            constructor(props) {
+                super(props);
+                this.state = { err: null };
+            }
+            static getDerivedStateFromError(err) {
+                return { err };
+            }
+            render() {
+                if (this.state.err) {
+                    caught = this.state.err;
+                    return React.createElement('div', null, 'caught');
+                }
+                return this.props.children;
+            }
+        }
+        render(
+            React.createElement(
+                CatchBoundary,
+                null,
+                React.createElement(
+                    Suspense,
+                    { fallback: React.createElement('div', null, 'loading') },
+                    React.createElement(LazyEmpty)
+                )
+            )
+        );
+        await waitFor(() => expect(caught).not.toBeNull(), { timeout: 2000 });
+        consoleErrSpy.mockRestore();
+        expect(emptyImporter).toHaveBeenCalledTimes(2);
+        expect(isChunkLoadError(caught)).toBe(true);
     });
 });

@@ -22,10 +22,14 @@ if (typeof window !== 'undefined') {
         // ignore URL cleanup errors
     }
 
-    // 攔截 Vite 動態模組 / CSS preload 失敗（常見於新版本部署後舊版 PWA 分頁）
+    // 攔截 Vite 動態模組 / CSS preload 失敗：不可呼叫 event.preventDefault()，
+    // 否則 Vite 會吞掉錯誤並讓動態 import() resolve 為 undefined，導致 React.lazy 拋出 reading 'default'。
+    // JS chunk 交由 lazyWithRetry() 執行重試與復原；僅對純 CSS 預載錯誤直接觸發快取清理重載。
     window.addEventListener('vite:preloadError', (event) => {
-        event.preventDefault();
-        recoverFromStaleChunkError();
+        const msg = String(event?.payload?.message || event?.payload || '');
+        if (/Unable to preload CSS/i.test(msg)) {
+            recoverFromStaleChunkError();
+        }
     });
 }
 
