@@ -34,7 +34,6 @@ jobs:
         with:
           node-version: 24
           cache: 'npm'
-          cache: 'npm'
 
       - name: Install dependencies (Lockfile Reproducible)
         run: npm ci
