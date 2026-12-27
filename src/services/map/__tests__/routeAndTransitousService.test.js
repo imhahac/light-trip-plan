@@ -223,7 +223,7 @@ describe('routeService & transitousService', () => {
         expect(parseRouteEndpoints({ address: '跨區 > 30 km' })).toBeNull();
     });
 
-    it('builds smart route navigation context (route origin->dest + to_origin secondary; single current->dest + from_prev secondary; coordinate-less fallback)', () => {
+    it('builds smart route navigation context (route origin->dest; from_prev primary + from_current secondary; from_hotel primary; single fallback)', () => {
         const shinkansen = {
             id: 'p_shinkansen',
             name: '[廣域券D1 · 去程] 上越新幹線 Tanigawa 81 號',
@@ -234,6 +234,8 @@ describe('routeService & transitousService', () => {
         const routeCtx = getPlaceNavigationContext(shinkansen);
         expect(routeCtx.kind).toBe('route');
         expect(routeCtx.travelMode).toBe('transit');
+        expect(routeCtx.originLabel).toBe('JR 東京站');
+        expect(routeCtx.destLabel).toBe('JR 越後湯澤站');
         expect(routeCtx.primaryUrl).toContain(`origin=${encodeURIComponent('JR 東京站')}`);
         expect(routeCtx.primaryUrl).toContain(`destination=${encodeURIComponent('JR 越後湯澤站')}`);
         expect(routeCtx.primaryUrl).toContain('travelmode=transit');
@@ -243,16 +245,45 @@ describe('routeService & transitousService', () => {
         // 無座標但有起迄路線仍保留 Google + Apple
         expect(routeCtx.links.map((l) => l.id)).toEqual(['google', 'apple']);
 
+        // 第 2 站起：預設「上一站 → 本站」，副選項「改從目前位置出發」
         const prev = { id: 'p1', name: '淺草寺', lat: 35.7148, lng: 139.7967, travelModeToNext: 'walking' };
         const dest = { id: 'p2', name: '東京晴空塔', lat: 35.7101, lng: 139.8107 };
-        const singleCtx = getPlaceNavigationContext(dest, { prevPlace: prev });
+        const prevCtx = getPlaceNavigationContext(dest, { prevPlace: prev });
+        expect(prevCtx.kind).toBe('from_prev');
+        expect(prevCtx.originLabel).toBe('淺草寺');
+        expect(prevCtx.destLabel).toBe('東京晴空塔');
+        expect(prevCtx.primaryUrl).toContain('origin=35.714800,139.796700');
+        expect(prevCtx.primaryUrl).toContain('destination=35.710100,139.810700');
+        expect(prevCtx.primaryUrl).toContain('travelmode=walking');
+        expect(prevCtx.links.find((l) => l.id === 'apple')?.url).toContain('saddr=35.714800,139.796700');
+        expect(prevCtx.secondaryAction?.type).toBe('from_current');
+        expect(prevCtx.secondaryAction?.url).not.toContain('origin=');
+        expect(prevCtx.secondaryAction?.url).toContain('destination=35.710100,139.810700');
+
+        // 第 1 站且當日有早晨出發飯店：預設「飯店 → 第 1 站」，副選項「改從目前位置出發」
+        const hotel = { id: 'h1', name: '東橫INN 東京日本橋稅務署前', lat: 35.6915, lng: 139.7825 };
+        const hotelCtx = getPlaceNavigationContext(prev, { dayHotel: hotel });
+        expect(hotelCtx.kind).toBe('from_hotel');
+        expect(hotelCtx.originLabel).toBe('東橫INN 東京日本橋稅務署前');
+        expect(hotelCtx.primaryUrl).toContain('origin=35.691500,139.782500');
+        expect(hotelCtx.primaryUrl).toContain('destination=35.714800,139.796700');
+        expect(hotelCtx.secondaryAction?.type).toBe('from_current');
+        expect(hotelCtx.secondaryAction?.url).not.toContain('origin=');
+
+        // 飯店與景點距離 < 120m（同點）→ 退回 single（目前位置 → 本站）
+        const sameSpotCtx = getPlaceNavigationContext(
+            { id: 'p_same', name: '返回飯店休息', lat: 35.6916, lng: 139.7826 },
+            { dayHotel: hotel }
+        );
+        expect(sameSpotCtx.kind).toBe('single');
+        expect(sameSpotCtx.primaryUrl).not.toContain('origin=');
+        expect(sameSpotCtx.secondaryAction).toBeNull();
+
+        // 無起點（單一站）：預設「目前位置 → 本站」
+        const singleCtx = getPlaceNavigationContext(dest);
         expect(singleCtx.kind).toBe('single');
         expect(singleCtx.primaryUrl).not.toContain('origin=');
-        expect(singleCtx.primaryUrl).toContain('destination=35.710100,139.810700');
-        expect(singleCtx.primaryUrl).toContain('travelmode=walking');
-        expect(singleCtx.secondaryAction?.type).toBe('from_prev');
-        expect(singleCtx.secondaryAction?.url).toContain('origin=35.714800,139.796700');
-        expect(singleCtx.secondaryAction?.url).toContain('destination=35.710100,139.810700');
+        expect(singleCtx.secondaryAction).toBeNull();
         expect(getPlaceDirectionsUrl(dest)).toBe('https://www.google.com/maps/dir/?api=1&destination=35.710100,139.810700');
     });
 });

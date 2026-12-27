@@ -37,6 +37,7 @@ export default function DayPlaceCard({
     idx,
     totalPlaces,
     prevPlace = null,
+    dayHotel = null,
     nextPlace,
     activeDayDate,
     selectedDayIndex,
@@ -89,15 +90,22 @@ export default function DayPlaceCard({
         onClose: () => setMobileActionOpen(false),
     });
 
-    const navCtx = getPlaceNavigationContext(place, { prevPlace, mode: prevPlace?.travelModeToNext || '' });
+    const navCtx = getPlaceNavigationContext(place, { prevPlace, dayHotel, mode: prevPlace?.travelModeToNext || '' });
     const navLinks = navCtx.links;
-    const navSummaryText = navCtx.kind === 'route' && navCtx.routeEndpoints
-        ? t('map.navRouteSummary', { origin: navCtx.routeEndpoints.origin, dest: navCtx.routeEndpoints.destination })
+    const navSummaryIcon = navCtx.kind === 'route'
+        ? '🚉 '
+        : navCtx.kind === 'from_hotel'
+            ? '🏨 '
+            : navCtx.kind === 'from_prev'
+                ? '🗺️ '
+                : '📍 ';
+    const navSummaryText = (navCtx.kind === 'route' || navCtx.kind === 'from_prev' || navCtx.kind === 'from_hotel') && navCtx.originLabel
+        ? t('map.navRouteSummary', { origin: navCtx.originLabel, dest: navCtx.destLabel })
         : t('map.navFromCurrent', { dest: cleanPlaceQueryText(place.name || '') || place.name || '' });
     const navSecondaryLabel = navCtx.secondaryAction?.type === 'to_origin'
         ? t('map.navToOrigin', { origin: navCtx.secondaryAction.destLabel })
-        : navCtx.secondaryAction?.type === 'from_prev'
-            ? t('map.navFromPrev', { origin: navCtx.secondaryAction.originLabel })
+        : navCtx.secondaryAction?.type === 'from_current'
+            ? t('map.navUseCurrentLocation', '改從目前位置出發')
             : '';
     const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
     const validCoords = parseValidCoordPair(place.lat, place.lng);
@@ -164,16 +172,16 @@ export default function DayPlaceCard({
                                     <button
                                         type="button"
                                         onClick={() => onToggleNavMenu(place.id)}
-                                        className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-600 dark:text-slate-300 hover:text-indigo-700 dark:hover:text-indigo-300 flex items-center gap-0.5 whitespace-nowrap shrink-0"
-                                        title="開啟 7 款導航 App"
+                                        className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-indigo-50 dark:bg-indigo-950/70 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-indigo-700 dark:text-indigo-200 border border-indigo-200/80 dark:border-indigo-700/70 flex items-center gap-1 whitespace-nowrap shrink-0 transition"
+                                        title={`${t('map.openInNav', '開啟導航')}：${navSummaryText}`}
                                     >
                                         <Compass className="w-3 h-3" />
                                         <span>{t('map.openInNav', '導航')}</span>
                                     </button>
                                     {openNavPlaceId === place.id && (
-                                        <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-1.5 w-60 space-y-1">
+                                        <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-1.5 w-64 space-y-1">
                                             <div className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate" title={navSummaryText}>
-                                                {navCtx.kind === 'route' ? '🚉 ' : '📍 '}{navSummaryText}
+                                                {navSummaryIcon}{navSummaryText}
                                             </div>
                                             {navCtx.secondaryAction && (
                                                 <a
@@ -184,7 +192,7 @@ export default function DayPlaceCard({
                                                     className="block px-2 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-[10px] font-bold text-indigo-700 dark:text-indigo-200 border border-indigo-200/70 dark:border-indigo-800/60 truncate"
                                                     title={navSecondaryLabel}
                                                 >
-                                                    {navCtx.secondaryAction.type === 'to_origin' ? '📍 ' : '↩️ '}{navSecondaryLabel}
+                                                    📍 {navSecondaryLabel}
                                                 </a>
                                             )}
                                             <div className="space-y-0.5 pt-0.5">
@@ -319,7 +327,7 @@ export default function DayPlaceCard({
                                         rel="noopener noreferrer"
                                         onClick={(e) => e.stopPropagation()}
                                         className="min-h-[36px] sm:min-h-0 inline-flex items-center text-xs text-slate-500 dark:text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:underline truncate transition cursor-pointer"
-                                        title={t('map.openInGoogleMaps', '在 Google Maps 開啟')}
+                                        title={t('map.openPlacePin', '在 Google Maps 查看地點圖釘')}
                                     >
                                         <span className="truncate">📍 {locationLabel}</span>
                                     </a>
@@ -616,7 +624,7 @@ export default function DayPlaceCard({
                             <div className="min-w-0 pr-2">
                                 <div className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">{t('map.openInNav', '開啟導航')}：{place.name}</div>
                                 <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
-                                    {navCtx.kind === 'route' ? '🚉 ' : '📍 '}{navSummaryText}
+                                    {navSummaryIcon}{navSummaryText}
                                 </div>
                             </div>
                             <button type="button" onClick={() => setMobileNavOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 shrink-0">
@@ -631,7 +639,7 @@ export default function DayPlaceCard({
                                 onClick={() => setMobileNavOpen(false)}
                                 className="w-full min-h-[42px] px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-200 flex items-center gap-1.5"
                             >
-                                <span>{navCtx.secondaryAction.type === 'to_origin' ? '📍' : '↩️'}</span>
+                                <span>📍</span>
                                 <span className="truncate">{navSecondaryLabel}</span>
                             </a>
                         )}

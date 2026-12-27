@@ -3,7 +3,7 @@
  * Multi-navigation-app deep links for single places (7 apps) and full-day routes (Google Maps & CoMaps).
  */
 
-import { SAFE_GOOGLE_MAPS_URI_RE } from '@shared';
+import { SAFE_GOOGLE_MAPS_URI_RE, haversineMeters } from '@shared';
 import { isValidCoordPair, parseValidCoordPair } from '../../utils/geoUtils';
 import { buildPlaceSearchQuery, cleanPlaceQueryText, isCancelledPlace, parseRouteEndpoints } from './transitousService';
 
@@ -73,6 +73,27 @@ function resolveOriginPlaceForPrev(prevPlace) {
         return { ...prevPlace, name: route.destination, address: '' };
     }
     return prevPlace;
+}
+
+function isSameNavigationSpot(a, b) {
+    if (!a || !b) return false;
+    if (a.id && b.id && String(a.id) === String(b.id)) return true;
+    const ca = parseValidCoordPair(a.lat, a.lng);
+    const cb = parseValidCoordPair(b.lat, b.lng);
+    if (ca && cb && haversineMeters(ca.lat, ca.lng, cb.lat, cb.lng) < 120) return true;
+    const na = String(cleanPlaceQueryText(a.name || '') || '').trim().toLowerCase();
+    const nb = String(cleanPlaceQueryText(b.name || '') || '').trim().toLowerCase();
+    if (!na || !nb) return false;
+    if (na === nb) return true;
+    if (Math.min(na.length, nb.length) >= 5 && (na.includes(nb) || nb.includes(na))) return true;
+    return false;
+}
+
+function hasUsableEndpoint(place) {
+    if (!place) return false;
+    return isValidCoord(place.lat, place.lng)
+        || Boolean(normalizePlaceId(place.googlePlaceId))
+        || Boolean(buildPlaceSearchQuery(place));
 }
 
 function formatApplePlaceEndpoint(place) {
@@ -170,19 +191,70 @@ export function getPlaceDirectionsUrl(place, options = {}) {
 
 /**
  * 取得完整智慧導航上下文（供 DayPlaceCard 桌面選單與手機 Bottom Sheet 共用）
+ * 優先順序：
+ * 1. route: 路線卡 (A → B) 預設 A → B（副選項：目前位置 → A）
+ * 2. from_prev: 第 2 站起預設 上一站 → 本站（副選項：改從目前位置出發）
+ * 3. from_hotel: 第 1 站且當日有早晨出發飯店，預設 飯店 → 本站（副選項：改從目前位置出發）
+ * 4. single: 無可用起點時，預設 目前位置 → 本站
  * @param {Object} place
- * @param {{ prevPlace?: Object|null, mode?: string }} [options]
+ * @param {{ prevPlace?: Object|null, dayHotel?: Object|null, mode?: string }} [options]
  */
-export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' } = {}) {
+export function getPlaceNavigationContext(place, { prevPlace = null, dayHotel = null, mode = '' } = {}) {
     if (!place) {
-        return { kind: 'single', routeEndpoints: null, travelMode: '', primaryUrl: null, secondaryAction: null, links: [] };
+        return {
+            kind: 'single',
+            routeEndpoints: null,
+            originLabel: '',
+            destLabel: '',
+            travelMode: '',
+            primaryUrl: null,
+            secondaryAction: null,
+            links: [],
+        };
     }
+
+    const cleanDest = cleanPlaceQueryText(place.name || '') || place.name || '';
     const routeEndpoints = parseRouteEndpoints(place);
-    const kind = routeEndpoints ? 'route' : 'single';
     const effectiveFallbackMode = mode || prevPlace?.travelModeToNext || '';
     const travelMode = inferNavigationMode(place, { isRoute: Boolean(routeEndpoints), fallbackMode: effectiveFallbackMode });
-    const primaryUrl = getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode });
-    const appleUrl = getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode, provider: 'apple' });
+
+    let kind = 'single';
+    let originObj = null;
+    let originLabel = '';
+    let destLabel = cleanDest;
+
+    if (routeEndpoints) {
+        kind = 'route';
+        originLabel = routeEndpoints.origin;
+        destLabel = routeEndpoints.destination;
+    } else if (prevPlace && !isCancelledPlace(prevPlace) && !isSameNavigationSpot(prevPlace, place)) {
+        const candidatePrev = resolveOriginPlaceForPrev(prevPlace);
+        if (candidatePrev && hasUsableEndpoint(candidatePrev)) {
+            kind = 'from_prev';
+            originObj = candidatePrev;
+            originLabel = cleanPlaceQueryText(candidatePrev.name || '') || candidatePrev.name || '';
+        }
+    } else if (dayHotel && !isCancelledPlace(dayHotel) && !isSameNavigationSpot(dayHotel, place) && hasUsableEndpoint(dayHotel)) {
+        kind = 'from_hotel';
+        originObj = dayHotel;
+        originLabel = cleanPlaceQueryText(dayHotel.name || '') || dayHotel.name || '';
+    }
+
+    const primaryUrl = kind === 'route'
+        ? getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode })
+        : getPlaceDirectionsUrl(place, {
+            originPlace: originObj,
+            mode: effectiveFallbackMode,
+            ignoreEmbeddedRoute: Boolean(originObj),
+        });
+    const appleUrl = kind === 'route'
+        ? getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode, provider: 'apple' })
+        : getPlaceDirectionsUrl(place, {
+            originPlace: originObj,
+            mode: effectiveFallbackMode,
+            provider: 'apple',
+            ignoreEmbeddedRoute: Boolean(originObj),
+        });
 
     let secondaryAction = null;
     if (kind === 'route' && routeEndpoints) {
@@ -192,20 +264,17 @@ export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' }
             destLabel: routeEndpoints.origin,
             url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(routeEndpoints.origin)}`,
         };
-    } else if (prevPlace && !isCancelledPlace(prevPlace) && prevPlace.id !== place.id) {
-        const effectiveOrigin = resolveOriginPlaceForPrev(prevPlace);
-        const prevUrl = getPlaceDirectionsUrl(place, {
-            originPlace: effectiveOrigin,
-            mode: prevPlace.travelModeToNext || mode,
+    } else if ((kind === 'from_prev' || kind === 'from_hotel') && originObj) {
+        const currentUrl = getPlaceDirectionsUrl(place, {
+            mode: effectiveFallbackMode,
             ignoreEmbeddedRoute: true,
         });
-        const hasPrevTarget = isValidCoord(effectiveOrigin.lat, effectiveOrigin.lng) || Boolean(buildPlaceSearchQuery(effectiveOrigin));
-        if (prevUrl && hasPrevTarget) {
+        if (currentUrl) {
             secondaryAction = {
-                type: 'from_prev',
-                originLabel: cleanPlaceQueryText(effectiveOrigin.name || '') || effectiveOrigin.name || '',
-                destLabel: cleanPlaceQueryText(place.name || '') || place.name || '',
-                url: prevUrl,
+                type: 'from_current',
+                originLabel: '',
+                destLabel: cleanDest,
+                url: currentUrl,
             };
         }
     }
@@ -221,8 +290,7 @@ export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' }
     if (isValidCoord(place.lat, place.lng)) {
         const lat = Number(place.lat).toFixed(6);
         const lng = Number(place.lng).toFixed(6);
-        const cleanLabel = cleanPlaceQueryText(place.name || '');
-        const encodedName = encodeURIComponent(cleanLabel || `${lat},${lng}`);
+        const encodedName = encodeURIComponent(cleanDest || `${lat},${lng}`);
         links.push(
             { id: 'comaps', label: 'CoMaps', url: `comaps://map?v=1&ll=${lat},${lng}&n=${encodedName}` },
             { id: 'organic', label: 'Organic Maps', url: `om://map?v=1&ll=${lat},${lng}&n=${encodedName}` },
@@ -235,6 +303,8 @@ export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' }
     return {
         kind,
         routeEndpoints,
+        originLabel,
+        destLabel,
         travelMode,
         primaryUrl,
         secondaryAction,

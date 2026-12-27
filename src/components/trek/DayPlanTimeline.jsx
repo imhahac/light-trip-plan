@@ -1010,6 +1010,25 @@ export default function DayPlanTimeline({
         return null;
     }, [activeDayInfo?.date, dayReservations]);
 
+    // 當日早晨出發飯店（供第 1 站智慧導航預設「飯店 → 第 1 站」使用）
+    const morningHotelOrigin = useMemo(() => {
+        if (!hotelSwitchInfo) return null;
+        const rawHotel = hotelSwitchInfo.type === 'switch'
+            ? hotelSwitchInfo.checkoutHotel
+            : (hotelSwitchInfo.type === 'stay' || hotelSwitchInfo.type === 'checkout')
+                ? hotelSwitchInfo.hotel
+                : null;
+        if (!rawHotel || isCancelledPlace(rawHotel)) return null;
+        const hCoords = parseValidCoordPair(rawHotel.lat, rawHotel.lng);
+        return {
+            id: rawHotel.id,
+            name: rawHotel.accommodationDetails?.hotelName || rawHotel.title || '',
+            address: rawHotel.accommodationDetails?.address || rawHotel.location || '',
+            lat: hCoords ? hCoords.lat : null,
+            lng: hCoords ? hCoords.lng : null,
+        };
+    }, [hotelSwitchInfo]);
+
     // ── 地點搜尋與加入（支援地理加權、AbortController 防競態、樂觀即時寫入與背景維基富化） ──
     const searchAbortRef = useRef(null);
     const [modalCollections, setModalCollections] = useState([]);
@@ -1447,6 +1466,7 @@ export default function DayPlanTimeline({
                             idx={idx}
                             totalPlaces={activeDayPlaces.length}
                             prevPlace={prevPlace}
+                            dayHotel={prevPlace ? null : morningHotelOrigin}
                             nextPlace={activeDayPlaces[idx + 1] || null}
                             activeDayDate={activeDayInfo.date}
                             selectedDayIndex={selectedDayIndex}
