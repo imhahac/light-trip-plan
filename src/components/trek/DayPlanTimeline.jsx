@@ -30,6 +30,7 @@ import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { getDayNavigationLinks } from '../../services/map/navigationLinks';
 import {
     checkGoogleMapsProxyAvailable,
+    searchPlacesWithGoogle,
     enrichPlaceWithGoogle,
     queryGoogleTransitRoute,
     saveTransitCache,
@@ -37,10 +38,10 @@ import {
     parseFareText,
 } from '../../services/map/googleMapsProxyService';
 import { computeRoadTripSchedule } from '../../services/map/roadTripService';
-import { resolvePlannedDepartureIso, cleanPlaceQueryText } from '../../services/map/transitousService';
+import { resolvePlannedDepartureIso, cleanPlaceQueryText, isCancelledPlace } from '../../services/map/transitousService';
 import { freezeExchangeRate } from '../../services/costs/currencyService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
-import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
+import { searchPlaces, buildGeocodeQueryQueue, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES, parseValidCoordPair, isValidCoordPair } from '../../utils/geoUtils';
 import { formatDateWithWeekday, getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
@@ -170,6 +171,11 @@ export default function DayPlanTimeline({
     const [editPlaceLat, setEditPlaceLat] = useState('');
     const [editPlaceLng, setEditPlaceLng] = useState('');
     const [isGeocodingEditPlace, setIsGeocodingEditPlace] = useState(false);
+    const [isGoogleGeocodingEditPlace, setIsGoogleGeocodingEditPlace] = useState(false);
+    const [editGeocodeCandidates, setEditGeocodeCandidates] = useState([]);
+    const [editGeocodeQueryUsed, setEditGeocodeQueryUsed] = useState('');
+    const [editGeocodeTarget, setEditGeocodeTarget] = useState('destination');
+    const geocodeSeqRef = useRef(0);
     const [editPlaceDayIndex, setEditPlaceDayIndex] = useState(0);
     const [editPlaceRating, setEditPlaceRating] = useState(0);
     const [editPlacePhotoUrl, setEditPlacePhotoUrl] = useState('');
@@ -317,6 +323,12 @@ export default function DayPlanTimeline({
         setEditPlaceMembers(normalizeMembers(place.members));
         setEditLinkedReservationIds(Array.isArray(place.linkedReservationIds) ? place.linkedReservationIds.map(String) : []);
         setEditLinkedMediaIds(Array.isArray(place.linkedMediaIds) ? place.linkedMediaIds.map(String) : []);
+        geocodeSeqRef.current += 1;
+        setEditGeocodeCandidates([]);
+        setEditGeocodeQueryUsed('');
+        setEditGeocodeTarget('destination');
+        setIsGeocodingEditPlace(false);
+        setIsGoogleGeocodingEditPlace(false);
     };
 
     // 由外部（如地圖缺座標氣泡或健檢跳轉）指定直接開啟編輯特定景點
@@ -333,32 +345,138 @@ export default function DayPlanTimeline({
         }
     }, [externalEditPlaceId, dayPlacesMap, selectedDayIndex, setSelectedDayIndex, onExternalEditPlaceHandled]);
 
-    const handleRegeocodeEditPlace = async () => {
-        const rawQ = (editPlaceName || editPlaceAddress || editingPlace?.name || '').trim();
-        const q = cleanPlaceQueryText(rawQ) || rawQ;
-        if (!q || isGeocodingEditPlace) return;
+    const handleRegeocodeEditPlace = async (overrideTarget = null) => {
+        const target = (overrideTarget === 'origin' || overrideTarget === 'destination')
+            ? overrideTarget
+            : editGeocodeTarget;
+        if (overrideTarget === 'origin' || overrideTarget === 'destination') {
+            setEditGeocodeTarget(overrideTarget);
+        }
+        if (isEffectivelyOffline()) {
+            toast.info('目前為離線模式，無法執行線上定位搜尋');
+            return;
+        }
+        const queue = buildGeocodeQueryQueue({
+            name: editPlaceName || editingPlace?.name || '',
+            address: editPlaceAddress || '',
+            targetEndpoint: target,
+        });
+        if (queue.length === 0) {
+            toast.info('請先輸入景點名稱或地址再執行自動定位');
+            return;
+        }
+        const seq = ++geocodeSeqRef.current;
         setIsGeocodingEditPlace(true);
+        setEditGeocodeCandidates([]);
+        setEditGeocodeQueryUsed('');
         try {
-            const results = await searchPlaces(
-                q,
-                searchBiasCenter ? { biasLat: searchBiasCenter.lat, biasLng: searchBiasCenter.lng } : undefined
-            );
-            const first = Array.isArray(results) ? results.find((r) => Number.isFinite(Number(r?.lat)) && Number.isFinite(Number(r?.lng))) : null;
-            if (!first) {
-                toast.info('找不到符合的座標，請嘗試更精確的地標名稱或手動輸入經緯度');
+            const biasOpts = searchBiasCenter
+                ? { biasLat: searchBiasCenter.lat, biasLng: searchBiasCenter.lng }
+                : undefined;
+            let matched = [];
+            let matchedQuery = '';
+            for (const q of queue.slice(0, 3)) {
+                const results = await searchPlaces(q, biasOpts);
+                if (seq !== geocodeSeqRef.current) return;
+                const validHits = Array.isArray(results)
+                    ? results.filter((r) => isValidCoordPair(r?.lat, r?.lng))
+                    : [];
+                if (validHits.length > 0) {
+                    matched = validHits.slice(0, 5).map((r) => ({ ...r, source: r.source || 'osm' }));
+                    matchedQuery = q;
+                    break;
+                }
+            }
+            if (seq !== geocodeSeqRef.current) return;
+            if (matched.length === 0) {
+                setEditGeocodeQueryUsed(queue[0]);
+                toast.info(
+                    googleProxyEnabled
+                        ? '免費地圖查無符合座標，可嘗試「Google 精準定位」或手動輸入經緯度'
+                        : '找不到符合的座標，請嘗試更精確的地標名稱或手動輸入經緯度'
+                );
                 return;
             }
-            setEditPlaceLat(String(Number(first.lat).toFixed(6)));
-            setEditPlaceLng(String(Number(first.lng).toFixed(6)));
-            if (!editPlaceAddress.trim() && first.address) {
-                setEditPlaceAddress(first.address);
-            }
-            toast.success(`已定位：${first.name || q} (${Number(first.lat).toFixed(4)}, ${Number(first.lng).toFixed(4)})`);
+            setEditGeocodeCandidates(matched);
+            setEditGeocodeQueryUsed(matchedQuery);
         } catch (err) {
+            if (seq !== geocodeSeqRef.current) return;
             toast.error(`定位搜尋失敗：${err?.message || '請稍後再試'}`);
         } finally {
-            setIsGeocodingEditPlace(false);
+            if (seq === geocodeSeqRef.current) {
+                setIsGeocodingEditPlace(false);
+            }
         }
+    };
+
+    const handleGoogleGeocodeEditPlace = async (overrideTarget = null) => {
+        const target = (overrideTarget === 'origin' || overrideTarget === 'destination')
+            ? overrideTarget
+            : editGeocodeTarget;
+        if (isEffectivelyOffline()) {
+            toast.info('目前為離線模式，無法呼叫 Google 精準定位');
+            return;
+        }
+        const queue = buildGeocodeQueryQueue({
+            name: editPlaceName || editingPlace?.name || '',
+            address: editPlaceAddress || '',
+            targetEndpoint: target,
+        });
+        const q = queue[0];
+        if (!q || isGoogleGeocodingEditPlace) return;
+        const seq = ++geocodeSeqRef.current;
+        setIsGoogleGeocodingEditPlace(true);
+        try {
+            const res = await searchPlacesWithGoogle({
+                query: q,
+                biasLat: searchBiasCenter?.lat ?? null,
+                biasLng: searchBiasCenter?.lng ?? null,
+                lang: 'zh-TW',
+                maxResultCount: 5,
+            });
+            if (seq !== geocodeSeqRef.current) return;
+            const hits = (Array.isArray(res?.places) ? res.places : [])
+                .filter((p) => isValidCoordPair(p?.lat, p?.lng))
+                .slice(0, 5)
+                .map((p) => ({
+                    id: p.googlePlaceId || `${p.lat}_${p.lng}`,
+                    name: p.name || q,
+                    cleanAddress: p.address || '',
+                    address: p.address || '',
+                    lat: Number(p.lat),
+                    lng: Number(p.lng),
+                    googlePlaceId: p.googlePlaceId || '',
+                    googleMapsUri: p.googleMapsUri || '',
+                    categoryIcon: '📍',
+                    source: 'google',
+                }));
+            if (hits.length === 0) {
+                toast.info('Google 地圖查無符合地點，請嘗試更精確的關鍵字');
+                return;
+            }
+            setEditGeocodeCandidates(hits);
+            setEditGeocodeQueryUsed(q);
+        } catch (err) {
+            if (seq !== geocodeSeqRef.current) return;
+            toast.error(`Google 精準定位失敗：${err?.message || '請稍後再試'}`);
+        } finally {
+            if (seq === geocodeSeqRef.current) {
+                setIsGoogleGeocodingEditPlace(false);
+            }
+        }
+    };
+
+    const handleApplyGeocodeCandidate = (cand) => {
+        if (!cand || !isValidCoordPair(cand.lat, cand.lng)) return;
+        setEditPlaceLat(String(Number(cand.lat).toFixed(6)));
+        setEditPlaceLng(String(Number(cand.lng).toFixed(6)));
+        if (!editPlaceAddress.trim() && (cand.cleanAddress || cand.address)) {
+            setEditPlaceAddress(cand.cleanAddress || cand.address);
+        }
+        if (cand.googlePlaceId) setEditGooglePlaceId(cand.googlePlaceId);
+        if (cand.googleMapsUri) setEditGoogleMapsUri(cand.googleMapsUri);
+        setEditGeocodeCandidates([]);
+        toast.success(`已套用座標：${cand.name} (${Number(cand.lat).toFixed(4)}, ${Number(cand.lng).toFixed(4)})`);
     };
 
     const handleUploadCustomPhoto = async (e) => {
@@ -1699,12 +1817,21 @@ export default function DayPlanTimeline({
                         </div>
                     </div>
                 ) : (
-                    activeDayPlaces.map((place, idx) => (
+                    activeDayPlaces.map((place, idx) => {
+                        let prevPlace = null;
+                        for (let k = idx - 1; k >= 0; k -= 1) {
+                            if (activeDayPlaces[k] && !isCancelledPlace(activeDayPlaces[k])) {
+                                prevPlace = activeDayPlaces[k];
+                                break;
+                            }
+                        }
+                        return (
                         <DayPlaceCard
                             key={place.id}
                             place={place}
                             idx={idx}
                             totalPlaces={activeDayPlaces.length}
+                            prevPlace={prevPlace}
                             nextPlace={activeDayPlaces[idx + 1] || null}
                             activeDayDate={activeDayInfo.date}
                             selectedDayIndex={selectedDayIndex}
@@ -1752,7 +1879,8 @@ export default function DayPlanTimeline({
                             onSortByTime={handleSortByTime}
                             onSetLegMode={handleSetLegMode}
                         />
-                    ))
+                        );
+                    })
                 )}
             </div>
 
@@ -1779,7 +1907,12 @@ export default function DayPlanTimeline({
             {/* 6. 修改景點 Modal */}
             <EditPlaceModal
                 editingPlace={editingPlace}
-                onClose={() => setEditingPlace(null)}
+                onClose={() => {
+                    geocodeSeqRef.current += 1;
+                    setEditGeocodeCandidates([]);
+                    setEditGeocodeQueryUsed('');
+                    setEditingPlace(null);
+                }}
                 onSubmit={handleSaveEditPlace}
                 tripDays={tripDays}
                 selectedDayIndex={selectedDayIndex}
@@ -1801,6 +1934,13 @@ export default function DayPlanTimeline({
                 setEditPlaceLng={setEditPlaceLng}
                 isGeocodingEditPlace={isGeocodingEditPlace}
                 onRegeocodePlace={handleRegeocodeEditPlace}
+                isGoogleGeocodingEditPlace={isGoogleGeocodingEditPlace}
+                onGoogleGeocodePlace={handleGoogleGeocodeEditPlace}
+                geocodeCandidates={editGeocodeCandidates}
+                geocodeQueryUsed={editGeocodeQueryUsed}
+                geocodeTarget={editGeocodeTarget}
+                onApplyGeocodeCandidate={handleApplyGeocodeCandidate}
+                searchBiasCenter={searchBiasCenter}
                 showOhSection={showOhSection}
                 setShowOhSection={setShowOhSection}
                 editOhIs24h={editOhIs24h}

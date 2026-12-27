@@ -9,6 +9,12 @@
 
 import { logger } from '../../utils/logger';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
+import {
+    cleanPlaceQueryText,
+    buildPlaceSearchQuery,
+    isDescriptiveAddressNote,
+    parseRouteEndpoints,
+} from '../map/transitousService';
 
 const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
 const SEARCH_CACHE_MAX_ENTRIES = 120;
@@ -21,9 +27,88 @@ const TAIWAN_AREA_RE =
     /(台北|臺北|新北|桃園|台中|臺中|台南|臺南|高雄|新竹|花蓮|宜蘭|屏東|嘉義|基隆|苗栗|彰化|南投|雲林|台東|臺東|澎湖|金門|馬祖)/;
 
 const JAPAN_AREA_RE =
-    /(東京|大阪|京都|新宿|澀谷|渋谷|池袋|上野|淺草|秋葉原|銀座|品川|橫濱|横浜|札幌|小樽|函館|福岡|博多|名古屋|奈良|神戶|神戸|沖繩|那霸|成田|羽田|關西|輕井澤|箱根|河口湖|富士山|金澤|廣島|仙台|熊本|鹿兒島|長崎|築地|表參道|原宿|六本木|台場|明治神宮|晴空塔)/;
+    /(東京|大阪|京都|新宿|澀谷|渋谷|池袋|上野|淺草|秋葉原|銀座|品川|橫濱|横浜|札幌|小樽|函館|福岡|博多|名古屋|奈良|神戶|神戸|沖繩|那霸|成田|羽田|關西|輕井澤|箱根|河口湖|富士山|金澤|金沢|廣島|仙台|熊本|鹿兒島|長崎|築地|表參道|原宿|六本木|台場|明治神宮|晴空塔|湯澤|越後湯澤|熱海|日光|鎌倉|江之島|橫須賀|伊豆|宇都宮|群馬|新潟|長野|白馬|高山|合掌村|白川鄉|富山|大宮|幕張|舞濱|迪士尼|川越|高尾山|秩父|草津|鬼怒川|那須|青森|旭川|富良野|美瑛|阿蘇|別府|由布院|湯布院|高千穗|宮島|倉敷|直島|高松|松山|道後|石垣|宮古)/;
+
+const TC_TO_JA_KANJI = {
+    澤: '沢',
+    淺: '浅',
+    澀: '渋',
+    廣: '広',
+    濱: '浜',
+    櫻: '桜',
+    驛: '駅',
+    關: '関',
+    鐵: '鉄',
+    樂: '楽',
+    灣: '湾',
+    瀧: '滝',
+    學: '学',
+    國: '国',
+    會: '会',
+    寶: '宝',
+    萬: '万',
+    與: '与',
+    點: '点',
+    邊: '辺',
+    龍: '竜',
+    龜: '亀',
+    鹽: '塩',
+    豐: '豊',
+    區: '区',
+    縣: '県',
+    廳: '庁',
+    圖: '図',
+};
+
+function convertTcToJaKanji(str) {
+    return String(str || '').replace(
+        /[澤淺澀廣濱櫻驛關鐵樂灣瀧學國會寶萬與點邊龍龜鹽豐區縣廳圖]/g,
+        (ch) => TC_TO_JA_KANJI[ch] || ch
+    );
+}
 
 const GOOGLE_SHORT_URL_RE = /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps)\/\S+/i;
+
+const ARROW_IN_QUERY_RE = /(?:→|➔|->|=>|⇒|➡|➜|⟶|>|＞)/;
+
+/**
+ * 產生多階段地理編碼查詢隊列（供 EditPlaceModal 自動定位搜尋使用）：
+ * 1. 若為 A → B 路線卡，優先依 targetEndpoint（預設終點）拆站並附上無 JR 前綴版本
+ * 2. 智慧組合關鍵字 buildPlaceSearchQuery
+ * 3. 清洗後地址（略過純相對距離備註）
+ * 4. 清洗後名稱（已移除 [廣域券D1 · 去程] 等前導標籤）
+ */
+export function buildGeocodeQueryQueue({ name = '', address = '', targetEndpoint = 'destination' } = {}) {
+    const queue = [];
+    const seen = new Set();
+    const push = (raw) => {
+        const s = String(raw || '').trim();
+        if (!s || s.length < 2 || ARROW_IN_QUERY_RE.test(s)) return;
+        const key = s.toLowerCase();
+        if (seen.has(key)) return;
+        seen.add(key);
+        queue.push(s);
+    };
+
+    const route = parseRouteEndpoints({ name, address });
+    if (route) {
+        const target = targetEndpoint === 'origin' ? route.origin : route.destination;
+        push(target);
+        const noJr = target.replace(/^JR\s+/i, '').trim();
+        if (noJr && noJr !== target) push(noJr);
+    }
+
+    push(buildPlaceSearchQuery({ name, address }));
+
+    const cleanAddr = cleanPlaceQueryText(address);
+    if (cleanAddr && !isDescriptiveAddressNote(cleanAddr)) {
+        push(cleanAddr);
+    }
+
+    push(cleanPlaceQueryText(name));
+
+    return queue.slice(0, 4);
+}
 
 export function clearSearchCache() {
     searchCache.clear();
@@ -82,14 +167,20 @@ export function normalizeSearchVariants(rawQuery, options = {}) {
     const shouldTryJaVariant =
         !isTaiwanQuery &&
         !isTaiwanBias &&
-        (isJapanQuery || isJapanBias || /(火車站|地鐵站|捷運站|車站|機場|飯店|酒店|觀景台)/.test(q));
+        (isJapanQuery ||
+            isJapanBias ||
+            /^JR\s+/i.test(q) ||
+            /(火車站|地鐵站|捷運站|車站|機場|飯店|酒店|觀景台)/.test(q) ||
+            /(?:站)(?=$|[\s,，()（）])/.test(q));
 
     if (shouldTryJaVariant) {
-        const converted = q
-            .replace(/(火車站|地鐵站|捷運站|車站)/g, '駅')
-            .replace(/機場/g, '空港')
-            .replace(/(大飯店|飯店|酒店)/g, 'ホテル')
-            .replace(/觀景台/g, '展望台');
+        const converted = convertTcToJaKanji(
+            q
+                .replace(/(火車站|地鐵站|捷運站|車站|站)(?=$|[\s,，()（）])/g, '駅')
+                .replace(/機場/g, '空港')
+                .replace(/(大飯店|飯店|酒店)/g, 'ホテル')
+                .replace(/觀景台/g, '展望台')
+        );
         if (converted !== q) {
             jaVariant = converted;
         }

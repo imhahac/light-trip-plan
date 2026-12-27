@@ -21,8 +21,8 @@ import {
     MoreHorizontal,
     X,
 } from 'lucide-react';
-import { getPlaceNavigationLinks, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
-import { getGoogleMapsTransitUrl } from '../../services/map/transitousService';
+import { getPlaceNavigationContext, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
+import { getGoogleMapsTransitUrl, cleanPlaceQueryText } from '../../services/map/transitousService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
 import { getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
 import { evaluateOpeningHours } from '../../services/places/openingHoursService';
@@ -35,6 +35,7 @@ export default function DayPlaceCard({
     place,
     idx,
     totalPlaces,
+    prevPlace = null,
     nextPlace,
     activeDayDate,
     selectedDayIndex,
@@ -87,7 +88,16 @@ export default function DayPlaceCard({
         onClose: () => setMobileActionOpen(false),
     });
 
-    const navLinks = getPlaceNavigationLinks(place);
+    const navCtx = getPlaceNavigationContext(place, { prevPlace, mode: prevPlace?.travelModeToNext || '' });
+    const navLinks = navCtx.links;
+    const navSummaryText = navCtx.kind === 'route' && navCtx.routeEndpoints
+        ? t('map.navRouteSummary', { origin: navCtx.routeEndpoints.origin, dest: navCtx.routeEndpoints.destination })
+        : t('map.navFromCurrent', { dest: cleanPlaceQueryText(place.name || '') || place.name || '' });
+    const navSecondaryLabel = navCtx.secondaryAction?.type === 'to_origin'
+        ? t('map.navToOrigin', { origin: navCtx.secondaryAction.destLabel })
+        : navCtx.secondaryAction?.type === 'from_prev'
+            ? t('map.navFromPrev', { origin: navCtx.secondaryAction.originLabel })
+            : '';
     const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
     const validCoords = parseValidCoordPair(place.lat, place.lng);
     const locationLabel = place.address || (validCoords ? `${validCoords.lat.toFixed(5)}, ${validCoords.lng.toFixed(5)}` : '');
@@ -160,19 +170,36 @@ export default function DayPlaceCard({
                                         <span>{t('map.openInNav', '導航')}</span>
                                     </button>
                                     {openNavPlaceId === place.id && (
-                                        <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg shadow-xl p-1.5 w-36 space-y-0.5">
-                                            {navLinks.map((lnk) => (
+                                        <div className="absolute left-0 top-6 z-30 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-xl p-1.5 w-60 space-y-1">
+                                            <div className="px-2 py-1 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-[10px] font-bold text-slate-600 dark:text-slate-300 truncate" title={navSummaryText}>
+                                                {navCtx.kind === 'route' ? '🚉 ' : '📍 '}{navSummaryText}
+                                            </div>
+                                            {navCtx.secondaryAction && (
                                                 <a
-                                                    key={lnk.id}
-                                                    href={lnk.url}
+                                                    href={navCtx.secondaryAction.url}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
                                                     onClick={onCloseNavMenu}
-                                                    className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 hover:text-indigo-700 dark:hover:text-indigo-300"
+                                                    className="block px-2 py-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/70 text-[10px] font-bold text-indigo-700 dark:text-indigo-200 border border-indigo-200/70 dark:border-indigo-800/60 truncate"
+                                                    title={navSecondaryLabel}
                                                 >
-                                                    {lnk.label}
+                                                    {navCtx.secondaryAction.type === 'to_origin' ? '📍 ' : '↩️ '}{navSecondaryLabel}
                                                 </a>
-                                            ))}
+                                            )}
+                                            <div className="space-y-0.5 pt-0.5">
+                                                {navLinks.map((lnk) => (
+                                                    <a
+                                                        key={lnk.id}
+                                                        href={lnk.url}
+                                                        target="_blank"
+                                                        rel="noopener noreferrer"
+                                                        onClick={onCloseNavMenu}
+                                                        className="block px-2 py-1 rounded text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-indigo-50 dark:hover:bg-indigo-900/40 hover:text-indigo-700 dark:hover:text-indigo-300"
+                                                    >
+                                                        {lnk.label}
+                                                    </a>
+                                                ))}
+                                            </div>
                                         </div>
                                     )}
                                 </div>
@@ -585,11 +612,28 @@ export default function DayPlaceCard({
                     >
                         <div className="w-10 h-1 rounded-full bg-slate-300 dark:bg-slate-600 mx-auto mb-1" />
                         <div className="flex items-center justify-between pb-2 border-b border-slate-100 dark:border-slate-800">
-                            <span className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">{t('map.openInNav', '開啟導航')}：{place.name}</span>
-                            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500">
+                            <div className="min-w-0 pr-2">
+                                <div className="text-sm font-black text-slate-800 dark:text-slate-100 truncate">{t('map.openInNav', '開啟導航')}：{place.name}</div>
+                                <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                                    {navCtx.kind === 'route' ? '🚉 ' : '📍 '}{navSummaryText}
+                                </div>
+                            </div>
+                            <button type="button" onClick={() => setMobileNavOpen(false)} aria-label={t('common.close', '關閉')} className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-lg text-slate-500 shrink-0">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
+                        {navCtx.secondaryAction && (
+                            <a
+                                href={navCtx.secondaryAction.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                onClick={() => setMobileNavOpen(false)}
+                                className="w-full min-h-[42px] px-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 text-xs font-bold text-indigo-700 dark:text-indigo-200 flex items-center gap-1.5"
+                            >
+                                <span>{navCtx.secondaryAction.type === 'to_origin' ? '📍' : '↩️'}</span>
+                                <span className="truncate">{navSecondaryLabel}</span>
+                            </a>
+                        )}
                         <div className="grid grid-cols-2 gap-2">
                             {navLinks.map((lnk) => (
                                 <a

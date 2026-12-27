@@ -22,12 +22,13 @@ export function isValidRouteCoord(place) {
 export function cleanPlaceQueryText(raw) {
     let text = String(raw || '').trim();
     if (!text) return '';
-    // 反覆移除前導符號/emoji、裝飾性符號、方括號標籤與餐點/時段/取消前綴，以及結尾括號預約/確認碼備註
-    for (let i = 0; i < 4; i++) {
+    // 反覆移除前導符號/emoji、裝飾性符號、通用方括號/全形括號標籤（如「[廣域券D1 · 去程]」「【必吃】」）、餐點/時段/取消前綴，以及結尾括號預約/確認碼備註
+    for (let i = 0; i < 6; i++) {
         const next = text
             .replace(/^[\p{Extended_Pictographic}\p{Emoji_Presentation}\u200d\ufe0f\s]+/u, '')
             .replace(/^[★☆•・◆◇▶▸]+[\s]*/, '')
-            .replace(/^\[(去程|回程|交通|移動|轉乘|已取消|取消|備案|Plan\s*B)\]\s*/i, '')
+            .replace(/^\[[^\]]{1,32}\]\s*(?=\S)/, '')
+            .replace(/^【[^】]{1,32}】\s*(?=\S)/, '')
             .replace(/^(已取消|取消|早餐|午餐|晚餐|早上|上午|中午|下午|傍晚|晚上|夜間|點心|下午茶|宵夜|景點|住宿|飯店|備案|Plan\s*B)\s*[:：]\s*/i, '')
             .replace(/\s*[（(][^）)]*(?:確認碼|預約|預訂|最終日|備案|Plan\s*B|\d{1,2}:\d{2}|#[A-Z0-9]{2,})[^）)]*[）)]\s*$/gi, '')
             .trim();
@@ -35,6 +36,61 @@ export function cleanPlaceQueryText(raw) {
         text = next;
     }
     return text;
+}
+
+const ROUTE_ARROW_SPLIT_RE = /\s*(?:→|➔|->|=>|⇒|➡|➜|⟶|>|＞)\s*/;
+const ROUTE_TIME_OR_DATE_RE = /^(?:\d{1,2}:\d{2}(?:\s*[-~～]\s*\d{1,2}:\d{2})?|\d{1,2}\/\d{1,2}|\d{4}-\d{2}-\d{2})$/;
+const ROUTE_PURE_NUM_UNIT_RE = /^\d+(?:\.\d+)?\s*(?:km|m|分|分鐘|小時|秒|min|hr|¥|\$|TWD|JPY)?$/i;
+const TRAILING_TRANSPORT_SUFFIX_RE = /\s+(?:(?:JR|東京メトロ|都営|京急|京王|東急|小田急|西武|東武|京成|相鉄|阪急|阪神|近鉄|南海|名鉄|西鉄)\s*)?[^\s]*(?:新幹線|東海道線|山手線|中央線|京浜東北線|総武線|横須賀線|直通電車|快線|特急|急行|快速|各停|普通|電車|巴士|公車|Express|Shinkansen|Line|Train)(?:\s+[A-Za-z0-9\-]+(?:\s*號)?)?$/i;
+
+function sanitizeRouteEndpoint(raw) {
+    let text = cleanPlaceQueryText(raw);
+    if (!text) return '';
+    // 剝除尾端附註之路線／班次名（例如「新日本橋 JR 東海道線」→「新日本橋」），僅在剩餘 >= 2 字時採用
+    const stripped = text.replace(TRAILING_TRANSPORT_SUFFIX_RE, '').trim();
+    if (stripped && stripped.length >= 2) {
+        text = stripped;
+    }
+    return text;
+}
+
+function isValidRouteEndpoint(text) {
+    if (!text || text.length < 2) return false;
+    if (ROUTE_TIME_OR_DATE_RE.test(text)) return false;
+    if (ROUTE_PURE_NUM_UNIT_RE.test(text)) return false;
+    return true;
+}
+
+/**
+ * 解析點對點交通／路線卡片之起迄點（支援 → / ➔ / -> / => / ⇒ / ➡ / ➜ / ⟶ / > / ＞）
+ * - 優先解析 address，其次解析 name
+ * - 多站連跳（如「熱海→東京站→新日本橋 JR 東海道線」）取首站為 origin、末站為 destination
+ * - 刻意不切中文「至／到」且過濾純時間／日期／數字，杜絕偽路線誤判
+ * @param {{ name?: string, address?: string }} place
+ * @returns {{ origin: string, destination: string, rawSource: 'address' | 'name', hopCount: number } | null}
+ */
+export function parseRouteEndpoints(place) {
+    if (!place) return null;
+    const sources = [
+        { key: 'address', text: String(place.address || '').trim() },
+        { key: 'name', text: String(place.name || '').trim() },
+    ];
+    for (const src of sources) {
+        if (!src.text || !ROUTE_ARROW_SPLIT_RE.test(src.text)) continue;
+        const parts = src.text.split(ROUTE_ARROW_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
+        if (parts.length < 2) continue;
+        const origin = sanitizeRouteEndpoint(parts[0]);
+        const destination = sanitizeRouteEndpoint(parts[parts.length - 1]);
+        if (!isValidRouteEndpoint(origin) || !isValidRouteEndpoint(destination)) continue;
+        if (origin.toLowerCase() === destination.toLowerCase()) continue;
+        return {
+            origin,
+            destination,
+            rawSource: src.key,
+            hopCount: parts.length,
+        };
+    }
+    return null;
 }
 
 const CONCRETE_ADDRESS_RE = /(?:丁目|番地|\d+\s*號(?!出口)|路|街|段|巷|弄|〒\s*\d{3}|\d+-\d+-\d+|\b(?:street|st|avenue|ave|road|rd|boulevard|blvd|chome)\b)/i;
@@ -136,7 +192,7 @@ export function isNonStopTransportNote(place) {
     if (!place || isValidRouteCoord(place)) return false;
     if (String(place.category || '').toLowerCase() === 'transport') return true;
     const name = String(place.name || '').trim();
-    return /^\[(去程|回程|交通|移動|轉乘)\]/.test(name);
+    return /^\[[^\]]*(去程|回程|交通|移動|轉乘)[^\]]*\]/.test(name);
 }
 
 /**

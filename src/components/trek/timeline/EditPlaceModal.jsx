@@ -19,8 +19,18 @@ import {
     MapPin,
 } from 'lucide-react';
 import { normalizeMembers } from '../../../utils/memberFilter';
+import { parseRouteEndpoints } from '../../../services/map/transitousService';
 import { useAccessibleDialog } from '../../common/AccessibleModal';
 import { useI18n } from '../../../i18n';
+
+function quickKmBetween(lat1, lng1, lat2, lng2) {
+    const toRad = (d) => (d * Math.PI) / 180;
+    const R = 6371;
+    const dLat = toRad(lat2 - lat1);
+    const dLng = toRad(lng2 - lng1);
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+    return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
 
 export default function EditPlaceModal({
     editingPlace,
@@ -46,6 +56,13 @@ export default function EditPlaceModal({
     setEditPlaceLng = null,
     isGeocodingEditPlace = false,
     onRegeocodePlace = null,
+    isGoogleGeocodingEditPlace = false,
+    onGoogleGeocodePlace = null,
+    geocodeCandidates = [],
+    geocodeQueryUsed = '',
+    geocodeTarget = 'destination',
+    onApplyGeocodeCandidate = null,
+    searchBiasCenter = null,
     showOhSection,
     setShowOhSection,
     editOhIs24h,
@@ -90,6 +107,7 @@ export default function EditPlaceModal({
     if (!editingPlace) return null;
 
     const mergedMemberOptions = normalizeMembers([...availableMembers, ...editPlaceMembers]);
+    const routeEndpoints = parseRouteEndpoints({ name: editPlaceName, address: editPlaceAddress });
 
     const handleToggleMember = (name) => {
         if (!setEditPlaceMembers) return;
@@ -237,8 +255,8 @@ export default function EditPlaceModal({
                                     {typeof onRegeocodePlace === 'function' && (
                                         <button
                                             type="button"
-                                            onClick={onRegeocodePlace}
-                                            disabled={isGeocodingEditPlace}
+                                            onClick={() => onRegeocodePlace(geocodeTarget)}
+                                            disabled={isGeocodingEditPlace || isGoogleGeocodingEditPlace}
                                             className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white text-[11px] font-bold transition"
                                         >
                                             {isGeocodingEditPlace ? <Loader2 className="w-3 h-3 animate-spin" /> : <Search className="w-3 h-3" />}
@@ -246,6 +264,34 @@ export default function EditPlaceModal({
                                         </button>
                                     )}
                                 </div>
+                                {routeEndpoints && typeof onRegeocodePlace === 'function' && (
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => onRegeocodePlace('destination')}
+                                            disabled={isGeocodingEditPlace || isGoogleGeocodingEditPlace}
+                                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                                                geocodeTarget === 'destination'
+                                                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border-indigo-300 dark:border-indigo-700'
+                                                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                                            }`}
+                                        >
+                                            {t('editPlace.geocodeTargetDest', { name: routeEndpoints.destination })}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => onRegeocodePlace('origin')}
+                                            disabled={isGeocodingEditPlace || isGoogleGeocodingEditPlace}
+                                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border transition ${
+                                                geocodeTarget === 'origin'
+                                                    ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border-indigo-300 dark:border-indigo-700'
+                                                    : 'bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-300'
+                                            }`}
+                                        >
+                                            {t('editPlace.geocodeTargetOrigin', { name: routeEndpoints.origin })}
+                                        </button>
+                                    </div>
+                                )}
                                 <div className="grid grid-cols-2 gap-2">
                                     <div>
                                         <label className="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">緯度 (Lat)</label>
@@ -270,6 +316,65 @@ export default function EditPlaceModal({
                                         />
                                     </div>
                                 </div>
+                                {Array.isArray(geocodeCandidates) && geocodeCandidates.length > 0 && typeof onApplyGeocodeCandidate === 'function' && (
+                                    <div className="pt-1.5 border-t border-slate-200/80 dark:border-slate-700/80 space-y-1.5">
+                                        <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400 truncate">
+                                            {t('editPlace.geocodeCandidatesHint', { query: geocodeQueryUsed })}
+                                        </div>
+                                        <div className="space-y-1 max-h-44 overflow-y-auto">
+                                            {geocodeCandidates.map((cand, cIdx) => {
+                                                const distKm = searchBiasCenter && Number.isFinite(Number(cand.lat)) && Number.isFinite(Number(cand.lng))
+                                                    ? quickKmBetween(searchBiasCenter.lat, searchBiasCenter.lng, Number(cand.lat), Number(cand.lng))
+                                                    : null;
+                                                return (
+                                                    <button
+                                                        key={cand.id || `${cand.lat}_${cand.lng}_${cIdx}`}
+                                                        type="button"
+                                                        onClick={() => onApplyGeocodeCandidate(cand)}
+                                                        className="w-full text-left px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 hover:bg-indigo-50 dark:hover:bg-indigo-950/50 border border-slate-200 dark:border-slate-700 hover:border-indigo-300 dark:hover:border-indigo-700 transition space-y-0.5"
+                                                    >
+                                                        <div className="flex items-center justify-between gap-1.5">
+                                                            <span className="text-[11px] font-bold text-slate-800 dark:text-slate-100 truncate">
+                                                                {cand.categoryIcon || '📍'} {cand.name}
+                                                            </span>
+                                                            <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded shrink-0 ${
+                                                                cand.source === 'google'
+                                                                    ? 'bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800'
+                                                                    : 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800'
+                                                            }`}>
+                                                                {cand.source === 'google' ? 'Google' : 'OSM'}
+                                                            </span>
+                                                        </div>
+                                                        {(cand.cleanAddress || cand.address) && (
+                                                            <div className="text-[10px] text-slate-500 dark:text-slate-400 truncate">
+                                                                {cand.cleanAddress || cand.address}
+                                                            </div>
+                                                        )}
+                                                        <div className="text-[10px] font-mono tabular-nums text-slate-400 dark:text-slate-500 flex items-center justify-between">
+                                                            <span>{Number(cand.lat).toFixed(4)}, {Number(cand.lng).toFixed(4)}</span>
+                                                            {distKm !== null && Number.isFinite(distKm) && (
+                                                                <span>{distKm < 1 ? `${Math.round(distKm * 1000)} m` : `${distKm.toFixed(1)} km`}</span>
+                                                            )}
+                                                        </div>
+                                                    </button>
+                                                );
+                                            })}
+                                        </div>
+                                    </div>
+                                )}
+                                {googleProxyEnabled && typeof onGoogleGeocodePlace === 'function' && (
+                                    <div className="flex justify-end pt-0.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => onGoogleGeocodePlace(geocodeTarget)}
+                                            disabled={isGeocodingEditPlace || isGoogleGeocodingEditPlace}
+                                            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white dark:bg-slate-800 hover:bg-sky-50 dark:hover:bg-sky-950/50 border border-sky-200 dark:border-sky-800 text-sky-700 dark:text-sky-300 text-[10px] font-bold disabled:opacity-50 transition"
+                                        >
+                                            {isGoogleGeocodingEditPlace ? <Loader2 className="w-3 h-3 animate-spin" /> : <Sparkles className="w-3 h-3" />}
+                                            <span>{t('editPlace.googleGeocodeBtn')}</span>
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         )}
 

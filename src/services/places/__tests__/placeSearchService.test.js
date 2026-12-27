@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import {
     searchPlaces,
     normalizeSearchVariants,
+    buildGeocodeQueryQueue,
     parseDirectLocationInput,
     classifyPlaceCategory,
     clearSearchCache,
@@ -42,6 +43,38 @@ describe('placeSearchService (Dual-Engine Fusion & Re-ranking)', () => {
         const twByBias = normalizeSearchVariants('桃園機場', { biasLat: 25.04, biasLng: 121.51 });
         expect(twByBias.jaVariant).toBeNull();
         expect(twByBias.nominatimQuery).toBe('桃園機場');
+
+        // 單字「站」＋ 繁體→日文新字體轉換
+        const yuzawa = normalizeSearchVariants('JR 越後湯澤站');
+        expect(yuzawa.jaVariant).toBe('JR 越後湯沢駅');
+        expect(yuzawa.nominatimQuery).toBe('JR 越後湯沢駅');
+
+        const atami = normalizeSearchVariants('熱海站');
+        expect(atami.jaVariant).toBe('熱海駅');
+
+        // 台灣座標偏置下不誤轉單字「站」
+        const twSingleChar = normalizeSearchVariants('淡水站', { biasLat: 25.16, biasLng: 121.44 });
+        expect(twSingleChar.jaVariant).toBeNull();
+    });
+
+    it('builds deduplicated multi-stage geocode query queue for route cards (destination & origin)', () => {
+        const destQueue = buildGeocodeQueryQueue({
+            name: '[廣域券D1 · 去程] 上越新幹線 Tanigawa 81 號',
+            address: 'JR 東京站 → JR 越後湯澤站',
+            targetEndpoint: 'destination',
+        });
+        expect(destQueue[0]).toBe('JR 越後湯澤站');
+        expect(destQueue[1]).toBe('越後湯澤站');
+        expect(destQueue).toContain('上越新幹線 Tanigawa 81 號');
+        expect(destQueue.some((q) => q.includes('→'))).toBe(false);
+
+        const originQueue = buildGeocodeQueryQueue({
+            name: '[廣域券D1 · 去程] 上越新幹線 Tanigawa 81 號',
+            address: 'JR 東京站 → JR 越後湯澤站',
+            targetEndpoint: 'origin',
+        });
+        expect(originQueue[0]).toBe('JR 東京站');
+        expect(originQueue[1]).toBe('東京站');
     });
 
     it('ranks 東京駅 #1 ahead of hotel, used car lot, and footpath, calling Nominatim at most once', async () => {

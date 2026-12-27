@@ -1,10 +1,17 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { getOSRMRoute, getGoogleMapsRouteUrl, getCoMapsRouteUrl, getTransitousItinerary } from '../routeService';
-import { getGoogleMapsPlaceUrl, getPlaceNavigationLinks, getDayNavigationLinks } from '../navigationLinks';
+import {
+    getGoogleMapsPlaceUrl,
+    getPlaceDirectionsUrl,
+    getPlaceNavigationContext,
+    getPlaceNavigationLinks,
+    getDayNavigationLinks,
+} from '../navigationLinks';
 import {
     queryPublicTransitRoute,
     isValidRouteCoord,
     cleanPlaceQueryText,
+    parseRouteEndpoints,
     isCancelledPlace,
     isNonStopTransportNote,
     resolvePlannedDepartureIso,
@@ -158,7 +165,7 @@ describe('routeService & transitousService', () => {
         expect(getGoogleMapsPlaceUrl({ lat: null, lng: null })).toBeNull();
     });
 
-    it('cleans labels in getPlaceNavigationLinks and filters cancelled places + caps 9 waypoints in getDayNavigationLinks', () => {
+    it('cleans labels in getPlaceNavigationLinks (Directions API) and filters cancelled places + caps 9 waypoints in getDayNavigationLinks', () => {
         const navs = getPlaceNavigationLinks({
             name: '🍽️ 晚餐：米と魚 熱海店',
             lat: 35.1037,
@@ -167,8 +174,11 @@ describe('routeService & transitousService', () => {
         });
         const google = navs.find((n) => n.id === 'google');
         const apple = navs.find((n) => n.id === 'apple');
-        expect(google.url).toContain('query_place_id=ChIJ51cu8IcbXWARiRtXIothAS4');
+        expect(google.url).toContain('google.com/maps/dir/?api=1');
+        expect(google.url).not.toContain('origin=');
+        expect(google.url).toContain('destination_place_id=ChIJ51cu8IcbXWARiRtXIothAS4');
         expect(google.url).toContain(encodeURIComponent('米と魚 熱海店'));
+        expect(apple.url).toContain('daddr=35.103700,139.077700');
         expect(apple.url).toContain(encodeURIComponent('米と魚 熱海店'));
         expect(apple.url).not.toContain(encodeURIComponent('晚餐'));
 
@@ -187,5 +197,62 @@ describe('routeService & transitousService', () => {
         const decodedWp = decodeURIComponent(day.googleMapsUrl.match(/waypoints=([^&]+)/)?.[1] || '');
         expect(decodedWp.split('|').length).toBe(9);
         expect(day.coMapsUrl).toContain('type=transit');
+    });
+
+    it('parses route endpoints across arrow variants including > and -> while rejecting false positives', () => {
+        expect(cleanPlaceQueryText('[廣域券D1 · 去程] 上越新幹線 Tanigawa 81 號')).toBe('上越新幹線 Tanigawa 81 號');
+        expect(parseRouteEndpoints({ address: 'JR 東京站 → JR 越後湯澤站' })).toEqual({
+            origin: 'JR 東京站',
+            destination: 'JR 越後湯澤站',
+            rawSource: 'address',
+            hopCount: 2,
+        });
+        expect(parseRouteEndpoints({ name: '[回程] 熱海→東京站→新日本橋 JR 東海道線' })).toEqual({
+            origin: '熱海',
+            destination: '新日本橋',
+            rawSource: 'name',
+            hopCount: 3,
+        });
+        expect(parseRouteEndpoints({ address: '新宿站 -> 河口湖站' })).toMatchObject({ origin: '新宿站', destination: '河口湖站' });
+        expect(parseRouteEndpoints({ address: '台北車站 > 高雄車站' })).toMatchObject({ origin: '台北車站', destination: '高雄車站' });
+        expect(parseRouteEndpoints({ address: '上野駅 ＞ 成田空港' })).toMatchObject({ origin: '上野駅', destination: '成田空港' });
+        // 偽路線防呆
+        expect(parseRouteEndpoints({ address: '08:30 → 09:44' })).toBeNull();
+        expect(parseRouteEndpoints({ address: '12/25 → 12/27' })).toBeNull();
+        expect(parseRouteEndpoints({ address: '營業時間 10:00至20:00' })).toBeNull();
+        expect(parseRouteEndpoints({ address: '跨區 > 30 km' })).toBeNull();
+    });
+
+    it('builds smart route navigation context (route origin->dest + to_origin secondary; single current->dest + from_prev secondary; coordinate-less fallback)', () => {
+        const shinkansen = {
+            id: 'p_shinkansen',
+            name: '[廣域券D1 · 去程] 上越新幹線 Tanigawa 81 號',
+            address: 'JR 東京站 → JR 越後湯澤站',
+            lat: null,
+            lng: null,
+        };
+        const routeCtx = getPlaceNavigationContext(shinkansen);
+        expect(routeCtx.kind).toBe('route');
+        expect(routeCtx.travelMode).toBe('transit');
+        expect(routeCtx.primaryUrl).toContain(`origin=${encodeURIComponent('JR 東京站')}`);
+        expect(routeCtx.primaryUrl).toContain(`destination=${encodeURIComponent('JR 越後湯澤站')}`);
+        expect(routeCtx.primaryUrl).toContain('travelmode=transit');
+        expect(routeCtx.secondaryAction?.type).toBe('to_origin');
+        expect(routeCtx.secondaryAction?.url).toContain(`destination=${encodeURIComponent('JR 東京站')}`);
+        expect(routeCtx.secondaryAction?.url).not.toContain('origin=');
+        // 無座標但有起迄路線仍保留 Google + Apple
+        expect(routeCtx.links.map((l) => l.id)).toEqual(['google', 'apple']);
+
+        const prev = { id: 'p1', name: '淺草寺', lat: 35.7148, lng: 139.7967, travelModeToNext: 'walking' };
+        const dest = { id: 'p2', name: '東京晴空塔', lat: 35.7101, lng: 139.8107 };
+        const singleCtx = getPlaceNavigationContext(dest, { prevPlace: prev });
+        expect(singleCtx.kind).toBe('single');
+        expect(singleCtx.primaryUrl).not.toContain('origin=');
+        expect(singleCtx.primaryUrl).toContain('destination=35.710100,139.810700');
+        expect(singleCtx.primaryUrl).toContain('travelmode=walking');
+        expect(singleCtx.secondaryAction?.type).toBe('from_prev');
+        expect(singleCtx.secondaryAction?.url).toContain('origin=35.714800,139.796700');
+        expect(singleCtx.secondaryAction?.url).toContain('destination=35.710100,139.810700');
+        expect(getPlaceDirectionsUrl(dest)).toBe('https://www.google.com/maps/dir/?api=1&destination=35.710100,139.810700');
     });
 });

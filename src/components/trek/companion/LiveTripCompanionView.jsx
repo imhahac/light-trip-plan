@@ -29,7 +29,7 @@ import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
 import { parseValidCoordPair } from '../../../utils/geoUtils';
-import { getGoogleMapsPlaceUrl } from '../../../services/map/navigationLinks';
+import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl } from '../../../services/map/navigationLinks';
 import { normalizeMembers } from '../../../utils/memberFilter';
 import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
@@ -151,10 +151,7 @@ export default function LiveTripCompanionView({
 
     const navUrl = useMemo(() => {
         if (!currentPlace) return '';
-        const coords = parseValidCoordPair(currentPlace.lat, currentPlace.lng);
-        return coords
-            ? `https://www.google.com/maps/dir/?api=1&destination=${coords.lat},${coords.lng}`
-            : (getGoogleMapsPlaceUrl(currentPlace) || '');
+        return getPlaceDirectionsUrl(currentPlace) || getGoogleMapsPlaceUrl(currentPlace) || '';
     }, [currentPlace]);
 
     const handleQuickExpenseSubmit = async (e) => {

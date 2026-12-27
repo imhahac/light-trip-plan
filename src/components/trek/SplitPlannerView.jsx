@@ -33,7 +33,7 @@ import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
 import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useAccessibleDialog } from '../common/AccessibleModal';
-import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
+import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
@@ -1357,7 +1357,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                 <div className="lg:hidden absolute bottom-2 left-2 right-2 z-20 flex gap-2 overflow-x-auto snap-x snap-mandatory pb-1">
                                     {selectedPlaces.map((pl, idx) => {
                                         const isFocused = focusedMapPlaceId === pl.id;
-                                        const navUrl = getGoogleMapsPlaceUrl(pl);
+                                        const navUrl = getPlaceDirectionsUrl(pl) || getGoogleMapsPlaceUrl(pl);
                                         return (
                                             <div
                                                 key={pl.id || idx}

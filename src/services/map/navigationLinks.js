@@ -4,16 +4,77 @@
  */
 
 import { isValidCoordPair, parseValidCoordPair } from '../../utils/geoUtils';
-import { buildPlaceSearchQuery, cleanPlaceQueryText, isCancelledPlace } from './transitousService';
+import { buildPlaceSearchQuery, cleanPlaceQueryText, isCancelledPlace, parseRouteEndpoints } from './transitousService';
 
 function isValidCoord(lat, lng) {
     return isValidCoordPair(lat, lng);
 }
 
 const SAFE_GOOGLE_MAPS_URI_RE = /^https:\/\/(maps\.google\.com|www\.google\.com\/maps|maps\.app\.goo\.gl)\//i;
+const SAFE_PLACE_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
+const TRANSIT_KEYWORD_RE = /(新幹線|JR|電車|地鐵|地鉄|捷運|火車|特急|快線|巴士|公車|纜車|渡輪|郵輪|船|廣域券|周遊券|Pass|Express|Shinkansen|Line|Train|Subway|Metro|Bus)/i;
+
+const TRAVEL_MODE_MAP = {
+    driving: 'driving',
+    walking: 'walking',
+    transit: 'transit',
+    bicycling: 'bicycling',
+    cycling: 'bicycling',
+};
+
+const APPLE_DIRFLG_MAP = {
+    driving: 'd',
+    walking: 'w',
+    transit: 'r',
+    bicycling: 'd',
+};
+
+function normalizePlaceId(rawId) {
+    const cleaned = String(rawId || '').trim().replace(/^places\//, '');
+    return SAFE_PLACE_ID_RE.test(cleaned) ? cleaned : '';
+}
+
+function inferNavigationMode(place, { isRoute = false, fallbackMode = '' } = {}) {
+    if (isRoute && place) {
+        const combined = `${place.name || ''} ${place.address || ''}`;
+        if (String(place.category || '').toLowerCase() === 'transport' || TRANSIT_KEYWORD_RE.test(combined)) {
+            return 'transit';
+        }
+    }
+    return TRAVEL_MODE_MAP[String(fallbackMode || '').toLowerCase()] || '';
+}
+
+function formatGooglePlaceEndpoint(place, idParamName, valueParamName) {
+    if (!place) return '';
+    const coords = parseValidCoordPair(place.lat, place.lng);
+    const placeId = normalizePlaceId(place.googlePlaceId);
+    const queryText = buildPlaceSearchQuery(place);
+
+    if (placeId) {
+        const label = queryText || (coords ? `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}` : placeId);
+        return `${valueParamName}=${encodeURIComponent(label)}&${idParamName}=${encodeURIComponent(placeId)}`;
+    }
+    if (coords) {
+        return `${valueParamName}=${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`;
+    }
+    if (queryText) {
+        return `${valueParamName}=${encodeURIComponent(queryText)}`;
+    }
+    return '';
+}
+
+function formatApplePlaceEndpoint(place) {
+    if (!place) return '';
+    const coords = parseValidCoordPair(place.lat, place.lng);
+    if (coords) {
+        return `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}`;
+    }
+    const queryText = buildPlaceSearchQuery(place);
+    return queryText ? encodeURIComponent(queryText) : '';
+}
 
 /**
- * 產生單一地點的 Google Maps 開啟連結：
+ * 產生單一地點的 Google Maps 開啟連結（查看地點詳情／圖釘）：
  * 優先順序：安全 googleMapsUri → googlePlaceId → 精準經緯度座標 → 清洗後地址／名稱搜尋
  * @param {{ name?: string, address?: string, lat?: number|string|null, lng?: number|string|null, googlePlaceId?: string, googleMapsUri?: string }} place
  * @returns {string | null}
@@ -25,10 +86,10 @@ export function getGoogleMapsPlaceUrl(place) {
         return rawUri;
     }
     const coords = parseValidCoordPair(place.lat, place.lng);
-    const placeId = String(place.googlePlaceId || '').trim().replace(/^places\//, '');
+    const placeId = normalizePlaceId(place.googlePlaceId);
     const queryText = buildPlaceSearchQuery(place);
 
-    if (placeId && /^[a-zA-Z0-9_-]{8,128}$/.test(placeId)) {
+    if (placeId) {
         const q = queryText || (coords ? `${coords.lat.toFixed(6)},${coords.lng.toFixed(6)}` : placeId);
         return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}&query_place_id=${encodeURIComponent(placeId)}`;
     }
@@ -42,55 +103,140 @@ export function getGoogleMapsPlaceUrl(place) {
 }
 
 /**
- * Generate deep links for a single place across 7 navigation apps.
- * @param {{ name?: string, lat: number, lng: number }} place
+ * 產生真正的路線導航連結（起點 → 目的地；單點時刻意省略 origin 讓 App 從「目前位置」出發）：
+ * - 起迄路線卡（如「JR 東京站 → JR 越後湯澤站」）：origin=起點, destination=目的地（自動推斷 transit）
+ * - 指定 originPlace（如「從上一站出發」）：origin=上一站, destination=此站
+ * - 單一目的地：省略 origin / saddr → 手機即時 GPS 目前位置 → 目的地
+ * @param {Object} place
+ * @param {{ originPlace?: Object|null, mode?: string, provider?: 'google'|'apple', ignoreEmbeddedRoute?: boolean }} [options]
+ * @returns {string | null}
+ */
+export function getPlaceDirectionsUrl(place, options = {}) {
+    if (!place) return null;
+    const {
+        originPlace = null,
+        mode = '',
+        provider = 'google',
+        ignoreEmbeddedRoute = false,
+    } = options;
+
+    const embeddedRoute = (!originPlace && !ignoreEmbeddedRoute) ? parseRouteEndpoints(place) : null;
+    const navMode = inferNavigationMode(place, { isRoute: Boolean(embeddedRoute), fallbackMode: mode });
+
+    if (provider === 'apple') {
+        const dirflg = navMode ? `&dirflg=${APPLE_DIRFLG_MAP[navMode] || 'd'}` : '';
+        if (embeddedRoute) {
+            return `https://maps.apple.com/?saddr=${encodeURIComponent(embeddedRoute.origin)}&daddr=${encodeURIComponent(embeddedRoute.destination)}${dirflg}`;
+        }
+        const daddr = formatApplePlaceEndpoint(place);
+        if (!daddr) return null;
+        if (originPlace) {
+            const saddr = formatApplePlaceEndpoint(originPlace);
+            if (saddr) {
+                return `https://maps.apple.com/?saddr=${saddr}&daddr=${daddr}${dirflg}`;
+            }
+        }
+        const cleanLabel = cleanPlaceQueryText(place.name || '');
+        const labelParam = cleanLabel ? `&q=${encodeURIComponent(cleanLabel)}` : '';
+        return `https://maps.apple.com/?daddr=${daddr}${labelParam}${dirflg}`;
+    }
+
+    const modeParam = navMode ? `&travelmode=${navMode}` : '';
+    if (embeddedRoute) {
+        return `https://www.google.com/maps/dir/?api=1&origin=${encodeURIComponent(embeddedRoute.origin)}&destination=${encodeURIComponent(embeddedRoute.destination)}${modeParam}`;
+    }
+    const destPart = formatGooglePlaceEndpoint(place, 'destination_place_id', 'destination');
+    if (!destPart) return null;
+    if (originPlace) {
+        const originPart = formatGooglePlaceEndpoint(originPlace, 'origin_place_id', 'origin');
+        if (originPart) {
+            return `https://www.google.com/maps/dir/?api=1&${originPart}&${destPart}${modeParam}`;
+        }
+    }
+    return `https://www.google.com/maps/dir/?api=1&${destPart}${modeParam}`;
+}
+
+/**
+ * 取得完整智慧導航上下文（供 DayPlaceCard 桌面選單與手機 Bottom Sheet 共用）
+ * @param {Object} place
+ * @param {{ prevPlace?: Object|null, mode?: string }} [options]
+ */
+export function getPlaceNavigationContext(place, { prevPlace = null, mode = '' } = {}) {
+    if (!place) {
+        return { kind: 'single', routeEndpoints: null, travelMode: '', primaryUrl: null, secondaryAction: null, links: [] };
+    }
+    const routeEndpoints = parseRouteEndpoints(place);
+    const kind = routeEndpoints ? 'route' : 'single';
+    const effectiveFallbackMode = mode || prevPlace?.travelModeToNext || '';
+    const travelMode = inferNavigationMode(place, { isRoute: Boolean(routeEndpoints), fallbackMode: effectiveFallbackMode });
+    const primaryUrl = getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode });
+    const appleUrl = getPlaceDirectionsUrl(place, { mode: effectiveFallbackMode, provider: 'apple' });
+
+    let secondaryAction = null;
+    if (kind === 'route' && routeEndpoints) {
+        secondaryAction = {
+            type: 'to_origin',
+            originLabel: '',
+            destLabel: routeEndpoints.origin,
+            url: `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(routeEndpoints.origin)}`,
+        };
+    } else if (prevPlace && !isCancelledPlace(prevPlace) && prevPlace.id !== place.id) {
+        const prevUrl = getPlaceDirectionsUrl(place, {
+            originPlace: prevPlace,
+            mode: prevPlace.travelModeToNext || mode,
+            ignoreEmbeddedRoute: true,
+        });
+        const hasPrevTarget = isValidCoord(prevPlace.lat, prevPlace.lng) || Boolean(buildPlaceSearchQuery(prevPlace));
+        if (prevUrl && hasPrevTarget) {
+            secondaryAction = {
+                type: 'from_prev',
+                originLabel: cleanPlaceQueryText(prevPlace.name || '') || prevPlace.name || '',
+                destLabel: cleanPlaceQueryText(place.name || '') || place.name || '',
+                url: prevUrl,
+            };
+        }
+    }
+
+    const links = [];
+    if (primaryUrl) {
+        links.push({ id: 'google', label: 'Google Maps', url: primaryUrl });
+    }
+    if (appleUrl) {
+        links.push({ id: 'apple', label: 'Apple Maps', url: appleUrl });
+    }
+
+    if (isValidCoord(place.lat, place.lng)) {
+        const lat = Number(place.lat).toFixed(6);
+        const lng = Number(place.lng).toFixed(6);
+        const cleanLabel = cleanPlaceQueryText(place.name || '');
+        const encodedName = encodeURIComponent(cleanLabel || `${lat},${lng}`);
+        links.push(
+            { id: 'comaps', label: 'CoMaps', url: `comaps://map?v=1&ll=${lat},${lng}&n=${encodedName}` },
+            { id: 'organic', label: 'Organic Maps', url: `om://map?v=1&ll=${lat},${lng}&n=${encodedName}` },
+            { id: 'osmand', label: 'OsmAnd', url: `https://osmand.net/go?lat=${lat}&lon=${lng}&z=16` },
+            { id: 'waze', label: 'Waze', url: `https://waze.com/ul?ll=${lat},${lng}&navigate=yes` },
+            { id: 'osm', label: 'OpenStreetMap', url: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}` }
+        );
+    }
+
+    return {
+        kind,
+        routeEndpoints,
+        travelMode,
+        primaryUrl,
+        secondaryAction,
+        links,
+    };
+}
+
+/**
+ * Generate deep links for a place (Google/Apple now open true Directions; supports coordinate-less route/address fallback).
+ * @param {{ name?: string, address?: string, lat?: number|null, lng?: number|null }} place
+ * @param {{ prevPlace?: Object|null, mode?: string }} [options]
  * @returns {Array<{ id: string, label: string, url: string }>}
  */
-export function getPlaceNavigationLinks(place) {
-    if (!place || !isValidCoord(place.lat, place.lng)) return [];
-    const lat = Number(place.lat).toFixed(6);
-    const lng = Number(place.lng).toFixed(6);
-    const cleanLabel = cleanPlaceQueryText(place.name || '');
-    const encodedName = encodeURIComponent(cleanLabel || `${lat},${lng}`);
-    const googleUrl = getGoogleMapsPlaceUrl(place) || `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
-
-    return [
-        {
-            id: 'google',
-            label: 'Google Maps',
-            url: googleUrl,
-        },
-        {
-            id: 'apple',
-            label: 'Apple Maps',
-            url: `https://maps.apple.com/?ll=${lat},${lng}&q=${encodedName}`,
-        },
-        {
-            id: 'comaps',
-            label: 'CoMaps',
-            url: `comaps://map?v=1&ll=${lat},${lng}&n=${encodedName}`,
-        },
-        {
-            id: 'organic',
-            label: 'Organic Maps',
-            url: `om://map?v=1&ll=${lat},${lng}&n=${encodedName}`,
-        },
-        {
-            id: 'osmand',
-            label: 'OsmAnd',
-            url: `https://osmand.net/go?lat=${lat}&lon=${lng}&z=16`,
-        },
-        {
-            id: 'waze',
-            label: 'Waze',
-            url: `https://waze.com/ul?ll=${lat},${lng}&navigate=yes`,
-        },
-        {
-            id: 'osm',
-            label: 'OpenStreetMap',
-            url: `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lng}#map=16/${lat}/${lng}`,
-        },
-    ];
+export function getPlaceNavigationLinks(place, options = {}) {
+    return getPlaceNavigationContext(place, options).links;
 }
 
 /**
