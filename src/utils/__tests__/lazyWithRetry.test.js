@@ -7,6 +7,7 @@ import {
     recoverFromStaleChunkError,
     RELOAD_GUARD_KEY,
 } from '../lazyWithRetry.js';
+import { SectionErrorBoundary } from '../../ErrorBoundary.jsx';
 
 describe('lazyWithRetry stale chunk recovery', () => {
     const originalLocation = window.location;
@@ -176,5 +177,31 @@ describe('lazyWithRetry stale chunk recovery', () => {
         consoleErrSpy.mockRestore();
         expect(emptyImporter).toHaveBeenCalledTimes(2);
         expect(isChunkLoadError(caught)).toBe(true);
+    });
+
+    it('skips automatic cache clear & reload when navigator.onLine is false', async () => {
+        const origOnLine = navigator.onLine;
+        Object.defineProperty(navigator, 'onLine', { configurable: true, value: false });
+        try {
+            const triggered = await recoverFromStaleChunkError({ force: false });
+            expect(triggered).toBe(false);
+            expect(unregisterMock).not.toHaveBeenCalled();
+            expect(replaceMock).not.toHaveBeenCalled();
+        } finally {
+            Object.defineProperty(navigator, 'onLine', { configurable: true, value: origOnLine });
+        }
+    });
+
+    it('SectionErrorBoundary shows stale-chunk recovery button for dynamic import errors', () => {
+        const consoleErrSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const Boom = () => {
+            throw new TypeError('Failed to fetch dynamically imported module: https://trip.imcloud.dev/assets/JourneyView-Cd0tnp9X.js');
+        };
+        const { getByText, getByRole } = render(
+            React.createElement(SectionErrorBoundary, { label: 'Journey' }, React.createElement(Boom))
+        );
+        consoleErrSpy.mockRestore();
+        expect(getByText(/偵測到新版本已上線/)).toBeTruthy();
+        expect(getByRole('button', { name: /清除舊版快取並載入最新版/ })).toBeTruthy();
     });
 });

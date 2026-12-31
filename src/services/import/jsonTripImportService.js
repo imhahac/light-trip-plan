@@ -22,6 +22,8 @@ import {
 } from '../db';
 import { assembleTripDays } from '../trips/tripExportAssembler';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
+import { normalizeMeetingPoints } from '../../utils/meetingPoints';
+import { normalizeShoppingList } from '../../utils/shoppingList';
 import {
     makeId,
     stripCodeFences,
@@ -237,6 +239,8 @@ export function parseUnifiedJsonInput(rawText, options = {}) {
             ...(Array.isArray(data.trip.memberProfiles) ? { memberProfiles: data.trip.memberProfiles } : {}),
             ...(Array.isArray(data.trip.transitPasses) ? { transitPasses: data.trip.transitPasses } : {}),
             ...(data.trip.baggageAllowance && typeof data.trip.baggageAllowance === 'object' ? { baggageAllowance: data.trip.baggageAllowance } : {}),
+            ...(Array.isArray(data.trip.meetingPoints) ? { meetingPoints: normalizeMeetingPoints(data.trip.meetingPoints) } : {}),
+            ...(Array.isArray(data.trip.shoppingList) ? { shoppingList: normalizeShoppingList(data.trip.shoppingList) } : {}),
         }
         : inferredTripMeta;
 
@@ -609,6 +613,8 @@ export async function executeUnifiedJsonImport({
                 ...(Array.isArray(normalized.trip?.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip?.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 ...(normalized.trip?.baggageAllowance && typeof normalized.trip.baggageAllowance === 'object' ? { baggageAllowance: normalized.trip.baggageAllowance } : {}),
+                ...(Array.isArray(normalized.trip?.meetingPoints) ? { meetingPoints: normalizeMeetingPoints(normalized.trip.meetingPoints) } : {}),
+                ...(Array.isArray(normalized.trip?.shoppingList) ? { shoppingList: normalizeShoppingList(normalized.trip.shoppingList) } : {}),
                 createdAt: Date.now(),
                 updatedAt: Date.now(),
             };
@@ -638,6 +644,8 @@ export async function executeUnifiedJsonImport({
                 ...(Array.isArray(normalized.trip.memberProfiles) ? { memberProfiles: normalized.trip.memberProfiles } : {}),
                 ...(Array.isArray(normalized.trip.transitPasses) ? { transitPasses: normalized.trip.transitPasses } : {}),
                 ...(normalized.trip.baggageAllowance && typeof normalized.trip.baggageAllowance === 'object' ? { baggageAllowance: normalized.trip.baggageAllowance } : {}),
+                ...(Array.isArray(normalized.trip.meetingPoints) ? { meetingPoints: normalizeMeetingPoints(normalized.trip.meetingPoints) } : {}),
+                ...(Array.isArray(normalized.trip.shoppingList) ? { shoppingList: normalizeShoppingList(normalized.trip.shoppingList) } : {}),
                 updatedAt: Date.now(),
             };
             await repos.tripRepo.save(nextTrip);
@@ -1034,6 +1042,8 @@ export function buildFullJsonExport({
                 ...(p.cancelled === true ? { cancelled: true } : {}),
                 ...(p.travelModeToNext ? { travelModeToNext: p.travelModeToNext } : {}),
                 ...(p.customPhotoUrl ? { customPhotoUrl: p.customPhotoUrl } : {}),
+                ...(p.reactions && typeof p.reactions === 'object' ? { reactions: p.reactions } : {}),
+                ...(Array.isArray(p.comments) && p.comments.length > 0 ? { comments: p.comments } : {}),
                 ...(p.enrichment ? { enrichment: p.enrichment } : {}),
                 ...(p.rating ? { rating: p.rating } : {}),
                 ...(p.activityId ? { activityId: p.activityId } : {}),
@@ -1088,6 +1098,8 @@ export function buildFullJsonExport({
                     ...(Array.isArray(trip.memberProfiles) && trip.memberProfiles.length > 0 ? { memberProfiles: trip.memberProfiles } : {}),
                     ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
                     ...(trip.baggageAllowance ? { baggageAllowance: trip.baggageAllowance } : {}),
+                    ...(Array.isArray(trip.meetingPoints) && trip.meetingPoints.length > 0 ? { meetingPoints: normalizeMeetingPoints(trip.meetingPoints) } : {}),
+                    ...(Array.isArray(trip.shoppingList) && trip.shoppingList.length > 0 ? { shoppingList: normalizeShoppingList(trip.shoppingList) } : {}),
                 },
                 days: assembledDays,
                 reservations: reservations.filter((r) => !r.source),

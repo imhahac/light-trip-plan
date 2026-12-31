@@ -16,6 +16,25 @@ export default function TripRecapView({ token, onExit }) {
     const [error, setError] = useState('');
     const [isLoading, setIsLoading] = useState(true);
     const [isExporting, setIsExporting] = useState(false);
+    const [isReelPlaying, setIsReelPlaying] = useState(false);
+    const [reelIndex, setReelIndex] = useState(0);
+    const [reelSpeed, setReelSpeed] = useState(1);
+
+    const reelPlaces = Array.isArray(recap?.places) ? recap.places : [];
+    useEffect(() => {
+        if (!isReelPlaying || reelPlaces.length === 0) return undefined;
+        const ms = reelSpeed === 2 ? 1200 : 2400;
+        const timer = setInterval(() => {
+            setReelIndex((prev) => {
+                if (prev + 1 >= reelPlaces.length) {
+                    setIsReelPlaying(false);
+                    return prev;
+                }
+                return prev + 1;
+            });
+        }, ms);
+        return () => clearInterval(timer);
+    }, [isReelPlaying, reelPlaces.length, reelSpeed]);
 
     useEffect(() => {
         if (!token) return undefined;
@@ -204,6 +223,37 @@ export default function TripRecapView({ token, onExit }) {
                                 </div>
                             ))}
                         </div>
+                        {reelPlaces.length > 0 && (
+                            <div className="mb-4 rounded-xl border border-indigo-500/40 bg-indigo-950/50 p-3 flex flex-wrap items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                    <div className="text-[11px] font-bold text-indigo-300">
+                                        🎬 {isReelPlaying ? '動態足跡播放中' : '旅程飛躍回顧'} ({Math.min(reelIndex + 1, reelPlaces.length)} / {reelPlaces.length})
+                                    </div>
+                                    <div className="text-sm font-black text-white truncate">
+                                        D{(reelPlaces[reelIndex]?.dayIndex ?? 0) + 1} · {reelPlaces[reelIndex]?.name}
+                                    </div>
+                                </div>
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <button
+                                        type="button"
+                                        onClick={() => setReelSpeed((s) => (s === 1 ? 2 : 1))}
+                                        className="px-2 py-1 rounded-lg bg-slate-800 text-slate-200 text-[11px] font-mono font-bold"
+                                    >
+                                        {reelSpeed}x
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => {
+                                            if (!isReelPlaying && reelIndex >= reelPlaces.length - 1) setReelIndex(0);
+                                            setIsReelPlaying((p) => !p);
+                                        }}
+                                        className="px-3 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold"
+                                    >
+                                        {isReelPlaying ? '暫停' : '播放'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </section>
                 )}
             </main>

@@ -29,6 +29,7 @@ const DEFAULT_PREFS = {
     textSize: 'md',
     density: 'comfortable',
     reducedMotion: false,
+    easyMode: false,
 };
 
 function loadPrefs() {
@@ -74,6 +75,7 @@ export function ThemeProvider({ children }) {
         root.setAttribute('data-accent', prefs.accent || 'indigo');
         root.setAttribute('data-density', prefs.density || 'comfortable');
         root.setAttribute('data-reduced-motion', prefs.reducedMotion ? 'true' : 'false');
+        root.setAttribute('data-easy-mode', prefs.easyMode ? 'true' : 'false');
 
         const accentObj = ACCENT_SCHEMES.find((a) => a.id === prefs.accent) || ACCENT_SCHEMES[0];
         root.style.setProperty('--ltp-accent', accentObj.hex);

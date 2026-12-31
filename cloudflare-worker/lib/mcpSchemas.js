@@ -322,6 +322,148 @@ export const MCP_RAW_TOOLS = [
       required: ["channel"],
     },
   },
+  {
+    name: "share_meeting_point",
+    description: "Pin a temporary meeting point (default TTL 4 hours) for group members with strict coordinate validation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        label: { type: "string", description: "Short meeting spot label" },
+        lat: { type: "number" },
+        lng: { type: "number" },
+        note: { type: "string" },
+        createdBy: { type: "string" },
+        ttlHours: { type: "number", description: "1 to 24 hours, default 4" },
+      },
+      required: ["channel", "label", "lat", "lng"],
+    },
+  },
+  {
+    name: "add_booking_reminder",
+    description: "Add a pre-trip ticket/reservation booking countdown reminder todo with exact ISO bookingOpensAt timestamp.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        title: { type: "string" },
+        bookingOpensAt: { type: "string", description: "ISO 8601 UTC/offset timestamp when booking opens" },
+        bookingRule: { type: "string", enum: ["jr_shinkansen", "restaurant_30d", "museum_14d", "custom"] },
+        bookingUrl: { type: "string" },
+      },
+      required: ["channel", "title", "bookingOpensAt"],
+    },
+  },
+  {
+    name: "list_booking_countdowns",
+    description: "List upcoming and opened booking countdown reminders sorted by bookingOpensAt.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+      },
+      required: ["channel"],
+    },
+  },
+  {
+    name: "manage_shopping_list",
+    description: "List, add, toggle bought status, or remove items in the trip shopping & proxy-buying list.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        action: { type: "string", enum: ["list", "add", "toggle", "delete"] },
+        id: { type: "string" },
+        name: { type: "string" },
+        estimatedPrice: { type: "number" },
+        currency: { type: "string" },
+        quantity: { type: "number" },
+        requestedBy: { type: "string" },
+        taxFreeEligible: { type: "boolean" },
+      },
+      required: ["channel", "action"],
+    },
+  },
+  {
+    name: "vote_place",
+    description: "Toggle an upvote or downvote reaction on a place in the trip channel.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        placeId: { type: "string" },
+        voter: { type: "string" },
+        kind: { type: "string", enum: ["up", "down"] },
+      },
+      required: ["channel", "placeId"],
+    },
+  },
+  {
+    name: "add_place_comment",
+    description: "Append a plain-text comment to a place card (capped at 50 comments per place).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        placeId: { type: "string" },
+        author: { type: "string" },
+        text: { type: "string" },
+      },
+      required: ["channel", "placeId", "text"],
+    },
+  },
+  {
+    name: "import_text_itinerary",
+    description: "Parse simple multi-day itinerary text (Day 1 / HH:mm Place) and append places to the trip channel.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        text: { type: "string" },
+      },
+      required: ["channel", "text"],
+    },
+  },
+  {
+    name: "manage_prep_tasks",
+    description: "List or add pre-trip preparation tasks with optional assignee and category.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        action: { type: "string", enum: ["list", "add"] },
+        title: { type: "string" },
+        assignee: { type: "string" },
+        category: { type: "string" },
+        priority: { type: "string", enum: ["low", "medium", "high"] },
+      },
+      required: ["channel", "action"],
+    },
+  },
+  {
+    name: "simulate_schedule_recovery",
+    description: "Read-only simulation shifting unlocked places on a given dayIndex forward by delayMinutes and reporting collisions with locked stops.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        channel: { type: "string" },
+        dayIndex: { type: "number" },
+        delayMinutes: { type: "number" },
+      },
+      required: ["channel", "dayIndex", "delayMinutes"],
+    },
+  },
+  {
+    name: "list_public_templates",
+    description: "List built-in curated Asia/Japan public trip templates filtered by optional region or maxDays.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        region: { type: "string" },
+        maxDays: { type: "number" },
+      },
+    },
+  },
 ];
 
 const TOOL_ANNOTATIONS = {
@@ -336,6 +478,16 @@ const TOOL_ANNOTATIONS = {
   get_packing_and_todos: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   list_journals: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   get_trip_health: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_booking_countdowns: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  share_meeting_point: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_booking_reminder: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  manage_shopping_list: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  vote_place: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  add_place_comment: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  import_text_itinerary: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  manage_prep_tasks: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  simulate_schedule_recovery: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  list_public_templates: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
   add_activity: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   add_hotel: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
   add_todo: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },

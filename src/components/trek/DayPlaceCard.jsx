@@ -3,7 +3,7 @@
  * U4 模組化拆分：自 DayPlanTimeline.jsx 抽離的單站景點卡片與段間交通連接器
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import {
@@ -20,9 +20,14 @@ import {
     Trash2,
     MoreHorizontal,
     X,
+    Volume2,
+    Square,
 } from 'lucide-react';
 import { SAFE_GOOGLE_MAPS_URI_RE } from '@shared';
+import { speakText, stopSpeaking, isSpeechSupported, detectPlaceSpeechLang } from '../../utils/speechService';
 import { getPlaceNavigationContext, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
+import { getNearbyGoogleMapsUrl, RADAR_CATEGORIES } from '../../services/map/nearbyRadarService';
+import { resolvePlaceThumbnail } from '../../services/places/placeThumbnailService';
 import { getGoogleMapsTransitUrl, cleanPlaceQueryText } from '../../services/map/transitousService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
 import { getWeekdayMeta, parseTimeToMinutes } from '../../utils/dateHelpers';
@@ -77,10 +82,48 @@ export default function DayPlaceCard({
     onToggleLegPicker,
     onSortByTime,
     onSetLegMode,
+    onVotePlace = null,
+    onAddPlaceComment = null,
 }) {
     const { t, lang } = useI18n();
     const [mobileActionOpen, setMobileActionOpen] = useState(false);
     const [mobileNavOpen, setMobileNavOpen] = useState(false);
+    const [isSpeakingPlace, setIsSpeakingPlace] = useState(false);
+    const [thumbFailed, setThumbFailed] = useState(false);
+    const speakingRef = useRef(false);
+    speakingRef.current = isSpeakingPlace;
+    const [showComments, setShowComments] = useState(false);
+    const [commentDraft, setCommentDraft] = useState('');
+    const speechAvailable = isSpeechSupported();
+
+    useEffect(() => {
+        return () => {
+            if (speakingRef.current) stopSpeaking();
+        };
+    }, []);
+    const upVotes = Array.isArray(place.reactions?.up) ? place.reactions.up : [];
+    const placeComments = Array.isArray(place.comments) ? place.comments : [];
+    const hasVotedUp = Boolean(currentVoterId && upVotes.includes(currentVoterId));
+
+    const handleSpeakPlace = (e) => {
+        e?.stopPropagation?.();
+        if (isSpeakingPlace) {
+            stopSpeaking();
+            setIsSpeakingPlace(false);
+            return;
+        }
+        const spokenText = cleanPlaceQueryText(place.address || place.name || '') || place.name || '';
+        if (!spokenText || !speechAvailable) return;
+        const speechLang = detectPlaceSpeechLang(`${place.name || ''} ${place.address || ''}`, lang === 'en' ? 'en' : lang === 'ja' ? 'ja' : 'ja');
+        const res = speakText(spokenText, {
+            langId: speechLang,
+            rate: 0.95,
+            onStart: () => setIsSpeakingPlace(true),
+            onEnd: () => setIsSpeakingPlace(false),
+            onError: () => setIsSpeakingPlace(false),
+        });
+        if (res.ok) setIsSpeakingPlace(true);
+    };
     const { dialogProps: navDialogProps } = useAccessibleDialog({
         isOpen: mobileNavOpen,
         onClose: () => setMobileNavOpen(false),
@@ -108,6 +151,7 @@ export default function DayPlaceCard({
             ? t('map.navUseCurrentLocation', '改從目前位置出發')
             : '';
     const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
+    const thumbMeta = resolvePlaceThumbnail(place);
     const validCoords = parseValidCoordPair(place.lat, place.lng);
     const locationLabel = place.address || (validCoords ? `${validCoords.lat.toFixed(5)}, ${validCoords.lng.toFixed(5)}` : '');
     const legMode = place.travelModeToNext || 'driving';
@@ -159,6 +203,22 @@ export default function DayPlaceCard({
                         <div className="w-6 h-6 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300 flex items-center justify-center text-xs font-black">
                             {idx + 1}
                         </div>
+                        {thumbMeta.url && !thumbFailed ? (
+                            <img
+                                src={thumbMeta.url}
+                                alt=""
+                                aria-hidden="true"
+                                onError={() => setThumbFailed(true)}
+                                className="w-7 h-7 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                            />
+                        ) : thumbMeta.visual ? (
+                            <span
+                                aria-hidden="true"
+                                className={`w-7 h-7 rounded-lg bg-gradient-to-br ${thumbMeta.visual.gradient} flex items-center justify-center text-xs shadow-2xs shrink-0`}
+                            >
+                                {thumbMeta.visual.emoji}
+                            </span>
+                        ) : null}
                     </div>
                     <div className="flex-1 min-w-0">
                         <div className="flex items-center gap-2 flex-wrap">
@@ -352,6 +412,21 @@ export default function DayPlaceCard({
                                         🚕
                                     </button>
                                 )}
+                                {speechAvailable && (place.address || place.name) && (
+                                    <button
+                                        type="button"
+                                        onClick={handleSpeakPlace}
+                                        aria-label={isSpeakingPlace ? t('taxiCard.stopSpeakAria', '停止朗讀') : t('taxiCard.speakPlaceAria', '朗讀景點名稱與地址')}
+                                        title={isSpeakingPlace ? t('taxiCard.stopSpeakAria', '停止朗讀') : t('taxiCard.speakPlaceAria', '朗讀景點名稱與地址')}
+                                        className={`shrink-0 min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 sm:p-0.5 inline-flex items-center justify-center rounded-lg transition ${
+                                            isSpeakingPlace
+                                                ? 'text-indigo-600 dark:text-indigo-300 bg-indigo-100 dark:bg-indigo-900/60 animate-pulse'
+                                                : 'text-slate-400 hover:text-indigo-600 dark:hover:text-indigo-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                        }`}
+                                    >
+                                        {isSpeakingPlace ? <Square className="w-3.5 h-3.5 sm:w-3 sm:h-3" /> : <Volume2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />}
+                                    </button>
+                                )}
                             </div>
                         )}
                         {place.notes && (
@@ -391,6 +466,87 @@ export default function DayPlaceCard({
                             onSubmitAdd={onAddAlternative}
                             onCancelAdd={onCancelAddAlt}
                         />
+                        {(onVotePlace || onAddPlaceComment || upVotes.length > 0 || placeComments.length > 0) && (
+                            <div className="mt-2 space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    {onVotePlace && (
+                                        <button
+                                            type="button"
+                                            onClick={() => onVotePlace(place.id, 'up')}
+                                            className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition ${
+                                                hasVotedUp
+                                                    ? 'bg-indigo-600 text-white border-indigo-600'
+                                                    : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400'
+                                            }`}
+                                        >
+                                            👍 {upVotes.length}
+                                        </button>
+                                    )}
+                                    {(onAddPlaceComment || placeComments.length > 0) && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowComments((v) => !v)}
+                                            className="px-2 py-0.5 rounded-full text-[11px] font-bold border bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700 hover:border-indigo-400 transition"
+                                        >
+                                            💬 {placeComments.length}
+                                        </button>
+                                    )}
+                                    {validCoords && (
+                                        <span className="inline-flex items-center gap-1 ml-auto" aria-label={t('radar.ariaLabel', '附近設施雷達')}>
+                                            {RADAR_CATEGORIES.slice(0, 3).map((cat) => (
+                                                <a
+                                                    key={cat.id}
+                                                    href={getNearbyGoogleMapsUrl(validCoords.lat, validCoords.lng, cat.id)}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    title={`附近${cat.label} (500m)`}
+                                                    aria-label={`搜尋附近${cat.label}`}
+                                                    className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 hover:border-indigo-400 transition"
+                                                >
+                                                    {cat.emoji}
+                                                </a>
+                                            ))}
+                                        </span>
+                                    )}
+                                </div>
+                                {showComments && (
+                                    <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 p-2.5 space-y-2">
+                                        {placeComments.map((c) => (
+                                            <div key={c.id} className="text-[11px] leading-snug text-slate-700 dark:text-slate-200">
+                                                <span className="font-bold text-indigo-700 dark:text-indigo-300 mr-1.5">{c.author || '旅伴'}</span>
+                                                <span className="break-words">{c.text}</span>
+                                            </div>
+                                        ))}
+                                        {onAddPlaceComment && (
+                                            <form
+                                                onSubmit={(e) => {
+                                                    e.preventDefault();
+                                                    const txt = commentDraft.trim();
+                                                    if (!txt) return;
+                                                    onAddPlaceComment(place.id, txt);
+                                                    setCommentDraft('');
+                                                }}
+                                                className="flex items-center gap-1.5"
+                                            >
+                                                <input
+                                                    type="text"
+                                                    value={commentDraft}
+                                                    onChange={(e) => setCommentDraft(e.target.value)}
+                                                    placeholder={t('placeSocial.commentPlaceholder', '留言討論這個景點...')}
+                                                    className="flex-1 min-w-0 px-2.5 py-1 rounded-lg border border-slate-200 dark:border-slate-600 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-[11px]"
+                                                />
+                                                <button
+                                                    type="submit"
+                                                    className="px-2.5 py-1 rounded-lg bg-indigo-600 text-white text-[11px] font-bold shrink-0"
+                                                >
+                                                    {t('placeSocial.sendBtn', '送出')}
+                                                </button>
+                                            </form>
+                                        )}
+                                    </div>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
 

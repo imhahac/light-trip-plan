@@ -7,8 +7,12 @@
  * - 支援確認代碼一鍵複製與狀態管理
  */
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
+import { lazyWithRetry } from '../../utils/lazyWithRetry';
+import { getFlightTrackingLinks, isFlightToday } from '../../utils/flightStatusHelper';
+const SmartPassFullScreenModal = lazyWithRetry(() => import('./SmartPassFullScreenModal').then((m) => ({ default: m.SmartPassFullScreenModal })));
+const BookingDropzoneModal = lazyWithRetry(() => import('./BookingDropzoneModal').then((m) => ({ default: m.BookingDropzoneModal })));
 import { 
     Plus, 
     UploadCloud, 
@@ -80,6 +84,8 @@ export default function ReservationManager({ unifiedReservations = null }) {
     const [createLinkedCost, setCreateLinkedCost] = useState(true);
     const [trashedItems, setTrashedItems] = useState([]);
     const [showTrash, setShowTrash] = useState(false);
+    const [smartPassInitialId, setSmartPassInitialId] = useState(null);
+    const [isDropzoneOpen, setIsDropzoneOpen] = useState(false);
 
     const loadTrash = useCallback(async () => {
         if (!activeTrip?.id) return;
@@ -395,13 +401,23 @@ export default function ReservationManager({ unifiedReservations = null }) {
                     })}
                 </div>
 
-                <button
-                    onClick={() => setIsAddModalOpen(true)}
-                    className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 shrink-0"
-                >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t('reservations.addManualBtn')}</span>
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                    <button
+                        type="button"
+                        onClick={() => setIsDropzoneOpen(true)}
+                        className="px-3 py-1.5 bg-white dark:bg-slate-800 hover:bg-indigo-50 dark:hover:bg-slate-700 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-slate-600 rounded-lg text-xs font-bold shadow-xs transition flex items-center gap-1 shrink-0"
+                        title={t('bookingDrop.openHint', '貼上或拖放 .eml / .txt 確認信快速解析')}
+                    >
+                        <span>📧 {t('bookingDrop.openBtn', '確認信解析')}</span>
+                    </button>
+                    <button
+                        onClick={() => setIsAddModalOpen(true)}
+                        className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg text-xs font-bold shadow-sm transition flex items-center gap-1 shrink-0"
+                    >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{t('reservations.addManualBtn')}</span>
+                    </button>
+                </div>
             </div>
 
             {/* 3. 預訂清單卡片 */}
@@ -478,6 +494,31 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                                 </span>
                                             )}
 
+                                            {res.type === 'flight' && res.flightDetails?.flightNumber && (() => {
+                                                const trackLinks = getFlightTrackingLinks(res.flightDetails.flightNumber);
+                                                const flightToday = isFlightToday(res);
+                                                return (
+                                                    <span className="inline-flex flex-wrap items-center gap-1.5">
+                                                        {flightToday && (
+                                                            <span className="text-[10px] font-black px-1.5 py-0.5 rounded-full bg-rose-100 dark:bg-rose-950/70 text-rose-700 dark:text-rose-200 border border-rose-300 dark:border-rose-800 animate-pulse">
+                                                                🛫 今日起飛
+                                                            </span>
+                                                        )}
+                                                        {trackLinks.slice(0, 2).map((lnk) => (
+                                                            <a
+                                                                key={lnk.id}
+                                                                href={lnk.url}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                className="text-[10px] font-bold px-2 py-0.5 rounded bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 hover:bg-sky-100 transition"
+                                                            >
+                                                                {lnk.label} ↗
+                                                            </a>
+                                                        ))}
+                                                    </span>
+                                                );
+                                            })()}
+
                                             {res.accommodationDetails?.checkInDate && (() => {
                                                 const ci = res.accommodationDetails.checkInDate;
                                                 const co = res.accommodationDetails.checkOutDate;
@@ -543,6 +584,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                             </div>
                                         )}
                                     </div>
+                                    <button
+                                        type="button"
+                                        onClick={() => setSmartPassInitialId(res.id)}
+                                        className="px-2.5 py-1 text-xs font-bold text-emerald-800 dark:text-emerald-200 bg-emerald-50 dark:bg-emerald-950/60 hover:bg-emerald-100 dark:hover:bg-emerald-900/60 border border-emerald-200 dark:border-emerald-800 rounded-lg transition flex items-center gap-1 shrink-0"
+                                        title={t('smartPass.openHint', '開啟離線高對比亮屏登機卡')}
+                                        aria-label={t('smartPass.openAria', '開啟亮屏登機卡')}
+                                    >
+                                        <span>🎫 {t('smartPass.openBtn', '亮屏')}</span>
+                                    </button>
                                     {Number(res.cost) > 0 && (
                                         <button
                                             type="button"
@@ -916,6 +966,33 @@ export default function ReservationManager({ unifiedReservations = null }) {
                         </form>
                     </div>
                 </div>
+            )}
+            {isDropzoneOpen && (
+                <Suspense fallback={null}>
+                    <BookingDropzoneModal
+                        isOpen={isDropzoneOpen}
+                        onClose={() => setIsDropzoneOpen(false)}
+                        onParsedDraft={(draft) => {
+                            setFormData((prev) => ({
+                                ...prev,
+                                ...draft,
+                                cost: draft.cost ? String(draft.cost) : '',
+                            }));
+                            setIsAddModalOpen(true);
+                            toast.success('已帶入確認信解析結果，請確認後儲存');
+                        }}
+                    />
+                </Suspense>
+            )}
+            {smartPassInitialId && (
+                <Suspense fallback={null}>
+                    <SmartPassFullScreenModal
+                        isOpen={Boolean(smartPassInitialId)}
+                        onClose={() => setSmartPassInitialId(null)}
+                        reservations={activeReservationsList}
+                        initialId={smartPassInitialId}
+                    />
+                </Suspense>
             )}
             {ConfirmDialogElement}
         </div>

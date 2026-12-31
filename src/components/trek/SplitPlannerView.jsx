@@ -30,11 +30,13 @@ import { useAccessibleDialog } from '../common/AccessibleModal';
 import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
 import { getTripStatus, isTripArchivedOrEnded } from '../../services/trips/tripStatusService';
 import EditTripModal from './planner/EditTripModal';
+import TodayCockpitStrip from './planner/TodayCockpitStrip';
 import { forkSharedTripAsTemplate } from '../../services/trips/tripTemplateService';
 import { STARTER_TEMPLATES, createTripFromStarterTemplate } from '../../services/trips/starterTemplatesService';
 import DayPlanTimeline from './DayPlanTimeline';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 const MapLibreView = lazyWithRetry(() => import('./MapLibreView'));
+const MeetingPointModal = lazyWithRetry(() => import('./planner/MeetingPointModal').then((m) => ({ default: m.MeetingPointModal })));
 const ElevationProfileChart = lazyWithRetry(() => import('./ElevationProfileChart'));
 const CollabPanel = lazyWithRetry(() => import('./CollabPanel'));
 import { parseGpxTrack } from '../../services/import/geoImportService';
@@ -81,6 +83,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     } = useTrek();
     const [tripExpenses, setTripExpenses] = useState([]);
     const [isHeroMenuOpen, setIsHeroMenuOpen] = useState(false);
+    const [isMeetingPointModalOpen, setIsMeetingPointModalOpen] = useState(false);
     const heroMenuRef = React.useRef(null);
 
     useEffect(() => {
@@ -1226,14 +1229,25 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
 
                         {/* SubTab 核心內容區 */}
                         {currentSubTab === 'daily' && (
-                            <DayPlanTimeline 
-                                onSelectDayPlaces={setSelectedPlaces} 
-                                onRouteCalculated={setRouteGeometry} 
-                                unifiedReservations={unifiedReservations}
-                                availableMembers={availableMembers}
-                                externalEditPlaceId={externalEditPlaceId}
-                                onExternalEditPlaceHandled={() => setExternalEditPlaceId(null)}
-                            />
+                            <div className="space-y-3">
+                                <TodayCockpitStrip
+                                    trip={activeTrip}
+                                    todayPlaces={selectedPlaces}
+                                    reservations={unifiedReservations}
+                                    totalSpent={heroBudgetSummary?.spent || 0}
+                                    onJumpToCosts={() => setActiveTab('costs')}
+                                    onJumpToReservations={() => setActiveTab('reservations')}
+                                    onOpenMeetingPoint={() => setIsMeetingPointModalOpen(true)}
+                                />
+                                <DayPlanTimeline 
+                                    onSelectDayPlaces={setSelectedPlaces} 
+                                    onRouteCalculated={setRouteGeometry} 
+                                    unifiedReservations={unifiedReservations}
+                                    availableMembers={availableMembers}
+                                    externalEditPlaceId={externalEditPlaceId}
+                                    onExternalEditPlaceHandled={() => setExternalEditPlaceId(null)}
+                                />
+                            </div>
                         )}
 
                         {currentSubTab === 'timeline' && (
@@ -1564,6 +1578,19 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                         tickets={tripScopedTickets}
                         activities={tripScopedActivities}
                         dataSetters={{ setTickets, setHotels, setActivities }}
+                    />
+                </Suspense>
+            )}
+            {isMeetingPointModalOpen && activeTrip && (
+                <Suspense fallback={null}>
+                    <MeetingPointModal
+                        isOpen={isMeetingPointModalOpen}
+                        onClose={() => setIsMeetingPointModalOpen(false)}
+                        trip={activeTrip}
+                        currentUserLabel={activeMemberFilter && activeMemberFilter !== ALL_MEMBERS_VALUE ? activeMemberFilter : '我'}
+                        onSaveMeetingPoints={async (nextPoints) => {
+                            await updateTrip({ ...activeTrip, meetingPoints: nextPoints }, { silent: true });
+                        }}
                     />
                 </Suspense>
             )}

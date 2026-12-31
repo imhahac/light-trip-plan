@@ -155,7 +155,7 @@ export class ErrorBoundary extends React.Component {
 export class SectionErrorBoundary extends React.Component {
   constructor(props) {
     super(props);
-    this.state = { hasError: false, error: null };
+    this.state = { hasError: false, error: null, isRecovering: false };
   }
 
   static getDerivedStateFromError(error) {
@@ -167,12 +167,38 @@ export class SectionErrorBoundary extends React.Component {
     reportClientError(error, { source: `Section:${this.props.label || 'unknown'}`, componentStack: errorInfo?.componentStack || '' });
   }
 
+  handleChunkRecover = async () => {
+    this.setState({ isRecovering: true });
+    await recoverFromStaleChunkError({ force: true });
+  };
+
   handleRetry = () => {
-    this.setState({ hasError: false, error: null });
+    this.setState({ hasError: false, error: null, isRecovering: false });
   };
 
   render() {
     if (this.state.hasError) {
+      if (isChunkLoadError(this.state.error)) {
+        return (
+          <div className="p-6 rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/30 text-center space-y-2.5">
+            <div className="text-sm font-black text-indigo-900 dark:text-indigo-100">
+              🔄 偵測到新版本已上線
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto leading-relaxed">
+              瀏覽器仍暫存著舊版程式片段，導致模組無法載入。點擊下方按鈕即可清除舊版快取並載入最新版（您的行程與離線票券資料會完整保留）。
+            </p>
+            <button
+              type="button"
+              onClick={this.handleChunkRecover}
+              disabled={this.state.isRecovering}
+              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-60 text-white text-xs font-bold transition"
+            >
+              {this.state.isRecovering ? '正在清除舊版快取並重新載入...' : '🔄 清除舊版快取並載入最新版'}
+            </button>
+          </div>
+        );
+      }
+
       return (
         <div className="p-6 rounded-2xl border border-rose-200 dark:border-rose-800 bg-rose-50/70 dark:bg-rose-950/30 text-center space-y-2.5">
           <div className="text-sm font-black text-rose-800 dark:text-rose-200">

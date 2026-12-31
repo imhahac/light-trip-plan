@@ -134,13 +134,27 @@ export default function AppearanceSettingsModal({ isOpen, onClose }) {
                 </div>
 
                 {/* 5. 減少動態效果 */}
-                <label className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-xl px-3 py-2.5 text-xs cursor-pointer">
-                    <span className="font-bold text-slate-700">{t('appearance.reducedMotion', '減少動畫與動態效果 (Reduced Motion)')}</span>
+                <label className="flex items-center justify-between bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl px-3 py-2.5 text-xs cursor-pointer">
+                    <span className="font-bold text-slate-700 dark:text-slate-200">{t('appearance.reducedMotion', '減少動畫與動態效果 (Reduced Motion)')}</span>
                     <input
                         type="checkbox"
                         checked={Boolean(prefs.reducedMotion)}
                         onChange={(e) => updatePrefs({ reducedMotion: e.target.checked })}
                         className="rounded text-indigo-600"
+                    />
+                </label>
+
+                {/* F12：長輩／極簡大字閱讀模式 */}
+                <label className="flex items-center justify-between bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl px-3 py-2.5 text-xs cursor-pointer">
+                    <div>
+                        <div className="font-bold text-amber-900 dark:text-amber-200">{t('appearance.easyMode', '長輩／極簡大字模式 (Easy Mode)')}</div>
+                        <div className="text-[11px] text-amber-700/90 dark:text-amber-300/80">{t('appearance.easyModeDesc', '字級放大 120%、按鈕 ≥ 48px，專注導航與大字卡')}</div>
+                    </div>
+                    <input
+                        type="checkbox"
+                        checked={Boolean(prefs.easyMode)}
+                        onChange={(e) => updatePrefs({ easyMode: e.target.checked })}
+                        className="rounded text-amber-600"
                     />
                 </label>
 

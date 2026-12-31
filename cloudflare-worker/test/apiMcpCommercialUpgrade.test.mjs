@@ -80,7 +80,7 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     expect(healthRes.headers.get("X-Request-Id")).toBe("client-health-1");
     expect(healthRes.headers.get("X-API-Version")).toBe("0.5.1");
     const health = await healthRes.json();
-    expect(health.mcpToolsCount).toBe(21);
+    expect(health.mcpToolsCount).toBe(31);
     expect(health.mcpProtocolVersions).toEqual(MCP_SUPPORTED_PROTOCOL_VERSIONS);
     expect(health.mcpResourcesEnabled).toBe(true);
     expect(health.mcpPromptsEnabled).toBe(true);
@@ -223,8 +223,8 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     expect(notif.isNotification).toBe(true);
     expect(notif.body).toBeNull();
 
-    // 3. Tool annotations on all 21 tools
-    expect(MCP_TOOLS).toHaveLength(21);
+    // 3. Tool annotations on all 31 tools
+    expect(MCP_TOOLS).toHaveLength(31);
     for (const tool of MCP_TOOLS) {
       expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
       expect(typeof tool.annotations?.destructiveHint).toBe("boolean");

@@ -10,6 +10,7 @@ import { Sparkles, Link2, FileText, Loader2, MapPin, Bookmark, Calendar, X, Chec
 import { toast } from 'sonner';
 import { extractPlacesWithAI, geocodeExtractedPlaces } from '../../services/import/aiPlaceExtractService';
 import { compressPlacePhoto } from '../../utils/imageSafety';
+import { parseMultiDayTextItinerary } from '../../utils/textItineraryParser';
 import { useI18n } from '../../i18n';
 
 export default function AiPlaceExtractorPanel({
@@ -20,7 +21,9 @@ export default function AiPlaceExtractorPanel({
     defaultListName = 'AI 文章口袋名單',
 }) {
     const { t } = useI18n();
-    const [inputMode, setInputMode] = useState('text'); // 'text' | 'url' | 'images'
+    const [inputMode, setInputMode] = useState('text'); // 'text' | 'url' | 'images' | 'multiDay'
+    const [multiDayText, setMultiDayText] = useState('');
+    const [multiDayPreview, setMultiDayPreview] = useState(null);
     const [articleText, setArticleText] = useState('');
     const [articleUrl, setArticleUrl] = useState('');
     const [screenshotImages, setScreenshotImages] = useState([]); // Array<string> compressed Data URLs (max 3)
@@ -200,10 +203,90 @@ export default function AiPlaceExtractorPanel({
                         <ImageIcon className="w-3 h-3" />
                         <span>{t('aiExtract.modeImages')}</span>
                     </button>
+                    <button
+                        type="button"
+                        onClick={() => setInputMode('multiDay')}
+                        className={`px-2.5 py-1 rounded-md flex items-center gap-1 transition ${
+                            inputMode === 'multiDay' ? 'bg-violet-600 text-white' : 'text-slate-600 dark:text-slate-300'
+                        }`}
+                    >
+                        <Calendar className="w-3 h-3" />
+                        <span>{t('aiExtract.modeMultiDay', '多日拆日')}</span>
+                    </button>
                 </div>
             </div>
 
-            {inputMode === 'text' ? (
+            {inputMode === 'multiDay' ? (
+                <div className="space-y-2.5">
+                    <textarea
+                        rows={5}
+                        value={multiDayText}
+                        onChange={(e) => setMultiDayText(e.target.value)}
+                        placeholder={t('aiExtract.multiDayPlaceholder', '直接貼上 ChatGPT / Gemini / 部落格完整多日行程（例：\nDay 1 東京抵達\n09:30 淺草寺（停留 60 分鐘）\n12:00 一蘭拉麵\nDay 2 箱根一日遊\n08:30 小田急浪漫特快）')}
+                        className="w-full border border-violet-200 dark:border-slate-700 rounded-xl p-2.5 text-xs bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-100 focus:outline-none focus:border-violet-500 resize-y"
+                    />
+                    <div className="flex flex-wrap items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                const res = parseMultiDayTextItinerary(multiDayText);
+                                if (res.totalPlaces === 0) {
+                                    toast.info(t('aiExtract.multiDayEmpty', '未偵測到有效行程條目，請確認每行有 Day 1 或時間格式'));
+                                    setMultiDayPreview(null);
+                                    return;
+                                }
+                                setMultiDayPreview(res);
+                                toast.success(`已離線拆解 ${res.days.length} 天 · 共 ${res.totalPlaces} 個站點`);
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition inline-flex items-center gap-1"
+                        >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>{t('aiExtract.multiDayParseBtn', '一鍵離線拆日')}</span>
+                        </button>
+                        {multiDayPreview && multiDayPreview.totalPlaces > 0 && onImportToDay && (
+                            <button
+                                type="button"
+                                disabled={isSaving}
+                                onClick={async () => {
+                                    if (isSaving) return;
+                                    setIsSaving(true);
+                                    try {
+                                        for (const d of multiDayPreview.days) {
+                                            await onImportToDay(d.places, targetDayIndex + d.dayIndex);
+                                        }
+                                        toast.success(`已匯入 ${multiDayPreview.days.length} 天 · 共 ${multiDayPreview.totalPlaces} 個站點`);
+                                    } finally {
+                                        setIsSaving(false);
+                                    }
+                                }}
+                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition inline-flex items-center gap-1 disabled:opacity-50"
+                            >
+                                <Check className="w-3.5 h-3.5" />
+                                <span>{t('aiExtract.multiDayImportFirst', '匯入全部天數站點')} ({multiDayPreview.days.length} 天)</span>
+                            </button>
+                        )}
+                    </div>
+                    {multiDayPreview && multiDayPreview.days.length > 0 && (
+                        <div className="rounded-xl bg-white dark:bg-slate-800/80 border border-violet-200 dark:border-slate-700 p-2.5 max-h-48 overflow-y-auto space-y-2 text-xs">
+                            {multiDayPreview.days.map((d) => (
+                                <div key={d.dayIndex} className="space-y-1">
+                                    <div className="font-black text-violet-700 dark:text-violet-300">
+                                        Day {d.dayIndex + 1} {d.theme ? `· ${d.theme}` : ''} ({d.places.length})
+                                    </div>
+                                    <ul className="pl-3 space-y-0.5 text-slate-700 dark:text-slate-200">
+                                        {d.places.map((p) => (
+                                            <li key={p.id} className="truncate">
+                                                {p.time ? <span className="font-mono text-indigo-600 dark:text-indigo-300 mr-1.5">{p.time}</span> : null}
+                                                {p.name}
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                </div>
+            ) : inputMode === 'text' ? (
                 <textarea
                     rows={4}
                     value={articleText}

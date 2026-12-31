@@ -55,6 +55,7 @@ import {
 } from "./lib/notifyAndDurable.js";
 import { handleRealtimeAndMediaRoutes } from "./routes/realtimeAndMediaRoutes.js";
 import { handleAiRoutes } from "./routes/aiRoutes.js";
+import { handleCommunityAndWebhookRoutes } from "./routes/communityAndWebhookRoutes.js";
 import { handleAuthAndTripsRoutes } from "./routes/authAndTripsRoutes.js";
 import { handleMapsProxyRoutes } from "./routes/mapsProxyRoutes.js";
 import { handleRecapRoutes } from "./routes/recapRoutes.js";
@@ -378,6 +379,9 @@ export default {
 
       const recapRes = await handleRecapRoutes(routeCtx);
       if (recapRes) return recapRes;
+
+      const communityRes = await handleCommunityAndWebhookRoutes(routeCtx);
+      if (communityRes) return communityRes;
 
       return await handleIngestAndKeysRoutes(routeCtx);
     } catch (err) {

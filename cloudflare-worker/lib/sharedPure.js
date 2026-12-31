@@ -187,4 +187,5 @@ export {
   buildBalancedShares,
   parseOptionalDayIndex,
   haversineMeters,
+  computeDailyBudgetPace,
 } from "./sharedFinance.js";

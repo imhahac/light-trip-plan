@@ -55,6 +55,7 @@ export const STORAGE_KEYS = {
     OFFLINE_PACK_MANIFEST: 'ltp_offline_pack_manifest_v1',
     GOOGLE_TRANSIT_CACHE: 'ltp_google_transit_cache_v1',
     RECENT_PLACE_SEARCHES: 'ltp_recent_place_searches',
+    TODAY_COCKPIT_COLLAPSED: 'ltp_today_cockpit_collapsed',
     OSM_OPENING_HOURS_PREFIX: 'treklite_osm_oh_v1:',
     AIRPORT_COORDS_PREFIX: 'ap_coords_',
 };

@@ -27,6 +27,7 @@ import { placeItemRepo, dayPlanRepo, journalRepo } from '../../services/db';
 import { assembleTripDays, normalizeReservations } from '../../services/trips/tripExportAssembler';
 import { formatDateWithWeekday, formatDateRangeWithWeekday } from '../../utils/dateHelpers';
 import { sanitizeImageUrl } from '../../utils/imageSafety';
+import { resolvePlaceThumbnail } from '../../services/places/placeThumbnailService';
 import {
     ALL_MEMBERS_VALUE,
     collectAvailableMembers,
@@ -54,6 +55,7 @@ export default function TripBrochureModal({
     const [pageBreakPerDay, setPageBreakPerDay] = useState(false);
     const [includeCosts, setIncludeCosts] = useState(true);
     const [includeJournal, setIncludeJournal] = useState(true);
+    const [layoutMode, setLayoutMode] = useState('standard'); // 'standard' | 'magazine' (F14)
     const [memberFilter, setMemberFilter] = useState(ALL_MEMBERS_VALUE);
     const [journalEntries, setJournalEntries] = useState([]);
 
@@ -289,6 +291,22 @@ export default function TripBrochureModal({
                             <input type="checkbox" checked={includeJournal} onChange={(e) => setIncludeJournal(e.target.checked)} className="rounded text-indigo-500" />
                             <span>📔 包含旅途日誌</span>
                         </label>
+                        <div className="inline-flex items-center rounded-lg bg-slate-800 border border-slate-700 p-0.5">
+                            <button
+                                type="button"
+                                onClick={() => setLayoutMode('standard')}
+                                className={`px-2 py-0.5 rounded-md font-bold transition ${layoutMode === 'standard' ? 'bg-indigo-600 text-white' : 'text-slate-300'}`}
+                            >
+                                實用清單
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLayoutMode('magazine')}
+                                className={`px-2 py-0.5 rounded-md font-bold transition ${layoutMode === 'magazine' ? 'bg-amber-500 text-slate-950' : 'text-slate-300'}`}
+                            >
+                                雜誌風 Travel Book
+                            </button>
+                        </div>
                         {availableMembers.length > 0 && (
                             <label className="flex items-center gap-1.5 ml-auto">
                                 <span className="text-slate-400">👤 {t('brochure.memberVersion')}</span>
@@ -454,18 +472,19 @@ export default function TripBrochureModal({
 
                         {effectiveDayPlans.map((plan, pIdx) => {
                             const planPlaces = plan.places || [];
+                            const isMagazine = layoutMode === 'magazine';
                             return (
                                 <div key={plan.id || pIdx} className={`space-y-3 print:break-inside-avoid ${pageBreakPerDay && pIdx > 0 ? 'print:break-before-page' : ''}`}>
-                                    <div className="bg-slate-100 p-2.5 rounded-xl flex items-center justify-between text-xs font-bold text-slate-800">
+                                    <div className={`p-2.5 rounded-xl flex items-center justify-between text-xs font-bold ${isMagazine ? 'bg-slate-900 text-white border-l-4 border-amber-400' : 'bg-slate-100 text-slate-800'}`}>
                                         <span className="flex items-center gap-2">
                                             <span>Day {pIdx + 1} · {plan.date ? formatDateWithWeekday(plan.date, lang) : '未排定'}</span>
                                             {plan.theme && (
-                                                <span className="px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-700 text-[10px] font-semibold">
+                                                <span className={`px-2 py-0.5 rounded-md text-[10px] font-semibold ${isMagazine ? 'bg-amber-400 text-slate-950' : 'bg-indigo-100 text-indigo-700'}`}>
                                                     {plan.theme}
                                                 </span>
                                             )}
                                         </span>
-                                        <span className="text-slate-500 font-normal">景點數量: {planPlaces.length} 個</span>
+                                        <span className={isMagazine ? 'text-slate-300 font-normal' : 'text-slate-500 font-normal'}>景點數量: {planPlaces.length} 個</span>
                                     </div>
 
                                     {plan.notes && (
@@ -477,11 +496,14 @@ export default function TripBrochureModal({
                                     {planPlaces.length === 0 ? (
                                         <p className="text-xs text-slate-400 italic pl-3">今日無指定景點，自由安排探索活動。</p>
                                     ) : (
-                                        <div className="pl-3 border-l-2 border-indigo-200 space-y-3">
-                                            {planPlaces.map((place, plIdx) => (
-                                                <div key={place.id || plIdx} className="text-xs space-y-0.5">
+                                        <div className={isMagazine ? 'grid grid-cols-1 sm:grid-cols-2 gap-3' : 'pl-3 border-l-2 border-indigo-200 space-y-3'}>
+                                            {planPlaces.map((place, plIdx) => {
+                                                const thumb = resolvePlaceThumbnail(place);
+                                                const safePhoto = sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl);
+                                                return (
+                                                <div key={place.id || plIdx} className={`text-xs ${isMagazine ? 'rounded-xl border border-slate-200 bg-white p-3 space-y-1.5 print:break-inside-avoid' : 'space-y-0.5'}`}>
                                                     <div className="flex items-center gap-2">
-                                                        <span className="w-5 h-5 rounded-full bg-indigo-600 text-white font-bold flex items-center justify-center text-[10px] shrink-0">
+                                                        <span className={`w-5 h-5 rounded-full font-bold flex items-center justify-center text-[10px] shrink-0 ${isMagazine ? 'bg-amber-500 text-slate-950' : 'bg-indigo-600 text-white'}`}>
                                                             {plIdx + 1}
                                                         </span>
                                                         <span className="font-bold text-slate-900 text-sm">{place.name}</span>
@@ -491,25 +513,31 @@ export default function TripBrochureModal({
                                                             </span>
                                                         )}
                                                     </div>
-                                                    {includePhotos && sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl) && (
-                                                        <div className="pl-7 pt-1">
+                                                    {includePhotos && safePhoto ? (
+                                                        <div className={isMagazine ? 'pt-0.5' : 'pl-7 pt-1'}>
                                                             <img
-                                                                src={sanitizeImageUrl(place.customPhotoUrl || place.enrichment?.thumbnailUrl || place.photoUrl)}
+                                                                src={safePhoto}
                                                                 alt={place.name}
-                                                                className="w-28 h-20 object-cover rounded-lg border border-slate-200"
+                                                                className={isMagazine ? 'w-full h-28 object-cover rounded-lg border border-slate-200' : 'w-28 h-20 object-cover rounded-lg border border-slate-200'}
                                                             />
                                                         </div>
-                                                    )}
+                                                    ) : (isMagazine && thumb.visual && (
+                                                        <div className={`w-full h-14 rounded-lg bg-gradient-to-r ${thumb.visual.gradient} flex items-center justify-center text-white font-bold gap-1.5`}>
+                                                            <span className="text-lg">{thumb.visual.emoji}</span>
+                                                            <span className="text-[11px]">{thumb.visual.label}</span>
+                                                        </div>
+                                                    ))}
                                                     {place.address && (
-                                                        <p className="text-slate-500 pl-7 text-[11px]">{place.address}</p>
+                                                        <p className={`text-slate-500 text-[11px] ${isMagazine ? '' : 'pl-7'}`}>{place.address}</p>
                                                     )}
                                                     {place.notes && (
-                                                        <p className="text-indigo-700 bg-indigo-50/60 p-2 rounded-lg pl-7 text-[11px] mt-1">
+                                                        <p className={`text-indigo-700 bg-indigo-50/60 p-2 rounded-lg text-[11px] mt-1 ${isMagazine ? '' : 'pl-7'}`}>
                                                             備忘: {place.notes}
                                                         </p>
                                                     )}
                                                 </div>
-                                            ))}
+                                                );
+                                            })}
                                         </div>
                                     )}
                                 </div>

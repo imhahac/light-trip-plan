@@ -85,6 +85,15 @@ export default defineConfig({
                 background_color: '#ffffff',
                 display: 'standalone',
                 categories: ['travel', 'productivity', 'lifestyle'],
+                share_target: {
+                    action: `${normalizedBasePath}?tab=collections`,
+                    method: 'GET',
+                    params: {
+                        title: 'title',
+                        text: 'text',
+                        url: 'url',
+                    },
+                },
                 shortcuts: [
                     {
                         name: '每日行程規劃',

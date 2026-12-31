@@ -11,7 +11,8 @@ import {
     ArrowLeft, ChevronRight, Sparkles,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { journalRepo, placeItemRepo } from '../../services/db';
+import { journalRepo, placeItemRepo, expenseRepo } from '../../services/db';
+import { generateAutoJournalDraft } from '../../utils/autoJournalBuilder';
 import RecapPublishModal from './recap/RecapPublishModal';
 import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
 import { useTrek } from '../../contexts/TrekContext';
@@ -495,6 +496,42 @@ export default function JourneyView() {
                                 {t(m.labelKey)}
                             </button>
                         ))}
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-bold text-slate-600 dark:text-slate-300">{t('journey.autoDraftHint', '可一鍵整理今日足跡與花費摘要為草稿（不會覆蓋既有文字）')}</span>
+                        <button
+                            type="button"
+                            onClick={async () => {
+                                if (!studioTrip) return;
+                                const tripPlaces = allPlacesList.filter((p) => p?.tripId === studioTrip.id);
+                                const expenses = await expenseRepo.getByTrip(studioTrip.id).catch(() => []);
+                                const startMs = Date.parse(`${String(studioTrip.startDate || '').slice(0, 10)}T00:00:00Z`);
+                                const draftMs = Date.parse(`${String(draft.date || '').slice(0, 10)}T00:00:00Z`);
+                                const dayIndex = Number.isFinite(startMs) && Number.isFinite(draftMs)
+                                    ? Math.max(0, Math.round((draftMs - startMs) / 86400000))
+                                    : 0;
+                                const generated = generateAutoJournalDraft({
+                                    trip: studioTrip,
+                                    places: tripPlaces,
+                                    expenses: Array.isArray(expenses) ? expenses : [],
+                                    dayIndex,
+                                    date: draft.date,
+                                });
+                                setDraft((prev) => ({
+                                    ...prev,
+                                    title: prev.title.trim() ? prev.title : generated.title,
+                                    bodyMarkdown: prev.bodyMarkdown.trim()
+                                        ? `${prev.bodyMarkdown.trim()}\n\n---\n\n${generated.content}`
+                                        : generated.content,
+                                }));
+                                toast.success(t('journey.autoDraftToast', '已生成今日遊記草稿！'));
+                            }}
+                            className="px-3 py-1.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 font-bold inline-flex items-center gap-1.5 transition shrink-0"
+                        >
+                            <Sparkles className="w-3.5 h-3.5" />
+                            <span>{t('journey.autoDraftBtn', '一鍵生成遊記草稿')}</span>
+                        </button>
                     </div>
 
                     <textarea

@@ -9,6 +9,7 @@ import {
   SAFE_GOOGLE_MAPS_URI_RE,
   isCancelledItem,
   roundForCurrency,
+  computeDailyBudgetPace,
 } from "./sharedPure.js";
 
 export function parseStrictCoord(latVal, lngVal) {
@@ -382,6 +383,14 @@ export function computeBudgetSummary(channel, p = {}) {
     totalSpent,
     totalExpenseTWD: baseCur === "TWD" ? totalSpent : roundForCurrency(totalSpent * baseToTwd, "TWD"),
     remainingBudget: budget > 0 ? roundBase(budget - totalSpent) : null,
+    dailyPace: computeDailyBudgetPace({
+      expenses,
+      totalSpent,
+      budget,
+      startDate: trip.startDate || "",
+      endDate: trip.endDate || trip.startDate || "",
+      baseCurrency: baseCur,
+    }),
     breakdown: {
       expenses: manualExpenseTotal,
       tickets: roundBase(ticketsTotal),

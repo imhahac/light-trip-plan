@@ -27,6 +27,9 @@ let recoveryInFlight = null;
  */
 export function recoverFromStaleChunkError({ force = false } = {}) {
     if (typeof window === 'undefined') return Promise.resolve(false);
+    if (!force && typeof navigator !== 'undefined' && navigator.onLine === false) {
+        return Promise.resolve(false);
+    }
     if (recoveryInFlight) return recoveryInFlight;
 
     recoveryInFlight = (async () => {

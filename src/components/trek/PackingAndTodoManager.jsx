@@ -51,6 +51,7 @@ import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { loadGoogleSyncMap, isTodoDone } from '../../utils/googleSync/syncState';
 import { copyToClipboard } from '../../utils/clipboard';
+import BookingCountdownWidget from './BookingCountdownWidget';
 
 export default function PackingAndTodoManager() {
     const { lang } = useI18n();
@@ -107,6 +108,8 @@ export default function PackingAndTodoManager() {
     const [newTodoPriority, setNewTodoPriority] = useState('medium');
     const [newTodoDueDate, setNewTodoDueDate] = useState('');
     const [newTodoAssignee, setNewTodoAssignee] = useState('我');
+    const [newTodoCategory, setNewTodoCategory] = useState('general');
+    const [todoAssigneeFilter, setTodoAssigneeFilter] = useState('all');
 
     // ── 檔案狀態 ──────────────────────────────────────────────────────────
     const [files, setFiles] = useState([]);
@@ -331,6 +334,7 @@ export default function PackingAndTodoManager() {
             priority: newTodoPriority,
             dueDate: newTodoDueDate || activeTrip?.startDate || '',
             assignee: newTodoAssignee || '我',
+            category: newTodoCategory || 'general',
             completed: false,
             createdAt: Date.now()
         };
@@ -344,6 +348,25 @@ export default function PackingAndTodoManager() {
     const handleDeleteTodo = async (id) => {
         await todoRepo.delete(id);
         setTodos(prev => prev.filter(t => t.id !== id));
+    };
+
+    const handleAddBookingTodo = async ({ title, bookingOpensAt, bookingRule, bookingUrl, dueDate, priority }) => {
+        const targetTripId = activeTrip?.id || (trips[0]?.id || 'default');
+        const newTodo = {
+            id: `todo_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            tripId: targetTripId,
+            title,
+            priority: priority || 'high',
+            dueDate: dueDate || activeTrip?.startDate || '',
+            assignee: newTodoAssignee || '我',
+            completed: false,
+            bookingOpensAt,
+            bookingRule,
+            bookingUrl,
+            createdAt: Date.now(),
+        };
+        await todoRepo.save(newTodo);
+        setTodos((prev) => [...prev, newTodo]);
     };
 
     // 計算待辦倒數狀態
@@ -935,6 +958,13 @@ export default function PackingAndTodoManager() {
             {/* ── SubTab 2: 行前待辦 ─────────────────────────────────────── */}
             {activeSubTab === 'todos' && (
                 <div className="space-y-4">
+                    {/* F06：行前搶票／預約開搶倒數引擎 */}
+                    <BookingCountdownWidget
+                        activeTrip={activeTrip}
+                        todos={todos}
+                        onAddBookingTodo={handleAddBookingTodo}
+                        onDeleteTodo={handleDeleteTodo}
+                    />
                     {/* Google Tasks / 日曆同步與 Keep 複製快捷列 */}
                     <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-gray-200 dark:border-slate-800 shadow-sm flex flex-wrap items-center justify-between gap-2">
                         <div className="text-xs text-slate-600 dark:text-slate-300 font-medium">
@@ -999,6 +1029,19 @@ export default function PackingAndTodoManager() {
                             <option value="high">高優先級</option>
                             <option value="urgent">🔥 緊急</option>
                         </select>
+                        <select
+                            value={newTodoCategory}
+                            onChange={(e) => setNewTodoCategory(e.target.value)}
+                            aria-label="任務分類"
+                            className="w-full sm:w-auto border border-gray-300 dark:border-slate-700 rounded-lg px-2.5 py-2 text-xs bg-white dark:bg-slate-900"
+                        >
+                            <option value="general">一般</option>
+                            <option value="transport">🚄 交通</option>
+                            <option value="lodging">🏨 住宿</option>
+                            <option value="insurance">🛡️ 保險/網卡</option>
+                            <option value="ticket">🎫 票券</option>
+                            <option value="packing">🧳 行李</option>
+                        </select>
                         <input
                             type="text"
                             list="trip-member-assignee-options"
@@ -1022,6 +1065,32 @@ export default function PackingAndTodoManager() {
                         </button>
                     </form>
 
+                    {/* F16：旅伴分工篩選列 */}
+                    {todos.length > 0 && (() => {
+                        const assignees = Array.from(new Set(todos.map((tItem) => tItem.assignee || '我').filter(Boolean)));
+                        return assignees.length > 1 ? (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                    type="button"
+                                    onClick={() => setTodoAssigneeFilter('all')}
+                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${todoAssigneeFilter === 'all' ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                                >
+                                    全部 ({todos.length})
+                                </button>
+                                {assignees.map((person) => (
+                                    <button
+                                        key={person}
+                                        type="button"
+                                        onClick={() => setTodoAssigneeFilter(person)}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition ${todoAssigneeFilter === person ? 'bg-indigo-600 text-white' : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'}`}
+                                    >
+                                        {person}
+                                    </button>
+                                ))}
+                            </div>
+                        ) : null;
+                    })()}
+
                     {/* 待辦列表 */}
                     <div className="space-y-2">
                         {todos.length === 0 ? (
@@ -1029,7 +1098,9 @@ export default function PackingAndTodoManager() {
                                 尚無待辦事項，請新增出發前需完成的任務
                             </div>
                         ) : (
-                            todos.map(todo => {
+                            todos
+                                .filter((todo) => todoAssigneeFilter === 'all' || (todo.assignee || '我') === todoAssigneeFilter)
+                                .map(todo => {
                                 const isUrgent = todo.priority === 'urgent';
                                 const isHigh = todo.priority === 'high';
                                 const dueStatus = getTodoDueStatus(todo.dueDate);

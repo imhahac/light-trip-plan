@@ -377,3 +377,12 @@ html[data-reduced-motion="true"] *::after {
     touch-action: manipulation;
   }
 }
+
+/* F12：長輩／極簡大字閱讀模式（Easy Mode） */
+html[data-easy-mode="true"] {
+  font-size: 19px !important;
+}
+html[data-easy-mode="true"] button,
+html[data-easy-mode="true"] a[role="button"] {
+  min-height: 44px;
+}

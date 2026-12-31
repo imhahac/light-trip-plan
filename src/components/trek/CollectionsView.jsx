@@ -20,6 +20,7 @@ import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
+import { parseShareTargetParams } from '../../utils/shareTarget';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
 import { enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
@@ -124,6 +125,23 @@ export default function CollectionsView() {
         } catch {
             setItems([]);
         }
+    }, []);
+
+    useEffect(() => {
+        if (typeof window === 'undefined' || !window.location?.search) return;
+        const shared = parseShareTargetParams(window.location.search);
+        if (!shared) return;
+        setDraft((prev) => ({
+            ...prev,
+            name: shared.title || prev.name,
+            notes: [shared.notes, shared.url].filter(Boolean).join('\n'),
+        }));
+        setShowAddForm(true);
+        const urlObj = new URL(window.location.href);
+        urlObj.searchParams.delete('title');
+        urlObj.searchParams.delete('text');
+        urlObj.searchParams.delete('url');
+        window.history.replaceState({}, '', urlObj.toString());
     }, []);
 
     useEffect(() => {

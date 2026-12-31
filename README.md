@@ -95,7 +95,7 @@ flowchart TD
     CFWorker --> AE["Analytics Engine (light_trip_metrics) + Workers Traces (10% 取樣)"]
     CFWorker -.->|"Edge Cache + D1 月/日 Fail-Closed 配額 (PAYG 防爆)"| GMaps["Google Places (New) Pro/Enterprise + Routes Transit"]
 
-    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (2025-06-18 · 21 Tools + Resources + Prompts)"| CFWorker
+    MCPClients["Claude Desktop / Cursor / Windsurf"] -.->|"POST /mcp JSON-RPC 2.0 (2025-06-18 · 31 Tools + Resources + Prompts)"| CFWorker
     ExtClients["cURL / AI Agents / Shortcuts"] -.->|"Bearer / Sub-Keys / Google RS256 (Fail-Closed) / Magic Link (白名單導向)"| CFWorker
     EmailIn["Email Workers (trip-in.domain) - 白名單 + DKIM/SPF 轉寄入庫"] --> CFWorker
     CFWorker -.->|"雙 Cron 多工 (2 額度): 每日 08:15 推播 + 每小時登機前 24h/3h 提醒（週日 11:00 共用清理）"| Notify["LINE Messaging API + Resend (trip-mail.domain)"]

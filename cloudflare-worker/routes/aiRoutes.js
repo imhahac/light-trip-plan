@@ -36,6 +36,62 @@ import {
 } from "../lib/aiGrounding.js";
 
 export async function handleAiRoutes({ request, env, url, json }) {
+    // ── F07：一鍵貼上多日 AI／部落格文字行程 → 結構化拆日 JSON（嚴守 readJsonBodyWithLimit） ──
+    if (url.pathname === "/api/v1/ai/parse-itinerary" && request.method === "POST") {
+      if (!env.AI) {
+        return json({ error: "Workers AI (env.AI) 尚未綁定啟用，請使用離線智慧拆日模式" }, 503);
+      }
+      const auth = await authenticateApiRequest(request, env);
+      if (!auth.ok) {
+        if (auth.status === 401) recordAuthFailure(request);
+        return json({ error: auth.error }, auth.status);
+      }
+      const rlItin = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${auth.userId || auth.keyId || getClientIp(request)}`);
+      if (!rlItin.allowed) {
+        return json({ error: "AI 請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
+      }
+      const parsedBody = await readJsonBodyWithLimit(request, 128 * 1024);
+      if (!parsedBody.ok) {
+        return json({ error: parsedBody.status === 413 ? "文字內容超過上限 (413)" : "請以 JSON 傳入 { text }" }, parsedBody.status);
+      }
+      const text = String(parsedBody.data?.text || "").trim();
+      if (text.length < 10) {
+        return json({ error: "請提供至少 10 個字的多日行程內容" }, 400);
+      }
+      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      if (!quota.allowed) {
+        return json({ error: `今日 Workers AI 額度已達上限 (${quota.used}/${quota.limit})`, quota }, 429);
+      }
+      let aiResp;
+      try {
+        ({ resp: aiResp } = await runWorkersAiWithFallback(env, {
+          kind: "text",
+          skipCache: true,
+          payload: {
+            messages: [
+              {
+                role: "system",
+                content:
+                  "Parse the multi-day travel itinerary text into strict JSON ONLY (no markdown). " +
+                  "Format: {\"days\":[{\"dayIndex\":0,\"theme\":\"\",\"places\":[{\"name\":\"\",\"time\":\"HH:mm\",\"durationMin\":60,\"address\":\"\",\"notes\":\"\"}]}]}. " +
+                  "Keep dayIndex 0-based sequentially. Use empty string if time/address/notes unknown.",
+              },
+              { role: "user", content: text.slice(0, 12000) },
+            ],
+            max_tokens: 2048,
+            temperature: 0.1,
+          },
+        }));
+      } catch (err) {
+        return json({ error: `Workers AI 暫時無法回應：${err?.message || String(err)}` }, 502);
+      }
+      const parsedJson = extractJsonObjectFromText(extractWorkersAiText(aiResp));
+      if (!parsedJson || !Array.isArray(parsedJson.days)) {
+        return json({ error: "AI 無法解析多日行程結構，請改用離線智慧拆日" }, 422);
+      }
+      return json({ success: true, provider: "workers-ai", days: parsedJson.days, remainingToday: quota.remaining });
+    }
+
     // ── Phase CF-2 路由：Workers AI 收據辨識與訂房信解析 (/api/v1/ai/*) ─────────
     if (url.pathname === "/api/v1/ai/parse-receipt" && request.method === "POST") {
       if (!env.AI) {

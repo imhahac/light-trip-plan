@@ -13,7 +13,13 @@
   - `0.MINOR.0`：新功能模組、架構升級或 API 端點擴充。
   - `0.MINOR.PATCH`：缺陷修復、體驗微調與安全修補。
 - **單一版號來源（Single Source of Truth）**：前端以 [package.json](../package.json) `version` 為唯一來源，建置期自動注入 `__APP_VERSION__`、`BuildFooter` 與 `dist/version.json`；後端 Worker 於 `/api/v1/health`、`/api/v1/openapi.json` 與 MCP `serverInfo` 同步宣告一致版號。
-- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含強化版 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm run test:coverage`（**105 Suites / 452 Tests 100% 通過 · Lines `76.11%` / Branches `60.24%`**）、`npm run build`（`index` `457.70 kB`、`SplitPlannerView` `226.05 kB`、PWA precache **`70 entries · 2,391.99 KiB`**）與阻斷式 Playwright E2E 測試（**27/27 PASS**，含 iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
+- **發布品質門禁 (Release Gate)**：每次 PR（`.github/workflows/pr-ci.yml`）與發布（`.github/workflows/deploy.yml`）皆須通過 `npm audit --omit=dev --audit-level=moderate`（**0 vulnerabilities**）、`npm run lint`（含強化版 `lint:worker`，**0 errors / 0 warnings**）、`npm run check:migrations`（9 份 D1 Migration 治理驗證）、`npm run test:coverage`（**107 Suites / 471 Tests 100% 通過 · Lines `76.20%` / Branches `60.19%` / Statements `72.01%` / Functions `71.57%`**）、`npm run build`（PWA precache **`73 entries · 2,502.09 KiB`**）與阻斷式 Playwright E2E 測試（涵蓋 Desktop、iPhone `390×844` 與 Google Pixel `412×915` 雙裝置手機回歸鎖）。
+
+### 商業級 24 項新功能升級 (Wave 1–4 · F01–F24 · 2026-12-31)
+- **Wave 1（旅途實戰速贏，F01–F06）**：景點／計程車大字卡在地語音朗讀 (`speechService.js` `detectPlaceSpeechLang`)、旅程進行中可折疊「今日戰情膠囊」(`TodayCockpitStrip.jsx`)、前後端共用「每日消費節奏儀表板」(`computeDailyBudgetPace`)、離線高對比全螢幕 WakeLock 亮屏票券卡 (`SmartPassFullScreenModal.jsx`)、一次性 4 小時 TTL 旅伴集合點 (`MeetingPointModal.jsx`)、行前搶票／預約開搶倒數引擎 (`BookingCountdownWidget.jsx`，含 JR 新幹線 `-30d 10:00 JST`)。
+- **Wave 2（零摩擦建置與購物，F07–F12）**：多日文字行程離線拆日與 Worker `POST /api/v1/ai/parse-itinerary` (`textItineraryParser.js` + `AiPlaceExtractorPanel.jsx`)、免 CASA 確認信拖放解析中心 (`BookingDropzoneModal.jsx`)、購物戰利品 & 親友代購清單連動免稅湊單與記帳 (`ShoppingListPanel.jsx`)、景點卡片內嵌 👍 投票與純文字留言串、起飛當日航班動態追蹤深連結與標記 (`flightStatusHelper.js`)、長輩／極簡大字模式 (`easyMode` in `ThemeContext.jsx`)。
+- **Wave 3（商業顏值與專業財務，F13–F18）**：零成本三層瀑布縮圖解析 (`placeThumbnailService.js`)、雜誌風 Travel Book 排版切換 (`TripBrochureModal.jsx`)、多工作表 Excel 相容財務報表匯出 (`financeReportExporter.js`)、行前待辦旅伴分工篩選與分類 (`PackingAndTodoManager.jsx`)、500m 順路雷達 (`nearbyRadarService.js`)、延誤／雨天一鍵應變重排 (`scheduleRecovery.js`，保護 `isLocked` 節點)。
+- **Wave 4（社群擴散與開放生態，F19–F24）**：10 大亞洲／日本精選公開路線範本與強制去個資脫敏器 (`publicTemplatesCatalog.js` + `privacySanitizer.js`)、`?recap=` 動態足跡飛躍回顧播放器 (`TripRecapView.jsx`)、SSRF 防護＋HMAC-SHA256 Webhook 服務 (`webhookService.js`)、PWA Web Share Target (`vite.config.js` + `shareTarget.js`)、**MCP 2.0 擴充至 31 個工具**（新增 10 組讀寫與模擬工具）、離線 Auto-Journal 草稿產生器 (`autoJournalBuilder.js`)。
 
 ---
 

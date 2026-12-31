@@ -16,6 +16,26 @@ export const SPEECH_LANG_MAP = {
     zh: 'zh-TW',
 };
 
+/**
+ * 依景點名稱／地址文字自動偵測最佳發音語系（F01）
+ * - 含日文假名 → 'ja'；含韓文 → 'ko'；含泰文 → 'th'
+ * - 僅拉丁字母 → 'en'；純漢字／混排 → 回傳 fallbackLang（預設 'ja'，避免日本漢字誤用中文腔）
+ */
+export function detectPlaceSpeechLang(text, fallbackLang = 'ja') {
+    const sample = String(text || '').trim();
+    if (!sample) return fallbackLang;
+    if (/[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF]/.test(sample)) return 'ja';
+    if (/[\uAC00-\uD7AF\u1100-\u11FF\u3130-\u318F]/.test(sample)) return 'ko';
+    if (/[\u0E00-\u0E7F]/.test(sample)) return 'th';
+    const hasCjk = /[\u4E00-\u9FFF]/.test(sample);
+    const hasLatin = /[A-Za-z]/.test(sample);
+    if (!hasCjk && hasLatin) return 'en';
+    if (hasCjk) {
+        return ['ja', 'ko', 'th', 'en', 'zh'].includes(fallbackLang) ? fallbackLang : 'ja';
+    }
+    return fallbackLang;
+}
+
 let activeFallbackTimer = null;
 
 function clearFallbackTimer() {

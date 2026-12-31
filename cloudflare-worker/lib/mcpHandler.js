@@ -376,7 +376,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     const channel = sanitizeChannel(args.channel);
 
     // ── Read tools ──
-    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos", "list_journals", "get_trip_health"].includes(toolName)) {
+    if (["get_trip_summary", "get_day_plan", "list_bookings", "get_budget_summary", "get_packing_and_todos", "list_journals", "get_trip_health", "list_booking_countdowns", "simulate_schedule_recovery"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "read", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -501,6 +501,82 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
           body: rpcOk(id, toolText(computeTripHealth(channel, p))),
         };
       }
+
+      if (toolName === "list_booking_countdowns") {
+        const nowMs = Date.now();
+        const countdowns = (Array.isArray(p.todos) ? p.todos : [])
+          .filter((item) => item && !item.completed && item.bookingOpensAt && Number.isFinite(Date.parse(item.bookingOpensAt)))
+          .map((item) => {
+            const diffMs = Date.parse(item.bookingOpensAt) - nowMs;
+            return {
+              id: item.id,
+              title: item.title,
+              bookingOpensAt: item.bookingOpensAt,
+              bookingRule: item.bookingRule || "custom",
+              bookingUrl: item.bookingUrl || "",
+              status: diffMs <= 0 ? "opened" : (diffMs <= 86400000 ? "imminent" : "upcoming"),
+              hoursRemaining: diffMs > 0 ? Math.ceil(diffMs / 3600000) : 0,
+            };
+          })
+          .sort((a, b) => Date.parse(a.bookingOpensAt) - Date.parse(b.bookingOpensAt));
+        return {
+          status: 200,
+          body: rpcOk(id, toolText({ channel, count: countdowns.length, countdowns })),
+        };
+      }
+
+      if (toolName === "simulate_schedule_recovery") {
+        const targetDay = parseOptionalDayIndex(args.dayIndex);
+        const delayMin = Math.max(0, Math.min(360, Math.round(Number(args.delayMinutes) || 0)));
+        if (targetDay === null) {
+          return { status: 200, body: rpcErr(id, -32602, "simulate_schedule_recovery 需要合法 dayIndex (>=0)") };
+        }
+        const dayPlaces = (Array.isArray(p.places) ? p.places : [])
+          .filter((pl) => !isCancelledItem(pl) && parseOptionalDayIndex(pl.dayIndex) === targetDay)
+          .sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+        const shifted = [];
+        const collisions = [];
+        let lastEndMin = null;
+        for (const pl of dayPlaces) {
+          const m = String(pl.time || "").match(/^(\d{1,2}):(\d{2})/);
+          const startMin = m ? Number(m[1]) * 60 + Number(m[2]) : null;
+          const dur = Number(pl.durationMin) > 0 ? Number(pl.durationMin) : 60;
+          if (pl.isLocked) {
+            if (lastEndMin !== null && startMin !== null && lastEndMin > startMin) {
+              collisions.push({ id: pl.id, name: pl.name, lockedTime: pl.time, overlapMinutes: lastEndMin - startMin });
+            }
+            if (startMin !== null) lastEndMin = startMin + dur;
+            continue;
+          }
+          if (startMin !== null && delayMin > 0) {
+            const nextStart = Math.max(startMin + delayMin, lastEndMin ?? 0) % 1440;
+            const hh = String(Math.floor(nextStart / 60)).padStart(2, "0");
+            const mm = String(nextStart % 60).padStart(2, "0");
+            shifted.push({ id: pl.id, name: pl.name, from: pl.time, to: `${hh}:${mm}` });
+            lastEndMin = nextStart + dur;
+          }
+        }
+        return { status: 200, body: rpcOk(id, toolText({ channel, dayIndex: targetDay, delayMinutes: delayMin, shifted, collisions })) };
+      }
+    }
+
+    if (toolName === "list_public_templates") {
+      const baseCatalog = [
+        { id: "tokyo-classic-5d", region: "japan", days: 5, title: "東京 5 日經典必訪" },
+        { id: "tokyo-snow-5d", region: "japan", days: 5, title: "東京近郊雪景（越後湯澤＋日光）" },
+        { id: "kansai-6d", region: "japan", days: 6, title: "京阪神 6 日古都與美食" },
+        { id: "hokkaido-winter-5d", region: "japan", days: 5, title: "北海道札幌・小樽雪國 5 日" },
+        { id: "kyushu-drive-5d", region: "japan", days: 5, title: "北九州福岡・由布院自駕 5 日" },
+        { id: "okinawa-family-4d", region: "japan", days: 4, title: "沖繩親子海島慢旅 4 日" },
+        { id: "fuji-hakone-3d", region: "japan", days: 3, title: "富士山河口湖＋箱根 3 日" },
+        { id: "seoul-4d", region: "korea", days: 4, title: "首爾 4 日咖啡廳與時尚購物" },
+        { id: "bangkok-5d", region: "sea", days: 5, title: "曼谷 5 日米其林・市集・按摩" },
+        { id: "taipei-4d", region: "taiwan", days: 4, title: "台北・九份・淡水經典 4 日" },
+      ];
+      const reg = String(args.region || "all").toLowerCase();
+      const maxD = Number(args.maxDays) || 0;
+      const templates = baseCatalog.filter((tpl) => (reg === "all" || tpl.region === reg) && (maxD <= 0 || tpl.days <= maxD));
+      return { status: 200, body: rpcOk(id, toolText({ count: templates.length, templates })) };
     }
 
     // ── AI Search R2 Docs tool (strict single-channel folder isolation) ──
@@ -522,7 +598,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     // ── Write tools ──
-    if (["add_activity", "add_hotel", "add_todo", "add_place", "batch_upsert_places", "reorder_day_places", "add_expense", "add_journal", "patch_item"].includes(toolName)) {
+    if (["add_activity", "add_hotel", "add_todo", "add_place", "batch_upsert_places", "reorder_day_places", "add_expense", "add_journal", "patch_item", "share_meeting_point", "add_booking_reminder", "manage_shopping_list", "vote_place", "add_place_comment", "import_text_itinerary", "manage_prep_tasks"].includes(toolName)) {
       const access = await checkKeyAuthorization(auth, "write", channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -577,6 +653,149 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             id: `todo_mcp_${Date.now()}_${randTodo}`,
             title: String(args.title).slice(0, 160),
             dueDate: String(args.dueDate || "").slice(0, 10),
+            priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
+            completed: false,
+          },
+        };
+      } else if (toolName === "share_meeting_point") {
+        const coords = parseStrictCoord(args.lat, args.lng);
+        if (!coords) {
+          return { status: 200, body: rpcErr(id, -32602, "share_meeting_point 需要合法非 (0,0) 之 lat 與 lng") };
+        }
+        const label = String(args.label || "").trim().slice(0, 80);
+        if (!label) {
+          return { status: 200, body: rpcErr(id, -32602, "share_meeting_point 需要非空 label") };
+        }
+        const state = await readChannel(channel);
+        const nowMs = Date.now();
+        const ttlHours = Math.min(24, Math.max(0.5, Number(args.ttlHours) || 4));
+        const existing = Array.isArray(state?.payload?.trip?.meetingPoints)
+          ? state.payload.trip.meetingPoints.filter((mp) => mp && Date.parse(mp.expiresAt) > nowMs)
+          : [];
+        const newPoint = {
+          id: `mp_mcp_${nowMs}_${crypto.randomUUID().slice(0, 6)}`,
+          label,
+          lat: Number(coords.lat.toFixed(6)),
+          lng: Number(coords.lng.toFixed(6)),
+          note: String(args.note || "").trim().slice(0, 200),
+          createdBy: String(args.createdBy || "MCP").trim().slice(0, 40),
+          createdAt: new Date(nowMs).toISOString(),
+          expiresAt: new Date(nowMs + ttlHours * 3600000).toISOString(),
+        };
+        payload = {
+          trip: {
+            ...(state?.payload?.trip || {}),
+            meetingPoints: [newPoint, ...existing].slice(0, 20),
+          },
+        };
+      } else if (toolName === "add_booking_reminder") {
+        const title = String(args.title || "").trim().slice(0, 160);
+        const opensAt = String(args.bookingOpensAt || "").trim();
+        if (!title || !Number.isFinite(Date.parse(opensAt))) {
+          return { status: 200, body: rpcErr(id, -32602, "add_booking_reminder 需要非空 title 與合法 ISO bookingOpensAt") };
+        }
+        const safeUrl = args.bookingUrl && /^https?:\/\//i.test(String(args.bookingUrl).trim())
+          ? String(args.bookingUrl).trim().slice(0, 500)
+          : "";
+        const bookingRule = ["jr_shinkansen", "restaurant_30d", "museum_14d", "custom"].includes(args.bookingRule)
+          ? args.bookingRule
+          : "custom";
+        const isoOpens = new Date(Date.parse(opensAt)).toISOString();
+        payload = {
+          todo: {
+            id: `todo_book_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+            title,
+            dueDate: isoOpens.slice(0, 10),
+            priority: "high",
+            completed: false,
+            bookingOpensAt: isoOpens,
+            bookingRule,
+            ...(safeUrl ? { bookingUrl: safeUrl } : {}),
+          },
+        };
+      } else if (toolName === "manage_shopping_list") {
+        const state = await readChannel(channel);
+        const curList = Array.isArray(state?.payload?.trip?.shoppingList) ? state.payload.trip.shoppingList : [];
+        const act = String(args.action || "list");
+        if (act === "list") {
+          return { status: 200, body: rpcOk(id, toolText({ channel, count: curList.length, items: curList })) };
+        }
+        let nextList = curList;
+        if (act === "add") {
+          const itemName = String(args.name || "").trim().slice(0, 120);
+          if (!itemName) return { status: 200, body: rpcErr(id, -32602, "manage_shopping_list add 需要非空 name") };
+          nextList = [{
+            id: `shop_mcp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+            name: itemName,
+            quantity: Math.max(1, Math.round(Number(args.quantity) || 1)),
+            estimatedPrice: Math.max(0, Number(args.estimatedPrice) || 0),
+            currency: String(args.currency || "JPY").toUpperCase().slice(0, 3),
+            requestedBy: String(args.requestedBy || "自己").slice(0, 40),
+            taxFreeEligible: Boolean(args.taxFreeEligible),
+            status: "wanted",
+            createdAt: Date.now(),
+          }, ...curList].slice(0, 200);
+        } else if (act === "toggle") {
+          nextList = curList.map((row) => row.id === args.id ? { ...row, status: row.status === "bought" ? "wanted" : "bought" } : row);
+        } else if (act === "delete") {
+          nextList = curList.filter((row) => row.id !== args.id);
+        }
+        payload = { trip: { ...(state?.payload?.trip || {}), shoppingList: nextList } };
+      } else if (toolName === "vote_place") {
+        const state = await readChannel(channel);
+        const list = Array.isArray(state?.payload?.places) ? state.payload.places : [];
+        const target = list.find((pl) => pl.id === args.placeId);
+        if (!target) return { status: 200, body: rpcErr(id, -32602, "找不到指定 placeId") };
+        const voter = String(args.voter || "mcp").slice(0, 40);
+        const kind = args.kind === "down" ? "down" : "up";
+        const curVotes = Array.isArray(target.reactions?.[kind]) ? target.reactions[kind] : [];
+        const nextVotes = curVotes.includes(voter) ? curVotes.filter((v) => v !== voter) : [...curVotes, voter];
+        payload = { places: [{ ...target, reactions: { ...(target.reactions || {}), [kind]: nextVotes } }] };
+      } else if (toolName === "add_place_comment") {
+        const state = await readChannel(channel);
+        const list = Array.isArray(state?.payload?.places) ? state.payload.places : [];
+        const target = list.find((pl) => pl.id === args.placeId);
+        const text = String(args.text || "").trim().slice(0, 300);
+        if (!target || !text) return { status: 200, body: rpcErr(id, -32602, "add_place_comment 需要合法 placeId 與非空 text") };
+        const nextComments = [
+          ...(Array.isArray(target.comments) ? target.comments : []),
+          { id: `cmt_mcp_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`, author: String(args.author || "MCP").slice(0, 40), text, createdAt: new Date().toISOString() },
+        ].slice(-50);
+        payload = { places: [{ ...target, comments: nextComments }] };
+      } else if (toolName === "import_text_itinerary") {
+        const lines = String(args.text || "").split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        let curDay = 0;
+        const created = [];
+        for (const line of lines) {
+          const dm = line.match(/^(?:day\s*(\d{1,2})|第\s*(\d{1,2})\s*天)/i);
+          if (dm) { curDay = Math.max(0, Number(dm[1] || dm[2]) - 1); continue; }
+          const tm = line.match(/^(?:[-*•]|\d+[.)])?\s*(\d{1,2}:\d{2})?\s*[:：\-]?\s*(.+)$/);
+          if (tm && tm[2] && tm[2].trim().length >= 2) {
+            created.push({
+              id: `place_txt_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+              dayIndex: curDay,
+              orderIndex: created.length,
+              name: tm[2].trim().slice(0, 120),
+              time: tm[1] ? tm[1].padStart(5, "0") : "",
+            });
+          }
+        }
+        if (created.length === 0) return { status: 200, body: rpcErr(id, -32602, "未能從文字解析出任何站點") };
+        payload = { places: created };
+      } else if (toolName === "manage_prep_tasks") {
+        const state = await readChannel(channel);
+        if (args.action === "list") {
+          const todos = Array.isArray(state?.payload?.todos) ? state.payload.todos : [];
+          return { status: 200, body: rpcOk(id, toolText({ channel, count: todos.length, todos })) };
+        }
+        const title = String(args.title || "").trim().slice(0, 160);
+        if (!title) return { status: 200, body: rpcErr(id, -32602, "manage_prep_tasks add 需要非空 title") };
+        payload = {
+          todo: {
+            id: `todo_prep_${Date.now()}_${crypto.randomUUID().slice(0, 6)}`,
+            title,
+            assignee: String(args.assignee || "我").slice(0, 40),
+            category: String(args.category || "general").slice(0, 40),
             priority: ["low", "medium", "high"].includes(args.priority) ? args.priority : "medium",
             completed: false,
           },

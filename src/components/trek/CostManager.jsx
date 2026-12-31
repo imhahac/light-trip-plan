@@ -45,18 +45,20 @@ import { useUIContext } from '../../contexts/UIContext';
 import { useTicketDataContext } from '../../contexts/DataContext';
 import { expenseRepo, settlementLogRepo } from '../../services/db';
 import { getByokAiConfig, saveByokAiConfig, scanReceiptWithByokAI } from '../../services/ai/byokVisionService';
-import { DECIMAL_CURRENCIES } from '@shared';
+import { DECIMAL_CURRENCIES, computeDailyBudgetPace } from '@shared';
 import { SUPPORTED_CURRENCIES, getExchangeRateWithMeta, freezeExchangeRate } from '../../services/costs/currencyService';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import { appendSystemLinkedExpenses, filterScopedTripItems } from '../../services/costs/unifiedExpenseAggregator';
 import { splitEqual, splitByWeights, calculateNetBalances, calculatePerPersonSummary } from '../../services/costs/splitCalculator';
 import { calculateSettleUpReport } from '../../services/costs/settleUpService';
 import { exportExpensesToCSV } from '../../services/costs/csvExportService';
+import { exportFinanceWorkbookXls } from '../../utils/financeReportExporter';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { useLocalStorage } from '../../hooks/useLocalStorage';
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { addMemberToTrip } from '../../services/trips/tripMemberService';
 import TaxFreeTrackerCard from './costs/TaxFreeTrackerCard';
+import ShoppingListPanel from './costs/ShoppingListPanel';
 import ExpenseListItem from './costs/ExpenseListItem';
 import SettleUpModal from './costs/SettleUpModal';
 
@@ -432,6 +434,18 @@ export default function CostManager() {
     }, [scope, activeTrip, trips]);
 
     const budgetRemaining = totalBudget > 0 ? totalBudget - totalSpentTWD : null;
+
+    const dailyBudgetPace = useMemo(() => {
+        if (scope !== 'trip' || !activeTrip || totalBudget <= 0) return null;
+        return computeDailyBudgetPace({
+            expenses: unifiedExpenses,
+            totalSpent: totalSpentTWD,
+            budget: totalBudget,
+            startDate: activeTrip.startDate || '',
+            endDate: activeTrip.endDate || activeTrip.startDate || '',
+            baseCurrency,
+        });
+    }, [scope, activeTrip, totalBudget, unifiedExpenses, totalSpentTWD, baseCurrency]);
 
     // 6. 智慧清帳撮合與每人花費明細總覽 (Per-Person Summary)
     const settleDecimals = ['TWD', 'JPY', 'KRW', 'VND'].includes(String(baseCurrency || 'TWD').toUpperCase()) ? 0 : 2;
@@ -966,6 +980,20 @@ export default function CostManager() {
             {/* ⭐6.1 日本免稅門檻湊單計算機（嚴格僅統計 JPY 購物） */}
             <TaxFreeTrackerCard customExpenses={customExpenses} />
 
+            {/* F09：購物戰利品 & 親友代購願望清單 */}
+            {scope === 'trip' && activeTrip && (
+                <ShoppingListPanel
+                    trip={activeTrip}
+                    baseCurrency={baseCurrency}
+                    onUpdateShoppingList={async (nextList) => {
+                        await updateTrip({ ...activeTrip, shoppingList: nextList }, { silent: true });
+                    }}
+                    onExpenseCreated={(draft) => {
+                        setCustomExpenses((prev) => [draft, ...prev]);
+                    }}
+                />
+            )}
+
             {/* ── 模組 A：成本與 CP 值分析儀表板 ── */}
             {subView === 'analytics' && (
                 <div className="space-y-6">
@@ -1310,13 +1338,82 @@ export default function CostManager() {
                                 <button
                                     onClick={() => exportExpensesToCSV(scope === 'trip' ? (activeTrip?.title || '費用清冊') : '全域財務總匯', sortedUnifiedExpenses, settleTransactions, baseCurrency)}
                                     title="匯出 CSV 報表"
-                                    className="p-1.5 border border-gray-200 hover:bg-slate-50 text-slate-600 rounded-lg transition"
+                                    className="p-1.5 border border-gray-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg transition"
                                 >
                                     <Download className="w-4 h-4" />
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => {
+                                        exportFinanceWorkbookXls({
+                                            tripTitle: scope === 'trip' ? (activeTrip?.title || '費用清冊') : '全域財務總匯',
+                                            expenses: sortedUnifiedExpenses,
+                                            settleTransactions,
+                                            shoppingList: activeTrip?.shoppingList || [],
+                                            baseCurrency,
+                                        });
+                                        toast.success('已匯出 Excel 多工作表財務報表 (.xls)');
+                                    }}
+                                    title="匯出 Excel 多工作表報表 (含總覽／明細／購物清單)"
+                                    className="px-2 py-1.5 border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 hover:bg-emerald-100 text-emerald-700 dark:text-emerald-300 text-[11px] font-bold rounded-lg transition shrink-0"
+                                >
+                                    Excel
                                 </button>
                             </div>
                         </div>
                     </div>
+
+                    {/* F03：旅途中「每日消費節奏儀表板 (Daily Burn Rate)」 */}
+                    {dailyBudgetPace && (
+                        <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-800/70 bg-gradient-to-r from-indigo-50/80 via-white to-emerald-50/70 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/40 p-4 shadow-xs">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                                <span className="text-xs font-black text-indigo-900 dark:text-indigo-200">
+                                    📊 每日消費節奏儀表板 ({dailyBudgetPace.totalDays} 天)
+                                </span>
+                                <span
+                                    className={`text-[11px] font-black px-2 py-0.5 rounded-full border ${
+                                        dailyBudgetPace.paceStatus === 'over_budget'
+                                            ? 'bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-200 border-rose-300 dark:border-rose-800'
+                                            : dailyBudgetPace.paceStatus === 'caution'
+                                                ? 'bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-200 border-amber-300 dark:border-amber-800'
+                                                : 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 border-emerald-300 dark:border-emerald-800'
+                                    }`}
+                                >
+                                    {dailyBudgetPace.paceStatus === 'over_budget'
+                                        ? '已超支'
+                                        : dailyBudgetPace.paceStatus === 'caution'
+                                            ? '節奏偏緊'
+                                            : '節奏健康'}
+                                </span>
+                            </div>
+                            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-2.5">
+                                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">目標日均預算</div>
+                                    <div className="text-sm font-black text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                                        {formatBaseCurrency(dailyBudgetPace.dailyBudgetTarget, baseCurrency)}
+                                    </div>
+                                </div>
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-2.5">
+                                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">今日已花費</div>
+                                    <div className="text-sm font-black text-indigo-700 dark:text-indigo-300 tabular-nums mt-0.5">
+                                        {formatBaseCurrency(dailyBudgetPace.spentToday, baseCurrency)}
+                                    </div>
+                                </div>
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-2.5">
+                                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">剩餘天數</div>
+                                    <div className="text-sm font-black text-slate-900 dark:text-slate-100 tabular-nums mt-0.5">
+                                        {dailyBudgetPace.remainingDays} 天
+                                    </div>
+                                </div>
+                                <div className="rounded-xl bg-white/90 dark:bg-slate-800/80 border border-slate-200/80 dark:border-slate-700 p-2.5">
+                                    <div className="text-[10px] font-bold text-slate-500 dark:text-slate-400">剩餘日均可用額度</div>
+                                    <div className={`text-sm font-black tabular-nums mt-0.5 ${dailyBudgetPace.remainingTotal < 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-700 dark:text-emerald-300'}`}>
+                                        {formatBaseCurrency(dailyBudgetPace.safeDailyAllowance, baseCurrency)}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    )}
 
                     {/* 消費明細清單標題 */}
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

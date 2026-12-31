@@ -4,6 +4,17 @@
 
 ---
 
+## v0.5.1 (Beta) — 商業級 24 項新功能全方面升級（Wave 1–4 · F01–F24 · MCP 31 Tools） · 2026-12-31
+
+- **永久規範與商業標準落盤**：新增根目錄 [AGENTS.md](../AGENTS.md)，收錄商業級品質門禁與 22 條一句話踩雷鐵律。
+- **Wave 1（F01–F06）**：在地語言一鍵朗讀 (`detectPlaceSpeechLang`、`DayPlaceCard`、`TaxiCardModal`)、今日戰情膠囊 (`TodayCockpitStrip`)、每日消費節奏儀表板 (`computeDailyBudgetPace` `@shared`＋`mcpAnalytics`)、離線 WakeLock 亮屏票券卡 (`SmartPassFullScreenModal`)、一次性 4h TTL 集合點 (`MeetingPointModal`＋JSON 對稱＋MCP)、搶票開搶倒數 (`BookingCountdownWidget`＋JR 新幹線 `-30d 10:00 JST`＋MCP)。
+- **Wave 2（F07–F12）**：多日文字行程離線拆日＋Worker `POST /api/v1/ai/parse-itinerary`、免 CASA 確認信拖放解析中心 (`BookingDropzoneModal`)、購物＆代購願望清單 (`ShoppingListPanel`＋免稅湊單＋轉支出＋JSON 對稱)、景點卡片內嵌 `👍` 投票與純文字留言串、起飛當日航班追蹤連結、長輩／極簡大字模式 (`easyMode`)。
+- **Wave 3（F13–F18）**：零成本三層瀑布縮圖 (`placeThumbnailService`)、雜誌風 Travel Book 排版 (`TripBrochureModal`)、Excel 多工作表財務報表 (`financeReportExporter`)、行前待辦旅伴分工篩選與分類、500m 順路雷達 (`nearbyRadarService`)、延誤／雨天應變重排 (`scheduleRecovery`，保護 `isLocked` 節點)。
+- **Wave 4（F19–F24）**：10 大精選路線範本與去個資脫敏器 (`publicTemplatesCatalog`＋`privacySanitizer`)、`?recap=` 動態足跡播放器、SSRF/HMAC Webhook 模組 (`webhookService`)、PWA Web Share Target (`vite.config.js`＋`shareTarget`)、MCP 2.0 擴充至 **31 Tools**、離線 Auto-Journal 草稿產生器 (`autoJournalBuilder`)。
+- **驗證門禁**：`npm run lint` **0/0**、`npm run test:coverage` **107 Suites / 471 Tests PASS（Lines `76.2%` / Branches `60.19%` / Statements `72.01%` / Functions `71.57%`）**、`npm run build` clean（PWA Precache **`73 entries · 2,502.09 KiB`**）。
+
+---
+
 ## v0.5.1 (Beta) — 全棧升級、多租戶協作深化、Google 雙向同步、手機 UX v2、智慧導航與定位、Wave 1–4 模組化及深度 Code Review 修復 · 2026-12-07 ～ 2026-12-27
 
 - **Phase 1（U1 / U2 / U3）**：升級 Workers AI 預設主力至 `@cf/google/gemma-4-26b-a4b-it`，補齊 AI 6 輪對話記憶、防 Prompt Injection、飛行中切換行程防串台、Gemini `systemInstruction` 嚴格角色交替、4 階段進度提示；`/api/v1/ai/parse-receipt` 升級 Gemma 4 多模態 Data URI（Magic Bytes MIME 判別 ＋ 舊視覺模型降級 ＋ 品項／免稅 `notes`）；全面導入 `lazyWithRetry` ＋ `en.json`/`ja.json` 零閃爍按需載入，首屏主包由 **878.4 KB 壓至 ~402 KB**。

@@ -71,6 +71,8 @@ import { assembleTripDays } from '../../services/trips/tripExportAssembler';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 const TripBrochureModal = lazyWithRetry(() => import('./TripBrochureModal'));
 const ExportTabPanel = lazyWithRetry(() => import('./ExportTabPanel'));
+const PublicTemplateMarketPanel = lazyWithRetry(() => import('./PublicTemplateMarketPanel'));
+const WebhookSettingsPanel = lazyWithRetry(() => import('./WebhookSettingsPanel'));
 import { ALL_MEMBERS_VALUE, normalizeMembers } from '../../utils/memberFilter';
 import { useI18n } from '../../i18n';
 
@@ -780,6 +782,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const tabs = [
         { key: 'json_import', label: t('exportModal.tabJsonImport') },
         { key: 'api_sync', label: t('exportModal.tabApiSync') },
+        { key: 'templates', label: t('templatesMarket.tabLabel', '範本市集') },
+        { key: 'webhooks', label: t('webhooks.tabLabel', 'Webhook') },
         ...(activeTrip ? [{ key: 'import', label: t('exportModal.tabPlaceImport') }] : []),
         { key: 'export', label: t('exportModal.tabExport') },
         ...(activeTrip ? [{ key: 'shift', label: t('exportModal.tabShift') }] : []),
@@ -840,6 +844,29 @@ export default function ExportImportModal({ isOpen, onClose }) {
 
                     {/* Tab Content */}
                     <div className="p-5 overflow-y-auto space-y-4 flex-1">
+                        {/* ── F19: 公開路線範本市集 ─────────────────────────────────── */}
+                        {activeTab === 'templates' && (
+                            <Suspense fallback={<div className="h-32 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />}>
+                                <PublicTemplateMarketPanel
+                                    activeTrip={activeTrip}
+                                    dayPlans={dayPlans}
+                                    onApplyTemplateJson={(tplPayload) => {
+                                        if (!tplPayload) return;
+                                        setJsonText(JSON.stringify(tplPayload, null, 2));
+                                        setActiveTab('json_import');
+                                        toast.success(t('templatesMarket.loadedToImport', '已載入範本至 JSON 匯入頁，請確認後匯入'));
+                                    }}
+                                />
+                            </Suspense>
+                        )}
+
+                        {/* ── F21: 自動化 Webhook 中心 ──────────────────────────────── */}
+                        {activeTab === 'webhooks' && (
+                            <Suspense fallback={<div className="h-32 rounded-2xl bg-slate-100 dark:bg-slate-800 animate-pulse" />}>
+                                <WebhookSettingsPanel activeTrip={activeTrip} />
+                            </Suspense>
+                        )}
+
                         {/* ── Tab 0: JSON 一次性整包匯入 ───────────────────────────── */}
                         {activeTab === 'json_import' && (
                             <div className="space-y-4">

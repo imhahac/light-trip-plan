@@ -118,3 +118,122 @@ export function haversineMeters(lat1, lng1, lat2, lng2) {
     Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
   return R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
+
+function parseIsoDateUtcMs(raw) {
+  const s = String(raw || "").slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s)) return null;
+  const [y, m, d] = s.split("-").map(Number);
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return { ms, iso: s };
+}
+
+/**
+ * F03：計算旅途中「每日消費節奏 (Daily Burn Rate)」指標（前後端共用 SSOT）
+ * - 自動排除 isCancelledItem，嚴守幣別精度與非 TWD 基準幣別換算
+ */
+export function computeDailyBudgetPace({
+  expenses = [],
+  totalSpent = null,
+  budget = 0,
+  startDate = "",
+  endDate = "",
+  baseCurrency = "TWD",
+  today = null,
+} = {}) {
+  const cur = String(baseCurrency || "TWD").toUpperCase();
+  const safeBudget = Number.isFinite(Number(budget)) && Number(budget) > 0
+    ? roundForCurrency(Number(budget), cur)
+    : 0;
+
+  const startParsed = parseIsoDateUtcMs(startDate);
+  const endParsed = parseIsoDateUtcMs(endDate || startDate);
+  const todayStr = today
+    ? String(today).slice(0, 10)
+    : new Date().toISOString().slice(0, 10);
+  const todayParsed = parseIsoDateUtcMs(todayStr);
+
+  let totalDays = 1;
+  let phase = "undated";
+  let remainingDays = 1;
+  let elapsedDays = 0;
+
+  if (startParsed && endParsed && endParsed.ms >= startParsed.ms) {
+    totalDays = Math.max(1, Math.round((endParsed.ms - startParsed.ms) / 86400000) + 1);
+    if (todayParsed) {
+      if (todayParsed.ms < startParsed.ms) {
+        phase = "pre_trip";
+        remainingDays = totalDays;
+        elapsedDays = 0;
+      } else if (todayParsed.ms > endParsed.ms) {
+        phase = "post_trip";
+        remainingDays = 0;
+        elapsedDays = totalDays;
+      } else {
+        phase = "in_trip";
+        elapsedDays = Math.round((todayParsed.ms - startParsed.ms) / 86400000) + 1;
+        remainingDays = Math.max(1, Math.round((endParsed.ms - todayParsed.ms) / 86400000) + 1);
+      }
+    } else {
+      remainingDays = totalDays;
+    }
+  }
+
+  let computedSum = 0;
+  let spentToday = 0;
+  const list = Array.isArray(expenses) ? expenses : [];
+  for (const exp of list) {
+    if (isCancelledItem(exp)) continue;
+    const rawAmount = exp.baseAmount ?? exp.amount ?? 0;
+    const amt = Number(rawAmount);
+    if (!Number.isFinite(amt) || amt <= 0) continue;
+    computedSum += amt;
+    const expDate = String(exp.date || exp.startDate || "").slice(0, 10);
+    if (todayParsed && expDate === todayParsed.iso) {
+      spentToday += amt;
+    }
+  }
+
+  const effectiveSpent = totalSpent !== null && totalSpent !== undefined && Number.isFinite(Number(totalSpent))
+    ? roundForCurrency(Math.max(0, Number(totalSpent)), cur)
+    : roundForCurrency(computedSum, cur);
+  const safeSpentToday = roundForCurrency(spentToday, cur);
+
+  const dailyBudgetTarget = safeBudget > 0 ? roundForCurrency(safeBudget / totalDays, cur) : 0;
+  const remainingTotal = safeBudget > 0 ? roundForCurrency(safeBudget - effectiveSpent, cur) : 0;
+  const safeDailyAllowance =
+    safeBudget > 0 && remainingDays > 0
+      ? roundForCurrency(Math.max(0, remainingTotal) / remainingDays, cur)
+      : 0;
+  const utilizationPct =
+    safeBudget > 0 ? Math.min(999, Math.round((effectiveSpent / safeBudget) * 100)) : 0;
+
+  let paceStatus = "on_track";
+  if (safeBudget <= 0) {
+    paceStatus = "no_budget";
+  } else if (remainingTotal < 0) {
+    paceStatus = "over_budget";
+  } else if (phase === "in_trip" && dailyBudgetTarget > 0 && safeDailyAllowance < dailyBudgetTarget * 0.8) {
+    paceStatus = "caution";
+  }
+
+  return {
+    baseCurrency: cur,
+    budget: safeBudget,
+    totalSpent: effectiveSpent,
+    spentToday: safeSpentToday,
+    remainingTotal,
+    totalDays,
+    elapsedDays,
+    remainingDays,
+    phase,
+    dailyBudgetTarget,
+    safeDailyAllowance,
+    utilizationPct,
+    paceStatus,
+    todayIso: todayParsed?.iso || todayStr,
+  };
+}

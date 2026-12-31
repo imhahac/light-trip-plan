@@ -37,6 +37,8 @@ import { computeRoadTripSchedule } from '../../services/map/roadTripService';
 import { resolvePlannedDepartureIso, isCancelledPlace } from '../../services/map/transitousService';
 import { freezeExchangeRate } from '../../services/costs/currencyService';
 import { createUndoManager } from '../../services/trips/undoRedoService';
+import { computeDelayRecovery } from '../../utils/scheduleRecovery';
+import { createStableId } from '../../utils/id';
 import { searchPlaces, enrichPlaceWithWikipedia } from '../../services/places/placeSearchService';
 import { getDayWeather } from '../../services/weather/weatherService';
 import { extractRegionName, getCityDefaultCoordinates, AIRPORT_COORDINATES, parseValidCoordPair, isValidCoordPair } from '../../utils/geoUtils';
@@ -1226,6 +1228,79 @@ export default function DayPlanTimeline({
 
     const tripIsOngoing = useMemo(() => isTripOngoing(activeTrip), [activeTrip]);
 
+    const handleVotePlace = useCallback(async (placeId, kind = 'up') => {
+        if (!placeId) return;
+        const dayKey = Number(selectedDayIndex);
+        const list = Array.isArray(dayPlacesMap[dayKey]) ? dayPlacesMap[dayKey] : [];
+        const target = list.find((p) => p.id === placeId);
+        if (!target) return;
+        const voter = currentVoterId || 'local';
+        const curList = Array.isArray(target.reactions?.[kind]) ? target.reactions[kind] : [];
+        const nextList = curList.includes(voter)
+            ? curList.filter((id) => id !== voter)
+            : [...curList, voter];
+        const updated = {
+            ...target,
+            reactions: { ...(target.reactions || {}), [kind]: nextList },
+        };
+        setDayPlacesMap((prev) => ({
+            ...prev,
+            [dayKey]: (prev[dayKey] || []).map((p) => (p.id === placeId ? updated : p)),
+        }));
+        await placeItemRepo.save(updated).catch(() => {});
+    }, [dayPlacesMap, selectedDayIndex, currentVoterId]);
+
+    const handleAddPlaceComment = useCallback(async (placeId, text) => {
+        const clean = String(text || '').trim().slice(0, 300);
+        if (!placeId || !clean) return;
+        const dayKey = Number(selectedDayIndex);
+        const list = Array.isArray(dayPlacesMap[dayKey]) ? dayPlacesMap[dayKey] : [];
+        const target = list.find((p) => p.id === placeId);
+        if (!target) return;
+        const nextComments = [
+            ...(Array.isArray(target.comments) ? target.comments : []),
+            {
+                id: createStableId('cmt'),
+                author: activeMemberFilter && activeMemberFilter !== 'all' ? activeMemberFilter : '我',
+                text: clean,
+                createdAt: new Date().toISOString(),
+            },
+        ].slice(-50);
+        const updated = { ...target, comments: nextComments };
+        setDayPlacesMap((prev) => ({
+            ...prev,
+            [dayKey]: (prev[dayKey] || []).map((p) => (p.id === placeId ? updated : p)),
+        }));
+        await placeItemRepo.save(updated).catch(() => {});
+    }, [dayPlacesMap, selectedDayIndex, activeMemberFilter]);
+
+    const handleQuickDelayRecovery = useCallback(async (delayMin = 30) => {
+        const res = computeDelayRecovery(fullActiveDayPlaces, delayMin);
+        if (res.shiftedCount === 0) {
+            toast.info('今日沒有可順延的未鎖定站點');
+            return;
+        }
+        const dayKey = Number(selectedDayIndex);
+        const byId = new Map(res.updatedPlaces.map((p) => [p.id, p]));
+        setDayPlacesMap((prev) => ({
+            ...prev,
+            [dayKey]: (prev[dayKey] || []).map((p) => {
+                const hit = byId.get(p.id);
+                return hit ? { ...p, time: hit.time } : p;
+            }),
+        }));
+        await placeItemRepo.saveBatch(
+            res.updatedPlaces
+                .filter((p) => p.shifted)
+                .map(({ shifted: _s, originalTime: _o, ...rest }) => rest)
+        ).catch(() => {});
+        if (res.collisions.length > 0) {
+            toast.warning(`已順延 ${res.shiftedCount} 站，注意與鎖定點「${res.collisions[0].name}」時間衝突`);
+        } else {
+            toast.success(`已順延 ${res.shiftedCount} 站 (+${delayMin} 分鐘，鎖定點保持不動)`);
+        }
+    }, [fullActiveDayPlaces, selectedDayIndex]);
+
     if (isCompanionMode && activeTrip) {
         return (
             <Suspense fallback={null}>
@@ -1262,6 +1337,18 @@ export default function DayPlanTimeline({
     return (
         <div className="space-y-2.5 sm:space-y-4">
             {/* ⭐1 旅途進行中自動置頂「隨身模式」快捷條（手機端收斂至 Sticky 日期條內以省首屏高度） */}
+            {!isSharedView && activeTrip && fullActiveDayPlaces.length > 0 && (
+                <div className="hidden sm:flex justify-end">
+                    <button
+                        type="button"
+                        onClick={() => handleQuickDelayRecovery(30)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-[11px] font-bold transition"
+                        title="將今日未鎖定站點智慧順延 30 分鐘（保留新幹線與訂位鎖定點）"
+                    >
+                        ⚡ 行程延誤 +30 分
+                    </button>
+                </div>
+            )}
             {!isSharedView && activeTrip && (
                 <div className={`hidden sm:flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
                     tripIsOngoing
@@ -1513,6 +1600,8 @@ export default function DayPlanTimeline({
                             onToggleLegPicker={(id) => setOpenLegPickerId((prev) => (prev === id ? null : id))}
                             onSortByTime={handleSortByTime}
                             onSetLegMode={handleSetLegMode}
+                            onVotePlace={handleVotePlace}
+                            onAddPlaceComment={handleAddPlaceComment}
                         />
                         );
                     })

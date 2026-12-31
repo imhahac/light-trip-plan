@@ -4,7 +4,9 @@ Light Trip Plan 內建零依賴 **Streamable HTTP MCP Server (`POST /mcp`, JSON-
 
 > **Streamable HTTP 合規行為**：`GET /mcp` 與 `DELETE /mcp` 回傳 `405 Method Not Allowed`（附 `Allow: POST, OPTIONS`）；無 `id` 的 JSON-RPC Notification（如 `notifications/initialized`）回傳 `202 Accepted`（空 Body）；所有回應標頭附帶協商後的 `MCP-Protocol-Version` 與 `X-Request-Id`。
 >
-> **模組化後端結構（v0.5.1）**：MCP 核心已由單體拆分為 [mcpHandler.js](../cloudflare-worker/lib/mcpHandler.js)（薄路由分發與具名匯出，`968` 行）、[mcpSchemas.js](../cloudflare-worker/lib/mcpSchemas.js)（21 Tools / Resources / Prompts 定義與 `instructions`）與 [mcpAnalytics.js](../cloudflare-worker/lib/mcpAnalytics.js)（嚴格座標／URI 消毒、健檢與統一預算引擎），並共用 `@shared`（`sharedFinance.js` / `sharedPure.js`）純函式。
+> **模組化後端結構（v0.5.1）**：MCP 核心已由單體拆分為 [mcpHandler.js](../cloudflare-worker/lib/mcpHandler.js)（薄路由分發與具名匯出）、[mcpSchemas.js](../cloudflare-worker/lib/mcpSchemas.js)（**31 Tools** / Resources / Prompts 定義與 `instructions`）與 [mcpAnalytics.js](../cloudflare-worker/lib/mcpAnalytics.js)（嚴格座標／URI 消毒、健檢與統一預算引擎，含 `dailyPace`），並共用 `@shared`（`sharedFinance.js` / `sharedPure.js`）純函式。
+>
+> **Wave 1–4 新增 10 組商業級 MCP 2.0 工具（21 → 31 Tools）**：`share_meeting_point`、`add_booking_reminder`、`list_booking_countdowns`、`manage_shopping_list`、`vote_place`、`add_place_comment`、`import_text_itinerary`、`manage_prep_tasks`、`simulate_schedule_recovery`、`list_public_templates`。
 
 ---
 

@@ -15,7 +15,7 @@ import {
 import { toast } from 'sonner';
 import { copyToClipboard } from '../../utils/clipboard';
 import { cleanPlaceQueryText, isDescriptiveAddressNote } from '../../services/map/transitousService';
-import { speakText, stopSpeaking, isSpeechSupported, warmupSpeechVoices } from '../../utils/speechService';
+import { speakText, stopSpeaking, isSpeechSupported, warmupSpeechVoices, detectPlaceSpeechLang } from '../../utils/speechService';
 import {
     PHRASE_LANGUAGES,
     PHRASE_CATEGORIES,
@@ -312,8 +312,57 @@ export function TaxiCardModal({
                 {activeTab === 'address' ? (
                     <div className="space-y-5">
                         <div>
-                            <div className="text-xs font-bold uppercase tracking-wider text-slate-400 mb-1">
-                                {t('taxiCard.destinationLabel')}
+                            <div className="flex items-center justify-between gap-2 mb-1">
+                                <div className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                    {t('taxiCard.destinationLabel')}
+                                </div>
+                                {speechAvailable && (displayTitle || address) && (
+                                    <div className="flex items-center gap-1.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setSpeechRate((r) => (r === 1.0 ? 0.75 : 1.0))}
+                                            aria-label={t('taxiCard.toggleRateAria', '切換語速')}
+                                            className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-mono font-bold transition"
+                                        >
+                                            {speechRate === 1.0 ? '1.0x' : '0.75x'}
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (isSpeaking) {
+                                                    stopSpeaking();
+                                                    setIsSpeaking(false);
+                                                    return;
+                                                }
+                                                const speakTarget = `${displayTitle}${address ? `。${address}` : ''}`;
+                                                const autoLang = detectPlaceSpeechLang(speakTarget, phraseLang || 'ja');
+                                                const res = speakText(speakTarget, {
+                                                    langId: autoLang,
+                                                    rate: speechRate,
+                                                    thaiGender: prefs.thaiGender,
+                                                    onStart: () => setIsSpeaking(true),
+                                                    onEnd: () => setIsSpeaking(false),
+                                                    onError: () => setIsSpeaking(false),
+                                                });
+                                                if (res.ok) {
+                                                    setIsSpeaking(true);
+                                                    if (res.missingVoice) toast.info(t('taxiCard.speechMissingVoice'));
+                                                } else {
+                                                    toast.info(t('taxiCard.speechFailed'));
+                                                }
+                                            }}
+                                            aria-label={isSpeaking ? t('taxiCard.stopSpeakAria', '停止朗讀') : t('taxiCard.speakPlaceAria', '朗讀目的地與地址')}
+                                            className={`px-2.5 py-1 rounded-lg text-xs font-bold flex items-center gap-1 transition ${
+                                                isSpeaking
+                                                    ? 'bg-rose-600 text-white animate-pulse'
+                                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                            }`}
+                                        >
+                                            {isSpeaking ? <Square className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                                            <span>{isSpeaking ? t('taxiCard.stopBtn', '停止') : t('taxiCard.speakBtn', '朗讀')}</span>
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                             <h2 className="text-2xl sm:text-4xl font-black text-slate-950 leading-tight break-words">
                                 {displayTitle}

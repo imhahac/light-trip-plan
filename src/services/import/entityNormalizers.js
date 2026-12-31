@@ -344,7 +344,11 @@ export function normalizeTodo(raw, idx) {
         priority: ['high', 'medium', 'low'].includes(raw.priority) ? raw.priority : 'medium',
         dueDate: toDateOnly(raw.dueDate || ''),
         assignee: raw.assignee || '我',
+        ...(raw.category ? { category: String(raw.category).trim().slice(0, 40) } : {}),
         completed: Boolean(raw.completed ?? raw.done ?? raw.isDone),
+        ...(raw.bookingOpensAt ? { bookingOpensAt: String(raw.bookingOpensAt).trim() } : {}),
+        ...(raw.bookingRule ? { bookingRule: String(raw.bookingRule).trim() } : {}),
+        ...(raw.bookingUrl && /^https?:\/\//i.test(String(raw.bookingUrl).trim()) ? { bookingUrl: String(raw.bookingUrl).trim() } : {}),
         createdAt: raw.createdAt || Date.now(),
     };
 }
