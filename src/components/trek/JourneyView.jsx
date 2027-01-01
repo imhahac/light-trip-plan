@@ -14,7 +14,9 @@ import { toast } from 'sonner';
 import { journalRepo, placeItemRepo, expenseRepo } from '../../services/db';
 import { generateAutoJournalDraft } from '../../utils/autoJournalBuilder';
 import RecapPublishModal from './recap/RecapPublishModal';
-import { getStoredApiSyncConfig, uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
+import { uploadMediaToR2, signMediaBatch } from '../../services/api/ingestApiService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
+import { recordGlobalDeletion } from '../../services/api/globalSyncService';
 import { useTrek } from '../../contexts/TrekContext';
 import { getTripStatus } from '../../services/trips/tripStatusService';
 import { sanitizeSafeHref } from '../../utils/imageSafety';
@@ -110,11 +112,11 @@ export default function JourneyView() {
             });
         });
         if (r2Ids.length > 0) {
-            const cfg = getStoredApiSyncConfig();
-            if (cfg?.endpointUrl && cfg?.apiToken) {
+            const authCtx = resolveSyncAuthContext();
+            if (authCtx?.endpointUrl && authCtx?.hasAuth) {
                 const res = await signMediaBatch({
-                    endpointUrl: cfg.endpointUrl,
-                    apiToken: cfg.apiToken,
+                    endpointUrl: authCtx.endpointUrl,
+                    apiToken: authCtx.apiToken,
                     ids: r2Ids,
                 }).catch(() => null);
                 if (res?.urls) {
@@ -183,16 +185,16 @@ export default function JourneyView() {
         const files = Array.from(e.target.files || []).slice(0, 4);
         if (files.length === 0) return;
         setIsUploading(true);
-        const cfg = getStoredApiSyncConfig();
+        const authCtx = resolveSyncAuthContext();
         const uploaded = [];
         try {
             for (const file of files) {
-                if (cfg?.endpointUrl && cfg?.apiToken) {
+                if (authCtx?.endpointUrl && authCtx?.hasAuth) {
                     try {
                         const r2Res = await uploadMediaToR2({
-                            endpointUrl: cfg.endpointUrl,
-                            apiToken: cfg.apiToken,
-                            channel: cfg.channel || 'default',
+                            endpointUrl: authCtx.endpointUrl,
+                            apiToken: authCtx.apiToken,
+                            channel: authCtx.cfg?.channel || 'default',
                             file,
                         });
                         if (r2Res?.id) {
@@ -247,6 +249,7 @@ export default function JourneyView() {
         });
         if (!ok) return;
         await journalRepo.delete(id);
+        recordGlobalDeletion('journalEntries', id);
         toast.success('已刪除日誌');
         await loadAllData();
     };
@@ -566,6 +569,7 @@ export default function JourneyView() {
                                     <button
                                         type="button"
                                         onClick={() => setDraft((p) => ({ ...p, photos: p.photos.filter((x) => x.id !== ph.id) }))}
+                                        aria-label={t('common.delete', '移除照片')}
                                         className="absolute top-1 right-1 p-1 rounded-full bg-black/60 text-white hover:bg-rose-600"
                                     >
                                         <Trash2 className="w-3 h-3" />
@@ -601,6 +605,7 @@ export default function JourneyView() {
                                         <button
                                             type="button"
                                             onClick={() => handleDeleteEntry(entry.id)}
+                                            aria-label={t('common.delete', '刪除日誌')}
                                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                                             title="刪除日誌"
                                         >

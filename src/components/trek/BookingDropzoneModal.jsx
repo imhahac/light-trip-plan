@@ -11,12 +11,18 @@ import { toast } from 'sonner';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import { useI18n } from '../../i18n';
 
-function parseQuickConfirmationText(rawText) {
+const NON_AIRLINE_PREFIXES = new Set([
+    'IN', 'ON', 'AT', 'TO', 'BY', 'NO', 'NT', 'US', 'JP', 'TW', 'KR', 'PM', 'AM',
+    'ID', 'PO', 'ST', 'RD', 'FL', 'RM', 'OK', 'UP', 'OF', 'AS', 'IS', 'IT', 'OR',
+]);
+
+export function parseQuickConfirmationText(rawText) {
     const text = String(rawText || '').trim();
     if (!text) return null;
     const pnrMatch = text.match(/(?:PNR|Confirmation(?:\s*(?:No|Code|#))?|確認碼|訂位代號|予約番号)[:：\s#]*([A-Z0-9]{5,12})/i);
-    const flightMatch = text.match(/\b([A-Z]{2}\s?\d{2,4})\b/);
-    const dateMatch = text.match(/(\d{4}[-/]\d{2}[-/]\d{2})/);
+    const flightMatches = Array.from(text.matchAll(/\b([A-Z]{2})\s?(\d{2,4})\b/g));
+    const validFlightMatch = flightMatches.find((m) => !NON_AIRLINE_PREFIXES.has(m[1]));
+    const dateMatches = Array.from(text.matchAll(/(\d{4}[-/]\d{2}[-/]\d{2})/g)).map((m) => m[1].replace(/\//g, '-'));
     const priceMatch = text.match(/(?:Total|合計|金額|Amount)[:：\s]*(TWD|JPY|USD|EUR|KRW|THB|NT\$|¥|\$)?\s*([\d,]+(?:\.\d{1,2})?)/i);
 
     let currency = 'TWD';
@@ -30,18 +36,21 @@ function parseQuickConfirmationText(rawText) {
         cost = Number(String(priceMatch[2]).replace(/,/g, '')) || 0;
     }
 
-    const firstLine = text.split('\n').map((l) => l.trim()).find((l) => l.length >= 4 && l.length <= 80) || '確認信預訂項目';
-    const isFlight = Boolean(flightMatch || /flight|boarding|airline|機票|航班|航空/i.test(text));
-    const isHotel = Boolean(/hotel|check[- ]?in|agoda|booking\.com|rakuten|飯店|住宿|チェックイン/i.test(text));
+    const firstLine = text.split('\n').map((l) => l.trim()).find((l) => l.length >= 4 && l.length <= 80) || '';
+    const isHotel = Boolean(/hotel|check[- ]?in|check[- ]?out|agoda|booking\.com|rakuten|飯店|住宿|チェックイン/i.test(text));
+    const isFlight = Boolean((validFlightMatch && /flight|boarding|airline|airport|機票|航班|航空|出發|抵達/i.test(text)) || (!isHotel && validFlightMatch));
 
     return {
         type: isFlight ? 'flight' : (isHotel ? 'accommodation' : 'activity'),
         title: firstLine,
         confirmationCode: pnrMatch ? pnrMatch[1].toUpperCase() : '',
-        startDate: dateMatch ? dateMatch[1].replace(/\//g, '-') : '',
+        startDate: dateMatches[0] || '',
+        endDate: dateMatches[1] || '',
+        checkInDate: isHotel ? (dateMatches[0] || '') : '',
+        checkOutDate: isHotel ? (dateMatches[1] || '') : '',
         cost,
         currency,
-        flightNumber: flightMatch ? flightMatch[1].replace(/\s+/g, '').toUpperCase() : '',
+        flightNumber: isFlight && validFlightMatch ? `${validFlightMatch[1]}${validFlightMatch[2]}` : '',
         hotelName: isHotel ? firstLine : '',
         notes: text.slice(0, 260),
     };
@@ -83,7 +92,10 @@ export function BookingDropzoneModal({ isOpen, onClose, onParsedDraft }) {
             toast.error(t('bookingDrop.emptyText', '請先貼上確認信文字或拖放 .eml / .txt 檔案'));
             return;
         }
-        onParsedDraft?.(draft);
+        onParsedDraft?.({
+            ...draft,
+            title: draft.title || t('bookingDrop.defaultTitle', '確認信預訂項目'),
+        });
         setRawText('');
         onCloseRef.current?.();
     };
@@ -115,7 +127,7 @@ export function BookingDropzoneModal({ isOpen, onClose, onParsedDraft }) {
                         type="button"
                         onClick={() => onCloseRef.current?.()}
                         aria-label={t('bookingDrop.closeAria', '關閉解析中心')}
-                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 transition"
+                        className="p-2 rounded-xl bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700 transition"
                     >
                         <X className="w-4 h-4" />
                     </button>

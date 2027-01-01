@@ -13,6 +13,7 @@ import {
   inferErrorCode,
   buildWeakEtag,
   isEtagMatch,
+  mergeIngestPayload,
 } from "../lib/sharedUtils.js";
 import { buildOpenApiSpec } from "../lib/openapiSpec.js";
 
@@ -80,7 +81,7 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     expect(healthRes.headers.get("X-Request-Id")).toBe("client-health-1");
     expect(healthRes.headers.get("X-API-Version")).toBe("0.5.1");
     const health = await healthRes.json();
-    expect(health.mcpToolsCount).toBe(31);
+    expect(health.mcpToolsCount).toBe(34);
     expect(health.mcpProtocolVersions).toEqual(MCP_SUPPORTED_PROTOCOL_VERSIONS);
     expect(health.mcpResourcesEnabled).toBe(true);
     expect(health.mcpPromptsEnabled).toBe(true);
@@ -223,8 +224,8 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     expect(notif.isNotification).toBe(true);
     expect(notif.body).toBeNull();
 
-    // 3. Tool annotations on all 31 tools
-    expect(MCP_TOOLS).toHaveLength(31);
+    // 3. Tool annotations on all 34 tools
+    expect(MCP_TOOLS).toHaveLength(34);
     for (const tool of MCP_TOOLS) {
       expect(typeof tool.annotations?.readOnlyHint).toBe("boolean");
       expect(typeof tool.annotations?.destructiveHint).toBe("boolean");
@@ -344,5 +345,407 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     const budgetResource = JSON.parse(budgetResRead.body.result.contents[0].text);
     expect(budgetResource.totalSpent).toBe(17890);
     expect(budgetResource.linkedBookingsCount).toBe(3);
+  });
+
+  it("supports Collections (user_global_items CRUD + _global fallback) and Journey (photos + global/all scope)", async () => {
+    const globalRows = new Map();
+    const rowKey = (uid, type, id) => `${uid}:${type}:${id}`;
+    const mockDb = {
+      prepare(sql) {
+        return {
+          bind(...params) {
+            return {
+              async all() {
+                if (sql.includes("FROM user_global_items WHERE user_id = ?")) {
+                  const uid = params[0];
+                  const results = [];
+                  for (const r of globalRows.values()) {
+                    if (r.user_id === uid) results.push({ ...r });
+                  }
+                  return { results };
+                }
+                return { results: [] };
+              },
+              async first() {
+                if (sql.includes("FROM user_global_items WHERE user_id = ? AND item_type = 'collections' AND item_id = ?")) {
+                  const [uid, iid] = params;
+                  return globalRows.get(rowKey(uid, "collections", iid)) || null;
+                }
+                return null;
+              },
+              async run() {
+                if (sql.includes("INSERT INTO user_global_items")) {
+                  if (sql.includes(", '{}', 1,")) {
+                    const [uid, type, iid, updatedAt] = params;
+                    const k = rowKey(uid, type, iid);
+                    const prev = globalRows.get(k);
+                    globalRows.set(k, {
+                      user_id: uid,
+                      item_type: type,
+                      item_id: iid,
+                      version: prev ? prev.version + 1 : 1,
+                      data_json: "{}",
+                      deleted: 1,
+                      updated_at: updatedAt,
+                    });
+                  } else {
+                    const [uid, type, iid, dataJson, updatedAt] = params;
+                    const k = rowKey(uid, type, iid);
+                    const prev = globalRows.get(k);
+                    globalRows.set(k, {
+                      user_id: uid,
+                      item_type: type,
+                      item_id: iid,
+                      version: prev ? prev.version + 1 : 1,
+                      data_json: dataJson,
+                      deleted: 0,
+                      updated_at: updatedAt,
+                    });
+                  }
+                }
+                return { success: true };
+              },
+            };
+          },
+        };
+      },
+    };
+
+    const legacyGlobal = {
+      collections: [{ id: "legacy_c1", name: "舊口袋名單", listName: "舊清單", status: "want" }],
+      vacayLeaves: [],
+      atlasBucket: [],
+      journalEntries: [],
+    };
+    const chStore = { trip: { title: "Tokyo" }, journalEntries: [] };
+    const helpers = {
+      sanitizeChannel: (c) => String(c || "").trim(),
+      checkKeyAuthorization: async (authObj, perm, ch) => {
+        if (authObj?.role === "subkey") {
+          const allowed = Array.isArray(authObj.allowedChannels) ? authObj.allowedChannels : [];
+          if (!allowed.includes("*") && !allowed.includes(ch)) {
+            return { allowed: false, status: 403, error: `Denied ${ch}` };
+          }
+          const perms = Array.isArray(authObj.permissions) ? authObj.permissions : [];
+          if (perm !== "read" && !perms.includes(perm) && !perms.includes("admin")) {
+            return { allowed: false, status: 403, error: `Missing ${perm}` };
+          }
+        }
+        return { allowed: true };
+      },
+      readChannel: async (ch) => ({ revision: 1, payload: ch === "_global" ? legacyGlobal : chStore }),
+      writeChannel: async (ch, partial) => {
+        if (ch !== "_global" && Array.isArray(partial.journalEntries)) {
+          chStore.journalEntries.push(...partial.journalEntries);
+        }
+        return { revision: 2, summary: {} };
+      },
+      deleteItem: async () => ({ revision: 3 }),
+      listChannels: async () => ["tokyo"],
+      summarizePayload: () => ({}),
+      allowedItemTypes: new Set(["collections", "journalEntries"]),
+    };
+    const env = { TRIPS_DB: mockDb };
+    const userAuth = { role: "user", userId: "u_alice" };
+    const readOnlySub = { role: "subkey", userId: "u_alice", permissions: ["read"], allowedChannels: ["tokyo", "_global"] };
+    const channelOnlySub = { role: "subkey", userId: "u_alice", permissions: ["read", "write", "delete"], allowedChannels: ["tokyo"] };
+    const writeOnlySub = { role: "subkey", userId: "u_alice", permissions: ["read", "write"], allowedChannels: ["tokyo", "_global"] };
+
+    // 1. Brand-new role='user' with empty user_global_items gets 200 empty user_global (never 403 legacy _global)
+    const emptyUserOut = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 20, method: "tools/call", params: { name: "get_global_collections", arguments: {} } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(emptyUserOut.status).toBe(200);
+    expect(emptyUserOut.body.result.structuredContent.source).toBe("user_global");
+    expect(emptyUserOut.body.result.structuredContent.collections).toHaveLength(0);
+
+    // 1b. Admin still falls back to legacy _global when user_global_items has no rows
+    const fallbackOut = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 201, method: "tools/call", params: { name: "get_global_collections", arguments: {} } },
+      { auth: { role: "admin" }, env, helpers }
+    );
+    expect(fallbackOut.body.result.structuredContent.source).toBe("_global");
+    expect(fallbackOut.body.result.structuredContent.collections).toHaveLength(1);
+
+    // 1c. Channel-restricted subkey without '_global' is blocked on global tools
+    const denyChannelOnlyGlobal = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 202, method: "tools/call", params: { name: "get_global_collections", arguments: {} } },
+      { auth: channelOnlySub, env, helpers }
+    );
+    expect(denyChannelOnlyGlobal.status).toBe(403);
+    const denyChannelOnlyCol = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 203, method: "tools/call", params: { name: "manage_collections", arguments: { action: "add", name: "Blocked" } } },
+      { auth: channelOnlySub, env, helpers }
+    );
+    expect(denyChannelOnlyCol.status).toBe(403);
+
+    // 2. RBAC blocks subkey without write/delete
+    const denyAdd = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 21, method: "tools/call", params: { name: "manage_collections", arguments: { action: "add", name: "Denied" } } },
+      { auth: readOnlySub, env, helpers }
+    );
+    expect(denyAdd.status).toBe(403);
+
+    const denyDel = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 22, method: "tools/call", params: { name: "manage_collections", arguments: { action: "delete", id: "x" } } },
+      { auth: writeOnlySub, env, helpers }
+    );
+    expect(denyDel.status).toBe(403);
+
+    // 3. manage_collections add/list/update/delete on user_global_items with sanitization
+    const addCol = await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 23,
+        method: "tools/call",
+        params: {
+          name: "manage_collections",
+          arguments: {
+            action: "add",
+            id: "col_ramen",
+            name: "銀座篝拉麵",
+            listName: "東京美食",
+            category: "restaurant",
+            status: "want",
+            lat: 0,
+            lng: 0,
+            rating: 5,
+            googleMapsUri: "javascript:alert(1)",
+          },
+        },
+      },
+      { auth: userAuth, env, helpers }
+    );
+    const addedItem = addCol.body.result.structuredContent.item;
+    expect(addCol.body.result.structuredContent.source).toBe("user_global");
+    expect(addedItem.lat).toBeUndefined();
+    expect(addedItem.googleMapsUri).toBeUndefined();
+    expect(addedItem.rating).toBe(5);
+
+    const globalNow = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 24, method: "tools/call", params: { name: "get_global_collections", arguments: {} } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(globalNow.body.result.structuredContent.source).toBe("user_global");
+    expect(globalNow.body.result.structuredContent.collections.map((c) => c.id)).toEqual(["col_ramen"]);
+
+    const updCol = await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 25,
+        method: "tools/call",
+        params: {
+          name: "manage_collections",
+          arguments: {
+            action: "update",
+            id: "col_ramen",
+            status: "visited",
+            lat: 35.6712,
+            lng: 139.7615,
+            googleMapsUri: "https://maps.google.com/?q=35.6712,139.7615",
+          },
+        },
+      },
+      { auth: userAuth, env, helpers }
+    );
+    expect(updCol.body.result.structuredContent.item.status).toBe("visited");
+    expect(updCol.body.result.structuredContent.item.lat).toBe(35.6712);
+    expect(updCol.body.result.structuredContent.item.googleMapsUri).toBe("https://maps.google.com/?q=35.6712,139.7615");
+
+    const listFiltered = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 26, method: "tools/call", params: { name: "manage_collections", arguments: { action: "list", filterListName: "東京美食", filterStatus: "visited" } } },
+      { auth: readOnlySub, env, helpers }
+    );
+    expect(listFiltered.body.result.structuredContent.count).toBe(1);
+
+    await handleMcpRpc(
+      { jsonrpc: "2.0", id: 27, method: "tools/call", params: { name: "manage_collections", arguments: { action: "delete", id: "col_ramen" } } },
+      { auth: userAuth, env, helpers }
+    );
+    // Still reads from user_global (deleted row prevents legacy resurrection)
+    const afterDel = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 28, method: "tools/call", params: { name: "get_global_collections", arguments: {} } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(afterDel.body.result.structuredContent.source).toBe("user_global");
+    expect(afterDel.body.result.structuredContent.collections).toHaveLength(0);
+
+    // 4. add_journal sanitizes photos, sets bodyMarkdown & content, and mirrors when syncToGlobal=true
+    await handleMcpRpc(
+      {
+        jsonrpc: "2.0",
+        id: 29,
+        method: "tools/call",
+        params: {
+          name: "add_journal",
+          arguments: {
+            channel: "tokyo",
+            date: "2026-12-23",
+            title: "淺草初雪",
+            mood: "amazing",
+            bodyMarkdown: "雷門超美！",
+            photos: [
+              { r2Id: "media_123", caption: "雷門" },
+              { url: "https://example.com/snow.jpg" },
+              { url: "javascript:alert(1)" },
+            ],
+            syncToGlobal: true,
+          },
+        },
+      },
+      { auth: userAuth, env, helpers }
+    );
+    expect(chStore.journalEntries).toHaveLength(1);
+    expect(chStore.journalEntries[0].content).toBe("雷門超美！");
+    expect(chStore.journalEntries[0].bodyMarkdown).toBe("雷門超美！");
+    expect(chStore.journalEntries[0].photos).toHaveLength(2);
+    expect(chStore.journalEntries[0].photos[0].r2Id).toBe("media_123");
+
+    // 5. list_journals across global, channel, and all (deduplicated)
+    const gList = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 30, method: "tools/call", params: { name: "list_journals", arguments: { scope: "global" } } },
+      { auth: readOnlySub, env, helpers }
+    );
+    expect(gList.body.result.structuredContent.scope).toBe("global");
+    expect(gList.body.result.structuredContent.count).toBe(1);
+
+    const allList = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 31, method: "tools/call", params: { name: "list_journals", arguments: { channel: "tokyo", scope: "all" } } },
+      { auth: readOnlySub, env, helpers }
+    );
+    expect(allList.body.result.structuredContent.scope).toBe("all");
+    expect(allList.body.result.structuredContent.count).toBe(1); // deduplicated by id
+  });
+
+  it("extracts days[].places into top-level places on mode='replace' when incoming.places is absent", () => {
+    const existing = {
+      trip: { title: "Tokyo" },
+      places: [{ id: "old_1", name: "Old", dayIndex: 0, orderIndex: 0 }],
+    };
+    const incoming = {
+      trip: { title: "Tokyo" },
+      days: [
+        { dayIndex: 0, date: "2026-12-23", places: [{ id: "p_1", name: "淺草寺", time: "09:00" }] },
+        { dayIndex: 1, date: "2026-12-24", places: [{ id: "p_2", name: "晴空塔", time: "14:00" }] },
+      ],
+    };
+    const merged = mergeIngestPayload(existing, incoming, "replace");
+    expect(merged.places).toHaveLength(2);
+    expect(merged.places.map((p) => p.id)).toEqual(["p_1", "p_2"]);
+    expect(merged.places[0].sourceDate).toBe("2026-12-23");
+    expect(merged.places[1].dayIndex).toBe(1);
+  });
+
+  it("supports manage_vacay_leaves and manage_atlas_bucket CRUD + RBAC on user_global_items", async () => {
+    const globalRows = new Map();
+    const rowKey = (uid, type, id) => `${uid}:${type}:${id}`;
+    const mockDb = {
+      prepare(sql) {
+        return {
+          bind(...params) {
+            return {
+              async all() {
+                if (sql.includes("FROM user_global_items WHERE user_id = ?")) {
+                  const uid = params[0];
+                  return { results: Array.from(globalRows.values()).filter((r) => r.user_id === uid).map((r) => ({ ...r })) };
+                }
+                return { results: [] };
+              },
+              async first() { return null; },
+              async run() {
+                if (sql.includes("INSERT INTO user_global_items")) {
+                  if (sql.includes(", '{}', 1,")) {
+                    const [uid, type, iid, updatedAt] = params;
+                    const k = rowKey(uid, type, iid);
+                    const prev = globalRows.get(k);
+                    globalRows.set(k, { user_id: uid, item_type: type, item_id: iid, version: prev ? prev.version + 1 : 1, data_json: "{}", deleted: 1, updated_at: updatedAt });
+                  } else {
+                    const [uid, type, iid, dataJson, updatedAt] = params;
+                    const k = rowKey(uid, type, iid);
+                    const prev = globalRows.get(k);
+                    globalRows.set(k, { user_id: uid, item_type: type, item_id: iid, version: prev ? prev.version + 1 : 1, data_json: dataJson, deleted: 0, updated_at: updatedAt });
+                  }
+                }
+                return { success: true };
+              },
+            };
+          },
+        };
+      },
+    };
+    const env = { TRIPS_DB: mockDb };
+    const helpers = {
+      sanitizeChannel: (c) => String(c || "").trim(),
+      checkKeyAuthorization: async (authObj, _perm, ch) => {
+        if (authObj?.role === "subkey") {
+          const allowed = Array.isArray(authObj.allowedChannels) ? authObj.allowedChannels : [];
+          if (!allowed.includes("*") && !allowed.includes(ch)) return { allowed: false, status: 403, error: "denied" };
+        }
+        return { allowed: true };
+      },
+      readChannel: async () => ({ revision: 0, payload: {} }),
+      writeChannel: async () => ({ revision: 1, summary: {} }),
+      deleteItem: async () => ({ revision: 2 }),
+      listChannels: async () => [],
+      summarizePayload: () => ({}),
+      allowedItemTypes: new Set(),
+    };
+    const userAuth = { role: "user", userId: "u_bob" };
+    const restrictedSub = { role: "subkey", permissions: ["read", "write", "delete"], allowedChannels: ["tokyo"] };
+
+    // RBAC blocks channel-restricted subkey
+    const denyVac = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 40, method: "tools/call", params: { name: "manage_vacay_leaves", arguments: { action: "add", startDate: "2027-01-04" } } },
+      { auth: restrictedSub, env, helpers }
+    );
+    expect(denyVac.status).toBe(403);
+    const denyAtl = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 41, method: "tools/call", params: { name: "manage_atlas_bucket", arguments: { action: "upsert", countryCode: "JP", status: "visited" } } },
+      { auth: restrictedSub, env, helpers }
+    );
+    expect(denyAtl.status).toBe(403);
+
+    // Vacay add/list/delete
+    const addVac = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 42, method: "tools/call", params: { name: "manage_vacay_leaves", arguments: { action: "add", id: "vac_1", startDate: "2027-01-04", title: "元旦補休", leaveType: "half" } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(addVac.body.result.structuredContent.item.daysUsed).toBe(0.5);
+    const listVac = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 43, method: "tools/call", params: { name: "manage_vacay_leaves", arguments: { action: "list", filterYear: 2027 } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(listVac.body.result.structuredContent.count).toBe(1);
+    await handleMcpRpc(
+      { jsonrpc: "2.0", id: 44, method: "tools/call", params: { name: "manage_vacay_leaves", arguments: { action: "delete", id: "vac_1" } } },
+      { auth: userAuth, env, helpers }
+    );
+    const afterDelVac = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 45, method: "tools/call", params: { name: "manage_vacay_leaves", arguments: { action: "list" } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(afterDelVac.body.result.structuredContent.count).toBe(0);
+
+    // Atlas upsert/list/delete
+    const upAtl = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 46, method: "tools/call", params: { name: "manage_atlas_bucket", arguments: { action: "upsert", countryCode: "jp", name: "日本", status: "visited" } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(upAtl.body.result.structuredContent.item.countryCode).toBe("JP");
+    const listAtl = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 47, method: "tools/call", params: { name: "manage_atlas_bucket", arguments: { action: "list", filterStatus: "visited" } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(listAtl.body.result.structuredContent.count).toBe(1);
+    await handleMcpRpc(
+      { jsonrpc: "2.0", id: 48, method: "tools/call", params: { name: "manage_atlas_bucket", arguments: { action: "delete", countryCode: "JP" } } },
+      { auth: userAuth, env, helpers }
+    );
+    const afterDelAtl = await handleMcpRpc(
+      { jsonrpc: "2.0", id: 49, method: "tools/call", params: { name: "manage_atlas_bucket", arguments: { action: "list" } } },
+      { auth: userAuth, env, helpers }
+    );
+    expect(afterDelAtl.body.result.structuredContent.count).toBe(0);
   });
 });

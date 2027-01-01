@@ -57,7 +57,9 @@ function serverSanitizeTemplatePayload(input = {}) {
         lng: validPair ? lng : null,
         address: cleanPublicText(p?.address || "").slice(0, 180),
         notes: cleanPublicText(p?.notes || "").slice(0, 300),
-        orderIndex: Number.isFinite(Number(p?.orderIndex)) ? Number(p.orderIndex) : pIdx,
+        orderIndex: p?.orderIndex !== null && p?.orderIndex !== undefined && p?.orderIndex !== "" && Number.isFinite(Number(p.orderIndex))
+          ? Number(p.orderIndex)
+          : pIdx,
       };
     }).filter((p) => p.name.length > 0),
   }));
@@ -86,7 +88,7 @@ const ALLOWED_EVENTS = new Set([
 export async function handleCommunityAndWebhookRoutes({ request, env, url, json }) {
   // ── F19: Public Template Market (/api/v1/templates) ──────────────────────────
   if (url.pathname === "/api/v1/templates" && request.method === "GET") {
-    if (!env.DB) {
+    if (!env.TRIPS_DB) {
       return json({ templates: [], count: 0, d1Available: false });
     }
     const region = String(url.searchParams.get("region") || "all").toLowerCase();
@@ -95,9 +97,24 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
 
     try {
-      const { results = [] } = await env.DB.prepare(
-        "SELECT id, title, destination, region, season, days, tags_json, payload_json, clone_count, created_at FROM public_templates WHERE status = 'active' ORDER BY created_at DESC LIMIT 60"
-      ).all();
+      const clauses = ["status = 'active'"];
+      const binds = [];
+      if (region && region !== "all") {
+        clauses.push("region = ?");
+        binds.push(region);
+      }
+      if (season && season !== "all") {
+        clauses.push("(season = 'all' OR season = ?)");
+        binds.push(season);
+      }
+      if (maxDays > 0) {
+        clauses.push("days <= ?");
+        binds.push(maxDays);
+      }
+      const stmt = env.TRIPS_DB.prepare(
+        `SELECT id, title, destination, region, season, days, tags_json, payload_json, clone_count, created_at FROM public_templates WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT 60`
+      );
+      const { results = [] } = binds.length > 0 ? await stmt.bind(...binds).all() : await stmt.all();
 
       const templates = results
         .map((row) => {
@@ -120,14 +137,9 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
           };
         })
         .filter((tpl) => {
-          if (region !== "all" && tpl.region !== region) return false;
-          if (season !== "all" && tpl.season !== "all" && tpl.season !== season) return false;
-          if (maxDays > 0 && tpl.days > maxDays) return false;
-          if (q) {
-            const hay = `${tpl.title} ${tpl.destination} ${tpl.tags.join(" ")}`.toLowerCase();
-            if (!hay.includes(q)) return false;
-          }
-          return true;
+          if (!q) return true;
+          const hay = `${tpl.title} ${tpl.destination} ${tpl.tags.join(" ")}`.toLowerCase();
+          return hay.includes(q);
         });
 
       return json({ templates, count: templates.length, d1Available: true });
@@ -142,8 +154,11 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       if (auth.status === 401) recordAuthFailure(request);
       return json({ error: auth.error }, auth.status);
     }
-    if (!env.DB) {
-      return json({ error: "D1 database is not configured" }, 503);
+    if (auth.role === "subkey" && !(Array.isArray(auth.permissions) && (auth.permissions.includes("write") || auth.permissions.includes("admin")))) {
+      return json({ error: "Forbidden: write permission required" }, 403);
+    }
+    if (!env.TRIPS_DB) {
+      return json({ error: "D1 database (TRIPS_DB) is not configured" }, 503);
     }
     const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `tpl:${auth.userId || auth.keyId || getClientIp(request)}`);
     if (!rl.allowed) {
@@ -170,7 +185,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       : [];
     const id = `tpl_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     const now = Date.now();
-    await env.DB.prepare(
+    await env.TRIPS_DB.prepare(
       "INSERT INTO public_templates (id, title, destination, region, season, days, tags_json, payload_json, author_user_id, clone_count, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', ?)"
     ).bind(
       id,
@@ -196,15 +211,18 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       if (auth.status === 401) recordAuthFailure(request);
       return json({ error: auth.error }, auth.status);
     }
-    if (!env.DB) return json({ error: "D1 database is not configured" }, 503);
+    if (auth.role === "subkey" && !(Array.isArray(auth.permissions) && (auth.permissions.includes("delete") || auth.permissions.includes("admin")))) {
+      return json({ error: "Forbidden: delete permission required" }, 403);
+    }
+    if (!env.TRIPS_DB) return json({ error: "D1 database (TRIPS_DB) is not configured" }, 503);
     const tplId = tplDelMatch[1];
-    const row = await env.DB.prepare("SELECT id, author_user_id FROM public_templates WHERE id = ?").bind(tplId).first();
+    const row = await env.TRIPS_DB.prepare("SELECT id, author_user_id FROM public_templates WHERE id = ? AND status = 'active'").bind(tplId).first();
     if (!row) return json({ error: "Template not found" }, 404);
     const actor = String(auth.userId || auth.keyId || "");
     if (auth.role !== "admin" && (!actor || row.author_user_id !== actor)) {
       return json({ error: "Forbidden" }, 403);
     }
-    await env.DB.prepare("UPDATE public_templates SET status = 'removed' WHERE id = ?").bind(tplId).run();
+    await env.TRIPS_DB.prepare("UPDATE public_templates SET status = 'removed' WHERE id = ?").bind(tplId).run();
     return json({ success: true, id: tplId });
   }
 
@@ -217,14 +235,13 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       if (auth.status === 401) recordAuthFailure(request);
       return json({ error: auth.error }, auth.status);
     }
-    const perm = request.method === "GET" ? "read" : "write";
-    const access = await checkTripMemberAccess(env, auth, channel, perm);
+    const access = await checkTripMemberAccess(env, auth, channel, "admin");
     if (!access.allowed) return json({ error: access.error }, access.status);
-    if (!env.DB) return json({ error: "D1 database is not configured" }, 503);
+    if (!env.TRIPS_DB) return json({ error: "D1 database (TRIPS_DB) is not configured" }, 503);
 
     if (request.method === "GET") {
       try {
-        const { results = [] } = await env.DB.prepare(
+        const { results = [] } = await env.TRIPS_DB.prepare(
           "SELECT id, channel, provider, url, secret, events_json, enabled, created_at, last_triggered_at, last_status FROM trip_webhooks WHERE channel = ? ORDER BY created_at DESC"
         ).bind(channel).all();
         const webhooks = results.map((r) => {
@@ -249,6 +266,10 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       }
     }
 
+    const rlHook = await checkNativeRateLimit(env, "API_RATE_LIMITER", `wh:${auth.userId || auth.keyId || getClientIp(request)}`);
+    if (!rlHook.allowed) {
+      return json({ error: "Too many webhook requests (429)" }, 429, { "Retry-After": "60" });
+    }
     const parsed = await readJsonBodyWithLimit(request, 16 * 1024);
     if (!parsed.ok) {
       return json({ error: parsed.status === 413 ? "Payload too large (413)" : "Invalid JSON" }, parsed.status);
@@ -258,7 +279,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     if (!urlCheck.ok) {
       return json({ error: `Invalid or blocked webhook URL (${urlCheck.reason})` }, 400);
     }
-    const existingCountRow = await env.DB.prepare(
+    const existingCountRow = await env.TRIPS_DB.prepare(
       "SELECT COUNT(*) AS cnt FROM trip_webhooks WHERE channel = ?"
     ).bind(channel).first();
     if (Number(existingCountRow?.cnt || 0) >= 3) {
@@ -275,7 +296,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     const id = `wh_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     const now = Date.now();
 
-    await env.DB.prepare(
+    await env.TRIPS_DB.prepare(
       "INSERT INTO trip_webhooks (id, channel, provider, url, secret, events_json, enabled, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)"
     ).bind(
       id,
@@ -312,16 +333,23 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       if (auth.status === 401) recordAuthFailure(request);
       return json({ error: auth.error }, auth.status);
     }
-    const access = await checkTripMemberAccess(env, auth, channel, "write");
+    const access = await checkTripMemberAccess(env, auth, channel, "admin");
     if (!access.allowed) return json({ error: access.error }, access.status);
-    if (!env.DB) return json({ error: "D1 database is not configured" }, 503);
+    if (!env.TRIPS_DB) return json({ error: "D1 database (TRIPS_DB) is not configured" }, 503);
 
     if (request.method === "DELETE") {
-      await env.DB.prepare("DELETE FROM trip_webhooks WHERE channel = ? AND id = ?").bind(channel, hookId).run();
+      const delRes = await env.TRIPS_DB.prepare("DELETE FROM trip_webhooks WHERE channel = ? AND id = ?").bind(channel, hookId).run();
+      if (delRes?.meta && typeof delRes.meta.changes === "number" && delRes.meta.changes === 0) {
+        return json({ error: "Webhook not found" }, 404);
+      }
       return json({ success: true, id: hookId });
     }
 
-    const row = await env.DB.prepare("SELECT * FROM trip_webhooks WHERE channel = ? AND id = ?").bind(channel, hookId).first();
+    const rlTest = await checkNativeRateLimit(env, "API_RATE_LIMITER", `wh_test:${auth.userId || auth.keyId || getClientIp(request)}`);
+    if (!rlTest.allowed) {
+      return json({ error: "Too many webhook test requests (429)" }, 429, { "Retry-After": "60" });
+    }
+    const row = await env.TRIPS_DB.prepare("SELECT * FROM trip_webhooks WHERE channel = ? AND id = ?").bind(channel, hookId).first();
     if (!row) return json({ error: "Webhook not found" }, 404);
     const urlCheck = validateWebhookUrl(row.url);
     if (!urlCheck.ok) return json({ error: "Stored webhook URL rejected by SSRF guard" }, 400);
@@ -364,7 +392,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       clearTimeout(timer);
     }
 
-    await env.DB.prepare(
+    await env.TRIPS_DB.prepare(
       "UPDATE trip_webhooks SET last_triggered_at = ?, last_status = ? WHERE channel = ? AND id = ?"
     ).bind(Date.now(), status, channel, hookId).run();
 

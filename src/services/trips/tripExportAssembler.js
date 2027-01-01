@@ -11,6 +11,7 @@
 
 import { placeItemRepo, dayPlanRepo, packingRepo, expenseRepo, todoRepo } from '../db';
 import { getUnifiedReservations } from '../reservations/unifiedReservationService';
+import { parseOptionalDayIndex } from '@shared';
 
 /**
  * 依旅程日期與景點清單，組裝每日日程清單 (Day 1 ~ Day N)
@@ -50,8 +51,8 @@ export function assembleTripDays({ trip, dayPlans = [], places = [] }) {
     // 2. 若無有效日期區間，或只有 1 天，但景點中有超出天數的 dayIndex，自動動態擴充天數
     let maxPlaceDayIndex = -1;
     (places || []).forEach(p => {
-        const dIdx = Number(p.dayIndex);
-        if (Number.isInteger(dIdx) && dIdx > maxPlaceDayIndex) {
+        const dIdx = parseOptionalDayIndex(p?.dayIndex);
+        if (dIdx !== null && dIdx > maxPlaceDayIndex) {
             maxPlaceDayIndex = dIdx;
         }
     });
@@ -100,9 +101,9 @@ export function assembleTripDays({ trip, dayPlans = [], places = [] }) {
 
     // 4. 將景點依照 dayIndex 分發至各天，並依照 orderIndex 排序
     (places || []).forEach(place => {
-        let dIdx = Number(place.dayIndex);
-        if (!Number.isInteger(dIdx) || dIdx < 0) {
-            dIdx = 0;
+        let dIdx = parseOptionalDayIndex(place?.dayIndex);
+        if (dIdx === null) {
+            return;
         }
         if (dIdx >= days.length) {
             dIdx = days.length - 1;

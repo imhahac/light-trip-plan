@@ -359,7 +359,7 @@ export function computeBudgetSummary(channel, p = {}) {
     const isForeignDiff = rCur !== baseCur && Math.abs(fallbackRate - 1) > 0.15;
     const rate = rCur === baseCur
       ? 1
-      : (explicitRate > 0 && baseCur === "TWD" && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && res.rateSource !== "custom") ? explicitRate : fallbackRate);
+      : (explicitRate > 0 && !(isForeignDiff && Math.abs(explicitRate - 1) < 0.0001 && res.rateSource !== "custom") ? explicitRate : fallbackRate);
     reservationsTotal += roundBase(cost * rate);
     reservationsCount += 1;
     trackKey(rCode, res.title, resDate);

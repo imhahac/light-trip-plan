@@ -8,7 +8,7 @@
 import React, { useMemo } from 'react';
 import { ChevronDown, ChevronUp, Compass, Plane, Wallet, MapPin } from 'lucide-react';
 import { computeDailyBudgetPace, isCancelledItem } from '@shared';
-import { getPlaceDirectionsUrl } from '../../../services/map/navigationLinks';
+import { getPlaceNavigationContext } from '../../../services/map/navigationLinks';
 import { getActiveMeetingPoints } from '../../../utils/meetingPoints';
 import { parseTimeToMinutes } from '../../../utils/dateHelpers';
 import { useLocalStorage } from '../../../hooks/useLocalStorage';
@@ -28,6 +28,7 @@ export function TodayCockpitStrip({
     todayPlaces = [],
     reservations = [],
     totalSpent = 0,
+    readOnly = false,
     onJumpToCosts,
     onJumpToReservations,
     onOpenMeetingPoint,
@@ -87,7 +88,11 @@ export function TodayCockpitStrip({
 
     if (!trip || !shouldShow) return null;
 
-    const nextStopNavUrl = nextStop ? getPlaceDirectionsUrl(nextStop, { mode: 'transit' }) : '';
+    const nextStopIdx = nextStop ? todayPlaces.findIndex((p) => p?.id === nextStop.id) : -1;
+    const prevStop = nextStopIdx > 0 ? todayPlaces[nextStopIdx - 1] : null;
+    const nextStopNavUrl = nextStop
+        ? (getPlaceNavigationContext(nextStop, { prevPlace: prevStop })?.links?.[0]?.url || '')
+        : '';
     const latestMp = activeMeetingPoints[0] || null;
     const paceColor = dailyPace.paceStatus === 'over_budget'
         ? 'text-rose-700 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800'
@@ -187,8 +192,9 @@ export function TodayCockpitStrip({
                     {/* 4. 旅伴集合點 */}
                     <button
                         type="button"
+                        disabled={readOnly && !latestMp}
                         onClick={() => onOpenMeetingPoint?.()}
-                        className="text-left rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800/80 p-2.5 hover:border-rose-400 transition min-w-0"
+                        className="text-left rounded-xl border border-rose-200 dark:border-rose-800 bg-white dark:bg-slate-800/80 p-2.5 hover:border-rose-400 transition min-w-0 disabled:opacity-60 disabled:cursor-default"
                     >
                         <div className="flex items-center gap-1 text-[10px] font-bold text-rose-600 dark:text-rose-300">
                             <MapPin className="w-3.5 h-3.5 shrink-0" />

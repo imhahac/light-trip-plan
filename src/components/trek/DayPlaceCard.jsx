@@ -152,6 +152,9 @@ export default function DayPlaceCard({
             : '';
     const googleMapsPlaceUrl = getGoogleMapsPlaceUrl(place);
     const thumbMeta = resolvePlaceThumbnail(place);
+    useEffect(() => {
+        setThumbFailed(false);
+    }, [thumbMeta.url]);
     const validCoords = parseValidCoordPair(place.lat, place.lng);
     const locationLabel = place.address || (validCoords ? `${validCoords.lat.toFixed(5)}, ${validCoords.lng.toFixed(5)}` : '');
     const legMode = place.travelModeToNext || 'driving';
@@ -499,9 +502,9 @@ export default function DayPlaceCard({
                                                     href={getNearbyGoogleMapsUrl(validCoords.lat, validCoords.lng, cat.id)}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    title={`附近${cat.label} (500m)`}
-                                                    aria-label={`搜尋附近${cat.label}`}
-                                                    className="px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 hover:border-indigo-400 transition"
+                                                    title={t('placeCard.nearbyTitle', { label: cat.label })}
+                                                    aria-label={t('placeCard.searchNearbyAria', { label: cat.label })}
+                                                    className="min-h-[32px] sm:min-h-0 px-2 sm:px-1.5 py-1 sm:py-0.5 inline-flex items-center justify-center rounded-full text-[11px] sm:text-[10px] font-semibold bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-200/80 dark:border-slate-700 hover:border-indigo-400 transition"
                                                 >
                                                     {cat.emoji}
                                                 </a>
@@ -513,7 +516,7 @@ export default function DayPlaceCard({
                                     <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/70 p-2.5 space-y-2">
                                         {placeComments.map((c) => (
                                             <div key={c.id} className="text-[11px] leading-snug text-slate-700 dark:text-slate-200">
-                                                <span className="font-bold text-indigo-700 dark:text-indigo-300 mr-1.5">{c.author || '旅伴'}</span>
+                                                <span className="font-bold text-indigo-700 dark:text-indigo-300 mr-1.5">{c.author || t('placeCard.companionFallback', '旅伴')}</span>
                                                 <span className="break-words">{c.text}</span>
                                             </div>
                                         ))}

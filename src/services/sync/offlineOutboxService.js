@@ -97,15 +97,21 @@ export async function pushOutboxItemWithIdempotency({ endpointUrl, apiToken = ''
             const opsData = await opsRes.json().catch(() => ({}));
             latestData = { ...latestData, ...opsData };
         } else if (opsRes.status === 404 || opsRes.status === 503) {
+            const normalizeDeleteType = (t) => (
+                t === 'journals' ? 'journalEntries'
+                    : (t === 'packing' ? 'packingItems'
+                        : (t === 'dayPlans' ? 'days' : t))
+            );
             for (const d of deleteOps) {
+                const delType = normalizeDeleteType(d.type);
                 const delRes = await fetchWithTeamAuthRetry(
-                    `${base}/api/v1/ingest?channel=${channel}&type=${encodeURIComponent(d.type)}&id=${encodeURIComponent(String(d.id))}`,
+                    `${base}/api/v1/ingest?channel=${channel}&type=${encodeURIComponent(delType)}&id=${encodeURIComponent(String(d.id))}`,
                     {
                         method: 'DELETE',
                         credentials: 'include',
                         headers: {
                             ...authHeader,
-                            'X-Idempotency-Key': `${item.idempotencyKey}:del:${d.type}:${d.id}`,
+                            'X-Idempotency-Key': `${item.idempotencyKey}:del:${delType}:${d.id}`,
                         },
                     },
                     { endpointUrl: base, isManualApiToken }

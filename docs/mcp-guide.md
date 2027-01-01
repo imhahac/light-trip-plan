@@ -4,9 +4,9 @@ Light Trip Plan 內建零依賴 **Streamable HTTP MCP Server (`POST /mcp`, JSON-
 
 > **Streamable HTTP 合規行為**：`GET /mcp` 與 `DELETE /mcp` 回傳 `405 Method Not Allowed`（附 `Allow: POST, OPTIONS`）；無 `id` 的 JSON-RPC Notification（如 `notifications/initialized`）回傳 `202 Accepted`（空 Body）；所有回應標頭附帶協商後的 `MCP-Protocol-Version` 與 `X-Request-Id`。
 >
-> **模組化後端結構（v0.5.1）**：MCP 核心已由單體拆分為 [mcpHandler.js](../cloudflare-worker/lib/mcpHandler.js)（薄路由分發與具名匯出）、[mcpSchemas.js](../cloudflare-worker/lib/mcpSchemas.js)（**31 Tools** / Resources / Prompts 定義與 `instructions`）與 [mcpAnalytics.js](../cloudflare-worker/lib/mcpAnalytics.js)（嚴格座標／URI 消毒、健檢與統一預算引擎，含 `dailyPace`），並共用 `@shared`（`sharedFinance.js` / `sharedPure.js`）純函式。
+> **模組化後端結構（v0.5.1）**：MCP 核心已由單體拆分為 [mcpHandler.js](../cloudflare-worker/lib/mcpHandler.js)（薄路由分發與具名匯出）、[mcpSchemas.js](../cloudflare-worker/lib/mcpSchemas.js)（**34 Tools** / Resources / Prompts 定義與 `instructions`）與 [mcpAnalytics.js](../cloudflare-worker/lib/mcpAnalytics.js)（嚴格座標／URI 消毒、健檢與統一預算引擎，含 `dailyPace`），並共用 `@shared`（`sharedFinance.js` / `sharedPure.js`）純函式。
 >
-> **Wave 1–4 新增 10 組商業級 MCP 2.0 工具（21 → 31 Tools）**：`share_meeting_point`、`add_booking_reminder`、`list_booking_countdowns`、`manage_shopping_list`、`vote_place`、`add_place_comment`、`import_text_itinerary`、`manage_prep_tasks`、`simulate_schedule_recovery`、`list_public_templates`。
+> **Wave 1–4 新增商業級 MCP 2.0 工具（21 → 34 Tools）**：`manage_collections`、`manage_vacay_leaves`、`manage_atlas_bucket`（個人隔離 `user_global_items` 全域 CRUD）、`share_meeting_point`、`add_booking_reminder`、`list_booking_countdowns`、`manage_shopping_list`、`vote_place`、`add_place_comment`、`import_text_itinerary`、`manage_prep_tasks`、`simulate_schedule_recovery`、`list_public_templates`。
 
 ---
 
@@ -118,10 +118,10 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | **`list_bookings`** | `channel` | `member` | 列出機票、飯店與各式預訂憑證（支援 `member` 視角篩選）。 |
 | **`get_budget_summary`** | `channel` | 無 | 取得旅程總預算、手動支出與作用域內機票／住宿／活動／預訂合計（排除已取消與確認碼重複項；對非 TWD 行程正確換算 `totalExpenseTWD` 並修復 `rateToTripBase` 重複除匯率）。 |
 | **`get_packing_and_todos`** | `channel` | `onlyIncomplete` | 讀取行李清單與行前待辦（設 `onlyIncomplete: true` 僅回傳未完成項目）。 |
-| **`get_global_collections`** | 無 | 無 | 讀取 `_global` 跨旅程口袋景點庫、特休紀錄與世界足跡 Bucket List（需授權 `_global`）。 |
+| **`get_global_collections`** | 無 | 無 | 優先讀取登入使用者專屬隔離的 D1 `user_global_items`（含 `collections`、`vacayLeaves`、`atlasBucket`、`journalEntries`）；若該用戶無列紀錄則優雅回退舊版 `_global` 頻道。 |
 | **`get_weather_forecast`** | `lat`, `lng` | 無 | 透過 Open-Meteo 查詢指定座標 7 天天氣預報（嚴格過濾空值與 `(0,0)`；`openWorldHint: true`）。 |
 | **`search_trip_docs`** | `channel`, `query` | 無 | 透過 Cloudflare AI Search 語意檢索該頻道上傳至 R2 的 PDF 票券、訂房確認單與日誌（強制隔離單一頻道目錄 `media/<channel>/`）。 |
-| **`list_journals`** | `channel` | 無 | 讀取旅程日誌清單（`journalEntries`），可供 AI 整理遊記或協助挑選 `?recap=` 白名單回顧內容。 |
+| **`list_journals`** | 無（`channel` 於 `channel`/`all` 必填） | `channel`, `scope` (`channel`/`global`/`all`) | 讀取單趟頻道、個人全域 `user_global_items` 或雙軌去重合併後的旅程日誌清單（`journalEntries`），可供 AI 整理遊記或挑選 `?recap=` 白名單回顧內容。 |
 
 ### 4.2 寫入、排程與刪除類（需 `write` / `delete` 權限）
 
@@ -134,7 +134,10 @@ curl -s -X POST "https://trip-api.imcloud.dev/mcp" \
 | **`add_hotel`** | `write` | `channel`, `name`, `checkIn`, `checkOut` | `address`, `confirmationNo`, `lat`, `lng`, `members` | 新增或合併住宿紀錄（支援嚴格座標與指派特定成員分房）。 |
 | **`add_todo`** | `write` | `channel`, `title` | `dueDate`, `priority` (`low`/`medium`/`high`) | 新增行前待辦事項。 |
 | **`add_expense`** | `write` | `channel`, `title`, `amount` | `currency`, `category`, `paidBy`, `participants`, `date`, `notes`, `isTaxFree`, `taxFreeStore` | 新增旅途花費分帳紀錄（支援多幣別、`buildBalancedShares` 成員去重等額分攤與日本 JPY 免稅店湊單標記；內建依 `title + date + amount + currency + paidBy` 冪等防重並排除已取消支出，不覆寫不同付款人亦不復活已取消紀錄）。 |
-| **`add_journal`** | `write` | `channel`, `title` | `date` (`YYYY-MM-DD`), `mood` (`amazing`/`happy`/`foodie`/`tired`/`rainy`), `bodyMarkdown` | 新增一篇旅途日誌（`journalEntries`），並透過 Durable Objects WebSocket 秒級同步至網頁與手機。 |
+| **`manage_collections`** | `read`/`write`/`delete` | `action` (`list`/`add`/`update`/`delete`) | `id`, `name`, `listName`, `category`, `status` (`want`/`visited`), `address`, `lat`, `lng`, `rating` (1–5), `notes`, `googleMapsUri`, `filterListName`, `filterStatus` | 管理跨旅程口袋景點庫（優先讀寫個人隔離 D1 `user_global_items`，無 D1 時回退 `_global`）。嚴格過濾 `(0,0)` 座標與非法 URI，並強制驗證 `subkey` 的 `read`/`write`/`delete` 權限、`allowedChannels` 與 64KB 單筆上限。 |
+| **`manage_vacay_leaves`** | `read`/`write`/`delete` | `action` (`list`/`add`/`delete`) | `id`, `year`, `title`, `startDate`, `endDate`, `daysUsed`, `leaveType` (`annual`/`comp`/`half`), `halfDay` (`none`/`am`/`pm`), `linkedTripId`, `filterYear` | 管理跨旅程年度特休／補休／半天假紀錄（優先讀寫個人隔離 D1 `user_global_items`，嚴格驗證 `subkey` 權限與 `allowedChannels`）。 |
+| **`manage_atlas_bucket`** | `read`/`write`/`delete` | `action` (`list`/`upsert`/`delete`) | `countryCode` (2 碼 ISO), `name`, `status` (`bucket`/`visited`/`excluded`), `filterStatus` | 管理跨旅程世界足跡／願望清單國家（優先讀寫個人隔離 D1 `user_global_items`，嚴格驗證 `subkey` 權限與 `allowedChannels`）。 |
+| **`add_journal`** | `write` | `channel`, `title` | `date` (`YYYY-MM-DD`), `mood` (`amazing`/`happy`/`foodie`/`tired`/`rainy`), `bodyMarkdown`, `photos` (`[{ r2Id?, url?, caption? }]`), `syncToGlobal` | 新增一篇旅途日誌（`journalEntries`），同步寫入 `bodyMarkdown` 與 `content`、驗證照片（僅允許 `r2Id` 或 `https://` URL，最多 20 張），可選 `syncToGlobal: true` 同步至個人 `user_global_items`，並透過 Durable Objects WebSocket 秒級同步。 |
 | **`patch_item`** | `write` | `channel`, `type`, `item` (含 `id`) | — | 局部更新任意項目欄位（支援 `places`、`trips`、`activities`、`tickets`、`hotels`、`reservations`、`todos`、`expenses`）。`places` 嚴格驗證 `dayIndex`（僅允許 `0～3650` 整數或 `null`，否則回 `-32602`）；更新 `type: "trips"`（`id: "default"`）可建立／修改旅程標題、起迄日、預算與成員；更新 `activities` 會自動同步其對應景點（含座標）。 |
 | **`delete_item`** | `delete` | `channel`, `type`, `id` | 無 | 以 Tombstone 刪除單筆項目（`destructiveHint: true`）；刪除 `activities` 時會自動連動軟刪除關聯的 `places` 卡片。 |
 

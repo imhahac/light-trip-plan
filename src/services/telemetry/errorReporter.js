@@ -7,8 +7,9 @@
  */
 
 import { resolveTeamApiBaseUrl } from '../auth/teamAuthService';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 
-const BUFFER_KEY = 'ltp_sre_error_ring_v1';
+const BUFFER_KEY = STORAGE_KEYS.SRE_ERROR_RING;
 const MAX_BUFFER = 30;
 let lastReportAt = 0;
 

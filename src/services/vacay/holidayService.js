@@ -6,6 +6,8 @@
  * - 內建「請 X 休 Y」連假拼假建議演算法
  */
 
+import { STORAGE_KEYS } from '../../constants/storageKeys';
+
 const BUILTIN_TW_HOLIDAYS = {
     2025: [
         { date: '2025-01-01', localName: '元旦', name: "New Year's Day" },
@@ -169,7 +171,7 @@ export async function fetchPublicHolidays(year, countryCode = 'TW', options = {}
     const y = Number(year) || getDefaultVacayYear();
     const cc = String(countryCode || 'TW').toUpperCase();
     const forceRefresh = Boolean(options?.forceRefresh);
-    const cacheKey = `ltp_holidays_${cc}_${y}`;
+    const cacheKey = `${STORAGE_KEYS.HOLIDAY_CACHE_PREFIX}${cc}_${y}`;
 
     if (!forceRefresh) {
         const cached = readHolidayCache(cacheKey);

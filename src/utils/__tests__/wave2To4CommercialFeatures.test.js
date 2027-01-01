@@ -11,10 +11,12 @@ import { buildFinanceWorkbookXml } from '../financeReportExporter';
 import { getNearbyGoogleMapsUrl } from '../../services/map/nearbyRadarService';
 import { computeDelayRecovery, computeRainyRecovery } from '../scheduleRecovery';
 import { sanitizeTripForPublicTemplate } from '../privacySanitizer';
-import { filterPublicTemplates } from '../../services/trips/publicTemplatesCatalog';
+import { filterPublicTemplates, PUBLIC_TEMPLATE_CATALOG } from '../../services/trips/publicTemplatesCatalog';
 import { validateWebhookUrl, signWebhookPayload, formatWebhookPayload } from '../../../cloudflare-worker/lib/webhookService.js';
 import { parseShareTargetParams } from '../shareTarget';
 import { generateAutoJournalDraft } from '../autoJournalBuilder';
+import { normalizeTodo } from '../../services/import/entityNormalizers';
+import { parseQuickConfirmationText } from '../../components/trek/BookingDropzoneModal';
 import { buildFullJsonExport, parseUnifiedJsonInput } from '../../services/import/jsonTripImportService';
 import { MCP_TOOLS, handleMcpRpc } from '../../../cloudflare-worker/lib/mcpHandler.js';
 
@@ -135,6 +137,29 @@ Day 2 越後湯澤雪景
         expect(clean.days[0].places[0].notes).not.toContain('a@b.com');
         expect(clean.days[0].places[0].notes).not.toContain('ABC12345');
         expect(filterPublicTemplates({ region: 'japan', maxDays: 4 }).length).toBeGreaterThanOrEqual(2);
+        // Every official template must carry real multi-day places payload
+        expect(PUBLIC_TEMPLATE_CATALOG).toHaveLength(10);
+        for (const tpl of PUBLIC_TEMPLATE_CATALOG) {
+            expect(tpl.payload?.days?.length).toBeGreaterThanOrEqual(3);
+            expect(tpl.payload.days[0].places.length).toBeGreaterThanOrEqual(1);
+        }
+    });
+
+    it('Security & Sync Regressions: strips javascript: bookingUrl, keeps urgent priority, exports empty arrays, avoids false-positive flights', () => {
+        const cleanTodo = normalizeTodo({ title: 'Test', priority: 'urgent', bookingUrl: 'javascript:alert(1)' }, 0);
+        expect(cleanTodo.priority).toBe('urgent');
+        expect(cleanTodo.bookingUrl).toBeUndefined();
+
+        const exp = buildFullJsonExport({
+            trip: { id: 't1', title: 'Tokyo', startDate: '2026-12-23', endDate: '2026-12-27', meetingPoints: [], shoppingList: [] },
+        });
+        expect(exp.trip.meetingPoints).toEqual([]);
+        expect(exp.trip.shoppingList).toEqual([]);
+
+        const hotel = parseQuickConfirmationText('Agoda Hotel Confirmation\nCheck-in: 2026-12-23\nCheck-out: 2026-12-25\nTotal: NT 5000\nIN 2026');
+        expect(hotel.type).toBe('accommodation');
+        expect(hotel.flightNumber).toBe('');
+        expect(hotel.checkOutDate).toBe('2026-12-25');
     });
 
     it('F21: webhookService enforces HTTPS SSRF blocklist and signs HMAC-SHA256', async () => {
@@ -174,8 +199,8 @@ Day 2 越後湯澤雪景
         expect(draft.content).toContain('淺草寺');
     });
 
-    it('F23: MCP 2.0 exposes 31 tools and supports shopping/votes/comments/templates', async () => {
-        expect(MCP_TOOLS).toHaveLength(31);
+    it('F23: MCP 2.0 exposes 34 tools and supports shopping/votes/comments/templates', async () => {
+        expect(MCP_TOOLS).toHaveLength(34);
         const store = {
             trip: { title: 'Tokyo', shoppingList: [] },
             places: [{ id: 'p1', dayIndex: 0, orderIndex: 0, name: 'Senso-ji', time: '09:00', durationMin: 60 }],
@@ -243,5 +268,21 @@ Day 2 越後湯澤雪景
             { auth: { role: 'owner' }, env: {}, helpers }
         );
         expect(JSON.parse(tplRes.body.result.content[0].text).count).toBeGreaterThanOrEqual(4);
+
+        // Read-only key can list shopping items & prep tasks without write permission
+        const roHelpers = {
+            ...helpers,
+            checkKeyAuthorization: async (_a, perm) => ({ allowed: perm === 'read', status: 403, error: 'read only' }),
+        };
+        const roShop = await handleMcpRpc(
+            { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'manage_shopping_list', arguments: { channel: 't', action: 'list' } } },
+            { auth: { role: 'subkey', permissions: ['read'] }, env: {}, helpers: roHelpers }
+        );
+        expect(roShop.status).toBe(200);
+        const roPrep = await handleMcpRpc(
+            { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'manage_prep_tasks', arguments: { channel: 't', action: 'list' } } },
+            { auth: { role: 'subkey', permissions: ['read'] }, env: {}, helpers: roHelpers }
+        );
+        expect(roPrep.status).toBe(200);
     });
 });

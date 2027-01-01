@@ -56,6 +56,7 @@ import {
 import { handleRealtimeAndMediaRoutes } from "./routes/realtimeAndMediaRoutes.js";
 import { handleAiRoutes } from "./routes/aiRoutes.js";
 import { handleCommunityAndWebhookRoutes } from "./routes/communityAndWebhookRoutes.js";
+import { dispatchChannelWebhooks } from "./lib/webhookService.js";
 import { handleAuthAndTripsRoutes } from "./routes/authAndTripsRoutes.js";
 import { handleMapsProxyRoutes } from "./routes/mapsProxyRoutes.js";
 import { handleRecapRoutes } from "./routes/recapRoutes.js";
@@ -273,6 +274,13 @@ export default {
               } else {
                 await notifyTripRoomRevision(env, ctx, ch, res.nextRevision, actor);
               }
+              dispatchChannelWebhooks(env, ctx, ch, "trip.updated", { revision: res.nextRevision, summary: `MCP 更新頻道 ${ch} (v${res.nextRevision})` });
+              if (payload?.expense || (Array.isArray(payload?.expenses) && payload.expenses.length > 0)) {
+                dispatchChannelWebhooks(env, ctx, ch, "expense.added", { revision: res.nextRevision, summary: `MCP 於 ${ch} 新增支出` });
+              }
+              if (Array.isArray(payload?.trip?.meetingPoints) && payload.trip.meetingPoints.length > 0) {
+                dispatchChannelWebhooks(env, ctx, ch, "meeting_point.shared", { revision: res.nextRevision, summary: `MCP 於 ${ch} 分享集合點` });
+              }
               return { revision: res.nextRevision, summary: summarizeIngestPayload(res.mergedPayload || {}) };
             }
           const eventId = uuid();
@@ -288,6 +296,11 @@ export default {
           const actor = `mcp:${auth.label || auth.keyId}`;
           if (env.TRIPS_DB) {
             const res = await d1DeleteItem(env, { channel: ch, targetType, targetId, deletedAt, actor });
+            if (res?.conflict) {
+              const err = new Error("刪除失敗或發生並發衝突 (409)");
+              err.status = 409;
+              throw err;
+            }
             if (Array.isArray(res.appliedOps) && res.appliedOps.length > 0) {
               await notifyTripRoomOps(env, ctx, ch, res.revision, res.appliedOps, actor);
             } else {

@@ -4,6 +4,7 @@
  */
 
 import { checkTripMemberAccess } from "../lib/authGuard.js";
+import { dispatchChannelWebhooks } from "../lib/webhookService.js";
 import {
   uuid,
   nextMonotonicInboxKey,
@@ -25,6 +26,7 @@ import {
   maskToken,
   hasApiStorage,
   sanitizeChannel,
+  readJsonBodyWithLimit,
   mergeIngestPayload,
   verifyTurnstileToken,
   checkNativeRateLimit,
@@ -160,12 +162,11 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
 
       // 2. POST /api/v1/keys — 簽發新子金鑰 (明文 token 僅在建立當下回傳一次)
       if (request.method === "POST") {
-        let body = {};
-        try {
-          body = await request.json();
-        } catch {
-          return json({ error: "無效的 JSON 請求內容" }, 400);
+        const parsedKey = await readJsonBodyWithLimit(request, 32 * 1024);
+        if (!parsedKey.ok) {
+          return json({ error: parsedKey.status === 413 ? parsedKey.error : "無效的 JSON 請求內容" }, parsedKey.status);
         }
+        const body = parsedKey.data || {};
 
         const label = String(body.label || "").trim() || `SubKey-${new Date().toISOString().slice(0, 10)}`;
         const validPerms = ["read", "write", "delete"];
@@ -232,12 +233,8 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
       if (request.method === "DELETE") {
         let keyId = url.searchParams.get("id") || "";
         if (!keyId) {
-          try {
-            const body = await request.json();
-            keyId = body?.id || "";
-          } catch {
-            keyId = "";
-          }
+          const parsedDel = await readJsonBodyWithLimit(request, 16 * 1024);
+          keyId = parsedDel.ok ? (parsedDel.data?.id || "") : "";
         }
         keyId = String(keyId).trim();
         if (!keyId) {
@@ -488,6 +485,13 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
             await notifyTripRoomOps(env, ctx, channel, d1Res.nextRevision, d1Res.appliedOps, actor);
           } else {
             await notifyTripRoomRevision(env, ctx, channel, d1Res.nextRevision, actor);
+          }
+          dispatchChannelWebhooks(env, ctx, channel, "trip.updated", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 已更新 (v${d1Res.nextRevision})` });
+          if (normalizedInput?.expense || (Array.isArray(normalizedInput?.expenses) && normalizedInput.expenses.length > 0)) {
+            dispatchChannelWebhooks(env, ctx, channel, "expense.added", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 新增支出紀錄` });
+          }
+          if (Array.isArray(normalizedInput?.trip?.meetingPoints) && normalizedInput.trip.meetingPoints.length > 0) {
+            dispatchChannelWebhooks(env, ctx, channel, "meeting_point.shared", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 分享新集合點` });
           }
           return json(d1Res.responseObj);
         }

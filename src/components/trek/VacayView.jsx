@@ -20,7 +20,7 @@ import {
     getVacayYearRange,
 } from '../../services/vacay/holidayService';
 import { vacayLeaveRepo } from '../../services/db';
-import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
+import { pushGlobalDataToCloud, pullGlobalDataFromCloud, recordGlobalDeletion } from '../../services/api/globalSyncService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useUIContext } from '../../contexts/UIContext';
 import { useI18n } from '../../i18n';
@@ -164,6 +164,7 @@ export default function VacayView() {
         if (brush === 'erase' || (existing && existing.type === brush && existing.leave.startDate === existing.leave.endDate)) {
             if (existing?.leave?.id) {
                 await vacayLeaveRepo.delete(existing.leave.id);
+                recordGlobalDeletion('vacayLeaves', existing.leave.id);
                 await loadLeaves();
             }
             return;
@@ -176,6 +177,7 @@ export default function VacayView() {
         // 若該日已有單日假單且換筆刷，先刪舊再寫新
         if (existing?.leave?.id && existing.leave.startDate === existing.leave.endDate) {
             await vacayLeaveRepo.delete(existing.leave.id);
+            recordGlobalDeletion('vacayLeaves', existing.leave.id);
         }
         const labelMap = { annual: '特休', comp: '補休/彈性', half: '半天特休' };
         await vacayLeaveRepo.save({
@@ -301,6 +303,7 @@ export default function VacayView() {
                                 type="button"
                                 onClick={handleRefreshHolidays}
                                 disabled={loadingHolidays}
+                                aria-label={t('vacay.refreshHolidaysHint')}
                                 title={t('vacay.refreshHolidaysHint')}
                                 className="p-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-600 transition disabled:opacity-50"
                             >

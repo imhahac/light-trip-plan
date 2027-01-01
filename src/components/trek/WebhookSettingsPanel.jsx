@@ -3,7 +3,7 @@
  * F21：開放自動化 Webhook 設定 UI（Discord / LINE / JSON，上限 3 組，SSRF 防護＋HMAC-SHA256 簽章）
  */
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Bell, Plus, Trash2, Send, Loader2, ShieldAlert } from 'lucide-react';
 import { toast } from 'sonner';
 import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
@@ -11,17 +11,17 @@ import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { useI18n } from '../../i18n';
 
 const ALL_EVENTS = [
-    { id: 'trip.updated', label: '行程更新' },
-    { id: 'expense.added', label: '新增支出' },
-    { id: 'meeting_point.shared', label: '集合點分享' },
-    { id: 'booking.countdown', label: '搶票倒數' },
-    { id: 'flight.alert', label: '航班提醒' },
+    { id: 'trip.updated', labelKey: 'webhooks.eventTripUpdated', fallback: '行程更新' },
+    { id: 'expense.added', labelKey: 'webhooks.eventExpenseAdded', fallback: '新增支出' },
+    { id: 'meeting_point.shared', labelKey: 'webhooks.eventMeetingPoint', fallback: '集合點分享' },
+    { id: 'booking.countdown', labelKey: 'webhooks.eventBookingCountdown', fallback: '搶票倒數' },
+    { id: 'flight.alert', labelKey: 'webhooks.eventFlightAlert', fallback: '航班提醒' },
 ];
 
 export default function WebhookSettingsPanel({ activeTrip }) {
     const { t } = useI18n();
     const channel = String(activeTrip?.syncChannel || '').trim();
-    const authCtx = useMemo(() => resolveSyncAuthContext(), []);
+    const authCtx = resolveSyncAuthContext();
 
     const [webhooks, setWebhooks] = useState([]);
     const [isLoading, setIsLoading] = useState(false);
@@ -69,6 +69,10 @@ export default function WebhookSettingsPanel({ activeTrip }) {
     const handleAdd = async (e) => {
         e.preventDefault();
         if (isSubmitting || !url.trim()) return;
+        if (isEffectivelyOffline()) {
+            toast.error(t('webhooks.offlineError', '離線模式無法新增 Webhook'));
+            return;
+        }
         if (!/^https:\/\//i.test(url.trim())) {
             toast.error(t('webhooks.httpsOnly', '僅允許 https:// 開頭的公開 Webhook 網址'));
             return;
@@ -97,6 +101,10 @@ export default function WebhookSettingsPanel({ activeTrip }) {
 
     const handleDelete = async (id) => {
         if (isSubmitting) return;
+        if (isEffectivelyOffline()) {
+            toast.error(t('webhooks.offlineError', '離線模式無法移除 Webhook'));
+            return;
+        }
         setIsSubmitting(true);
         try {
             const base = authCtx.endpointUrl.replace(/\/+$/, '');
@@ -117,6 +125,10 @@ export default function WebhookSettingsPanel({ activeTrip }) {
 
     const handleTest = async (id) => {
         if (testingId) return;
+        if (isEffectivelyOffline()) {
+            toast.error(t('webhooks.offlineError', '離線模式無法發送測試推播'));
+            return;
+        }
         setTestingId(id);
         try {
             const base = authCtx.endpointUrl.replace(/\/+$/, '');
@@ -127,9 +139,9 @@ export default function WebhookSettingsPanel({ activeTrip }) {
             });
             const data = await resp.json().catch(() => ({}));
             if (data?.ok) {
-                toast.success(`測試推播成功 (HTTP ${data.status})`);
+                toast.success(t('webhooks.testSuccess', { status: data.status }));
             } else {
-                toast.error(`測試推播失敗 (HTTP ${data?.status || resp.status})`);
+                toast.error(t('webhooks.testFailStatus', { status: data?.status || resp.status }));
             }
             await loadWebhooks();
         } catch {
@@ -206,7 +218,7 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                                     : 'bg-slate-50 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-slate-700'
                             }`}
                         >
-                            {ev.label}
+                            {t(ev.labelKey, ev.fallback)}
                         </button>
                     ))}
                 </div>
@@ -243,7 +255,7 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                                         </span>
                                     )}
                                     {wh.lastStatus && (
-                                        <span className={`text-[10px] font-mono font-bold ${wh.lastStatus >= 200 && wh.lastStatus < 300 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                                        <span className={`text-[10px] font-mono font-bold ${wh.lastStatus >= 200 && wh.lastStatus < 300 ? 'text-emerald-600 dark:text-emerald-400' : 'text-rose-600 dark:text-rose-400'}`}>
                                             HTTP {wh.lastStatus}
                                         </span>
                                     )}

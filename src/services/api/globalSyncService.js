@@ -4,11 +4,54 @@
  * 獨立同步至 Cloudflare D1 專屬全域頻道 `_global`，避免切換不同旅程頻道時互相覆寫。
  */
 
-import { collectionRepo, vacayLeaveRepo, atlasBucketRepo } from '../db';
+import { collectionRepo, vacayLeaveRepo, atlasBucketRepo, journalRepo } from '../db';
 import { getStoredApiSyncConfig, pullFromIngestApi, pushToIngestApi } from './ingestApiService';
 import { getStoredTeamJwt, getStoredTeamUser, resolveTeamApiBaseUrl, fetchWithTeamAuthRetry } from '../auth/teamAuthService';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 
 export const GLOBAL_SYNC_CHANNEL = '_global';
+
+const GLOBAL_TYPES = ['collections', 'vacayLeaves', 'atlasBucket', 'journalEntries'];
+
+function readGlobalTombstones() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEYS.GLOBAL_TOMBSTONES);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((t) => t?.type && t?.id && GLOBAL_TYPES.includes(t.type)) : [];
+    } catch {
+        return [];
+    }
+}
+
+function writeGlobalTombstones(list) {
+    try {
+        if (!Array.isArray(list) || list.length === 0) {
+            localStorage.removeItem(STORAGE_KEYS.GLOBAL_TOMBSTONES);
+        } else {
+            localStorage.setItem(STORAGE_KEYS.GLOBAL_TOMBSTONES, JSON.stringify(list.slice(-500)));
+        }
+    } catch {
+        // ignore storage quota failures
+    }
+}
+
+export function recordGlobalDeletion(type, id) {
+    const cleanId = String(id || '').trim();
+    if (!GLOBAL_TYPES.includes(type) || !cleanId) return;
+    const prev = readGlobalTombstones();
+    const key = `${type}:${cleanId}`;
+    const filtered = prev.filter((t) => `${t.type}:${t.id}` !== key);
+    filtered.push({ type, id: cleanId, deletedAt: new Date().toISOString() });
+    writeGlobalTombstones(filtered);
+}
+
+function clearGlobalTombstone(type, id) {
+    const cleanId = String(id || '').trim();
+    if (!cleanId) return;
+    const prev = readGlobalTombstones();
+    const next = prev.filter((t) => !(t.type === type && String(t.id) === cleanId));
+    if (next.length !== prev.length) writeGlobalTombstones(next);
+}
 
 function resolveGlobalSyncMode() {
     const cfg = getStoredApiSyncConfig();
@@ -32,17 +75,22 @@ export async function pushGlobalDataToCloud(mode = 'merge') {
     if (target.kind === 'none') {
         throw new Error('尚未登入團隊帳號或設定雲端 API 同步金鑰，無法同步全域資料');
     }
-    const [collections, vacayLeaves, atlasBucket] = await Promise.all([
+    const [collections, vacayLeaves, atlasBucket, journalEntries] = await Promise.all([
         collectionRepo.getAll().catch(() => []),
         vacayLeaveRepo.getAll().catch(() => []),
         atlasBucketRepo.getAll().catch(() => []),
+        journalRepo.getAll().catch(() => []),
     ]);
+    const pendingTombstones = readGlobalTombstones();
 
     if (target.kind === 'user_global') {
+        const tombstoneKeys = new Set(pendingTombstones.map((t) => `${t.type}:${t.id}`));
         const ops = [
-            ...collections.filter((c) => c?.id).map((c) => ({ op: 'upsert', type: 'collections', id: c.id, data: c })),
-            ...vacayLeaves.filter((v) => v?.id).map((v) => ({ op: 'upsert', type: 'vacayLeaves', id: v.id, data: v })),
-            ...atlasBucket.filter((a) => a?.countryCode || a?.id).map((a) => ({ op: 'upsert', type: 'atlasBucket', id: a.id || a.countryCode, data: a })),
+            ...collections.filter((c) => c?.id && !tombstoneKeys.has(`collections:${c.id}`)).map((c) => ({ op: 'upsert', type: 'collections', id: c.id, data: c })),
+            ...vacayLeaves.filter((v) => v?.id && !tombstoneKeys.has(`vacayLeaves:${v.id}`)).map((v) => ({ op: 'upsert', type: 'vacayLeaves', id: v.id, data: v })),
+            ...atlasBucket.filter((a) => (a?.countryCode || a?.id) && !tombstoneKeys.has(`atlasBucket:${a.id || a.countryCode}`)).map((a) => ({ op: 'upsert', type: 'atlasBucket', id: a.id || a.countryCode, data: a })),
+            ...journalEntries.filter((j) => j?.id && !tombstoneKeys.has(`journalEntries:${j.id}`)).map((j) => ({ op: 'upsert', type: 'journalEntries', id: j.id, data: j })),
+            ...pendingTombstones.map((t) => ({ op: 'delete', type: t.type, id: String(t.id) })),
         ];
         if (ops.length === 0) return { success: true, appliedCount: 0, isolated: true };
         const headers = { 'Content-Type': 'application/json' };
@@ -59,10 +107,14 @@ export async function pushGlobalDataToCloud(mode = 'merge') {
         );
         const data = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(data.error || `個人全域資料同步失敗 (HTTP ${res.status})`);
+        if (pendingTombstones.length > 0) {
+            const flushedKeys = new Set(pendingTombstones.map((t) => `${t.type}:${t.id}`));
+            writeGlobalTombstones(readGlobalTombstones().filter((t) => !flushedKeys.has(`${t.type}:${t.id}`)));
+        }
         return { ...data, isolated: true };
     }
 
-    return pushToIngestApi({
+    const pushRes = await pushToIngestApi({
         endpointUrl: target.endpointUrl,
         apiToken: target.token,
         channel: GLOBAL_SYNC_CHANNEL,
@@ -71,8 +123,10 @@ export async function pushGlobalDataToCloud(mode = 'merge') {
             collections,
             vacayLeaves,
             atlasBucket,
+            journalEntries,
         },
     });
+    return pushRes;
 }
 
 /**
@@ -85,6 +139,7 @@ export async function pullGlobalDataFromCloud() {
     }
 
     let data = null;
+    let deletedItems = [];
     let revision = 1;
     if (target.kind === 'user_global') {
         const headers = {};
@@ -101,6 +156,7 @@ export async function pullGlobalDataFromCloud() {
         const body = await res.json().catch(() => ({}));
         if (!res.ok) throw new Error(body.error || `拉取個人全域資料失敗 (HTTP ${res.status})`);
         data = body.data || null;
+        deletedItems = Array.isArray(body.deletedItems) ? body.deletedItems : [];
     } else {
         const res = await pullFromIngestApi({
             endpointUrl: target.endpointUrl,
@@ -112,35 +168,80 @@ export async function pullGlobalDataFromCloud() {
         revision = res?.revision || 1;
     }
 
-    if (!data) {
-        return { pulled: false, revision: 0, counts: { collections: 0, vacayLeaves: 0, atlasBucket: 0 } };
+    if (!data && deletedItems.length === 0) {
+        return { pulled: false, revision: 0, counts: { collections: 0, vacayLeaves: 0, atlasBucket: 0, journalEntries: 0 } };
     }
+
+    const pendingKeys = new Set(readGlobalTombstones().map((t) => `${t.type}:${t.id}`));
+    const remoteDeletedKeys = new Set(
+        deletedItems
+            .filter((d) => d?.type && d?.id)
+            .map((d) => `${d.type}:${d.id}`)
+    );
+
+    const repoByType = {
+        collections: collectionRepo,
+        vacayLeaves: vacayLeaveRepo,
+        atlasBucket: atlasBucketRepo,
+        journalEntries: journalRepo,
+    };
+
+    let deletedCount = 0;
+    for (const del of deletedItems) {
+        const repo = repoByType[del?.type];
+        if (!repo || !del?.id) continue;
+        await repo.delete(String(del.id)).catch(() => {});
+        clearGlobalTombstone(del.type, del.id);
+        deletedCount += 1;
+    }
+
+    const shouldKeep = (type, id) => {
+        const k = `${type}:${id}`;
+        return Boolean(id) && !pendingKeys.has(k) && !remoteDeletedKeys.has(k);
+    };
 
     let colCount = 0;
     let vacCount = 0;
     let atlCount = 0;
+    let jrnCount = 0;
 
-    if (Array.isArray(data.collections) && data.collections.length > 0) {
-        await collectionRepo.saveBatch(data.collections);
-        colCount = data.collections.length;
+    if (Array.isArray(data?.collections) && data.collections.length > 0) {
+        const kept = data.collections.filter((c) => shouldKeep('collections', c?.id));
+        if (kept.length > 0) {
+            await collectionRepo.saveBatch(kept);
+            colCount = kept.length;
+        }
     }
-    if (Array.isArray(data.vacayLeaves) && data.vacayLeaves.length > 0) {
+    if (Array.isArray(data?.vacayLeaves) && data.vacayLeaves.length > 0) {
         for (const v of data.vacayLeaves) {
-            if (v && v.id) await vacayLeaveRepo.save(v);
+            if (shouldKeep('vacayLeaves', v?.id)) {
+                await vacayLeaveRepo.save(v);
+                vacCount += 1;
+            }
         }
-        vacCount = data.vacayLeaves.length;
     }
-    if (Array.isArray(data.atlasBucket) && data.atlasBucket.length > 0) {
+    if (Array.isArray(data?.atlasBucket) && data.atlasBucket.length > 0) {
         for (const a of data.atlasBucket) {
-            if (a && (a.countryCode || a.id)) await atlasBucketRepo.save(a);
+            const aid = a?.id || a?.countryCode;
+            if (shouldKeep('atlasBucket', aid)) {
+                await atlasBucketRepo.save(a);
+                atlCount += 1;
+            }
         }
-        atlCount = data.atlasBucket.length;
+    }
+    if (Array.isArray(data?.journalEntries) && data.journalEntries.length > 0) {
+        const kept = data.journalEntries.filter((j) => shouldKeep('journalEntries', j?.id));
+        if (kept.length > 0) {
+            await journalRepo.saveBatch(kept);
+            jrnCount = kept.length;
+        }
     }
 
     return {
         pulled: true,
         revision,
         isolated: target.kind === 'user_global',
-        counts: { collections: colCount, vacayLeaves: vacCount, atlasBucket: atlCount },
+        deletedCount,
+        counts: { collections: colCount, vacayLeaves: vacCount, atlasBucket: atlCount, journalEntries: jrnCount },
     };
 }

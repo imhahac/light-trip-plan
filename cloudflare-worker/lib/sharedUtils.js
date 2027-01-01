@@ -615,6 +615,36 @@ export function mergeIngestPayload(existingPayload = {}, incomingRaw = {}, mode 
     }
   }
 
+  // 防護舊版客戶端在 mode='replace' 時僅帶 days[].places 而省略頂層 places 造成 D1 清空全部景點
+  if (!Array.isArray(incoming.places) && Array.isArray(incoming.days)) {
+    const extractedPlaces = [];
+    incoming.days.forEach((day, dIdx) => {
+      if (!day || !Array.isArray(day.places)) return;
+      const resolvedDayIndex = day.dayIndex !== null && day.dayIndex !== undefined && day.dayIndex !== "" && Number.isFinite(Number(day.dayIndex))
+        ? Number(day.dayIndex)
+        : dIdx;
+      const dayDate = typeof day.date === "string" ? day.date.slice(0, 10) : "";
+      day.places.forEach((pl, pIdx) => {
+        if (!pl || typeof pl !== "object") return;
+        extractedPlaces.push({
+          ...pl,
+          dayIndex: pl.dayIndex !== null && pl.dayIndex !== undefined && pl.dayIndex !== "" && Number.isFinite(Number(pl.dayIndex))
+            ? Number(pl.dayIndex)
+            : resolvedDayIndex,
+          orderIndex: pl.orderIndex !== null && pl.orderIndex !== undefined && pl.orderIndex !== "" && Number.isFinite(Number(pl.orderIndex))
+            ? Number(pl.orderIndex)
+            : pIdx,
+          ...(pl.sourceDate ? {} : (dayDate ? { sourceDate: dayDate } : {})),
+        });
+      });
+    });
+    if (extractedPlaces.length > 0) {
+      merged.places = mode === "replace"
+        ? mergeItemsById([], extractedPlaces, "plc")
+        : mergeItemsById(base.places, extractedPlaces, "plc");
+    }
+  }
+
   // 連動同步：若外部（如 MCP patch_item / add_activity）僅更新 activities 而未帶 days/places，
   // 自動將最新 title/time/notes/location/startDate 同步至既有 place_<actId> 卡片，
   // 若為 MCP 新增活動 (act_mcp_*) 且尚未有對應卡片則自動建立，避免被已有景點的日程略過

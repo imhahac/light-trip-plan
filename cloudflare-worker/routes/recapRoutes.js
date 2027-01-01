@@ -21,6 +21,7 @@ import {
   getClientIp,
   recordAuthFailure,
   sanitizeChannel,
+  readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
 
 const initializedRecapDbs = new WeakSet();
@@ -345,12 +346,11 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     }
     await ensureRecapTable(env);
 
-    let body = {};
-    try {
-      body = await request.json();
-    } catch {
-      return json({ error: "無效的 JSON 請求內容" }, 400);
+    const parsedRecap = await readJsonBodyWithLimit(request, 64 * 1024);
+    if (!parsedRecap.ok) {
+      return json({ error: parsedRecap.status === 413 ? parsedRecap.error : "無效的 JSON 請求內容" }, parsedRecap.status);
     }
+    const body = parsedRecap.data || {};
 
     const title = String(body.title || "").trim().slice(0, 120);
     const allowedJournalIds = safeParseIdList(body.allowedJournalIds, 200);

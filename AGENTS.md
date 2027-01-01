@@ -45,3 +45,4 @@
 20. Short-circuit external fetches with `isEffectivelyOffline()` and deterministically stub all external origins with full CORS/`OPTIONS` headers in `e2e/fixtures.js`.
 21. Never run `npm test` without coverage or weak `lint:worker` rules in CI—enforce full ESLint (0/0), coverage gates, and production build checks.
 22. Keep all 9 `.md` project docs (`README.md`, `docs/history.md`, `docs/release-notes.md`, `docs/user-guide.md`, `docs/api-guide.md`, `docs/mcp-guide.md`, `docs/deployment.md`, `docs/cloudflare-deploy.md`, `docs/disaster-recovery-runbook.md`) synced whenever architecture, API/MCP, or UX changes ship.
+23. Never defer or leave discovered bugs, gaps, or actionable tech-debt items for "next time"—fix every verified finding immediately in the same pass before declaring done.

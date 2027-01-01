@@ -47,6 +47,7 @@ import { importBookingFile } from '../../services/import';
 import { useConfirmDialog } from '../common/ConfirmDialog';
 import { useAccessibleDialog } from '../common/AccessibleModal';
 import { copyToClipboard } from '../../utils/clipboard';
+import { compressPlacePhoto } from '../../utils/imageSafety';
 
 const INITIAL_RESERVATION_FORM = {
     type: 'flight',
@@ -58,11 +59,15 @@ const INITIAL_RESERVATION_FORM = {
     startDate: '',
     endDate: '',
     notes: '',
+    seat: '',
+    qrImageUrl: '',
     // Flight
     flightNumber: '',
     airline: '',
     from: '',
     to: '',
+    terminal: '',
+    gate: '',
     // Accommodation
     hotelName: '',
     checkInDate: '',
@@ -310,7 +315,9 @@ export default function ReservationManager({ unifiedReservations = null }) {
                 flightNumber: formData.flightNumber,
                 from: formData.from,
                 to: formData.to,
-                departureTime: formData.startDate
+                departureTime: formData.startDate,
+                ...(formData.terminal ? { terminal: formData.terminal } : {}),
+                ...(formData.gate ? { gate: formData.gate } : {}),
             };
         } else if (formData.type === 'accommodation') {
             accommodationDetails = {
@@ -330,6 +337,10 @@ export default function ReservationManager({ unifiedReservations = null }) {
             status: formData.status,
             cost: Number(formData.cost) || 0,
             currency: formData.currency,
+            startDate: formData.startDate || formData.checkInDate || '',
+            endDate: formData.endDate || formData.checkOutDate || '',
+            ...(formData.seat ? { seat: formData.seat } : {}),
+            ...(formData.qrImageUrl ? { qrImageUrl: formData.qrImageUrl } : {}),
             notes: formData.notes,
             flightDetails,
             accommodationDetails,
@@ -626,7 +637,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                     <div
                         {...addResDialogProps}
                         aria-label="手動新增行程預訂"
-                        className="bg-white rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto"
+                        className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full p-6 shadow-2xl text-slate-800 dark:text-slate-100 animate-in fade-in zoom-in-95 duration-150 max-h-[90vh] overflow-y-auto"
                     >
                         <div className="flex items-center justify-between mb-4">
                             <h3 className="font-bold text-base flex items-center gap-2">
@@ -689,7 +700,71 @@ export default function ReservationManager({ unifiedReservations = null }) {
 
                             <div className="grid grid-cols-2 gap-3">
                                 <div>
-                                    <label className="block text-xs font-bold text-slate-500 mb-1">金額</label>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">開始日期</label>
+                                    <input
+                                        type="date"
+                                        value={formData.startDate}
+                                        onChange={(e) => setFormData({ ...formData, startDate: e.target.value })}
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl px-3 py-2 text-sm"
+                                    />
+                                </div>
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">結束日期（選填）</label>
+                                    <input
+                                        type="date"
+                                        value={formData.endDate}
+                                        onChange={(e) => setFormData({ ...formData, endDate: e.target.value })}
+                                        className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-xl px-3 py-2 text-sm"
+                                    />
+                                </div>
+                            </div>
+
+                            {formData.type === 'flight' && (
+                                <div className="rounded-xl border border-indigo-200/70 dark:border-indigo-800 bg-indigo-50/40 dark:bg-indigo-950/30 p-3 space-y-2">
+                                    <div className="grid grid-cols-2 gap-2">
+                                        <input type="text" placeholder="航空公司" value={formData.airline} onChange={(e) => setFormData({ ...formData, airline: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                        <input type="text" placeholder="航班號 (例 CI222)" value={formData.flightNumber} onChange={(e) => setFormData({ ...formData, flightNumber: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs font-mono" />
+                                        <input type="text" placeholder="出發 (例 TSA)" value={formData.from} onChange={(e) => setFormData({ ...formData, from: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                        <input type="text" placeholder="抵達 (例 HND)" value={formData.to} onChange={(e) => setFormData({ ...formData, to: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                    </div>
+                                    <div className="grid grid-cols-3 gap-2">
+                                        <input type="text" placeholder="航廈 (T1)" value={formData.terminal} onChange={(e) => setFormData({ ...formData, terminal: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                        <input type="text" placeholder="登機門 (B5)" value={formData.gate} onChange={(e) => setFormData({ ...formData, gate: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                        <input type="text" placeholder="座位 (12A)" value={formData.seat} onChange={(e) => setFormData({ ...formData, seat: e.target.value })} className="border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                    </div>
+                                </div>
+                            )}
+
+                            {formData.type === 'accommodation' && (
+                                <div className="rounded-xl border border-emerald-200/70 dark:border-emerald-800 bg-emerald-50/40 dark:bg-emerald-950/30 p-3 space-y-2">
+                                    <input type="text" placeholder="飯店名稱" value={formData.hotelName} onChange={(e) => setFormData({ ...formData, hotelName: e.target.value })} className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                    <input type="text" placeholder="飯店地址" value={formData.address} onChange={(e) => setFormData({ ...formData, address: e.target.value })} className="w-full border border-gray-300 dark:border-slate-700 bg-white dark:bg-slate-800 rounded-lg px-2.5 py-1.5 text-xs" />
+                                </div>
+                            )}
+
+                            <div className="space-y-1">
+                                <label className="block text-xs font-bold text-slate-500 dark:text-slate-400">QR / 票券憑證圖片（選填，供離線亮屏卡掃碼）</label>
+                                <input
+                                    type="file"
+                                    accept="image/*"
+                                    onChange={async (e) => {
+                                        const f = e.target.files?.[0];
+                                        if (!f) return;
+                                        try {
+                                            const dataUrl = await compressPlacePhoto(f, 900, 0.8);
+                                            setFormData((prev) => ({ ...prev, qrImageUrl: dataUrl }));
+                                            toast.success('已載入票券 QR 圖片');
+                                        } catch {
+                                            toast.error('圖片處理失敗');
+                                        }
+                                    }}
+                                    className="w-full text-xs text-slate-600 dark:text-slate-300"
+                                />
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-3">
+                                <div>
+                                    <label className="block text-xs font-bold text-slate-500 dark:text-slate-400 mb-1">金額</label>
                                     <input
                                         type="number"
                                         placeholder="0"
@@ -801,7 +876,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                     </span>
                                 )}
                             </h3>
-                            <button type="button" onClick={() => setReviewDraft(null)} className="text-slate-400 hover:text-slate-700">&times;</button>
+                            <button type="button" onClick={() => setReviewDraft(null)} aria-label={t('common.close', '關閉')} className="text-slate-400 hover:text-slate-700">&times;</button>
                         </div>
                         <form onSubmit={handleConfirmReviewImport} className="space-y-3 text-xs max-h-[75vh] overflow-y-auto pr-0.5">
                             <div>

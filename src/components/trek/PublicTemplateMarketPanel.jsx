@@ -33,7 +33,7 @@ export default function PublicTemplateMarketPanel({
     const [sanitizedPreview, setSanitizedPreview] = useState(null);
     const [isSubmitting, setIsSubmitting] = useState(false);
 
-    const authCtx = useMemo(() => resolveSyncAuthContext(), []);
+    const authCtx = resolveSyncAuthContext();
 
     const loadCommunity = useCallback(async () => {
         if (!authCtx.endpointUrl || isEffectivelyOffline()) return;
@@ -126,6 +126,10 @@ export default function PublicTemplateMarketPanel({
 
     const handleDeleteCommunity = async (id) => {
         if (!authCtx.endpointUrl || isSubmitting) return;
+        if (isEffectivelyOffline()) {
+            toast.error(t('templatesMarket.offline', '離線模式無法下架範本'));
+            return;
+        }
         setIsSubmitting(true);
         try {
             const base = authCtx.endpointUrl.replace(/\/+$/, '');
@@ -186,7 +190,7 @@ export default function PublicTemplateMarketPanel({
                         <span>{t('templatesMarket.privacyBanner', '已自動剝離：成員名單、Email、訂位碼 (PNR)、電話、帳務與私人憑證')}</span>
                     </div>
                     <div className="text-slate-700 dark:text-slate-200">
-                        <span className="font-black">{sanitizedPreview.trip.title}</span> · {sanitizedPreview.days.length} 天 · {previewStopsCount} 站
+                        <span className="font-black">{sanitizedPreview.trip.title}</span> · {sanitizedPreview.days.length} {t('templatesMarket.daysUnit', '天')} · {previewStopsCount} {t('templatesMarket.stopsUnit', '站')}
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                         <select
@@ -195,12 +199,12 @@ export default function PublicTemplateMarketPanel({
                             aria-label={t('templatesMarket.regionAria', '地區')}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                         >
-                            <option value="japan">日本</option>
-                            <option value="korea">韓國</option>
-                            <option value="sea">東南亞</option>
-                            <option value="taiwan">台灣</option>
-                            <option value="europe">歐洲</option>
-                            <option value="other">其他</option>
+                            <option value="japan">{t('templatesMarket.regionJapan', '日本')}</option>
+                            <option value="korea">{t('templatesMarket.regionKorea', '韓國')}</option>
+                            <option value="sea">{t('templatesMarket.regionSea', '東南亞')}</option>
+                            <option value="taiwan">{t('templatesMarket.regionTaiwan', '台灣')}</option>
+                            <option value="europe">{t('templatesMarket.regionEurope', '歐洲')}</option>
+                            <option value="other">{t('templatesMarket.regionOther', '其他')}</option>
                         </select>
                         <select
                             value={pubSeason}
@@ -208,11 +212,11 @@ export default function PublicTemplateMarketPanel({
                             aria-label={t('templatesMarket.seasonAria', '季節')}
                             className="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                         >
-                            <option value="all">全年適合</option>
-                            <option value="spring">春</option>
-                            <option value="summer">夏</option>
-                            <option value="autumn">秋</option>
-                            <option value="winter">冬</option>
+                            <option value="all">{t('templatesMarket.seasonAllLong', '全年適合')}</option>
+                            <option value="spring">{t('templatesMarket.seasonSpring', '春')}</option>
+                            <option value="summer">{t('templatesMarket.seasonSummer', '夏')}</option>
+                            <option value="autumn">{t('templatesMarket.seasonAutumn', '秋')}</option>
+                            <option value="winter">{t('templatesMarket.seasonWinter', '冬')}</option>
                         </select>
                     </div>
                     <div className="flex justify-end gap-2">
@@ -255,10 +259,12 @@ export default function PublicTemplateMarketPanel({
                     className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                 >
                     <option value="all">{t('templatesMarket.allRegions', '全部地區')}</option>
-                    <option value="japan">日本</option>
-                    <option value="korea">韓國</option>
-                    <option value="sea">東南亞</option>
-                    <option value="taiwan">台灣</option>
+                    <option value="japan">{t('templatesMarket.regionJapan', '日本')}</option>
+                    <option value="korea">{t('templatesMarket.regionKorea', '韓國')}</option>
+                    <option value="sea">{t('templatesMarket.regionSea', '東南亞')}</option>
+                    <option value="taiwan">{t('templatesMarket.regionTaiwan', '台灣')}</option>
+                    <option value="europe">{t('templatesMarket.regionEurope', '歐洲')}</option>
+                    <option value="other">{t('templatesMarket.regionOther', '其他')}</option>
                 </select>
                 <select
                     value={season}
@@ -267,10 +273,10 @@ export default function PublicTemplateMarketPanel({
                     className="px-2.5 py-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                 >
                     <option value="all">{t('templatesMarket.allSeasons', '全年')}</option>
-                    <option value="spring">春</option>
-                    <option value="summer">夏</option>
-                    <option value="autumn">秋</option>
-                    <option value="winter">冬</option>
+                    <option value="spring">{t('templatesMarket.seasonSpring', '春')}</option>
+                    <option value="summer">{t('templatesMarket.seasonSummer', '夏')}</option>
+                    <option value="autumn">{t('templatesMarket.seasonAutumn', '秋')}</option>
+                    <option value="winter">{t('templatesMarket.seasonWinter', '冬')}</option>
                 </select>
             </div>
 
@@ -296,7 +302,7 @@ export default function PublicTemplateMarketPanel({
                                 <div>
                                     <div className="font-black text-slate-900 dark:text-slate-100">{tpl.title}</div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                                        {tpl.destination || tpl.region} · {tpl.days} 天
+                                        {tpl.destination || tpl.region} · {tpl.days} {t('templatesMarket.daysUnit', '天')}
                                     </div>
                                 </div>
                                 <div className="flex items-center justify-between gap-2">
@@ -308,14 +314,19 @@ export default function PublicTemplateMarketPanel({
                                         <Download className="w-3 h-3" />
                                         <span>{t('templatesMarket.cloneBtn', '套用匯入')}</span>
                                     </button>
-                                    <button
-                                        type="button"
-                                        onClick={() => handleDeleteCommunity(tpl.id)}
-                                        aria-label={t('templatesMarket.removeAria', '下架範本')}
-                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
-                                    >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
+                                    {authCtx.hasAuth && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                if (typeof window !== 'undefined' && !window.confirm(t('templatesMarket.confirmRemove', { title: tpl.title }))) return;
+                                                handleDeleteCommunity(tpl.id);
+                                            }}
+                                            aria-label={t('templatesMarket.removeAria', '下架範本')}
+                                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400"
+                                        >
+                                            <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         ))}
@@ -332,19 +343,29 @@ export default function PublicTemplateMarketPanel({
                     {officialTemplates.map((tpl) => (
                         <div
                             key={tpl.id}
-                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 p-3 space-y-1"
+                            className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/50 p-3 flex flex-col justify-between gap-2"
                         >
-                            <div className="font-bold text-slate-900 dark:text-slate-100">{tpl.title}</div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {tpl.destination} · {tpl.days} 天
+                            <div className="space-y-1">
+                                <div className="font-bold text-slate-900 dark:text-slate-100">{tpl.title}</div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                    {tpl.destination} · {tpl.days} 天
+                                </div>
+                                <div className="flex flex-wrap gap-1 pt-0.5">
+                                    {tpl.tags.map((tag) => (
+                                        <span key={tag} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
+                                            {tag}
+                                        </span>
+                                    ))}
+                                </div>
                             </div>
-                            <div className="flex flex-wrap gap-1 pt-0.5">
-                                {tpl.tags.map((tag) => (
-                                    <span key={tag} className="px-1.5 py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-[10px] font-semibold text-slate-600 dark:text-slate-300">
-                                        {tag}
-                                    </span>
-                                ))}
-                            </div>
+                            <button
+                                type="button"
+                                onClick={() => onApplyTemplateJson?.(tpl.payload)}
+                                className="self-start px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold inline-flex items-center gap-1 transition"
+                            >
+                                <Download className="w-3 h-3" />
+                                <span>{t('templatesMarket.cloneBtn', '套用匯入')}</span>
+                            </button>
                         </div>
                     ))}
                 </div>

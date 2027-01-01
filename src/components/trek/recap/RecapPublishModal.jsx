@@ -13,6 +13,7 @@ import { toast } from 'sonner';
 import { resolveSyncAuthContext } from '../../../services/auth/teamAuthService';
 import { downloadRecapStoryPoster } from '../../../services/export/recapPosterService';
 import { copyToClipboard } from '../../../utils/clipboard';
+import { STORAGE_KEYS } from '../../../constants/storageKeys';
 import { useAccessibleDialog } from '../../common/AccessibleModal';
 
 export default function RecapPublishModal({
@@ -34,7 +35,7 @@ export default function RecapPublishModal({
 
     const { dialogProps } = useAccessibleDialog({ isOpen, onClose });
     const syncChannel = String(trip?.syncChannel || '').trim();
-    const tokenStorageKey = syncChannel ? `ltp_recap_token_${syncChannel}` : '';
+    const tokenStorageKey = syncChannel ? `${STORAGE_KEYS.RECAP_TOKEN_PREFIX}${syncChannel}` : '';
 
     useEffect(() => {
         if (!isOpen || !tokenStorageKey || typeof window === 'undefined') return;

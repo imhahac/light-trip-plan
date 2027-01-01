@@ -32,17 +32,23 @@ export function BookingCountdownWidget({
     const [presetId, setPresetId] = useState('jr_shinkansen');
     const [bookingUrl, setBookingUrl] = useState('');
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [nowMs, setNowMs] = useState(() => Date.now());
+
+    useEffect(() => {
+        const timer = setInterval(() => setNowMs(Date.now()), 60_000);
+        return () => clearInterval(timer);
+    }, []);
 
     const countdownItems = useMemo(() => {
         return (Array.isArray(todos) ? todos : [])
             .filter((item) => item && !item.completed && item.bookingOpensAt)
             .map((item) => ({
                 ...item,
-                info: getBookingCountdownInfo(item.bookingOpensAt),
+                info: getBookingCountdownInfo(item.bookingOpensAt, nowMs),
             }))
             .filter((item) => item.info.isValid)
             .sort((a, b) => Date.parse(a.bookingOpensAt) - Date.parse(b.bookingOpensAt));
-    }, [todos]);
+    }, [todos, nowMs]);
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -143,7 +149,7 @@ export function BookingCountdownWidget({
                         type="url"
                         value={bookingUrl}
                         onChange={(e) => setBookingUrl(e.target.value)}
-                        placeholder="https://...（預約網址，選填）"
+                        placeholder={t('bookingCountdown.urlPlaceholder', 'https://...（預約網址，選填）')}
                         className="w-full px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"
                     />
                     <div className="flex justify-end gap-2">
@@ -224,7 +230,7 @@ export function BookingCountdownWidget({
                                         type="button"
                                         onClick={() => onDeleteTodo?.(item.id)}
                                         aria-label={t('bookingCountdown.deleteAria', '刪除倒數')}
-                                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition"
+                                        className="min-w-[36px] min-h-[36px] sm:min-w-0 sm:min-h-0 p-1.5 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 transition"
                                     >
                                         <Trash2 className="w-3.5 h-3.5" />
                                     </button>

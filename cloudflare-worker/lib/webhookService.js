@@ -7,21 +7,27 @@
 
 const PRIVATE_HOST_PATTERNS = [
   /^localhost$/i,
+  /\.localhost$/i,
   /\.local$/i,
   /\.internal$/i,
+  /\.home\.arpa$/i,
   /^127\./,
   /^10\./,
   /^0\./,
+  /^0\d+\./,
   /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./,
   /^169\.254\./,
   /^192\.168\./,
   /^172\.(1[6-9]|2\d|3[0-1])\./,
-  /^\[::1\]$/,
-  /^\[::\]$/,
-  /^\[::ffff:/i,
-  /^\[fc/i,
-  /^\[fd/i,
-  /^\[fe80:/i,
+  /^(22[4-9]|23\d|24\d|25[0-5])\./,
+  /^::1$/,
+  /^::$/,
+  /^::ffff:/i,
+  /^64:ff9b:/i,
+  /^2002:/i,
+  /^fc/i,
+  /^fd/i,
+  /^fe[89ab][0-9a-f]:/i,
   /^\d+$/,
   /^0x[0-9a-f]+$/i,
 ];
@@ -44,7 +50,7 @@ export function validateWebhookUrl(rawUrl) {
   if (parsed.port && parsed.port !== "443") {
     return { ok: false, reason: "invalid_port" };
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "").replace(/\.+$/, "");
   if (!host || !host.includes(".") || PRIVATE_HOST_PATTERNS.some((re) => re.test(host))) {
     return { ok: false, reason: "blocked_private_host" };
   }
@@ -73,11 +79,77 @@ export function formatWebhookPayload(provider = "json", event = "trip.updated", 
     return { content: `**[Light Trip Plan]** ${summary}` };
   }
   if (provider === "line") {
-    return { type: "text", text: `[Light Trip Plan] ${summary}` };
+    return { messages: [{ type: "text", text: `[Light Trip Plan] ${summary}` }] };
   }
   return {
     event,
     timestamp: new Date().toISOString(),
     data,
   };
+}
+
+/**
+ * 實際派送指定頻道與事件之 Outbound Webhooks（透過 ctx.waitUntil 非同步執行，絕不阻塞主寫入）
+ */
+export function dispatchChannelWebhooks(env, ctx, channel, event, data = {}) {
+  if (!env?.TRIPS_DB || !channel || !event) return Promise.resolve({ dispatched: 0 });
+  const task = (async () => {
+    let rows = [];
+    try {
+      const res = await env.TRIPS_DB.prepare(
+        "SELECT id, provider, url, secret, events_json FROM trip_webhooks WHERE channel = ? AND enabled = 1"
+      ).bind(channel).all();
+      rows = Array.isArray(res?.results) ? res.results : [];
+    } catch {
+      return { dispatched: 0 };
+    }
+    const targets = rows.filter((row) => {
+      let events = [];
+      try { events = JSON.parse(row.events_json || "[]"); } catch { events = []; }
+      return Array.isArray(events) && events.includes(event) && validateWebhookUrl(row.url).ok;
+    });
+    const results = await Promise.allSettled(targets.map(async (row) => {
+      const urlCheck = validateWebhookUrl(row.url);
+      const payloadStr = JSON.stringify(formatWebhookPayload(row.provider, event, { channel, ...data }));
+      const headers = { "Content-Type": "application/json" };
+      if (row.secret) {
+        headers["X-LTP-Signature-256"] = await signWebhookPayload(row.secret, payloadStr);
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      let status = 0;
+      let resp = null;
+      try {
+        resp = await fetch(urlCheck.url, {
+          method: "POST",
+          headers,
+          body: payloadStr,
+          redirect: "manual",
+          signal: controller.signal,
+        });
+        status = resp.status;
+      } catch {
+        status = 502;
+      } finally {
+        clearTimeout(timer);
+        await resp?.body?.cancel?.().catch(() => {});
+      }
+      try {
+        await env.TRIPS_DB.prepare(
+          "UPDATE trip_webhooks SET last_triggered_at = ?, last_status = ? WHERE channel = ? AND id = ?"
+        ).bind(Date.now(), status, channel, row.id).run();
+      } catch {
+        // ignore telemetry update errors
+      }
+      return status;
+    }));
+    const dispatched = results.filter((r) => r.status === "fulfilled").length;
+    return { dispatched };
+  })();
+
+  if (ctx && typeof ctx.waitUntil === "function") {
+    ctx.waitUntil(task);
+  }
+  return task;
 }

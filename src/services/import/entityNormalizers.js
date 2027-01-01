@@ -4,6 +4,7 @@
  */
 
 import { FALLBACK_RATES_TO_TWD, roundForCurrency, buildBalancedShares } from '@shared';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 
 export const makeId = (prefix, idx = 0) =>
     `${prefix}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
@@ -189,8 +190,9 @@ export function normalizePlace(raw, dayIndex, orderIndex, idx) {
     if (!raw || typeof raw !== 'object') return null;
     const name = String(raw.name || raw.title || '').trim();
     if (!name) return null;
-    const lat = toFiniteNumber(raw.lat ?? raw.latitude);
-    const lng = toFiniteNumber(raw.lng ?? raw.lon ?? raw.longitude);
+    const coords = parseValidCoordPair(raw.lat ?? raw.latitude, raw.lng ?? raw.lon ?? raw.longitude);
+    const lat = coords ? coords.lat : null;
+    const lng = coords ? coords.lng : null;
 
     return {
         ...raw,
@@ -337,18 +339,22 @@ export function normalizeTodo(raw, idx) {
     if (!raw || typeof raw !== 'object') return null;
     const title = String(raw.title || raw.name || '').trim();
     if (!title) return null;
+    const { bookingUrl: rawBookingUrl, ...rest } = raw;
+    const safeBookingUrl = rawBookingUrl && /^https?:\/\//i.test(String(rawBookingUrl).trim())
+        ? String(rawBookingUrl).trim()
+        : '';
     return {
-        ...raw,
+        ...rest,
         id: String(raw.id || makeId('todo', idx)),
         title,
-        priority: ['high', 'medium', 'low'].includes(raw.priority) ? raw.priority : 'medium',
+        priority: ['urgent', 'high', 'medium', 'low'].includes(raw.priority) ? raw.priority : 'medium',
         dueDate: toDateOnly(raw.dueDate || ''),
         assignee: raw.assignee || '我',
         ...(raw.category ? { category: String(raw.category).trim().slice(0, 40) } : {}),
         completed: Boolean(raw.completed ?? raw.done ?? raw.isDone),
         ...(raw.bookingOpensAt ? { bookingOpensAt: String(raw.bookingOpensAt).trim() } : {}),
         ...(raw.bookingRule ? { bookingRule: String(raw.bookingRule).trim() } : {}),
-        ...(raw.bookingUrl && /^https?:\/\//i.test(String(raw.bookingUrl).trim()) ? { bookingUrl: String(raw.bookingUrl).trim() } : {}),
+        ...(safeBookingUrl ? { bookingUrl: safeBookingUrl } : {}),
         createdAt: raw.createdAt || Date.now(),
     };
 }

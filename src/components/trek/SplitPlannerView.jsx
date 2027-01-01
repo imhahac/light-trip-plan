@@ -278,10 +278,9 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
         return getUnifiedReservations(activeTrip, reservations, tickets, rawHotels, activities);
     }, [activeTrip, reservations, tickets, rawHotels, activities]);
 
-    // 預算水位進度條（memoized，避免任何暫態 UI 操作重跑完整財務聚合）
-    const heroBudgetSummary = useMemo(() => {
-        const budget = Number(activeTrip?.budget) || 0;
-        if (budget <= 0 || !activeTrip) return null;
+    // 預算水位進度條（無條件計算 totalSpent 供 TodayCockpitStrip 使用，即使 budget <= 0 也不失真）
+    const tripTotalSpent = useMemo(() => {
+        if (!activeTrip) return 0;
         const scoped = filterScopedTripItems({
             activeTrip,
             tickets,
@@ -297,12 +296,33 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
             scope: 'trip',
             tripBaseCurrency: activeTrip.baseCurrency || 'TWD',
         });
-        const spent = Math.round(unifiedCosts.reduce((sum, e) => sum + (Number(e.baseAmount) || 0), 0));
+        return Math.round(unifiedCosts.reduce((sum, e) => sum + (Number(e.baseAmount) || 0), 0));
+    }, [activeTrip, tickets, rawHotels, activities, reservations, tripExpenses]);
+
+    const heroBudgetSummary = useMemo(() => {
+        const budget = Number(activeTrip?.budget) || 0;
+        if (budget <= 0 || !activeTrip) return null;
+        const spent = tripTotalSpent;
         const pct = Math.min(100, Math.round((spent / budget) * 100));
         const remaining = budget - spent;
         const barColor = pct >= 100 ? 'bg-rose-400' : pct >= 80 ? 'bg-amber-400' : 'bg-emerald-400';
         return { budget, spent, pct, remaining, barColor };
-    }, [activeTrip, tickets, rawHotels, activities, reservations, tripExpenses]);
+    }, [activeTrip, tripTotalSpent]);
+
+    // 計算「今日」真實站點清單（不隨使用者瀏覽其他 Day 分頁而飄移）
+    const todayTripPlaces = useMemo(() => {
+        if (!activeTrip?.startDate) return [];
+        const now = new Date();
+        const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const startMs = Date.parse(`${String(activeTrip.startDate).slice(0, 10)}T00:00:00Z`);
+        const todayMs = Date.parse(`${todayIso}T00:00:00Z`);
+        if (!Number.isFinite(startMs) || !Number.isFinite(todayMs)) return [];
+        const todayIdx = Math.round((todayMs - startMs) / 86400000);
+        if (todayIdx < 0) return [];
+        return filterItemsByMember(allTripPlaces || [], activeMemberFilter)
+            .filter((p) => (p.sourceDate && String(p.sourceDate).slice(0, 10) === todayIso) || p.dayIndex === todayIdx)
+            .sort((a, b) => (Number(a.orderIndex) || 0) - (Number(b.orderIndex) || 0));
+    }, [activeTrip?.startDate, allTripPlaces, activeMemberFilter]);
 
     // 當切換到全景時間軸或全行程總覽模式時，抓取該旅程所有景點呈現於右側地圖
     const loadAllTripPlaces = useCallback(async () => {
@@ -1232,12 +1252,13 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                             <div className="space-y-3">
                                 <TodayCockpitStrip
                                     trip={activeTrip}
-                                    todayPlaces={selectedPlaces}
+                                    todayPlaces={todayTripPlaces}
                                     reservations={unifiedReservations}
-                                    totalSpent={heroBudgetSummary?.spent || 0}
+                                    totalSpent={tripTotalSpent}
+                                    readOnly={isSharedView}
                                     onJumpToCosts={() => setActiveTab('costs')}
                                     onJumpToReservations={() => setActiveTab('reservations')}
-                                    onOpenMeetingPoint={() => setIsMeetingPointModalOpen(true)}
+                                    onOpenMeetingPoint={isSharedView ? null : () => setIsMeetingPointModalOpen(true)}
                                 />
                                 <DayPlanTimeline 
                                     onSelectDayPlaces={setSelectedPlaces} 

@@ -235,7 +235,7 @@ export default function TripBrochureModal({
 
     const brochureContent = (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex justify-center p-2 sm:p-6 print:p-0 print:bg-white print:static">
-            <div {...dialogProps} aria-label="A4 旅遊手冊排版" className="bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
+            <div {...dialogProps} aria-label="A4 旅遊手冊排版" className="force-light bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
                 
                 {/* 頂部操作列 (列印時隱藏) */}
                 <div className="p-4 bg-slate-900 text-white space-y-2.5 no-print sticky top-0 z-10 shadow-md">
@@ -263,7 +263,9 @@ export default function TripBrochureModal({
                                 <span>列印 / 匯存 PDF</span>
                             </button>
                             <button
+                                type="button"
                                 onClick={onClose}
+                                aria-label="關閉旅遊手冊視窗"
                                 className="p-1.5 text-slate-400 hover:text-white rounded-lg transition ml-2"
                             >
                                 <X className="w-5 h-5" />

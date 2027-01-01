@@ -8,8 +8,8 @@ import {
 } from "../lib/preFlightReminder.js";
 
 describe("Phase 3: F4 MCP 21 tools (R7 lossless member preservation) & F5 Pre-Flight Reminders", () => {
-  it("F4: exposes 21 MCP tools and preserves members/alternatives during reorder_day_places (R7)", async () => {
-    expect(MCP_TOOLS.length).toBe(31);
+  it("F4: exposes 34 MCP tools and preserves members/alternatives during reorder_day_places (R7)", async () => {
+    expect(MCP_TOOLS.length).toBe(34);
     const names = MCP_TOOLS.map((t) => t.name);
     expect(names).toEqual(
       expect.arrayContaining([

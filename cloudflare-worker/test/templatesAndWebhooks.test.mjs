@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { handleCommunityAndWebhookRoutes } from "../routes/communityAndWebhookRoutes.js";
+import { dispatchChannelWebhooks, validateWebhookUrl } from "../lib/webhookService.js";
 
 function createMockD1() {
   const templates = [];
@@ -71,7 +72,7 @@ const json = (data, status = 200) =>
 describe("F19 Public Templates & F21 Webhooks Worker Routes", () => {
   it("sanitizes PII on POST /api/v1/templates, serves GET publicly, and soft-deletes on DELETE", async () => {
     const db = createMockD1();
-    const env = { DB: db, API_SECRET_TOKEN: "master-tok" };
+    const env = { TRIPS_DB: db, API_SECRET_TOKEN: "master-tok" };
 
     // Unauth POST blocked
     const unauth = await handleCommunityAndWebhookRoutes({
@@ -152,7 +153,7 @@ describe("F19 Public Templates & F21 Webhooks Worker Routes", () => {
 
   it("blocks SSRF URLs, enforces max 3 webhooks per channel, and masks secrets on GET", async () => {
     const db = createMockD1();
-    const env = { DB: db, API_SECRET_TOKEN: "master-tok" };
+    const env = { TRIPS_DB: db, API_SECRET_TOKEN: "master-tok" };
 
     // SSRF blocked
     const badHook = await handleCommunityAndWebhookRoutes({
@@ -216,5 +217,30 @@ describe("F19 Public Templates & F21 Webhooks Worker Routes", () => {
     expect(list.webhooks).toHaveLength(3);
     expect(list.webhooks[0].hasSecret).toBe(true);
     expect(list.webhooks[0].secret).toBeUndefined();
+
+    // Real webhook dispatch sends signed POST to matching event subscriber
+    const origFetch = globalThis.fetch;
+    const calledUrls = [];
+    globalThis.fetch = async (url, init) => {
+      calledUrls.push({ url, headers: init?.headers || {}, redirect: init?.redirect });
+      return new Response("ok", { status: 204 });
+    };
+    try {
+      const dispatchRes = await dispatchChannelWebhooks(env, null, "tokyo-2026", "trip.updated", { summary: "Updated" });
+      expect(dispatchRes.dispatched).toBe(3);
+      expect(calledUrls[0].redirect).toBe("manual");
+      expect(calledUrls[0].headers["X-LTP-Signature-256"]).toMatch(/^sha256=[0-9a-f]{64}$/);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // SSRF hardening: trailing-dot FQDNs, *.localhost, multicast/reserved IPs, non-443 ports
+    expect(validateWebhookUrl("https://localhost./hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://sub.localhost/hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://metadata.google.internal./hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://foo.local./hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://224.0.0.1/hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://hooks.example.com:8443/hook").ok).toBe(false);
+    expect(validateWebhookUrl("https://hooks.example.com/hook").ok).toBe(true);
   });
 });

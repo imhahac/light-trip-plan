@@ -24,6 +24,7 @@ import { assembleTripDays } from '../trips/tripExportAssembler';
 import { insertPlaceByTime } from '../../utils/placeTimeSort';
 import { normalizeMeetingPoints } from '../../utils/meetingPoints';
 import { normalizeShoppingList } from '../../utils/shoppingList';
+import { parseValidCoordPair } from '../../utils/geoUtils';
 import {
     makeId,
     stripCodeFences,
@@ -680,15 +681,15 @@ export async function executeUnifiedJsonImport({
 
         const mergePlaceFields = (existing, incoming, keepExistingId = true) => {
             if (!existing) return incoming;
-            const hasIncomingLat = Number.isFinite(Number(incoming.lat)) && incoming.lat !== null;
-            const hasIncomingLng = Number.isFinite(Number(incoming.lng)) && incoming.lng !== null;
+            const incomingCoords = parseValidCoordPair(incoming.lat, incoming.lng);
+            const hasComments = Array.isArray(incoming.comments) && incoming.comments.length > 0;
             return {
                 ...existing,
                 ...incoming,
                 id: keepExistingId ? existing.id : incoming.id,
                 tripId: targetTripId,
-                lat: hasIncomingLat ? incoming.lat : (existing.lat ?? null),
-                lng: hasIncomingLng ? incoming.lng : (existing.lng ?? null),
+                lat: incomingCoords ? incomingCoords.lat : (existing.lat ?? null),
+                lng: incomingCoords ? incomingCoords.lng : (existing.lng ?? null),
                 address: incoming.address || existing.address || '',
                 notes: incoming.notes || existing.notes || '',
                 time: incoming.time || existing.time || '',
@@ -706,13 +707,14 @@ export async function executeUnifiedJsonImport({
                     Array.isArray(incoming.linkedMediaIds) && incoming.linkedMediaIds.length > 0
                         ? incoming.linkedMediaIds
                         : (existing.linkedMediaIds || []),
+                comments: hasComments ? incoming.comments : (existing.comments || []),
                 legTransitSummary: incoming.legTransitSummary || existing.legTransitSummary || null,
                 googlePlaceId: incoming.googlePlaceId || existing.googlePlaceId || undefined,
                 googleMapsUri: incoming.googleMapsUri || existing.googleMapsUri || undefined,
                 enrichment: incoming.enrichment || existing.enrichment || null,
                 customPhotoUrl: incoming.customPhotoUrl || existing.customPhotoUrl || null,
                 rating: incoming.rating || existing.rating || 0,
-                isLocked: incoming.isLocked || existing.isLocked || false,
+                isLocked: incoming.isLocked !== undefined ? Boolean(incoming.isLocked) : Boolean(existing.isLocked),
                 orderIndex: existing.orderIndex,
             };
         };
@@ -1035,8 +1037,8 @@ export function buildFullJsonExport({
                 ...(p.legTransitSummary ? { legTransitSummary: p.legTransitSummary } : {}),
                 ...(p.googlePlaceId ? { googlePlaceId: p.googlePlaceId } : {}),
                 ...(p.googleMapsUri ? { googleMapsUri: p.googleMapsUri } : {}),
-                ...(Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
-                ...(Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
+                ...(p.googleRating !== null && p.googleRating !== undefined && p.googleRating !== '' && Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
+                ...(p.googleRatingCount !== null && p.googleRatingCount !== undefined && p.googleRatingCount !== '' && Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
                 ...(p.googleEnrichedAt ? { googleEnrichedAt: p.googleEnrichedAt } : {}),
                 ...(p.status ? { status: p.status } : {}),
                 ...(p.cancelled === true ? { cancelled: true } : {}),
@@ -1081,6 +1083,33 @@ export function buildFullJsonExport({
         })()
         : activities;
 
+    const exportedPlaces = trip
+        ? (() => {
+            const byId = new Map();
+            assembledDays.forEach((day) => {
+                (day.places || []).forEach((p) => {
+                    if (p?.id) {
+                        byId.set(String(p.id), {
+                            ...p,
+                            dayIndex: day.dayIndex,
+                            ...(p.sourceDate ? { sourceDate: p.sourceDate } : (day.date ? { sourceDate: day.date } : {})),
+                        });
+                    }
+                });
+            });
+            (places || []).forEach((p) => {
+                if (!p?.id || byId.has(String(p.id))) return;
+                byId.set(String(p.id), {
+                    ...p,
+                    ...(p.googleRating !== null && p.googleRating !== undefined && p.googleRating !== '' && Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
+                    ...(p.googleRatingCount !== null && p.googleRatingCount !== undefined && p.googleRatingCount !== '' && Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
+                    ...(Array.isArray(p.comments) && p.comments.length > 0 ? { comments: p.comments } : {}),
+                });
+            });
+            return Array.from(byId.values());
+        })()
+        : [];
+
     return {
         schemaVersion: 2,
         exportedAt: new Date().toISOString(),
@@ -1098,10 +1127,11 @@ export function buildFullJsonExport({
                     ...(Array.isArray(trip.memberProfiles) && trip.memberProfiles.length > 0 ? { memberProfiles: trip.memberProfiles } : {}),
                     ...(Array.isArray(trip.transitPasses) && trip.transitPasses.length > 0 ? { transitPasses: trip.transitPasses } : {}),
                     ...(trip.baggageAllowance ? { baggageAllowance: trip.baggageAllowance } : {}),
-                    ...(Array.isArray(trip.meetingPoints) && trip.meetingPoints.length > 0 ? { meetingPoints: normalizeMeetingPoints(trip.meetingPoints) } : {}),
-                    ...(Array.isArray(trip.shoppingList) && trip.shoppingList.length > 0 ? { shoppingList: normalizeShoppingList(trip.shoppingList) } : {}),
+                    ...(Array.isArray(trip.meetingPoints) ? { meetingPoints: normalizeMeetingPoints(trip.meetingPoints) } : {}),
+                    ...(Array.isArray(trip.shoppingList) ? { shoppingList: normalizeShoppingList(trip.shoppingList) } : {}),
                 },
                 days: assembledDays,
+                places: exportedPlaces,
                 reservations: reservations.filter((r) => !r.source),
                 expenses,
                 packingItems,

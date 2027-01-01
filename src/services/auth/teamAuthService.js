@@ -7,10 +7,11 @@
  */
 
 import { CONFIG } from '../../constants/config';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
 
-const SESSION_JWT_KEY = 'ltp_team_session_jwt_v4';
-const SESSION_USER_KEY = 'ltp_team_session_user_v4';
+const SESSION_JWT_KEY = STORAGE_KEYS.TEAM_SESSION_JWT;
+const SESSION_USER_KEY = STORAGE_KEYS.TEAM_SESSION_USER;
 
 export function resolveTeamApiBaseUrl(explicitUrl = '') {
     const stored = getStoredApiSyncConfig();

@@ -4,6 +4,7 @@
  */
 
 import { checkKeyAuthorization, checkTripMemberAccess } from "../lib/authGuard.js";
+import { dispatchChannelWebhooks } from "../lib/webhookService.js";
 import {
   uuid,
   auditLog,
@@ -161,8 +162,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ error: "登入請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
       }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const parsedGoogle = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedGoogle.ok) return json({ error: parsedGoogle.status === 413 ? parsedGoogle.error : "無效的 JSON 請求" }, parsedGoogle.status);
+      const body = parsedGoogle.data || {};
       const verified = await verifyGoogleIdToken(env, body.idToken || body.credential);
       if (!verified.ok) {
         recordAuthFailure(request);
@@ -209,8 +211,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ error: "登入請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
       }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const parsedMl = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedMl.ok) return json({ error: parsedMl.status === 413 ? parsedMl.error : "無效的 JSON 請求" }, parsedMl.status);
+      const body = parsedMl.data || {};
       // BE-P0-2：正確傳遞 (token, remoteIp, env) 給 verifyTurnstileToken
       const turnstileToken = request.headers.get("CF-Turnstile-Response") || body.turnstileToken || "";
       const turnstileCheck = await verifyTurnstileToken(turnstileToken, getClientIp(request) || "", env);
@@ -318,8 +321,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ error: "驗證請求頻率過高，請於 1 分鐘後再試 (429)" }, 429, { "Retry-After": "60" });
       }
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const parsedMlv = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedMlv.ok) return json({ error: parsedMlv.status === 413 ? parsedMlv.error : "無效的 JSON 請求" }, parsedMlv.status);
+      const body = parsedMlv.data || {};
       const rawToken = String(body.token || "").trim();
       if (!rawToken || !rawToken.startsWith("mlk_")) {
         return json({ error: "無效的登入連結 Token (401)" }, 401);
@@ -396,8 +400,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if (!csrf.ok) return json({ error: csrf.error }, csrf.status);
       if (!env.TRIPS_DB) return json({ error: "D1 (TRIPS_DB) 尚未綁定" }, 503);
 
-      let body = {};
-      try { body = await request.json(); } catch { body = {}; }
+      const parsedRef = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (parsedRef.status === 413) return json({ error: parsedRef.error }, 413);
+      const body = parsedRef.ok ? (parsedRef.data || {}) : {};
       const rawRefresh = extractCookie(request, "ltp_refresh") || String(body.refreshToken || "").trim();
       const rot = await rotateRefreshToken(env, rawRefresh);
       if (!rot.ok) {
@@ -465,8 +470,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if (auth.role === "subkey" || !auth.userId) {
         return json({ error: "僅支援登入帳號本人執行刪除帳號操作 (403)" }, 403);
       }
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const parsedDelAcc = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedDelAcc.ok) return json({ error: parsedDelAcc.status === 413 ? parsedDelAcc.error : "無效的 JSON 請求" }, parsedDelAcc.status);
+      const body = parsedDelAcc.data || {};
       const confirmEmail = String(body.confirmEmail || "").trim().toLowerCase();
       const userEmail = String(auth.email || "").trim().toLowerCase();
       if (!confirmEmail || !userEmail || confirmEmail !== userEmail) {
@@ -585,8 +591,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         return json({ success: true, invites: res?.results || [] });
       }
       if (auth.role !== "admin") return json({ error: "僅管理員可建立通用邀請碼 (403)" }, 403);
-      let body = {};
-      try { body = await request.json(); } catch { body = {}; }
+      const parsedInv = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (parsedInv.status === 413) return json({ error: parsedInv.error }, 413);
+      const body = parsedInv.ok ? (parsedInv.data || {}) : {};
       const code = String(body.code || `LTP-${uuid().replace(/-/g, "").toUpperCase()}`).trim().slice(0, 40);
       const maxUses = Math.max(1, Math.min(500, Number(body.maxUses) || 10));
       let expiresAt = null;
@@ -628,8 +635,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if (!auth.userId) {
         return json({ error: "管理員金鑰已擁有所有行程權限，無須兌換邀請碼" }, 400);
       }
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON 請求" }, 400); }
+      const parsedJoin = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedJoin.ok) return json({ error: parsedJoin.status === 413 ? parsedJoin.error : "無效的 JSON 請求" }, parsedJoin.status);
+      const body = parsedJoin.data || {};
       const inviteCode = String(body.inviteCode || body.code || "").trim();
       const joinRes = await applyInviteTripMembership(env, auth.userId, inviteCode, new Date().toISOString(), {
         alreadyConsumed: false,
@@ -669,8 +677,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       const access = await checkTripMemberAccess(env, auth, channel, "admin");
       if (!access.allowed) return json({ error: access.error }, access.status);
 
-      let body = {};
-      try { body = await request.json(); } catch { body = {}; }
+      const parsedLink = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (parsedLink.status === 413) return json({ error: parsedLink.error }, 413);
+      const body = parsedLink.ok ? (parsedLink.data || {}) : {};
       const role = ["editor", "viewer"].includes(body.role) ? body.role : "editor";
       const maxUses = Math.max(1, Math.min(100, Number(body.maxUses) || 10));
       const expiresInDays = Math.max(1, Math.min(90, Number(body.expiresInDays) || 7));
@@ -763,8 +772,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       if (!memberRl.allowed) {
         return json({ error: "成員管理請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
-      let body = {};
-      try { body = await request.json(); } catch { return json({ error: "無效的 JSON" }, 400); }
+      const parsedMem = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (!parsedMem.ok) return json({ error: parsedMem.status === 413 ? parsedMem.error : "無效的 JSON" }, parsedMem.status);
+      const body = parsedMem.data || {};
       const targetEmail = String(body.email || "").trim().toLowerCase();
       const targetUser = await env.TRIPS_DB.prepare("SELECT id, email, display_name FROM users WHERE email = ?").bind(targetEmail).first();
       if (!targetUser) return json({ error: "找不到該 Email 對應之已註冊用戶" }, 404);
@@ -817,22 +827,31 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         if (auth.status === 401) recordAuthFailure(request);
         return json({ error: auth.error }, auth.status);
       }
-      // BE-P0-8：子金鑰存取個人全域資料必須嚴格驗證 read / write 權限
+      // BE-P0-8：子金鑰存取個人全域資料必須嚴格驗證 read / write 權限與 _global 頻道範圍
       if (auth.role === "subkey") {
         const requiredPerm = request.method === "GET" ? "read" : "write";
         const perms = Array.isArray(auth.permissions) ? auth.permissions : [];
         if (!perms.includes(requiredPerm)) {
           return json({ error: `權限不足：子金鑰缺少 ${requiredPerm} 權限 (403)` }, 403);
         }
+        const allowedCh = Array.isArray(auth.allowedChannels) ? auth.allowedChannels : [];
+        if (!allowedCh.includes("*") && !allowedCh.includes("_global")) {
+          return json({ error: "權限不足：此子金鑰未獲授權存取全域 _global 資料 (403)" }, 403);
+        }
       }
       const userId = auth.userId || auth.keyId || "master";
 
       if (request.method === "GET") {
         const res = await env.TRIPS_DB.prepare(
-          "SELECT item_type, item_id, version, data_json, updated_at FROM user_global_items WHERE user_id = ? AND deleted = 0"
+          "SELECT item_type, item_id, version, data_json, deleted, updated_at FROM user_global_items WHERE user_id = ?"
         ).bind(userId).all();
         const grouped = { collections: [], vacayLeaves: [], atlasBucket: [], journalEntries: [] };
+        const deletedItems = [];
         for (const r of res?.results || []) {
+          if (Number(r.deleted) === 1) {
+            deletedItems.push({ type: r.item_type, id: r.item_id, updatedAt: r.updated_at });
+            continue;
+          }
           if (!grouped[r.item_type]) grouped[r.item_type] = [];
           try {
             grouped[r.item_type].push({ ...JSON.parse(r.data_json), id: r.item_id, _version: Number(r.version) });
@@ -840,7 +859,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
             // ignore corrupted row
           }
         }
-        return json({ success: true, userId, data: grouped });
+        return json({ success: true, userId, data: grouped, deletedItems });
       }
 
       const parsedGlobal = await readJsonBodyWithLimit(request, 512 * 1024);
@@ -957,6 +976,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         extra: channel,
       });
       await notifyTripRoomOps(env, ctx, channel, applyRes.revision, applyRes.ops, actor);
+      dispatchChannelWebhooks(env, ctx, channel, "trip.updated", { revision: applyRes.revision, summary: `頻道 ${channel} 已套用 ${applyRes.appliedCount} 筆變更` });
       return json({ success: true, ...applyRes });
     }
 
@@ -973,8 +993,9 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       const access = await checkTripMemberAccess(env, auth, channel, "admin");
       if (!access.allowed) return json({ error: access.error }, access.status);
 
-      let body = {};
-      try { body = await request.json(); } catch { body = {}; }
+      const parsedLive = await readJsonBodyWithLimit(request, 16 * 1024);
+      if (parsedLive.status === 413) return json({ error: parsedLive.error }, 413);
+      const body = parsedLive.ok ? (parsedLive.data || {}) : {};
       await ensureTripItemsInitialized(env, channel, {
         ownerId: auth.userId || auth.sessionUserId || null,
       });

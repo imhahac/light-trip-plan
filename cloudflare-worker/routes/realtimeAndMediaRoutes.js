@@ -13,6 +13,7 @@ import {
   trackMetric,
   sanitizeChannel,
   checkNativeRateLimit,
+  readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
 import {
   authenticateApiRequest,
@@ -370,12 +371,11 @@ export async function handleRealtimeAndMediaRoutes({ request, env, url, corsHead
         if (auth.status === 401) recordAuthFailure(request);
         return json({ error: auth.error }, auth.status);
       }
-      let body = {};
-      try {
-        body = await request.json();
-      } catch {
-        return json({ error: "無效的 JSON 請求內容" }, 400);
+      const parsedSign = await readJsonBodyWithLimit(request, 64 * 1024);
+      if (!parsedSign.ok) {
+        return json({ error: parsedSign.status === 413 ? parsedSign.error : "無效的 JSON 請求內容" }, parsedSign.status);
       }
+      const body = parsedSign.data || {};
       const rawIds = Array.isArray(body.ids) ? body.ids : [];
       const cleanIds = Array.from(new Set(
         rawIds.map((x) => String(x || "").trim()).filter((id) => /^[a-zA-Z0-9._-]{4,80}$/.test(id))

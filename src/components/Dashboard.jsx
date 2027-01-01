@@ -17,6 +17,7 @@ import React, { useState } from 'react';
 import { ListFilter, Plane, Building2, SlidersHorizontal, ArrowLeft, ArrowRight } from 'lucide-react';
 import { useFilterContext } from '../contexts/FilterContext';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { STORAGE_KEYS } from '../constants/storageKeys';
 
 const DEFAULT_WIDGETS = [
     { id: 'tickets', label: '購入機票總數', visible: true },
@@ -31,7 +32,7 @@ export default function Dashboard() {
         futureCostTWD = 0, pastCostTWD = 0, sunkCostTWD = 0, totalTripDays = 0,
     } = useFilterContext();
 
-    const [widgets, setWidgets] = useLocalStorage('ltp_dashboard_widgets', DEFAULT_WIDGETS);
+    const [widgets, setWidgets] = useLocalStorage(STORAGE_KEYS.DASHBOARD_WIDGETS, DEFAULT_WIDGETS);
     const [isEditingWidgets, setIsEditingWidgets] = useState(false);
 
     const safeWidgets = Array.isArray(widgets) && widgets.length > 0 ? widgets : DEFAULT_WIDGETS;

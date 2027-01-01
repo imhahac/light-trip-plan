@@ -57,7 +57,7 @@ export async function runLegacyMigration() {
 
     await backupRepo.createBackup('Legacy reverse-tickets backup (Pre-migration)', backupPayload);
     try {
-        localStorage.setItem('reverse_tickets_legacy_backup', JSON.stringify(backupPayload));
+        localStorage.setItem(STORAGE_KEYS.LEGACY_BACKUP, JSON.stringify(backupPayload));
     } catch (e) {
         logger.warn('LocalStorage full, backup stored safely in IndexedDB');
     }

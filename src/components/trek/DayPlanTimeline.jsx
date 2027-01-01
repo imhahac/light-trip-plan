@@ -1229,28 +1229,31 @@ export default function DayPlanTimeline({
     const tripIsOngoing = useMemo(() => isTripOngoing(activeTrip), [activeTrip]);
 
     const handleVotePlace = useCallback(async (placeId, kind = 'up') => {
-        if (!placeId) return;
+        if (isSharedView || !placeId) return;
         const dayKey = Number(selectedDayIndex);
         const list = Array.isArray(dayPlacesMap[dayKey]) ? dayPlacesMap[dayKey] : [];
         const target = list.find((p) => p.id === placeId);
         if (!target) return;
         const voter = currentVoterId || 'local';
+        const otherKind = kind === 'up' ? 'down' : 'up';
         const curList = Array.isArray(target.reactions?.[kind]) ? target.reactions[kind] : [];
-        const nextList = curList.includes(voter)
-            ? curList.filter((id) => id !== voter)
-            : [...curList, voter];
+        const otherList = Array.isArray(target.reactions?.[otherKind]) ? target.reactions[otherKind] : [];
+        const adding = !curList.includes(voter);
+        const nextList = adding ? [...curList, voter] : curList.filter((id) => id !== voter);
+        const nextOther = adding ? otherList.filter((id) => id !== voter) : otherList;
         const updated = {
             ...target,
-            reactions: { ...(target.reactions || {}), [kind]: nextList },
+            reactions: { ...(target.reactions || {}), [kind]: nextList, [otherKind]: nextOther },
         };
         setDayPlacesMap((prev) => ({
             ...prev,
             [dayKey]: (prev[dayKey] || []).map((p) => (p.id === placeId ? updated : p)),
         }));
         await placeItemRepo.save(updated).catch(() => {});
-    }, [dayPlacesMap, selectedDayIndex, currentVoterId]);
+    }, [isSharedView, dayPlacesMap, selectedDayIndex, currentVoterId]);
 
     const handleAddPlaceComment = useCallback(async (placeId, text) => {
+        if (isSharedView) return;
         const clean = String(text || '').trim().slice(0, 300);
         if (!placeId || !clean) return;
         const dayKey = Number(selectedDayIndex);
@@ -1272,34 +1275,41 @@ export default function DayPlanTimeline({
             [dayKey]: (prev[dayKey] || []).map((p) => (p.id === placeId ? updated : p)),
         }));
         await placeItemRepo.save(updated).catch(() => {});
-    }, [dayPlacesMap, selectedDayIndex, activeMemberFilter]);
+    }, [isSharedView, dayPlacesMap, selectedDayIndex, activeMemberFilter]);
 
     const handleQuickDelayRecovery = useCallback(async (delayMin = 30) => {
+        if (isSharedView) return;
         const res = computeDelayRecovery(fullActiveDayPlaces, delayMin);
         if (res.shiftedCount === 0) {
             toast.info('今日沒有可順延的未鎖定站點');
             return;
         }
         const dayKey = Number(selectedDayIndex);
-        const byId = new Map(res.updatedPlaces.map((p) => [p.id, p]));
-        setDayPlacesMap((prev) => ({
-            ...prev,
-            [dayKey]: (prev[dayKey] || []).map((p) => {
-                const hit = byId.get(p.id);
-                return hit ? { ...p, time: hit.time } : p;
-            }),
-        }));
-        await placeItemRepo.saveBatch(
-            res.updatedPlaces
-                .filter((p) => p.shifted)
-                .map(({ shifted: _s, originalTime: _o, ...rest }) => rest)
-        ).catch(() => {});
+        const beforeSnapshot = (dayPlacesMap[dayKey] || []).map((p) => ({ ...p }));
+        const shiftedClean = res.updatedPlaces
+            .filter((p) => p.shifted)
+            .map(({ shifted: _s, originalTime: _o, ...rest }) => rest);
+        const byId = new Map(shiftedClean.map((p) => [p.id, p]));
+        const afterSnapshot = beforeSnapshot.map((p) => byId.get(p.id) || p);
+
+        await undoManagerRef.current.push({
+            label: `延誤順延 +${delayMin} 分`,
+            execute: async () => {
+                setDayPlacesMap((prev) => ({ ...prev, [dayKey]: afterSnapshot }));
+                await placeItemRepo.saveBatch(shiftedClean).catch(() => {});
+            },
+            undo: async () => {
+                setDayPlacesMap((prev) => ({ ...prev, [dayKey]: beforeSnapshot }));
+                await placeItemRepo.saveBatch(beforeSnapshot).catch(() => {});
+            },
+        }, true);
+
         if (res.collisions.length > 0) {
-            toast.warning(`已順延 ${res.shiftedCount} 站，注意與鎖定點「${res.collisions[0].name}」時間衝突`);
+            toast.warning(`已順延 ${res.shiftedCount} 站（可 Ctrl+Z 復原），注意與鎖定點「${res.collisions[0].name}」時間衝突`);
         } else {
-            toast.success(`已順延 ${res.shiftedCount} 站 (+${delayMin} 分鐘，鎖定點保持不動)`);
+            toast.success(`已順延 ${res.shiftedCount} 站 (+${delayMin} 分鐘，鎖定點不動，可 Ctrl+Z 復原)`);
         }
-    }, [fullActiveDayPlaces, selectedDayIndex]);
+    }, [isSharedView, fullActiveDayPlaces, selectedDayIndex, dayPlacesMap]);
 
     if (isCompanionMode && activeTrip) {
         return (
@@ -1338,12 +1348,12 @@ export default function DayPlanTimeline({
         <div className="space-y-2.5 sm:space-y-4">
             {/* ⭐1 旅途進行中自動置頂「隨身模式」快捷條（手機端收斂至 Sticky 日期條內以省首屏高度） */}
             {!isSharedView && activeTrip && fullActiveDayPlaces.length > 0 && (
-                <div className="hidden sm:flex justify-end">
+                <div className="flex justify-end">
                     <button
                         type="button"
                         onClick={() => handleQuickDelayRecovery(30)}
-                        className="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-[11px] font-bold transition"
-                        title="將今日未鎖定站點智慧順延 30 分鐘（保留新幹線與訂位鎖定點）"
+                        className="min-h-[36px] sm:min-h-0 px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-800 dark:text-amber-200 border border-amber-200 dark:border-amber-800 text-[11px] font-bold transition"
+                        title="將今日未鎖定站點智慧順延 30 分鐘（保留新幹線與訂位鎖定點，支援 Ctrl+Z 復原）"
                     >
                         ⚡ 行程延誤 +30 分
                     </button>
@@ -1600,8 +1610,8 @@ export default function DayPlanTimeline({
                             onToggleLegPicker={(id) => setOpenLegPickerId((prev) => (prev === id ? null : id))}
                             onSortByTime={handleSortByTime}
                             onSetLegMode={handleSetLegMode}
-                            onVotePlace={handleVotePlace}
-                            onAddPlaceComment={handleAddPlaceComment}
+                            onVotePlace={isSharedView ? null : handleVotePlace}
+                            onAddPlaceComment={isSharedView ? null : handleAddPlaceComment}
                         />
                         );
                     })

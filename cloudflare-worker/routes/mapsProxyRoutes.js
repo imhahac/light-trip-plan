@@ -20,6 +20,7 @@ import {
   fetchWithTimeout,
   getClientIp,
   recordAuthFailure,
+  readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
 
 const PLACES_SEARCH_URL = "https://places.googleapis.com/v1/places:searchText";
@@ -680,12 +681,11 @@ export async function handleMapsProxyRoutes({ request, env, ctx, url, json }) {
     return json({ error: "請求過於頻繁，請稍後再試 (429 Too Many Requests)" }, 429, { "Retry-After": "60" });
   }
 
-  let body = {};
-  try {
-    body = await request.json();
-  } catch {
-    return json({ error: "無效的 JSON 請求內容" }, 400);
+  const parsedMaps = await readJsonBodyWithLimit(request, 64 * 1024);
+  if (!parsedMaps.ok) {
+    return json({ error: parsedMaps.status === 413 ? parsedMaps.error : "無效的 JSON 請求內容" }, parsedMaps.status);
   }
+  const body = parsedMaps.data || {};
 
   const edgeCache = typeof caches !== "undefined" && caches?.default ? caches.default : null;
 

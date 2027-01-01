@@ -13,6 +13,7 @@ import {
 } from '../../../utils/shoppingList';
 import { createStableId } from '../../../utils/id';
 import { expenseRepo } from '../../../services/db';
+import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { useI18n } from '../../../i18n';
 
 export function ShoppingListPanel({
@@ -29,7 +30,7 @@ export function ShoppingListPanel({
     const [price, setPrice] = useState('');
     const [currency, setCurrency] = useState(baseCurrency === 'TWD' ? 'JPY' : baseCurrency);
     const [quantity, setQuantity] = useState('1');
-    const [requestedBy, setRequestedBy] = useState('自己');
+    const [requestedBy, setRequestedBy] = useState(() => t('shopping.defaultBuyer', '自己'));
     const [targetStore, setTargetStore] = useState('');
     const [taxFreeEligible, setTaxFreeEligible] = useState(true);
     const [filterRequester, setFilterRequester] = useState('all');
@@ -54,7 +55,7 @@ export function ShoppingListPanel({
                 estimatedPrice: Math.max(0, Number(price) || 0),
                 actualPrice: null,
                 currency,
-                requestedBy: requestedBy.trim() || '自己',
+                requestedBy: requestedBy.trim() || t('shopping.defaultBuyer', '自己'),
                 status: 'wanted',
                 taxFreeEligible: Boolean(taxFreeEligible),
                 expenseId: '',
@@ -81,12 +82,19 @@ export function ShoppingListPanel({
             const nextStatus = item.status === 'bought' ? 'wanted' : 'bought';
             let expenseId = item.expenseId;
             if (alsoCreateExpense && nextStatus === 'bought' && !expenseId && trip?.id) {
-                const draft = buildExpenseFromShoppingItem(item, {
+                const rawDraft = buildExpenseFromShoppingItem(item, {
                     tripId: trip.id,
                     baseCurrency,
                     paidBy: '我',
                 });
+                const frozen = await freezeExchangeRate(rawDraft.amount, rawDraft.currency, baseCurrency).catch(() => null);
+                const draft = frozen && Number(frozen.baseAmount) > 0
+                    ? { ...rawDraft, rateToTripBase: frozen.rateToTripBase, baseAmount: frozen.baseAmount, rateSource: frozen.rateSource || 'live', frozenAt: frozen.frozenAt || Date.now() }
+                    : rawDraft;
                 await expenseRepo.save(draft);
+                if (typeof window !== 'undefined') {
+                    window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
+                }
                 expenseId = draft.id;
                 onExpenseCreated?.(draft);
                 toast.success(t('shopping.expenseCreatedToast', '已標記已買並自動轉入支出！'));
@@ -149,7 +157,7 @@ export function ShoppingListPanel({
                             <span>{t('shopping.taxFreeTracker', '免稅清單試算 (JPY ¥5,500)')}</span>
                         </span>
                         <span className="tabular-nums">
-                            ¥{summary.taxFreeJpyTotal.toLocaleString()} {summary.taxFreeRemainingJpy > 0 ? `(差 ¥${summary.taxFreeRemainingJpy.toLocaleString()})` : '✅ 已達標'}
+                            ¥{summary.taxFreeJpyTotal.toLocaleString()} {summary.taxFreeRemainingJpy > 0 ? t('shopping.taxFreeRemaining', { amount: summary.taxFreeRemainingJpy.toLocaleString() }) : t('shopping.taxFreeReached', '✅ 已達標')}
                         </span>
                     </div>
                     <div className="h-1.5 rounded-full bg-amber-200/70 dark:bg-slate-800 overflow-hidden">
@@ -306,7 +314,7 @@ export function ShoppingListPanel({
                                         <div className="text-[11px] text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-2">
                                             <span>{item.requestedBy}</span>
                                             {item.targetStore && <span>@{item.targetStore}</span>}
-                                            {item.taxFreeEligible && <span className="text-amber-700 dark:text-amber-300 font-bold">免稅</span>}
+                                            {item.taxFreeEligible && <span className="text-amber-700 dark:text-amber-300 font-bold">{t('shopping.taxFreeBadge', '免稅')}</span>}
                                         </div>
                                     </div>
                                 </div>
@@ -319,7 +327,7 @@ export function ShoppingListPanel({
                                             type="button"
                                             onClick={() => handleToggleBought(item, true)}
                                             title={t('shopping.buyAndLogHint', '標記已買並自動記帳')}
-                                            className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-indigo-100 transition"
+                                            className="px-2 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-800 text-[11px] font-bold inline-flex items-center gap-1 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 transition"
                                         >
                                             <Receipt className="w-3 h-3" />
                                             <span>{t('shopping.buyAndLogBtn', '已買記帳')}</span>

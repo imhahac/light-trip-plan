@@ -171,7 +171,7 @@
 ### 步驟二：選擇對應的 AI 平台接法
 
 #### A. 支援 MCP 的 AI（推薦：Claude Desktop / Claude Code / Cursor / Windsurf / Antigravity）
-將以下設定貼入 MCP 設定檔，即可直接使用 **31 個原生旅遊工具**（含 `annotations` 與 `structuredContent`，新增 `batch_upsert_places`、`get_trip_health` 與 Wave 1–4 集合點／搶票倒數／購物代購／留言投票／多日文字匯入／延誤應變模擬／公開範本工具）、**5 種唯讀 Resources (`trip://{channel}/...`)** 與 **4 組專家 Prompts**（Protocol `2025-06-18`，向下相容 `2025-03-26` / `2024-11-05`）：
+將以下設定貼入 MCP 設定檔，即可直接使用 **34 個原生旅遊工具**（含 `annotations` 與 `structuredContent`，新增 `manage_collections`、`manage_vacay_leaves`、`manage_atlas_bucket`、`batch_upsert_places`、`get_trip_health` 與 Wave 1–4 集合點／搶票倒數／購物代購／留言投票／多日文字匯入／延誤應變模擬／公開範本工具，並支援 `user_global_items` 個人全域資料與跨旅程／含照片日誌）、**5 種唯讀 Resources (`trip://{channel}/...`)** 與 **4 組專家 Prompts**（Protocol `2025-06-18`，向下相容 `2025-03-26` / `2024-11-05`）：
 
 ```json
 {

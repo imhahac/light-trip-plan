@@ -167,12 +167,12 @@ async function d1DeleteItem(env, { channel, targetType, targetId, deletedAt, act
   const existingTarget = await env.TRIPS_DB.prepare(
     "SELECT item_id FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ? AND deleted = 0"
   ).bind(channel, itemType, targetStr).first().catch(() => null);
-  const revUpdate = await env.TRIPS_DB.prepare(
-    "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision"
-  ).bind(nowIso, channel).first();
-  const nextRevision = Number(revUpdate?.revision || (Number(init.trip?.revision || 0) + 1));
+  const nextRevision = Number(init.trip?.revision || 0) + 1;
 
   const stmts = [
+    env.TRIPS_DB.prepare(
+      "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ?"
+    ).bind(nowIso, channel),
     env.TRIPS_DB.prepare(
       `INSERT INTO trip_items (trip_id, item_type, item_id, version, trip_revision, data_json, deleted, updated_by, updated_at)
        VALUES (?, ?, ?, 1, ?, '{}', 1, ?, ?)
@@ -251,6 +251,7 @@ async function d1ClearChannel(env, channel) {
     ["DELETE FROM invite_codes WHERE trip_channel = ?", [channel]],
     ["DELETE FROM ws_tickets WHERE channel = ?", [channel]],
     ["DELETE FROM media_files WHERE channel = ?", [channel]],
+    ["DELETE FROM trip_webhooks WHERE channel = ?", [channel]],
   ];
   for (const [sql, params] of cascadeDeletes) {
     try {
@@ -558,9 +559,11 @@ const ALLOWED_TRIP_ITEM_TYPES = new Set([
 ]);
 const CHANNEL_KEY_TO_ITEM_TYPE = {
   packingItems: "packing",
+  journalEntries: "journals",
 };
 const ITEM_TYPE_TO_CHANNEL_KEY = {
   packing: "packingItems",
+  journals: "journalEntries",
 };
 const ARRAY_CHANNEL_KEYS = [
   "tickets", "hotels", "activities", "places", "days", "dayPlans",
@@ -886,14 +889,26 @@ async function writePayloadToTripItems(
       }
       return { conflict: false, appliedOps };
     }
-    // 超過 79 句大匯入：先以原子 CAS 搶占並驗證 expectedRevision，衝突即中止避免污染 trip_items
-    const casRes = await casStmt.run();
-    if (Number(casRes?.meta?.changes || 0) === 0) {
+    // 超過 79 句大匯入：先預檢 revision 零寫入攔截衝突，再分批執行受 EXISTS(trips.revision = expectedRevision) 守衛之寫入，
+    // 並將 casStmt 放進最後一批確保讀取端絕不會在項目尚未寫完前看到新 revision
+    const revRow = await env.TRIPS_DB.prepare(
+      "SELECT revision FROM trips WHERE id = ?"
+    ).bind(tripRevisionCas.channel).first();
+    if (Number(revRow?.revision ?? -1) !== tripRevisionCas.expectedRevision) {
       return { conflict: true, appliedOps: [] };
     }
-    const stmts = buildStmts(false);
-    for (let i = 0; i < stmts.length; i += 80) {
-      await env.TRIPS_DB.batch(stmts.slice(i, i + 80));
+    const stmts = buildStmts(true);
+    let lastCasRes = null;
+    for (let i = 0; i < stmts.length; i += 79) {
+      const chunk = stmts.slice(i, i + 79);
+      const isLastChunk = i + 79 >= stmts.length;
+      const batchRes = await env.TRIPS_DB.batch(isLastChunk ? [...chunk, casStmt] : chunk);
+      if (isLastChunk) {
+        lastCasRes = batchRes[batchRes.length - 1];
+      }
+    }
+    if (Number(lastCasRes?.meta?.changes || 0) === 0) {
+      return { conflict: true, appliedOps: [] };
     }
     return { conflict: false, appliedOps };
   }
@@ -1162,9 +1177,14 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
         return { ok: false, status: 413, error: `單筆項目 (${type}:${id}) 超過 90KB 上限` };
       }
     }
-    const baseVersion = raw?.baseVersion !== undefined && raw?.baseVersion !== null
-      ? Number(raw.baseVersion)
-      : null;
+    let baseVersion = null;
+    if (raw?.baseVersion !== undefined && raw?.baseVersion !== null && raw?.baseVersion !== "") {
+      const parsedVer = Number(raw.baseVersion);
+      if (!Number.isInteger(parsedVer) || parsedVer < 0) {
+        return { ok: false, status: 400, error: `無效的 baseVersion (${type}:${id})：必須為 >= 0 的整數` };
+      }
+      baseVersion = parsedVer;
+    }
     normalized.push({ op, type, id, baseVersion, dataJson, data: op === "upsert" ? { ...raw.data, id } : null });
   }
 
@@ -1314,10 +1334,16 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
     }
   }
 
-  // 原子遞增 trips.revision 並以單一 db.batch() 寫入其餘無 baseVersion 項目
-  const revUpdate = await env.TRIPS_DB.prepare(
-    "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision"
-  ).bind(nowIso, channel).first();
+  // 原子遞增 trips.revision（若包含 trips upsert 且具 title 則同步更新 trips.title）
+  const tripMetaOp = normalized.find((it) => it.op === "upsert" && (it.type === "trips" || it.type === "trip") && typeof it.data?.title === "string" && it.data.title.trim());
+  const nextTitle = tripMetaOp ? String(tripMetaOp.data.title).trim().slice(0, 120) : null;
+  const revUpdate = nextTitle
+    ? await env.TRIPS_DB.prepare(
+        "UPDATE trips SET revision = revision + 1, title = ?, updated_at = ? WHERE id = ? RETURNING revision"
+      ).bind(nextTitle, nowIso, channel).first()
+    : await env.TRIPS_DB.prepare(
+        "UPDATE trips SET revision = revision + 1, updated_at = ? WHERE id = ? RETURNING revision"
+      ).bind(nowIso, channel).first();
   const nextRevision = Number(revUpdate?.revision || tentativeRev);
 
   const stmts = [];

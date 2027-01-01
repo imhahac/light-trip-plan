@@ -7,10 +7,11 @@
  */
 
 import { getStoredApiSyncConfig, parseReceiptWithWorkersAI } from '../api/ingestApiService';
+import { STORAGE_KEYS } from '../../constants/storageKeys';
 
-const SESSION_KEY_PROVIDER = 'ltp_byok_ai_provider';
-const SESSION_KEY_API_KEY = 'ltp_byok_ai_key';
-const SESSION_KEY_BASE_URL = 'ltp_byok_ai_base_url';
+const SESSION_KEY_PROVIDER = STORAGE_KEYS.BYOK_AI_PROVIDER;
+const SESSION_KEY_API_KEY = STORAGE_KEYS.BYOK_AI_KEY;
+const SESSION_KEY_BASE_URL = STORAGE_KEYS.BYOK_AI_BASE_URL;
 const TIMEOUT_MS = 20000;
 
 export function getByokAiConfig() {

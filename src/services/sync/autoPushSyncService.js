@@ -38,9 +38,12 @@ export const STORE_TO_OP_TYPE = {
     [STORES.SETTLEMENT_LOGS]: 'settlementLogs',
 };
 
-const OP_TYPE_TO_STORE = Object.fromEntries(
-    Object.entries(STORE_TO_OP_TYPE).map(([store, type]) => [type, store])
-);
+const OP_TYPE_TO_STORE = {
+    ...Object.fromEntries(Object.entries(STORE_TO_OP_TYPE).map(([store, type]) => [type, store])),
+    journalEntries: STORES.JOURNAL_ENTRIES,
+    packingItems: STORES.PACKING_ITEMS,
+    days: STORES.DAY_PLANS,
+};
 
 const DEBOUNCE_MS = 800;
 

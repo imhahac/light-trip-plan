@@ -19,7 +19,7 @@ import {
     COUNTRY_LABELS,
 } from '../../services/atlas/atlasStatsService';
 import { atlasBucketRepo, reservationRepo } from '../../services/db';
-import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
+import { pushGlobalDataToCloud, pullGlobalDataFromCloud, recordGlobalDeletion } from '../../services/api/globalSyncService';
 import { searchPlaces } from '../../services/places/placeSearchService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -286,6 +286,7 @@ export default function AtlasView() {
 
     const handleRemoveCountry = async (cc) => {
         await atlasBucketRepo.delete(cc);
+        recordGlobalDeletion('atlasBucket', cc);
         await refreshStats();
     };
 
@@ -299,6 +300,7 @@ export default function AtlasView() {
             });
         } else {
             await atlasBucketRepo.delete(cc);
+            recordGlobalDeletion('atlasBucket', cc);
         }
         toast.info(`已從已造訪移除 ${countryCodeToFlag(cc)} ${getCountryDisplayName(cc)}`);
         await refreshStats();
@@ -545,6 +547,7 @@ export default function AtlasView() {
                                         <button
                                             type="button"
                                             onClick={() => handleMarkCountry(cc, 'visited')}
+                                            aria-label={t('atlas.markVisitedTitle')}
                                             title={t('atlas.markVisitedTitle')}
                                             className="text-emerald-600 hover:text-emerald-800"
                                         >
@@ -553,6 +556,7 @@ export default function AtlasView() {
                                         <button
                                             type="button"
                                             onClick={() => handleRemoveCountry(cc)}
+                                            aria-label={t('atlas.removeTitle')}
                                             title={t('atlas.removeTitle')}
                                             className="text-slate-400 hover:text-rose-500"
                                         >

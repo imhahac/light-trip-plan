@@ -236,7 +236,7 @@ export default function AiPlaceExtractorPanel({
                                     return;
                                 }
                                 setMultiDayPreview(res);
-                                toast.success(`已離線拆解 ${res.days.length} 天 · 共 ${res.totalPlaces} 個站點`);
+                                toast.success(t('aiExtract.multiDayParsedToast', { days: res.days.length, stops: res.totalPlaces }));
                             }}
                             className="px-3 py-1.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold transition inline-flex items-center gap-1"
                         >
@@ -244,26 +244,50 @@ export default function AiPlaceExtractorPanel({
                             <span>{t('aiExtract.multiDayParseBtn', '一鍵離線拆日')}</span>
                         </button>
                         {multiDayPreview && multiDayPreview.totalPlaces > 0 && onImportToDay && (
-                            <button
-                                type="button"
-                                disabled={isSaving}
-                                onClick={async () => {
-                                    if (isSaving) return;
-                                    setIsSaving(true);
-                                    try {
-                                        for (const d of multiDayPreview.days) {
-                                            await onImportToDay(d.places, targetDayIndex + d.dayIndex);
+                            <>
+                                {tripDays.length > 0 && (
+                                    <select
+                                        value={targetDayIndex}
+                                        onChange={(e) => setTargetDayIndex(Number(e.target.value) || 0)}
+                                        aria-label={t('aiExtract.startDayAria', '選擇起始匯入天數')}
+                                        className="px-2 py-1.5 rounded-lg border border-violet-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-xs font-bold text-slate-700 dark:text-slate-200"
+                                    >
+                                        {tripDays.map((d, i) => (
+                                            <option key={d.id || i} value={i}>
+                                                {t('aiExtract.startDayOption', { day: i + 1 })}
+                                            </option>
+                                        ))}
+                                    </select>
+                                )}
+                                <button
+                                    type="button"
+                                    disabled={isSaving}
+                                    onClick={async () => {
+                                        if (isSaving) return;
+                                        setIsSaving(true);
+                                        try {
+                                            const maxIdx = Math.max(0, tripDays.length - 1);
+                                            let clamped = false;
+                                            for (const d of multiDayPreview.days) {
+                                                const desired = targetDayIndex + d.dayIndex;
+                                                const safeDay = tripDays.length > 0 ? Math.min(maxIdx, desired) : desired;
+                                                if (tripDays.length > 0 && desired > maxIdx) clamped = true;
+                                                await onImportToDay(d.places, safeDay);
+                                            }
+                                            if (clamped) {
+                                                toast.warning(t('aiExtract.clampedWarning', '部分天數超過旅程長度，已自動收斂至最後一天'));
+                                            }
+                                            setMultiDayPreview(null);
+                                        } finally {
+                                            setIsSaving(false);
                                         }
-                                        toast.success(`已匯入 ${multiDayPreview.days.length} 天 · 共 ${multiDayPreview.totalPlaces} 個站點`);
-                                    } finally {
-                                        setIsSaving(false);
-                                    }
-                                }}
-                                className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition inline-flex items-center gap-1 disabled:opacity-50"
-                            >
-                                <Check className="w-3.5 h-3.5" />
-                                <span>{t('aiExtract.multiDayImportFirst', '匯入全部天數站點')} ({multiDayPreview.days.length} 天)</span>
-                            </button>
+                                    }}
+                                    className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition inline-flex items-center gap-1 disabled:opacity-50"
+                                >
+                                    <Check className="w-3.5 h-3.5" />
+                                    <span>{t('aiExtract.multiDayImportFirst', '匯入全部天數站點')} ({multiDayPreview.days.length} 天)</span>
+                                </button>
+                            </>
                         )}
                     </div>
                     {multiDayPreview && multiDayPreview.days.length > 0 && (
@@ -356,6 +380,7 @@ export default function AiPlaceExtractorPanel({
                 </div>
             )}
 
+            {inputMode !== 'multiDay' && (
             <div className="flex items-center gap-2">
                 <button
                     type="button"
@@ -394,6 +419,7 @@ export default function AiPlaceExtractorPanel({
                     </button>
                 )}
             </div>
+            )}
 
             {extractedPlaces.length > 0 && (
                 <div className="pt-2 border-t border-violet-200/70 dark:border-slate-700 space-y-2.5">

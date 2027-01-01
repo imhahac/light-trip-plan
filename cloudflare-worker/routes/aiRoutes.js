@@ -46,6 +46,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
         if (auth.status === 401) recordAuthFailure(request);
         return json({ error: auth.error }, auth.status);
       }
+      if (auth.role === "subkey" && !(Array.isArray(auth.permissions) && (auth.permissions.includes("write") || auth.permissions.includes("admin")))) {
+        return json({ error: "Forbidden: write permission required" }, 403);
+      }
       const rlItin = await checkNativeRateLimit(env, "API_RATE_LIMITER", `ai:${auth.userId || auth.keyId || getClientIp(request)}`);
       if (!rlItin.allowed) {
         return json({ error: "AI 請求過於頻繁，請稍後再試 (429)" }, 429, { "Retry-After": "60" });

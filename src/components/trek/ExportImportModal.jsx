@@ -207,7 +207,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
     if (!isOpen) return null;
 
     // ── JSON 一次性匯入處理 ────────────────────────────────────────────────
-    const parseJsonSource = (rawText) => {
+    const parseJsonSource = (rawText, { silent = false } = {}) => {
         try {
             const parsed = parseUnifiedJsonInput(rawText, { activeTrip });
             setParsedJson(parsed);
@@ -215,11 +215,15 @@ export default function ExportImportModal({ isOpen, onClose }) {
             if (!activeTrip) {
                 setTripTarget('new');
             }
-            toast.success(`成功解析 JSON！共 ${parsed.summary.totalItems} 筆項目，確認後即可一次性匯入`);
+            if (!silent) {
+                toast.success(`成功解析 JSON！共 ${parsed.summary.totalItems} 筆項目，確認後即可一次性匯入`);
+            }
+            return true;
         } catch (err) {
             setParsedJson(null);
             setJsonError(err.message);
             toast.error(`JSON 解析失敗：${err.message}`);
+            return false;
         }
     };
 
@@ -807,7 +811,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const modalContent = (
         <>
             <div className="fixed inset-0 z-[70] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-                <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border border-gray-100 flex flex-col max-h-[90vh]">
+                <div className="bg-white dark:bg-slate-900 rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border border-gray-100 dark:border-slate-700 text-slate-900 dark:text-slate-100 flex flex-col max-h-[90vh]">
                     {/* Header */}
                     <div className="p-4 sm:p-5 bg-slate-900 text-white flex items-center justify-between">
                         <div className="flex items-center gap-2.5">
@@ -821,20 +825,20 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                 </p>
                             </div>
                         </div>
-                        <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-white rounded-lg transition">
+                        <button type="button" onClick={onClose} aria-label={t('common.close', '關閉視窗')} className="p-1.5 text-slate-400 hover:text-white rounded-lg transition">
                             <X className="w-5 h-5" />
                         </button>
                     </div>
 
                     {/* Navigation Tabs */}
-                    <div className="flex items-center border-b border-gray-200 bg-slate-50 px-4 pt-2 gap-1 overflow-x-auto scrollbar-none">
+                    <div className="flex items-center border-b border-gray-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-4 pt-2 gap-1 overflow-x-auto">
                         {tabs.map((tab) => (
                             <button
                                 key={tab.key}
                                 onClick={() => setActiveTab(tab.key)}
                                 className={`px-3.5 py-2.5 text-xs font-bold rounded-t-xl transition-all border-b-2 whitespace-nowrap ${activeTab === tab.key
-                                    ? 'bg-white border-indigo-600 text-indigo-700 shadow-sm'
-                                    : 'border-transparent text-slate-500 hover:text-slate-800'
+                                    ? 'bg-white dark:bg-slate-900 border-indigo-600 text-indigo-700 dark:text-indigo-300 shadow-sm'
+                                    : 'border-transparent text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
                                     }`}
                             >
                                 {tab.label}
@@ -852,9 +856,12 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     dayPlans={dayPlans}
                                     onApplyTemplateJson={(tplPayload) => {
                                         if (!tplPayload) return;
-                                        setJsonText(JSON.stringify(tplPayload, null, 2));
-                                        setActiveTab('json_import');
-                                        toast.success(t('templatesMarket.loadedToImport', '已載入範本至 JSON 匯入頁，請確認後匯入'));
+                                        const serialized = JSON.stringify(tplPayload, null, 2);
+                                        setJsonText(serialized);
+                                        if (parseJsonSource(serialized, { silent: true })) {
+                                            setActiveTab('json_import');
+                                            toast.success(t('templatesMarket.loadedToImport', '已載入範本至 JSON 匯入頁，請確認後匯入'));
+                                        }
                                     }}
                                 />
                             </Suspense>
@@ -1407,25 +1414,29 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                             toast.success(`已將 ${places.length} 個景點存入口袋庫「${listName}」`);
                                         }}
                                         onImportToDay={async (places, dayIndex) => {
+                                            const safeDayIdx = Math.max(0, Number(dayIndex) || 0);
                                             const existing = await placeItemRepo.getByTrip(activeTrip.id);
-                                            const dayCount = existing.filter((x) => (x.dayIndex ?? 0) === dayIndex).length;
+                                            const dayCount = existing.filter((x) => (x.dayIndex ?? 0) === safeDayIdx).length;
+                                            const sourceDate = tripDays[safeDayIdx]?.date || '';
                                             const batch = places.map((p, idx) => ({
-                                                id: `place_ai_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
+                                                id: `place_ai_${Date.now()}_${safeDayIdx}_${idx}_${Math.random().toString(36).slice(2, 5)}`,
                                                 tripId: activeTrip.id,
-                                                dayIndex,
+                                                dayIndex: safeDayIdx,
+                                                ...(sourceDate ? { sourceDate } : {}),
                                                 name: p.name,
+                                                time: p.time || '',
                                                 address: p.address || '',
                                                 notes: p.notes || '',
                                                 category: p.category || 'attraction',
-                                                durationMin: p.durationMin || 60,
-                                                ...(p.lat !== null && p.lng !== null ? { lat: p.lat, lng: p.lng } : {}),
+                                                durationMin: Number(p.durationMin) > 0 ? Number(p.durationMin) : 60,
+                                                ...(p.lat !== null && p.lat !== undefined && p.lng !== null && p.lng !== undefined ? { lat: p.lat, lng: p.lng } : {}),
                                                 orderIndex: dayCount + idx,
                                                 isLocked: false,
                                                 createdAt: Date.now(),
                                             }));
                                             await placeItemRepo.saveBatch(batch);
                                             await refreshTrips?.(activeTrip.id);
-                                            toast.success(`已將 ${batch.length} 個 AI 萃取景點排入 Day ${dayIndex + 1}`);
+                                            toast.success(`已將 ${batch.length} 個 AI 萃取景點排入 Day ${safeDayIdx + 1}`);
                                         }}
                                     />
                                 ) : (

@@ -15,8 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { collectionRepo, placeItemRepo } from '../../services/db';
-import { pushGlobalDataToCloud, pullGlobalDataFromCloud } from '../../services/api/globalSyncService';
-import { getStoredApiSyncConfig } from '../../services/api/ingestApiService';
+import { pushGlobalDataToCloud, pullGlobalDataFromCloud, recordGlobalDeletion } from '../../services/api/globalSyncService';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
@@ -477,17 +476,19 @@ export default function CollectionsView() {
             latNum = Number(coordMatch[1]);
             lngNum = Number(coordMatch[2]);
         }
+        const validCoords = parseValidCoordPair(latNum, lngNum);
 
         await collectionRepo.save({
             name: draft.name.trim(),
             listName: draft.listName.trim() || '預設清單',
             category: draft.category || 'attraction',
             status: 'want',
-            rating: Number(draft.rating) || 0,
+            rating: draft.rating !== '' && draft.rating !== null && draft.rating !== undefined && Number.isFinite(Number(draft.rating))
+                ? Math.min(5, Math.max(0, Number(draft.rating)))
+                : 0,
             address: draft.address.trim(),
             notes: draft.notes.trim(),
-            ...(Number.isFinite(latNum) ? { lat: latNum } : {}),
-            ...(Number.isFinite(lngNum) ? { lng: lngNum } : {}),
+            ...(validCoords ? { lat: validCoords.lat, lng: validCoords.lng } : {}),
         });
         toast.success(`已收藏「${draft.name.trim()}」`);
         setDraft({ name: '', listName: draft.listName, category: 'restaurant', address: '', lat: '', lng: '', rating: 5, notes: '' });
@@ -503,6 +504,7 @@ export default function CollectionsView() {
 
     const handleDelete = async (item) => {
         await collectionRepo.delete(item.id);
+        recordGlobalDeletion('collections', item.id);
         toast.success(`已移除「${item.name}」`);
         await loadItems();
     };
@@ -515,11 +517,15 @@ export default function CollectionsView() {
         const day = dayPlans.find((d) => d.id === targetDayId) || dayPlans[0];
         const existing = await placeItemRepo.getByDayPlan(day.id).catch(() => []);
         const coords = parseValidCoordPair(item.lat, item.lng);
+        const dayIdx = day.dayIndex !== null && day.dayIndex !== undefined && day.dayIndex !== '' && Number.isFinite(Number(day.dayIndex))
+            ? Number(day.dayIndex)
+            : 0;
         await placeItemRepo.save({
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
             dayPlanId: day.id,
-            dayIndex: day.dayIndex ?? 0,
+            dayIndex: dayIdx,
+            ...(day.date ? { sourceDate: day.date } : {}),
             name: item.name,
             address: item.address || '',
             lat: coords ? coords.lat : undefined,
@@ -531,24 +537,19 @@ export default function CollectionsView() {
             isLocked: false,
         });
         await refreshTrips?.(activeTrip.id);
-        toast.success(`已將「${item.name}」加入 Day ${day.dayIndex + 1}`);
+        toast.success(`已將「${item.name}」加入 Day ${dayIdx + 1}`);
     };
 
     const handleSyncGlobal = async (direction) => {
-        const cfg = getStoredApiSyncConfig();
-        if (!cfg?.endpointUrl || !cfg?.apiToken) {
-            toast.error('請先於「匯入匯出 → API 寫入接口」設定雲端同步金鑰');
-            return;
-        }
         setIsSyncingGlobal(true);
         try {
             if (direction === 'push') {
                 await pushGlobalDataToCloud('merge');
-                toast.success('已同步口袋景點庫至雲端 _global');
+                toast.success('已同步口袋景點庫至雲端');
             } else {
                 const res = await pullGlobalDataFromCloud();
                 await loadItems();
-                toast.success(`已從 _global 拉取 ${res.counts.collections} 筆收藏`);
+                toast.success(`已從雲端拉取 ${res.counts.collections} 筆收藏`);
             }
         } catch (err) {
             toast.error(err.message);
@@ -702,7 +703,7 @@ export default function CollectionsView() {
                     <form onSubmit={handleAdd} className="bg-white rounded-2xl border border-indigo-200 shadow-sm p-4 space-y-3 text-xs">
                         <div className="flex items-center justify-between">
                             <span className="font-extrabold text-slate-800">{t('collections.formTitle')}</span>
-                            <button type="button" onClick={() => setShowAddForm(false)} className="text-slate-400 hover:text-slate-700">
+                            <button type="button" onClick={() => setShowAddForm(false)} aria-label={t('common.close', '關閉')} className="text-slate-400 hover:text-slate-700">
                                 <X className="w-4 h-4" />
                             </button>
                         </div>
@@ -931,6 +932,7 @@ export default function CollectionsView() {
                                                         <button
                                                             type="button"
                                                             onClick={(e) => { e.stopPropagation(); handleDelete(item); }}
+                                                            aria-label={t('collections.delete')}
                                                             className="p-1 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50"
                                                             title={t('collections.delete')}
                                                         >

@@ -9,8 +9,9 @@
  */
 import React, { createContext, useContext, useState, useCallback, useMemo, useEffect, useRef } from 'react';
 import zhTW from './locales/zh-TW.json';
+import { STORAGE_KEYS } from '../constants/storageKeys';
 
-const STORAGE_KEY = 'ltp_locale';
+const STORAGE_KEY = STORAGE_KEYS.LOCALE;
 
 export const SUPPORTED_LOCALES = [
     { code: 'zh-TW', label: '繁體中文' },

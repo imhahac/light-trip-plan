@@ -7,8 +7,9 @@
  */
 
 import { lazy } from 'react';
+import { STORAGE_KEYS } from '../constants/storageKeys';
 
-export const RELOAD_GUARD_KEY = 'ltp_chunk_reload_ts';
+export const RELOAD_GUARD_KEY = STORAGE_KEYS.CHUNK_RELOAD_TS;
 export const RELOAD_COOLDOWN_MS = 15_000;
 export const PRESERVED_CACHE_NAMES = new Set(['ltp-offline-pack-v1', 'ltp-map-tiles-cache']);
 

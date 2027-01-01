@@ -6,6 +6,7 @@
 import { CONFIG } from '../constants/config';
 import { logger } from '../utils/logger';
 import { getSafeDateFromISO, parseLocalDate, getTimeFromISO } from '../utils/dateHelpers';
+import { STORAGE_KEYS } from '../constants/storageKeys';
 
 /**
  * SECURITY NOTE: 
@@ -189,7 +190,7 @@ const tryAirLabs = async (flightNo) => {
 };
 
 export const lookupFlight = async (flightNo, flightDate) => {
-    const cacheKey = `fcache_${flightNo.toUpperCase()}`;
+    const cacheKey = `${STORAGE_KEYS.FLIGHT_CACHE_PREFIX}${flightNo.toUpperCase()}`;
 
     // 1. Check Cache
     const cachedValue = localStorage.getItem(cacheKey);

@@ -10,6 +10,7 @@
  */
 
 import { normalizeMembers } from '../../utils/memberFilter';
+import { parseOptionalDayIndex } from '@shared';
 
 function haversineKm(lat1, lng1, lat2, lng2) {
     const toRad = (deg) => (deg * Math.PI) / 180;
@@ -212,15 +213,17 @@ export function runTripHealthCheck({
     // 依 dayIndex 分組景點
     const dayDateByIndex = new Map();
     (dayPlans || []).forEach((dp, idx) => {
-        const dIdx = Number.isFinite(Number(dp.dayIndex)) ? Number(dp.dayIndex) : idx;
+        const parsedIdx = parseOptionalDayIndex(dp?.dayIndex);
+        const dIdx = parsedIdx !== null ? parsedIdx : idx;
         if (dp.date) dayDateByIndex.set(dIdx, String(dp.date).slice(0, 10));
     });
 
     const placesByDay = new Map();
     (places || []).forEach((p) => {
-        const dIdx = Number.isFinite(Number(p.dayIndex)) ? Number(p.dayIndex) : 0;
-        if (!placesByDay.has(dIdx)) placesByDay.set(dIdx, []);
-        placesByDay.get(dIdx).push(p);
+        const parsedIdx = parseOptionalDayIndex(p?.dayIndex);
+        if (parsedIdx === null) return;
+        if (!placesByDay.has(parsedIdx)) placesByDay.set(parsedIdx, []);
+        placesByDay.get(parsedIdx).push(p);
     });
 
     const sortedDayIndices = Array.from(placesByDay.keys()).sort((a, b) => a - b);
