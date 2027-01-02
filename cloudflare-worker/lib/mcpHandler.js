@@ -1079,6 +1079,9 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     }
 
     if (toolName === "list_public_templates") {
+      if (!hasSubkeyPerm(auth, "read")) {
+        return { status: 403, body: rpcErr(id, -32003, "權限不足：此子金鑰未具備 read 權限") };
+      }
       const baseCatalog = [
         { id: "tokyo-classic-5d", region: "japan", days: 5, title: "東京 5 日經典必訪" },
         { id: "tokyo-snow-5d", region: "japan", days: 5, title: "東京近郊雪景（越後湯澤＋日光）" },
@@ -1130,7 +1133,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
     if (["add_activity", "add_hotel", "add_todo", "add_place", "batch_upsert_places", "reorder_day_places", "add_expense", "add_journal", "patch_item", "share_meeting_point", "add_booking_reminder", "manage_shopping_list", "vote_place", "add_place_comment", "import_text_itinerary", "manage_prep_tasks"].includes(toolName)) {
       const requiredPerm = (toolName === "manage_shopping_list" || toolName === "manage_prep_tasks") && args.action === "list"
         ? "read"
-        : "write";
+        : (toolName === "manage_shopping_list" && args.action === "delete" ? "delete" : "write");
       const access = await checkKeyAuthorization(auth, requiredPerm, channel);
       if (!access.allowed) {
         return { status: access.status || 403, body: rpcErr(id, -32003, access.error) };
@@ -1483,6 +1486,7 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
             dayIndex,
             ...(hasExplicitOrder ? { orderIndex: Number(rawPl.orderIndex) } : {}),
             ...(sourceDate ? { sourceDate } : {}),
+            ...(sourceDate && (existing?.date || rawPl.date) ? { date: sourceDate } : {}),
             name: cleanName.slice(0, 120),
             time: rawPl.time !== undefined ? String(rawPl.time || "").slice(0, 10) : (existing?.time || ""),
             address: rawPl.address !== undefined ? String(rawPl.address || "").slice(0, 200) : (existing?.address || ""),
@@ -1684,10 +1688,12 @@ export async function handleMcpRpc(rpcReq, { auth, env, helpers }) {
                 return { status: 200, body: rpcErr(id, -32602, "patch_item places 的 dayIndex 須為 0～3650 整數或 null") };
               }
               const derivedDate = calcDateFromTripStart(tripStart, parsedDayIdx);
+              const existingPl = (Array.isArray(state?.payload?.places) ? state.payload.places : []).find((x) => String(x?.id || "") === String(normalizedItem.id));
               normalizedItem = {
                 ...normalizedItem,
                 dayIndex: parsedDayIdx,
                 ...(derivedDate ? { sourceDate: derivedDate } : {}),
+                ...(derivedDate && (existingPl?.date || normalizedItem.date) ? { date: derivedDate } : {}),
               };
             }
           }

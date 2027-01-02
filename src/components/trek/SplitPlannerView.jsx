@@ -346,14 +346,24 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     const currentSelectedDayIndex = activeTrip?.id ? (selectedDayByTrip?.[activeTrip.id] ?? 0) : 0;
 
     const handleAddPoiToDay = useCallback(async (poi) => {
-        if (!activeTrip || !poi) return;
+        if (isSharedView || !activeTrip || !poi) return;
         const targetDayIndex = selectedDayByTrip?.[activeTrip.id] ?? 0;
+        const targetPlan = (dayPlans || []).find((dp) => dp?.dayIndex === targetDayIndex);
+        let targetDate = targetPlan?.date || '';
+        if (!targetDate && activeTrip.startDate) {
+            const dt = new Date(`${String(activeTrip.startDate).slice(0, 10)}T00:00:00Z`);
+            if (!Number.isNaN(dt.getTime())) {
+                dt.setUTCDate(dt.getUTCDate() + targetDayIndex);
+                targetDate = dt.toISOString().slice(0, 10);
+            }
+        }
         const existing = await placeItemRepo.getByTrip(activeTrip.id);
         const dayItems = existing.filter((p) => (p.dayIndex ?? 0) === targetDayIndex);
         const newPlace = {
             id: createStableId('place_'),
             tripId: activeTrip.id,
             dayIndex: targetDayIndex,
+            ...(targetDate ? { sourceDate: targetDate } : {}),
             orderIndex: dayItems.length,
             name: poi.name || '未命名地點',
             lat: Number(poi.lat),
@@ -433,10 +443,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
     };
 
     useEffect(() => {
-        if (currentSubTab === 'timeline' || currentSubTab === 'reservations') {
-            loadAllTripPlaces();
-        }
-    }, [currentSubTab, loadAllTripPlaces, dataVersion]);
+        loadAllTripPlaces();
+    }, [activeTrip?.id, loadAllTripPlaces, dataVersion]);
 
     // 僅取屬於當前旅程的票券與活動，避免其他歷史旅程的成員標籤跨旅程污染可用成員清單
     const tripScopedTickets = useMemo(
@@ -1258,7 +1266,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     readOnly={isSharedView}
                                     onJumpToCosts={() => setActiveTab('costs')}
                                     onJumpToReservations={() => setActiveTab('reservations')}
-                                    onOpenMeetingPoint={isSharedView ? null : () => setIsMeetingPointModalOpen(true)}
+                                    onOpenMeetingPoint={() => setIsMeetingPointModalOpen(true)}
                                 />
                                 <DayPlanTimeline 
                                     onSelectDayPlaces={setSelectedPlaces} 
@@ -1392,14 +1400,16 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                             if (mp?.id) {
                                                 setFocusedMapPlaceId(mp.id);
                                                 setMobilePlannerPane('planner');
-                                                setExternalEditPlaceId(mp.id);
+                                                if (!isSharedView) {
+                                                    setExternalEditPlaceId(mp.id);
+                                                }
                                             }
                                         }}
                                         routeGeometry={routeGeometry}
                                         gpxTrackPoints={gpxTrack?.points || null}
                                         isFullTripMode={isFullTripMode}
                                         onToggleFullTrip={handleToggleFullTrip}
-                                        onAddPoiToDay={handleAddPoiToDay}
+                                        onAddPoiToDay={isSharedView ? null : handleAddPoiToDay}
                                         targetDayLabel={`Day ${currentSelectedDayIndex + 1}`}
                                     />
                                 </Suspense>
@@ -1469,8 +1479,8 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                                     <ElevationProfileChart
                                         plannedTrack={gpxTrack}
                                         onClearPlanned={() => setGpxTrack(null)}
-                                        onSaveTour={handleSaveTourToCollection}
-                                        onAddCorridorPoi={handleAddPoiToDay}
+                                        onSaveTour={isSharedView ? null : handleSaveTourToCollection}
+                                        onAddCorridorPoi={isSharedView ? null : handleAddPoiToDay}
                                     />
                                 </Suspense>
                             </div>
@@ -1606,6 +1616,7 @@ export default function SplitPlannerView({ defaultSubTab = 'daily' }) {
                 <Suspense fallback={null}>
                     <MeetingPointModal
                         isOpen={isMeetingPointModalOpen}
+                        readOnly={isSharedView}
                         onClose={() => setIsMeetingPointModalOpen(false)}
                         trip={activeTrip}
                         currentUserLabel={activeMemberFilter && activeMemberFilter !== ALL_MEMBERS_VALUE ? activeMemberFilter : '我'}

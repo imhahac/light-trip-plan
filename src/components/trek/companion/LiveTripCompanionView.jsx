@@ -30,7 +30,7 @@ import { freezeExchangeRate } from '../../../services/costs/currencyService';
 import { splitEqual } from '../../../services/costs/splitCalculator';
 import { applyIntraDayDelayShift } from '../../../services/trips/delayDominoService';
 import { parseValidCoordPair } from '../../../utils/geoUtils';
-import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl } from '../../../services/map/navigationLinks';
+import { getPlaceDirectionsUrl, getGoogleMapsPlaceUrl, getPlaceNavigationContext } from '../../../services/map/navigationLinks';
 import { normalizeMembers } from '../../../utils/memberFilter';
 import OfflineEmergencyCardModal from './OfflineEmergencyCardModal';
 import { expenseRepo, placeItemRepo } from '../../../services/db';
@@ -55,6 +55,7 @@ export default function LiveTripCompanionView({
     reservations = [],
     mediaFiles = [],
     isOngoing = false,
+    readOnly = false,
     onExit,
     onPlacesMutated = null,
 }) {
@@ -152,8 +153,10 @@ export default function LiveTripCompanionView({
 
     const navUrl = useMemo(() => {
         if (!currentPlace) return '';
-        return getPlaceDirectionsUrl(currentPlace) || getGoogleMapsPlaceUrl(currentPlace) || '';
-    }, [currentPlace]);
+        const prevPlace = activeIdx > 0 ? places[activeIdx - 1] : null;
+        const ctx = getPlaceNavigationContext(currentPlace, { prevPlace });
+        return ctx?.url || getPlaceDirectionsUrl(currentPlace) || getGoogleMapsPlaceUrl(currentPlace) || '';
+    }, [currentPlace, activeIdx, places]);
 
     const handleQuickExpenseSubmit = async (e) => {
         e.preventDefault();

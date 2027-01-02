@@ -168,6 +168,9 @@ export function TaxiCardModal({
         }
     }, [isOpen, stableTripTitle, stableTripDest, stableTripChannel, stableAddress, stablePlaceTitle, lang]);
 
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
     useEffect(() => {
         if (!isOpen) {
             stopSpeaking();
@@ -176,7 +179,7 @@ export function TaxiCardModal({
         }
         const cleanupVoices = warmupSpeechVoices();
         const onKeyDown = (e) => {
-            if (e.key === 'Escape') onClose?.();
+            if (e.key === 'Escape') onCloseRef.current?.();
         };
         window.addEventListener('keydown', onKeyDown);
         return () => {
@@ -185,7 +188,7 @@ export function TaxiCardModal({
             stopSpeaking();
             setIsSpeaking(false);
         };
-    }, [isOpen, onClose]);
+    }, [isOpen]);
 
     useEffect(() => {
         stopSpeaking();

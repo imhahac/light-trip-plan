@@ -18,6 +18,7 @@ import { buildGradedTrackGeoJson } from '../../services/import/geoImportService'
 import { sanitizeImageUrl } from '../../utils/imageSafety';
 import { classifyMapPlaces, applyOverlapMicroOffsets, groupPlacesByScreenProximity, clusterGeographicZones } from '../../utils/mapMarkerLayout';
 import { isValidCoordPair } from '../../utils/geoUtils';
+import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { useI18n } from '../../i18n';
 import MapPlaceSearchBox from './MapPlaceSearchBox';
 
@@ -775,25 +776,34 @@ export default function MapLibreView({
         }
     }, [gpxTrackPoints, isMapLoaded, styleVersion]);
 
+    const poiSeqRef = useRef(0);
     // 4. Overpass POI 景點探索引擎
     const handleTogglePOI = async (cat) => {
         const map = mapRef.current;
         if (!map || !isMapLoaded) return;
 
         if (poiCategory === cat) {
+            poiSeqRef.current += 1;
             setPoiCategory(null);
             setPois([]);
+            setIsFetchingPoi(false);
+            return;
+        }
+        if (isEffectivelyOffline()) {
+            toast.info(t('map.offlinePoiDisabled', '離線模式無法探索附近 POI'));
             return;
         }
 
+        const seq = ++poiSeqRef.current;
         setPoiCategory(cat);
         setIsFetchingPoi(true);
 
         const center = map.getCenter();
         try {
+            let nextPois = [];
             if (['cafe', 'station', 'pharmacy', 'toilets'].includes(cat)) {
                 const res = await searchNearbyPlaces({ lat: center.lat, lng: center.lng, radiusMeters: 1500, categoryId: cat });
-                setPois(res.items || []);
+                nextPois = res.items || [];
             } else {
                 const bounds = map.getBounds();
                 const bbox = {
@@ -804,17 +814,24 @@ export default function MapLibreView({
                 };
                 const results = await fetchViewportPOIs(bbox, cat, 25);
                 if (results && results.length > 0) {
-                    setPois(results);
+                    nextPois = results;
                 } else {
                     const mappedCat = cat === 'sights' ? 'attraction' : cat === 'food' ? 'restaurant' : cat;
                     const fallback = await searchNearbyPlaces({ lat: center.lat, lng: center.lng, radiusMeters: 1500, categoryId: mappedCat });
-                    setPois(fallback.items || []);
+                    nextPois = fallback.items || [];
                 }
             }
+            if (seq !== poiSeqRef.current) return;
+            setPois(nextPois);
+            if (nextPois.length === 0) {
+                toast.info(t('map.poiEmpty', '此範圍內找不到符合的地點'));
+            }
         } catch {
+            if (seq !== poiSeqRef.current) return;
             setPois([]);
+            toast.error(t('map.poiError', '附近地點探索失敗，請稍後再試'));
         }
-        setIsFetchingPoi(false);
+        if (seq === poiSeqRef.current) setIsFetchingPoi(false);
     };
 
     const clearSearchMarker = () => {

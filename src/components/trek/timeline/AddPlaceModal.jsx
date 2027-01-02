@@ -113,18 +113,22 @@ export default function AddPlaceModal({
         };
     }, [isOpen]);
 
+    const [isManualSubmitting, setIsManualSubmitting] = useState(false);
+    const onCloseRef = useRef(onClose);
+    onCloseRef.current = onClose;
+
     // 全域 Esc 關閉
     useEffect(() => {
         if (!isOpen) return undefined;
         const onKeyDown = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
-                onClose?.();
+                onCloseRef.current?.();
             }
         };
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [isOpen, onClose]);
+    }, [isOpen]);
 
     // 350ms 自動防抖搜尋（輸入 >= 2 字觸發）
     useEffect(() => {
@@ -237,17 +241,23 @@ export default function AddPlaceModal({
 
     const handleManualSubmit = async (e) => {
         e.preventDefault();
+        if (isManualSubmitting) return;
         const cleanName = manualName.trim();
         if (!cleanName) return;
-        await onAddManualPlace?.({
-            name: cleanName,
-            startTime: manualTime.trim() || null,
-            address: manualAddress.trim() || '',
-            notes: manualNotes.trim() || '',
-        });
-        setManualName('');
-        setManualTime('');
-        setManualAddress('');
+        setIsManualSubmitting(true);
+        try {
+            await onAddManualPlace?.({
+                name: cleanName,
+                startTime: manualTime.trim() || null,
+                address: manualAddress.trim() || '',
+                notes: manualNotes.trim() || '',
+            });
+            setManualName('');
+            setManualTime('');
+            setManualAddress('');
+        } finally {
+            setIsManualSubmitting(false);
+        }
         setManualNotes('');
     };
 

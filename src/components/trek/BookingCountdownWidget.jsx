@@ -19,6 +19,7 @@ import { useI18n } from '../../i18n';
 export function BookingCountdownWidget({
     activeTrip,
     todos = [],
+    readOnly = false,
     onAddBookingTodo,
     onDeleteTodo,
 }) {
@@ -103,7 +104,7 @@ export function BookingCountdownWidget({
                 </div>
                 <button
                     type="button"
-                    onClick={() => setShowForm((v) => !v)}
+                    onClick={() => { if (!readOnly) setShowForm((v) => !v); }}
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black transition shrink-0"
                 >
                     <Plus className="w-3.5 h-3.5" />

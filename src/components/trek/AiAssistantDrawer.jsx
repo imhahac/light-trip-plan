@@ -19,6 +19,7 @@ import {
 } from '../../services/ai/tripAssistantService';
 import { placeItemRepo, todoRepo } from '../../services/db';
 import { resolveTeamApiBaseUrl } from '../../services/auth/teamAuthService';
+import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { useTrek } from '../../contexts/TrekContext';
 import { useI18n } from '../../i18n';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
@@ -79,6 +80,7 @@ export default function AiAssistantDrawer() {
     const [isScrolling, setIsScrolling] = useState(false);
     const isScrollingRef = useRef(false);
     const scrollIdleTimerRef = useRef(null);
+    const applyingProposalIdsRef = useRef(new Set());
 
     useEffect(() => {
         if (typeof window === 'undefined') return undefined;
@@ -224,6 +226,10 @@ export default function AiAssistantDrawer() {
         e?.preventDefault();
         const trimmed = input.trim();
         if (!trimmed || isSending) return;
+        if (isEffectivelyOffline()) {
+            toast.info('離線模式無法呼叫 AI 助手，請於恢復連線後再試');
+            return;
+        }
         if (!privacyAccepted) {
             toast.warning('請先確認隱私說明後再傳送對話');
             return;
@@ -297,6 +303,8 @@ export default function AiAssistantDrawer() {
     };
 
     const handleApplyProposal = async (prop) => {
+        if (!prop?.id || applyingProposalIdsRef.current.has(prop.id)) return;
+        applyingProposalIdsRef.current.add(prop.id);
         try {
             const undoFn = await applyAiProposal(prop, { activeTrip, dayPlans, refreshTrips });
             setProposalStates((prev) => ({
@@ -306,6 +314,8 @@ export default function AiAssistantDrawer() {
             toast.success(`已套用：${prop.summary}`);
         } catch (err) {
             toast.error(`套用失敗：${err.message}`);
+        } finally {
+            applyingProposalIdsRef.current.delete(prop.id);
         }
     };
 

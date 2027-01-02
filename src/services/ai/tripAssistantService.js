@@ -16,7 +16,9 @@ import { searchPlaces } from '../places/placeSearchService';
 import {
     cleanAiChatReply,
     extractJsonObjectFromText as extractJson,
+    buildBalancedShares,
 } from '@shared';
+import { freezeExchangeRate } from '../costs/currencyService';
 
 const ALLOWED_ACTIONS = new Set(['add_place', 'add_todo', 'add_expense', 'add_collection']);
 
@@ -571,17 +573,40 @@ export async function applyAiProposal(proposal, { activeTrip, dayPlans = [], ref
     if (action === 'add_expense') {
         if (!activeTrip) throw new Error('目前無作用中旅程');
         const id = `exp_ai_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+        const amount = Number(payload.amount);
+        if (!Number.isFinite(amount) || amount <= 0) throw new Error('支出金額必須大於 0');
+        const baseCurrency = String(activeTrip.baseCurrency || 'TWD').toUpperCase();
+        const currency = String(payload.currency || baseCurrency).toUpperCase();
+        const payer = (Array.isArray(activeTrip.members) && activeTrip.members[0]) ? String(activeTrip.members[0]).trim() : '我';
+        const participants = Array.isArray(activeTrip.members) && activeTrip.members.length > 0 ? activeTrip.members : [payer];
+        const frozen = await freezeExchangeRate(amount, currency, baseCurrency).catch(() => null);
+        const baseAmount = frozen && Number(frozen.baseAmount) > 0 ? frozen.baseAmount : amount;
+        const rateToTripBase = frozen && Number(frozen.rateToTripBase) > 0 ? frozen.rateToTripBase : 1;
         await expenseRepo.save({
             id,
             tripId: activeTrip.id,
             title: String(payload.title).trim(),
-            amount: Number(payload.amount),
-            currency: String(payload.currency || activeTrip.baseCurrency || 'TWD').toUpperCase(),
+            amount,
+            currency,
+            baseCurrency,
+            baseAmount,
+            rateToTripBase,
+            rateSource: frozen?.rateSource || 'fallback',
+            paidBy: payer,
+            participants,
+            shares: buildBalancedShares(baseAmount, participants, baseCurrency),
+            splitType: 'equal',
             category: String(payload.category || 'other'),
             date: new Date().toISOString().slice(0, 10),
         });
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
+        }
         return async () => {
             await expenseRepo.delete(id);
+            if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
+            }
         };
     }
 

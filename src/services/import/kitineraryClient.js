@@ -1,6 +1,6 @@
 /**
  * kitineraryClient.js
- * KItinerary C++ Docker 微服務連動與 AirTrail 自託管同步模組
+ * KItinerary C++ Docker 微服務連動模組
  */
 
 import { settingsRepo } from '../db';
@@ -74,40 +74,4 @@ function parseKItineraryJsonLd(data) {
     }
 
     return null;
-}
-
-/**
- * AirTrail 自託管實例航班同步 (預設關閉)
- */
-export async function syncFromAirTrail() {
-    const enabled = await settingsRepo.get('airtrail_enabled', false);
-    const endpoint = await settingsRepo.get('airtrail_endpoint', '');
-    const apiKey = await settingsRepo.get('airtrail_api_key', '');
-
-    if (!enabled || !endpoint || !apiKey) return [];
-
-    try {
-        const res = await fetch(`${endpoint.replace(/\/$/, '')}/api/flights`, {
-            headers: { 'Authorization': `Bearer ${apiKey}` }
-        });
-        if (!res.ok) return [];
-        const flights = await res.json();
-
-        return (flights || []).map(f => ({
-            id: `airtrail_${f.id}`,
-            type: 'flight',
-            status: 'confirmed',
-            confirmationCode: f.pnr || '',
-            flightDetails: {
-                airline: f.airline || '',
-                flightNumber: f.flightNumber || '',
-                from: f.origin || '',
-                to: f.destination || '',
-                departureTime: f.departureTime || ''
-            }
-        }));
-    } catch (err) {
-        logger.error('Failed to sync from AirTrail:', err);
-        return [];
-    }
 }

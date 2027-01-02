@@ -23,6 +23,7 @@ import {
   sanitizeChannel,
   readJsonBodyWithLimit,
 } from "../lib/sharedUtils.js";
+import { isCancelledItem, parseOptionalDayIndex } from "../lib/sharedPure.js";
 
 const initializedRecapDbs = new WeakSet();
 
@@ -168,13 +169,15 @@ export async function handleRecapRoutes({ request, env, url, json }) {
     const seenPlaceIds = new Set();
     if (Number(link.show_place_timeline) === 1) {
       for (const p of rawTopPlaces) {
-        if (!p?.name) continue;
+        if (!p?.name || isCancelledItem(p)) continue;
         const pid = String(p.id || "");
         if (pid) seenPlaceIds.add(pid);
+        const parsedDay = parseOptionalDayIndex(p.dayIndex);
+        if (parsedDay === null) continue;
         const coords = parseWorkerCoordPair(p.lat, p.lng);
         publicPlaces.push({
           id: pid,
-          dayIndex: Number.isFinite(Number(p.dayIndex)) ? Number(p.dayIndex) : 0,
+          dayIndex: parsedDay,
           date: p.sourceDate || p.date || "",
           name: String(p.name),
           lat: coords ? coords.lat : null,
@@ -185,9 +188,10 @@ export async function handleRecapRoutes({ request, env, url, json }) {
         });
       }
       rawDays.forEach((d, idx) => {
-        const dIdx = Number.isFinite(Number(d?.dayIndex)) ? Number(d.dayIndex) : idx;
+        const parsedD = parseOptionalDayIndex(d?.dayIndex);
+        const dIdx = parsedD !== null ? parsedD : idx;
         (d?.places || []).forEach((p) => {
-          if (!p?.name) return;
+          if (!p?.name || isCancelledItem(p)) return;
           const pid = String(p.id || "");
           if (pid && seenPlaceIds.has(pid)) return;
           if (pid) seenPlaceIds.add(pid);
@@ -262,12 +266,13 @@ export async function handleRecapRoutes({ request, env, url, json }) {
       };
       if (Array.isArray(payload.tickets)) {
         for (const tk of payload.tickets) {
+          if (isCancelledItem(tk)) continue;
           pushPair(tk?.departAirport || tk?.originIata || tk?.departRegion, tk?.returnAirport || tk?.destIata || tk?.returnRegion);
         }
       }
       if (Array.isArray(payload.reservations)) {
         for (const r of payload.reservations) {
-          if (String(r?.type || "").toLowerCase() !== "flight") continue;
+          if (isCancelledItem(r) || String(r?.type || "").toLowerCase() !== "flight") continue;
           const fd = r.flightDetails || {};
           pushPair(fd.from || r.departureAirport, fd.to || r.arrivalAirport);
         }

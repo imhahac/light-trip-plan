@@ -54,11 +54,24 @@ export default function OfflinePackCard({ trip, hotels = [], reservations = [] }
                         signedUrl: item?.signedUrl || item?.url || '',
                     });
                 }
+                if (Array.isArray(item?.linkedMediaIds)) {
+                    item.linkedMediaIds.forEach((lid, idx) => {
+                        const cleanId = typeof lid === 'string' ? lid.trim() : '';
+                        if (cleanId && !mediaCandidates.has(cleanId)) {
+                            mediaCandidates.set(cleanId, {
+                                id: cleanId,
+                                filename: `${fallbackName || 'media'}_${idx + 1}`,
+                                signedUrl: '',
+                            });
+                        }
+                    });
+                }
                 if (Array.isArray(item?.photos)) {
                     item.photos.forEach((ph, idx) => {
-                        if (ph?.mediaId && !mediaCandidates.has(ph.mediaId)) {
-                            mediaCandidates.set(ph.mediaId, {
-                                id: ph.mediaId,
+                        const phId = ph?.mediaId || ph?.r2Id;
+                        if (phId && !mediaCandidates.has(phId)) {
+                            mediaCandidates.set(phId, {
+                                id: phId,
                                 filename: ph.caption || `photo_${idx + 1}`,
                                 signedUrl: ph.url || '',
                             });

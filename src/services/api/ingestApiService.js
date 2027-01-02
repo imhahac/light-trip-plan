@@ -560,12 +560,12 @@ export async function uploadMediaToR2({
     const authHeaders = buildAuthHeaders(apiToken, { allowCookieAuth: true });
     delete authHeaders['Content-Type'];
 
-    const res = await fetch(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
         method: 'POST',
         credentials: 'include',
         headers: authHeaders,
         body: form,
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         throw new Error(data?.error || `R2 上傳失敗 (${res.status})`);
@@ -588,11 +588,11 @@ export async function listMediaFromR2({
     if (!base) return { success: true, items: [] };
     const cleanChannel = String(channel || 'default').trim() || 'default';
     const headers = buildAuthHeaders(apiToken, { allowCookieAuth: true });
-    const res = await fetch(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/media?channel=${encodeURIComponent(cleanChannel)}`, {
         method: 'GET',
         credentials: 'include',
         headers,
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const err = new Error(data?.error || `讀取 R2 附件清單失敗 (${res.status})`);
@@ -614,11 +614,11 @@ export async function deleteMediaFromR2({
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     if (!base) return { success: false };
     const headers = buildAuthHeaders(apiToken, { allowCookieAuth: true });
-    const res = await fetch(`${base}/api/v1/media/${encodeURIComponent(String(mediaId).trim())}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/media/${encodeURIComponent(String(mediaId).trim())}`, {
         method: 'DELETE',
         credentials: 'include',
         headers,
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         throw new Error(data?.error || `刪除 R2 附件失敗 (${res.status})`);
@@ -639,15 +639,15 @@ export async function signMediaBatch({
     }
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     if (!base) return { urls: {} };
-    const res = await fetch(`${base}/api/v1/media/sign-batch`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/media/sign-batch`, {
         method: 'POST',
         credentials: 'include',
         headers: {
             'Content-Type': 'application/json',
-            ...buildAuthHeaders(apiToken),
+            ...buildAuthHeaders(apiToken, { allowCookieAuth: true }),
         },
         body: JSON.stringify({ ids }),
-    });
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) return { urls: {} };
     return data;
@@ -737,11 +737,11 @@ export async function requestRealtimeTicket({
     const base = String(endpointUrl || DEFAULT_WORKER_BASE).replace(/\/+$/, '');
     if (!base) throw new Error('尚未設定 Worker 端點網址');
     const cleanChannel = String(channel || 'default').trim() || 'default';
-    const res = await fetch(`${base}/api/v1/realtime/ticket?channel=${encodeURIComponent(cleanChannel)}`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/realtime/ticket?channel=${encodeURIComponent(cleanChannel)}`, {
         method: 'POST',
         credentials: 'include',
-        headers: apiToken ? buildAuthHeaders(apiToken) : {},
-    });
+        headers: buildAuthHeaders(apiToken, { allowCookieAuth: true }),
+    }, apiToken, base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
         const err = new Error(data?.error || `取得即時連線票券失敗 (${res.status})`);
@@ -915,6 +915,11 @@ export function connectTripRealtime({
                     onMemberRevoked?.({ type: 'member_revoked', channel });
                     return;
                 }
+                if (ev?.code === 4004) {
+                    // 權限降級（editor -> viewer）：重連取得唯讀票券，絕不清除本機行程
+                    scheduleReconnect();
+                    return;
+                }
                 scheduleReconnect();
             };
             ws.onerror = () => {
@@ -959,7 +964,7 @@ export async function createLiveShareLink({
     const ch = encodeURIComponent(String(channel || 'default').trim() || 'default');
     const headers = { 'Content-Type': 'application/json' };
     if (apiToken && apiToken.trim()) headers.Authorization = `Bearer ${apiToken.trim()}`;
-    const res = await fetch(`${base}/api/v1/trips/${ch}/live-share`, {
+    const res = await apiFetchWithRetry(`${base}/api/v1/trips/${ch}/live-share`, {
         method: 'POST',
         credentials: 'include',
         headers,

@@ -155,7 +155,11 @@ export function BookingDropzoneModal({ isOpen, onClose, onParsedDraft }) {
                         type="file"
                         accept=".eml,.txt,.html,.csv"
                         className="hidden"
-                        onChange={(e) => handleReadFile(e.target.files?.[0])}
+                        onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            e.target.value = '';
+                            handleReadFile(f);
+                        }}
                     />
                 </label>
 

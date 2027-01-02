@@ -165,8 +165,9 @@ export function buildDailyTripDigest(payload = {}, channel = "default", targetDa
   };
 }
 
-async function sendLinePushMessage(env, text) {
-  if (!env.LINE_CHANNEL_ACCESS_TOKEN || !env.LINE_USER_ID) {
+async function sendLinePushMessage(env, text, targetTo = null) {
+  const to = String(targetTo || env?.LINE_USER_ID || "").trim();
+  if (!env?.LINE_CHANNEL_ACCESS_TOKEN || !to) {
     return { skipped: true, reason: "LINE credentials not configured" };
   }
   const resp = await fetchWithTimeout("https://api.line.me/v2/bot/message/push", {
@@ -176,10 +177,11 @@ async function sendLinePushMessage(env, text) {
       Authorization: `Bearer ${env.LINE_CHANNEL_ACCESS_TOKEN}`,
     },
     body: JSON.stringify({
-      to: env.LINE_USER_ID,
+      to,
       messages: [{ type: "text", text: String(text).slice(0, 4900) }],
     }),
   });
+  await resp?.body?.cancel?.().catch(() => {});
   return { ok: resp.ok, status: resp.status };
 }
 
@@ -342,7 +344,7 @@ async function notifyTripRoomRevision(env, ctx, channel, revision, actor = null)
   }
 }
 
-async function notifyTripRoomMemberRevoked(env, ctx, channel, revokedUserId) {
+async function notifyTripRoomMemberRevoked(env, ctx, channel, revokedUserId, { mode = "revoked" } = {}) {
   if (!env?.TRIP_ROOMS || !channel || !revokedUserId) return;
   const doTask = async () => {
     try {
@@ -354,6 +356,7 @@ async function notifyTripRoomMemberRevoked(env, ctx, channel, revokedUserId) {
         body: JSON.stringify({
           channel,
           revokedUserId: String(revokedUserId),
+          mode,
           ts: new Date().toISOString(),
         }),
       }));
@@ -473,9 +476,10 @@ export class TripRoomDO {
       if (!revokedUserId) {
         return new Response(JSON.stringify({ error: "Missing revokedUserId" }), { status: 400 });
       }
+      const isRoleChange = body.mode === "role_changed";
       const sockets = typeof this.ctx?.getWebSockets === "function" ? this.ctx.getWebSockets() : [];
       const payload = JSON.stringify({
-        type: "member_revoked",
+        type: isRoleChange ? "member_role_changed" : "member_revoked",
         channel: ch,
         revokedUserId,
         ts: body.ts || new Date().toISOString(),
@@ -493,7 +497,7 @@ export class TripRoomDO {
             // ignore send failure
           }
           try {
-            ws.close(4003, "member_revoked");
+            ws.close(isRoleChange ? 4004 : 4003, isRoleChange ? "member_role_changed" : "member_revoked");
           } catch {
             // ignore close failure
           }

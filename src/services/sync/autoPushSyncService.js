@@ -158,18 +158,24 @@ export function createAutoPushController({
 
         isFlushing = true;
         try {
-            const res = await patchTripOps({
-                endpointUrl: syncAuth.endpointUrl,
-                apiToken: syncAuth.apiToken,
-                channel: syncAuth.channel,
-                ops,
-            });
-            if (!stopped && Array.isArray(res?.ops) && res.ops.length > 0) {
-                await stampRemoteVersions(res.ops);
+            const CHUNK_SIZE = 80;
+            let latestRes = null;
+            for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+                const chunk = ops.slice(i, i + CHUNK_SIZE);
+                const res = await patchTripOps({
+                    endpointUrl: syncAuth.endpointUrl,
+                    apiToken: syncAuth.apiToken,
+                    channel: syncAuth.channel,
+                    ops: chunk,
+                });
+                latestRes = res;
+                if (!stopped && Array.isArray(res?.ops) && res.ops.length > 0) {
+                    await stampRemoteVersions(res.ops);
+                }
             }
-            if (!stopped && res?.revision) {
-                setLastSyncedRevision(syncAuth.channel, res.revision);
-                onRevisionSynced?.(res.revision);
+            if (!stopped && latestRes?.revision) {
+                setLastSyncedRevision(syncAuth.channel, latestRes.revision);
+                onRevisionSynced?.(latestRes.revision);
             }
         } catch (err) {
             if (!stopped) {
@@ -182,6 +188,10 @@ export function createAutoPushController({
                     if (err.conflict?.type && err.conflict?.id && remoteVer > 0) {
                         itemVersions.set(`${err.conflict.type}:${err.conflict.id}`, remoteVer);
                     }
+                    const conflictDataKey = err.conflict?.type === 'trips' ? 'trip' : err.conflict?.type;
+                    const conflictRemoteData = remoteItemData && conflictDataKey
+                        ? (conflictDataKey === 'trip' ? { trip: remoteItemData } : { [conflictDataKey]: [remoteItemData] })
+                        : {};
                     const outboxEntry = await enqueueOfflineWrite({
                         channel: syncAuth.channel,
                         mode: 'merge',
@@ -194,9 +204,7 @@ export function createAutoPushController({
                         item: outboxEntry,
                         remote: {
                             revision: remoteVer,
-                            data: remoteItemData && err.conflict?.type
-                                ? { [err.conflict.type]: [remoteItemData] }
-                                : {},
+                            data: conflictRemoteData,
                             updatedAt: new Date().toISOString(),
                         },
                         rawConflict: err.conflict || null,

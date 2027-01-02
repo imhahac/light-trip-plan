@@ -28,6 +28,10 @@ export default function WebhookSettingsPanel({ activeTrip }) {
     const [provider, setProvider] = useState('discord');
     const [url, setUrl] = useState('');
     const [secret, setSecret] = useState('');
+    const [lineConfigured, setLineConfigured] = useState(true);
+    const [lineDefaultUserConfigured, setLineDefaultUserConfigured] = useState(true);
+    const [lineTargetMode, setLineTargetMode] = useState('default'); // 'default' | 'custom'
+    const [lineTarget, setLineTarget] = useState('');
     const [events, setEvents] = useState(['trip.updated', 'expense.added']);
     const [isSubmitting, setIsSubmitting] = useState(false);
     const [testingId, setTestingId] = useState(null);
@@ -51,6 +55,11 @@ export default function WebhookSettingsPanel({ activeTrip }) {
             if (!resp.ok) return;
             const data = await resp.json();
             if (Array.isArray(data?.webhooks)) setWebhooks(data.webhooks);
+            if (typeof data?.lineConfigured === 'boolean') setLineConfigured(data.lineConfigured);
+            if (typeof data?.lineDefaultUserConfigured === 'boolean') {
+                setLineDefaultUserConfigured(data.lineDefaultUserConfigured);
+                if (!data.lineDefaultUserConfigured) setLineTargetMode('custom');
+            }
         } catch {
             // 優雅降級
         } finally {
@@ -68,14 +77,35 @@ export default function WebhookSettingsPanel({ activeTrip }) {
 
     const handleAdd = async (e) => {
         e.preventDefault();
-        if (isSubmitting || !url.trim()) return;
+        if (isSubmitting) return;
+        const isLine = provider === 'line';
+        if (!isLine && !url.trim()) return;
         if (isEffectivelyOffline()) {
             toast.error(t('webhooks.offlineError', '離線模式無法新增 Webhook'));
             return;
         }
-        if (!/^https:\/\//i.test(url.trim())) {
-            toast.error(t('webhooks.httpsOnly', '僅允許 https:// 開頭的公開 Webhook 網址'));
-            return;
+        let bodyPayload;
+        if (isLine) {
+            if (!lineConfigured) {
+                toast.error(t('webhooks.lineNotConfigured', '後端尚未設定 LINE_CHANNEL_ACCESS_TOKEN，請先於 Cloudflare Secrets 完成設定'));
+                return;
+            }
+            const trimmedTarget = lineTargetMode === 'default' ? 'default' : lineTarget.trim();
+            if (lineTargetMode === 'custom' && !/^[UCR][0-9a-f]{32}$/i.test(trimmedTarget)) {
+                toast.error(t('webhooks.lineInvalidTarget', 'LINE ID 格式不正確，請輸入 U/C/R 開頭的 33 碼 ID（群組通常為 C...）'));
+                return;
+            }
+            if (lineTargetMode === 'default' && !lineDefaultUserConfigured) {
+                toast.error(t('webhooks.lineNoDefaultUser', '尚未設定預設 LINE_USER_ID，請切換為「指定群組 / 個人 ID」'));
+                return;
+            }
+            bodyPayload = { provider: 'line', lineTarget: trimmedTarget, events };
+        } else {
+            if (!/^https:\/\//i.test(url.trim())) {
+                toast.error(t('webhooks.httpsOnly', '僅允許 https:// 開頭的公開 Webhook 網址'));
+                return;
+            }
+            bodyPayload = { provider, url: url.trim(), secret: secret.trim(), events };
         }
         setIsSubmitting(true);
         try {
@@ -84,16 +114,17 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                 method: 'POST',
                 headers: buildHeaders(true),
                 credentials: 'include',
-                body: JSON.stringify({ provider, url: url.trim(), secret: secret.trim(), events }),
+                body: JSON.stringify(bodyPayload),
             });
             const data = await resp.json().catch(() => ({}));
             if (!resp.ok) throw new Error(data?.error || `HTTP ${resp.status}`);
             setWebhooks((prev) => [data.webhook, ...prev]);
             setUrl('');
             setSecret('');
-            toast.success(t('webhooks.addedToast', '已新增 Webhook 端點'));
+            setLineTarget('');
+            toast.success(t('webhooks.addedToast', '已新增通知端點'));
         } catch (err) {
-            toast.error(err?.message || t('webhooks.addFailed', '新增 Webhook 失敗'));
+            toast.error(err?.message || t('webhooks.addFailed', '新增通知端點失敗'));
         } finally {
             setIsSubmitting(false);
         }
@@ -188,24 +219,75 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                         className="px-2.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                     >
                         <option value="discord">Discord</option>
-                        <option value="line">LINE</option>
+                        <option value="line">{t('webhooks.providerLineOfficial', 'LINE 官方帳號推播')}</option>
                         <option value="json">Generic JSON / n8n</option>
                     </select>
-                    <input
-                        type="url"
-                        value={url}
-                        onChange={(e) => setUrl(e.target.value)}
-                        placeholder="https://discord.com/api/webhooks/..."
-                        className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
-                    />
+                    {provider === 'line' ? (
+                        <div className="sm:col-span-2 flex flex-wrap items-center gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setLineTargetMode('default')}
+                                disabled={!lineDefaultUserConfigured}
+                                className={`px-2.5 py-2 rounded-xl border font-bold transition disabled:opacity-40 ${
+                                    lineTargetMode === 'default'
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                                }`}
+                            >
+                                {t('webhooks.lineModeDefault', '預設個人 (LINE_USER_ID)')}
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setLineTargetMode('custom')}
+                                className={`px-2.5 py-2 rounded-xl border font-bold transition ${
+                                    lineTargetMode === 'custom'
+                                        ? 'bg-emerald-600 text-white border-emerald-600'
+                                        : 'bg-slate-50 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700'
+                                }`}
+                            >
+                                {t('webhooks.lineModeCustom', '指定群組 / 個人 ID')}
+                            </button>
+                        </div>
+                    ) : (
+                        <input
+                            type="url"
+                            value={url}
+                            onChange={(e) => setUrl(e.target.value)}
+                            placeholder="https://discord.com/api/webhooks/..."
+                            className="sm:col-span-2 px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
+                        />
+                    )}
                 </div>
-                <input
-                    type="password"
-                    value={secret}
-                    onChange={(e) => setSecret(e.target.value)}
-                    placeholder={t('webhooks.secretPlaceholder', 'HMAC-SHA256 Secret（選填，將附帶 X-LTP-Signature-256 標頭）')}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                />
+                {provider === 'line' ? (
+                    <div className="space-y-2">
+                        {!lineConfigured && (
+                            <p className="text-[11px] rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 px-3 py-2 text-amber-800 dark:text-amber-200">
+                                {t('webhooks.lineNotConfigured', '後端尚未設定 LINE_CHANNEL_ACCESS_TOKEN，請先於 Cloudflare Secrets 完成設定')}
+                            </p>
+                        )}
+                        {lineTargetMode === 'custom' ? (
+                            <input
+                                type="text"
+                                value={lineTarget}
+                                onChange={(e) => setLineTarget(e.target.value)}
+                                placeholder={t('webhooks.lineTargetPlaceholder', '輸入 LINE 群組 ID (C...) 或個人 ID (U...)，共 33 碼')}
+                                className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-mono"
+                            />
+                        ) : (
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 px-1">
+                                {t('webhooks.lineSharedHint', '共用 Worker LINE 官方帳號憑證，無需填寫網址；航班提醒若已由每日排程推播至預設 LINE_USER_ID 將自動去重。')}
+                            </p>
+                        )}
+                    </div>
+                ) : (
+                    <input
+                        type="password"
+                        value={secret}
+                        onChange={(e) => setSecret(e.target.value)}
+                        placeholder={t('webhooks.secretPlaceholder', 'HMAC-SHA256 Secret（選填，將附帶 X-LTP-Signature-256 標頭）')}
+                        className="w-full px-3 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    />
+                )}
                 <div className="flex flex-wrap gap-1.5">
                     {ALL_EVENTS.map((ev) => (
                         <button
@@ -224,7 +306,7 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                 </div>
                 <button
                     type="submit"
-                    disabled={isSubmitting || webhooks.length >= 3 || !url.trim()}
+                    disabled={isSubmitting || webhooks.length >= 3 || (provider === 'line' ? (lineTargetMode === 'custom' && !lineTarget.trim()) : !url.trim())}
                     className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
                     {isSubmitting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
@@ -246,8 +328,12 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                         >
                             <div className="min-w-0 flex-1">
                                 <div className="flex items-center gap-1.5">
-                                    <span className="px-1.5 py-0.5 rounded bg-slate-900 dark:bg-indigo-600 text-white text-[10px] font-black uppercase">
-                                        {wh.provider}
+                                    <span className={`px-1.5 py-0.5 rounded text-white text-[10px] font-black uppercase ${
+                                        wh.provider === 'line' && String(wh.url || '').startsWith('line://')
+                                            ? 'bg-emerald-600'
+                                            : 'bg-slate-900 dark:bg-indigo-600'
+                                    }`}>
+                                        {wh.provider === 'line' && String(wh.url || '').startsWith('line://') ? 'LINE Bot' : wh.provider}
                                     </span>
                                     {wh.hasSecret && (
                                         <span className="px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">
@@ -261,7 +347,11 @@ export default function WebhookSettingsPanel({ activeTrip }) {
                                     )}
                                 </div>
                                 <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 truncate mt-1">
-                                    {wh.url}
+                                    {wh.provider === 'line' && String(wh.url || '').startsWith('line://')
+                                        ? (wh.lineTarget === 'default' || wh.url === 'line://default'
+                                            ? t('webhooks.lineModeDefault', '預設個人 (LINE_USER_ID)')
+                                            : `ID: ${wh.lineTarget || String(wh.url).replace(/^line:\/\//i, '')}`)
+                                        : wh.url}
                                 </div>
                             </div>
                             <div className="flex items-center gap-1.5 shrink-0">

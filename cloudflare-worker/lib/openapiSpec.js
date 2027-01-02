@@ -444,14 +444,37 @@ function buildOpenApiSpec(origin) {
       "/api/v1/telemetry/client-error": {
         post: { tags: ["System"], summary: "Ingest PII-redacted client error telemetry into Analytics Engine", security: [] },
       },
+      "/api/v1/templates": {
+        get: { tags: ["Community"], summary: "List public anonymized route templates (official + D1 community)", security: [] },
+        post: { tags: ["Community"], summary: "Publish an anonymized public route template to D1 (auth required)" },
+      },
+      "/api/v1/templates/{id}": {
+        delete: { tags: ["Community"], summary: "Soft-delete a public template (author/admin only)" },
+      },
+      "/api/v1/templates/{id}/clone": {
+        post: { tags: ["Community"], summary: "Increment clone_count for an active public community template", security: [] },
+      },
+      "/api/v1/trips/{channel}/webhooks": {
+        get: { tags: ["Webhooks"], summary: "List channel outbound webhooks & unified LINE Messaging API targets (owner/admin only, secrets masked)" },
+        post: { tags: ["Webhooks"], summary: "Register unified LINE Messaging API target (line://default or line://<U|C|R id>) or HTTPS Discord/JSON webhook with SSRF guard & HMAC-SHA256 (max 3/channel)" },
+      },
+      "/api/v1/trips/{channel}/webhooks/{id}": {
+        delete: { tags: ["Webhooks"], summary: "Delete a channel outbound webhook (owner/admin only)" },
+      },
+      "/api/v1/trips/{channel}/webhooks/{id}/test": {
+        post: { tags: ["Webhooks"], summary: "Send a signed test ping to a webhook endpoint (manual redirect guard)" },
+      },
+      "/api/v1/ai/parse-itinerary": {
+        post: { tags: ["AI & Maps"], summary: "Parse multi-day text itinerary into structured JSON via Workers AI" },
+      },
       "/api/v1/user/global": {
-        get: { tags: ["Trips & Sync"], summary: "Read per-user isolated global items (collections, vacayLeaves, atlasBucket)" },
-        patch: { tags: ["Trips & Sync"], summary: "Upsert/delete per-user isolated global items (max 64KB, RBAC enforced)" },
+        get: { tags: ["Trips & Sync"], summary: "Read per-user isolated global items (collections, vacayLeaves, atlasBucket, journalEntries) + deletedItems" },
+        patch: { tags: ["Trips & Sync"], summary: "Upsert/delete per-user isolated global items (max 64KB/item, max 80 ops, RBAC enforced)" },
       },
       "/mcp": {
         post: {
           tags: ["MCP"],
-          summary: "Streamable HTTP MCP Server (2025-06-18 / 2025-03-26 / 2024-11-05 · 21 Tools w/ Annotations + Resources + Prompts)",
+          summary: "Streamable HTTP MCP Server (2025-06-18 / 2025-03-26 / 2024-11-05 · 34 Tools w/ Annotations + Resources + Prompts)",
           requestBody: { required: true, content: { "application/json": { schema: { $ref: "#/components/schemas/McpRpcRequest" } } } },
           responses: {
             200: {

@@ -237,6 +237,14 @@ export async function resolveOutboxConflict({ choice, conflict, endpointUrl, api
         try {
             await withRemoteSyncGuard(async () => {
                 const db = await getDB();
+                if (payload.trip && payload.trip.id) {
+                    const existingTrip = await db.get(STORES.TRIPS, payload.trip.id).catch(() => null);
+                    if (existingTrip && '_remoteVersion' in existingTrip) {
+                        const cleanedTrip = { ...existingTrip };
+                        delete cleanedTrip._remoteVersion;
+                        await db.put(STORES.TRIPS, cleanedTrip);
+                    }
+                }
                 for (const [k, storeName] of Object.entries(keyToStore)) {
                     const list = Array.isArray(payload[k]) ? payload[k] : [];
                     for (const entry of list) {
@@ -259,7 +267,7 @@ export async function resolveOutboxConflict({ choice, conflict, endpointUrl, api
         return { resolved: 'keep-mine', result: res };
     }
     await syncOutboxRepo.delete(item.id);
-    if (Number.isFinite(Number(remote?.revision))) {
+    if (!rawConflict && Number.isFinite(Number(remote?.revision))) {
         setLastSyncedRevision(item.channel || 'default', Number(remote.revision));
     }
     if (typeof window !== 'undefined') {

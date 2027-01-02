@@ -10,6 +10,7 @@
 import { haversineMeters as quickHaversineMeters } from '@shared';
 import { logger } from '../../utils/logger';
 import { isEffectivelyOffline } from '../sync/offlineModeService';
+import { resolveSyncAuthContext } from '../auth/teamAuthService';
 import {
     cleanPlaceQueryText,
     buildPlaceSearchQuery,
@@ -645,13 +646,17 @@ export async function searchPlaces(query, options = {}) {
         const proxyBase = import.meta.env?.VITE_FLIGHT_PROXY_URL || '';
         if (proxyBase && !isEffectivelyOffline()) {
             try {
+                const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: proxyBase });
+                const headers = authCtx.apiToken ? { Authorization: `Bearer ${authCtx.apiToken}` } : {};
                 const res = await fetchWithTimeout(
                     `${proxyBase.replace(/\/$/, '')}/?api=unshorten&url=${encodeURIComponent(direct.url)}`,
-                    options.signal
+                    options.signal,
+                    ENGINE_TIMEOUT_MS,
+                    { headers, credentials: 'include' }
                 );
                 if (res.ok) {
                     const data = await res.json();
-                    const expanded = parseDirectLocationInput(data?.expandedUrl || data?.url || '');
+                    const expanded = parseDirectLocationInput(data?.resolvedUrl || data?.expandedUrl || data?.url || '');
                     if (expanded?.kind === 'direct') {
                         const { distanceKm } = scoreCandidate(expanded.place, [], options);
                         return [{ ...expanded.place, distanceKm }];

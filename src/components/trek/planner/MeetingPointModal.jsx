@@ -23,6 +23,7 @@ export function MeetingPointModal({
     onClose,
     trip,
     currentUserLabel = '我',
+    readOnly = false,
     onSaveMeetingPoints,
 }) {
     const { t } = useI18n();
@@ -105,6 +106,7 @@ export function MeetingPointModal({
     };
 
     const handleRemove = async (id) => {
+        if (readOnly) return;
         if (isSubmitting) return;
         setIsSubmitting(true);
         try {

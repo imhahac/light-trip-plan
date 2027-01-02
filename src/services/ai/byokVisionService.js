@@ -7,6 +7,7 @@
  */
 
 import { getStoredApiSyncConfig, parseReceiptWithWorkersAI } from '../api/ingestApiService';
+import { resolveSyncAuthContext } from '../auth/teamAuthService';
 import { STORAGE_KEYS } from '../../constants/storageKeys';
 
 const SESSION_KEY_PROVIDER = STORAGE_KEYS.BYOK_AI_PROVIDER;
@@ -95,14 +96,15 @@ If a field is unknown, use null.`;
  */
 export async function scanReceiptWithByokAI(imageFile, config) {
     if ((config?.provider || '') === 'workers-ai') {
+        const authCtx = resolveSyncAuthContext();
         const apiCfg = getStoredApiSyncConfig();
-        if (!apiCfg.endpointUrl || !apiCfg.apiToken) {
-            throw new Error('請先至「匯入匯出 → 雲端 API 同步」設定 Worker 網址與 Token');
+        if (!authCtx.endpointUrl || !authCtx.hasAuth) {
+            throw new Error('請先登入團隊帳號或至「匯入匯出 → 雲端 API 同步」設定 Worker 網址與 Token');
         }
         const { base64 } = await compressImageToBase64(imageFile, 1024, 0.72);
         const res = await parseReceiptWithWorkersAI({
-            endpointUrl: apiCfg.endpointUrl,
-            apiToken: apiCfg.apiToken,
+            endpointUrl: authCtx.endpointUrl,
+            apiToken: authCtx.apiToken,
             channel: apiCfg.channel,
             imageBase64: base64,
         });

@@ -14,6 +14,7 @@ import {
 import { createStableId } from '../../../utils/id';
 import { expenseRepo } from '../../../services/db';
 import { freezeExchangeRate } from '../../../services/costs/currencyService';
+import { buildBalancedShares } from '@shared';
 import { useI18n } from '../../../i18n';
 
 export function ShoppingListPanel({
@@ -82,22 +83,34 @@ export function ShoppingListPanel({
             const nextStatus = item.status === 'bought' ? 'wanted' : 'bought';
             let expenseId = item.expenseId;
             if (alsoCreateExpense && nextStatus === 'bought' && !expenseId && trip?.id) {
+                const defaultPayer = (Array.isArray(trip?.members) && trip.members[0]) ? String(trip.members[0]).trim() : '我';
                 const rawDraft = buildExpenseFromShoppingItem(item, {
                     tripId: trip.id,
                     baseCurrency,
-                    paidBy: '我',
+                    paidBy: defaultPayer,
                 });
-                const frozen = await freezeExchangeRate(rawDraft.amount, rawDraft.currency, baseCurrency).catch(() => null);
-                const draft = frozen && Number(frozen.baseAmount) > 0
-                    ? { ...rawDraft, rateToTripBase: frozen.rateToTripBase, baseAmount: frozen.baseAmount, rateSource: frozen.rateSource || 'live', frozenAt: frozen.frozenAt || Date.now() }
-                    : rawDraft;
-                await expenseRepo.save(draft);
-                if (typeof window !== 'undefined') {
-                    window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
+                if (Number(rawDraft.amount) > 0) {
+                    const frozen = await freezeExchangeRate(rawDraft.amount, rawDraft.currency, baseCurrency).catch(() => null);
+                    const draft = frozen && Number(frozen.baseAmount) > 0
+                        ? {
+                            ...rawDraft,
+                            rateToTripBase: frozen.rateToTripBase,
+                            baseAmount: frozen.baseAmount,
+                            shares: buildBalancedShares(frozen.baseAmount, rawDraft.participants, baseCurrency),
+                            rateSource: frozen.rateSource || 'live',
+                            frozenAt: frozen.frozenAt || Date.now(),
+                        }
+                        : rawDraft;
+                    await expenseRepo.save(draft);
+                    if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('treklite:expense-updated'));
+                    }
+                    expenseId = draft.id;
+                    onExpenseCreated?.(draft);
+                    toast.success(t('shopping.expenseCreatedToast', '已標記已買並自動轉入支出！'));
+                } else {
+                    toast.info(t('shopping.zeroPriceSkipExpense', '未填金額，僅標記已買'));
                 }
-                expenseId = draft.id;
-                onExpenseCreated?.(draft);
-                toast.success(t('shopping.expenseCreatedToast', '已標記已買並自動轉入支出！'));
             }
             const nextList = items.map((row) =>
                 row.id === item.id ? { ...row, status: nextStatus, expenseId } : row

@@ -490,8 +490,11 @@ export async function handleIngestAndKeysRoutes({ request, env, ctx, url, corsHe
           if (normalizedInput?.expense || (Array.isArray(normalizedInput?.expenses) && normalizedInput.expenses.length > 0)) {
             dispatchChannelWebhooks(env, ctx, channel, "expense.added", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 新增支出紀錄` });
           }
-          if (Array.isArray(normalizedInput?.trip?.meetingPoints) && normalizedInput.trip.meetingPoints.length > 0) {
+          if (d1Res.meetingPointAdded) {
             dispatchChannelWebhooks(env, ctx, channel, "meeting_point.shared", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 分享新集合點` });
+          }
+          if (normalizedInput?.todo?.bookingOpensAt || (Array.isArray(normalizedInput?.todos) && normalizedInput.todos.some((td) => td?.bookingOpensAt))) {
+            dispatchChannelWebhooks(env, ctx, channel, "booking.countdown", { revision: d1Res.nextRevision, summary: `頻道 ${channel} 新增搶票倒數提醒` });
           }
           return json(d1Res.responseObj);
         }

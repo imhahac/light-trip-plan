@@ -89,7 +89,13 @@ export function TodayCockpitStrip({
     if (!trip || !shouldShow) return null;
 
     const nextStopIdx = nextStop ? todayPlaces.findIndex((p) => p?.id === nextStop.id) : -1;
-    const prevStop = nextStopIdx > 0 ? todayPlaces[nextStopIdx - 1] : null;
+    let prevStop = null;
+    for (let i = nextStopIdx - 1; i >= 0; i -= 1) {
+        if (todayPlaces[i] && !isCancelledItem(todayPlaces[i])) {
+            prevStop = todayPlaces[i];
+            break;
+        }
+    }
     const nextStopNavUrl = nextStop
         ? (getPlaceNavigationContext(nextStop, { prevPlace: prevStop })?.links?.[0]?.url || '')
         : '';

@@ -6,9 +6,11 @@
  */
 
 import { auditLog, escapeHtml, sanitizeChannel } from "./sharedUtils.js";
+import { isCancelledItem } from "./sharedPure.js";
 import { d1ListChannels, d1ReadChannel } from "./d1Storage.js";
 import { MAX_CRON_CHANNELS_PER_RUN } from "./auth.js";
 import { sendLinePushMessage, sendResendEmail } from "./notifyAndDurable.js";
+import { dispatchChannelWebhooks } from "./webhookService.js";
 
 export const IATA_TIMEZONE_MAP = {
   // Taiwan / HK / Macau / China
@@ -190,7 +192,7 @@ export function findPreFlightAlertsForPayload(payload = {}, channel = "default",
   };
 
   for (const t of Array.isArray(payload.tickets) ? payload.tickets : []) {
-    if (!t) continue;
+    if (!t || isCancelledItem(t)) continue;
     const baseId = String(t.id || t.outboundFlightNo || "tk");
     if (t.outboundDate && t.outboundTime) {
       evaluateLeg({
@@ -219,7 +221,7 @@ export function findPreFlightAlertsForPayload(payload = {}, channel = "default",
   }
 
   for (const r of Array.isArray(payload.reservations) ? payload.reservations : []) {
-    if (!r || String(r.type || "").toLowerCase() !== "flight") continue;
+    if (!r || isCancelledItem(r) || String(r.type || "").toLowerCase() !== "flight") continue;
     const fd = r.flightDetails || {};
     const rawDep = String(fd.departureTime || r.departureTime || "").trim();
     const depMatch = rawDep.match(/^(\d{4}-\d{2}-\d{2})[T ](\d{1,2}:\d{2})/);
@@ -324,6 +326,29 @@ export async function dispatchPreFlightReminders(env, nowMs = Date.now(), deps =
           } catch (err) {
             auditLog("preflight_email_error", { channel, dedupKey: alert.dedupKey, error: err?.message || String(err) });
           }
+        }
+
+        // 同步觸發該頻道的 flight.alert Webhook（嚴格排除 PNR 敏感個資；若已透過預設 LINE_USER_ID 推播則避免重複）
+        try {
+          const whRes = await dispatchChannelWebhooks(
+            env,
+            null,
+            channel,
+            "flight.alert",
+            {
+              flightNo: alert.flightNo,
+              from: alert.from,
+              to: alert.to,
+              depDate: alert.depDate,
+              depTime: alert.depTime,
+              windowType: alert.windowType,
+              summary: headline,
+            },
+            { skipDefaultLine: sentChannels.includes("line") }
+          );
+          if (whRes?.dispatched > 0) sentChannels.push("webhook");
+        } catch {
+          // 優雅降級，不影響 LINE / Email 主流程
         }
 
         // 若已設定推播通道但當次全數發送失敗，不寫入 cron_runs，保留下一小時 Cron 自動重試機會

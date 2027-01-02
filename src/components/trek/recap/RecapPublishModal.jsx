@@ -15,6 +15,7 @@ import { downloadRecapStoryPoster } from '../../../services/export/recapPosterSe
 import { copyToClipboard } from '../../../utils/clipboard';
 import { STORAGE_KEYS } from '../../../constants/storageKeys';
 import { useAccessibleDialog } from '../../common/AccessibleModal';
+import { useI18n } from '../../../i18n';
 
 export default function RecapPublishModal({
     isOpen,
@@ -24,6 +25,8 @@ export default function RecapPublishModal({
     places = [],
     signedUrls = {},
 }) {
+    const i18n = useI18n?.() || null;
+    const t = i18n?.t || ((_, fb) => (typeof fb === 'string' ? fb : _));
     const [selectedJournalIds, setSelectedJournalIds] = useState([]);
     const [selectedMediaIds, setSelectedMediaIds] = useState([]);
     const [showFlightMap, setShowFlightMap] = useState(true);
@@ -39,13 +42,31 @@ export default function RecapPublishModal({
 
     useEffect(() => {
         if (!isOpen || !tokenStorageKey || typeof window === 'undefined') return;
+        let cancelled = false;
         try {
             const saved = window.localStorage.getItem(tokenStorageKey) || '';
             setPublishedToken(saved);
         } catch {
             // ignore
         }
-    }, [isOpen, tokenStorageKey]);
+        const { endpointUrl, apiToken, hasAuth } = resolveSyncAuthContext();
+        if (syncChannel && endpointUrl && hasAuth) {
+            const base = endpointUrl.replace(/\/+$/, '');
+            fetch(`${base}/api/v1/trips/${encodeURIComponent(syncChannel)}/recap`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: apiToken ? { Authorization: `Bearer ${apiToken}` } : {},
+            })
+                .then((r) => (r.ok ? r.json() : null))
+                .then((data) => {
+                    if (cancelled || !data?.token) return;
+                    setPublishedToken(data.token);
+                    try { window.localStorage.setItem(tokenStorageKey, data.token); } catch { /* ignore */ }
+                })
+                .catch(() => {});
+        }
+        return () => { cancelled = true; };
+    }, [isOpen, tokenStorageKey, syncChannel]);
 
     if (!isOpen || !trip || typeof document === 'undefined' || !document.body) return null;
 
@@ -110,7 +131,10 @@ export default function RecapPublishModal({
     const handleRevoke = async () => {
         if (!publishedToken || !syncChannel) return;
         const { endpointUrl, apiToken } = resolveSyncAuthContext();
-        if (!endpointUrl) return;
+        if (!endpointUrl) {
+            toast.error('尚未設定 Worker 端點網址，無法撤銷公開連結');
+            return;
+        }
         setIsRevoking(true);
         try {
             const base = endpointUrl.replace(/\/+$/, '');
@@ -170,16 +194,16 @@ export default function RecapPublishModal({
         >
             <div
                 {...dialogProps}
-                aria-label="互動式旅途回顧與 9:16 限動海報"
+                aria-label={t('recapModal.title', '互動式旅途回顧與 9:16 限動海報')}
                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 rounded-2xl max-w-lg w-full max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden text-slate-900 dark:text-slate-100"
                 onClick={(e) => e.stopPropagation()}
             >
                 <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
                     <h3 className="text-base font-black flex items-center gap-2">
-                        <Sparkles className="w-5 h-5 text-indigo-600" />
-                        <span>互動式旅途回顧與 9:16 限動海報</span>
+                        <Sparkles className="w-5 h-5 text-indigo-600 dark:text-indigo-400" />
+                        <span>{t('recapModal.title', '互動式旅途回顧與 9:16 限動海報')}</span>
                     </h3>
-                    <button type="button" onClick={onClose} aria-label="關閉" className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
+                    <button type="button" onClick={onClose} aria-label={t('common.close', '關閉')} className="p-1.5 rounded-lg text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition">
                         <X className="w-5 h-5" />
                     </button>
                 </div>
@@ -270,25 +294,25 @@ export default function RecapPublishModal({
                     {/* 已產生連結區 */}
                     {recapUrl && (
                         <div className="p-3 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 border border-indigo-200 dark:border-indigo-800 space-y-2">
-                            <div className="font-bold text-indigo-800 dark:text-indigo-200">公開回顧連結已啟用：</div>
-                            <div className="font-mono text-[11px] bg-white dark:bg-slate-900 p-2 rounded-lg border border-indigo-200 break-all">
+                            <div className="font-bold text-indigo-800 dark:text-indigo-200">{t('recapModal.activeLinkTitle', '公開回顧連結已啟用：')}</div>
+                            <div className="font-mono text-[11px] bg-white dark:bg-slate-900 text-slate-800 dark:text-slate-100 p-2 rounded-lg border border-indigo-200 dark:border-indigo-800 break-all">
                                 {recapUrl}
                             </div>
                             <div className="flex items-center gap-2">
                                 <button
                                     type="button"
-                                    onClick={() => copyToClipboard(recapUrl, '公開回顧連結')}
+                                    onClick={() => copyToClipboard(recapUrl, t('recapModal.activeLinkLabel', '公開回顧連結'))}
                                     className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold inline-flex items-center gap-1"
                                 >
-                                    <Copy className="w-3.5 h-3.5" /> 複製連結
+                                    <Copy className="w-3.5 h-3.5" /> {t('recapModal.copyBtn', '複製連結')}
                                 </button>
                                 <button
                                     type="button"
                                     disabled={isRevoking}
                                     onClick={handleRevoke}
-                                    className="px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 font-bold inline-flex items-center gap-1"
+                                    className="px-3 py-1.5 rounded-lg bg-rose-100 dark:bg-rose-950/70 hover:bg-rose-200 dark:hover:bg-rose-900/70 text-rose-800 dark:text-rose-200 font-bold inline-flex items-center gap-1"
                                 >
-                                    <Trash2 className="w-3.5 h-3.5" /> {isRevoking ? '撤銷中...' : '立即撤銷連結'}
+                                    <Trash2 className="w-3.5 h-3.5" /> {isRevoking ? t('recapModal.revoking', '撤銷中...') : t('recapModal.revokeBtn', '立即撤銷連結')}
                                 </button>
                             </div>
                         </div>
@@ -303,7 +327,7 @@ export default function RecapPublishModal({
                         className="px-3.5 py-2 rounded-xl bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 text-xs font-extrabold inline-flex items-center gap-1.5 transition"
                     >
                         {isExportingPoster ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
-                        <span>匯出 9:16 限動海報</span>
+                        <span>{t('recapModal.exportPosterBtn', '匯出 9:16 限動海報')}</span>
                     </button>
                     <button
                         type="button"
@@ -312,7 +336,7 @@ export default function RecapPublishModal({
                         className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 text-white text-xs font-extrabold inline-flex items-center gap-1.5 transition"
                     >
                         {isPublishing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
-                        <span>{syncChannel ? '產生公開回顧連結' : '需先綁定雲端頻道'}</span>
+                        <span>{syncChannel ? t('recapModal.publishBtn', '產生公開回顧連結') : t('recapModal.bindChannelFirst', '需先綁定雲端頻道')}</span>
                     </button>
                 </div>
             </div>

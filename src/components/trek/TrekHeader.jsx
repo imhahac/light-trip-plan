@@ -550,7 +550,8 @@ export default function TrekHeader() {
         listRemoteChannels({
             endpointUrl,
             apiToken: effectiveToken,
-            fallbackCookieOn401: Boolean(storedApiToken && hasTeamSession),
+            fallbackToCookieOn401: Boolean(storedApiToken && hasTeamSession),
+            fallbackToken: getStoredTeamJwt(),
         }).then((res) => {
             if (cancelled) return;
             const found = (res?.items || []).find((it) => it?.channel === boundChannel);

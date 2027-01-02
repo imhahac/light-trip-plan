@@ -61,7 +61,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       if (text.length < 10) {
         return json({ error: "請提供至少 10 個字的多日行程內容" }, 400);
       }
-      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
         return json({ error: `今日 Workers AI 額度已達上限 (${quota.used}/${quota.limit})`, quota }, 429);
       }
@@ -126,9 +126,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "無效的 Base64 圖片資料" }, 400);
       }
 
-      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
-        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.userId || auth.keyId || "master", extra: quota.scope });
         return json({
           error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK 或明日再試`,
           quota,
@@ -206,7 +206,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       };
 
       auditLog("ai_parse_receipt", { keyId: auth.keyId, model: aiModelUsed, currency: receipt.currency, amount: receipt.amount, remaining: quota.remaining });
-      trackMetric(env, { event: "ai_parse_receipt", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
+      trackMetric(env, { event: "ai_parse_receipt", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.userId || auth.keyId || "master", extra: aiModelUsed || "" });
       return json({
         success: true,
         provider: "workers-ai",
@@ -243,9 +243,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "text 內容不可為空且上限為 64KB" }, 400);
       }
 
-      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
-        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.userId || auth.keyId || "master", extra: quota.scope });
         return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
       }
 
@@ -287,7 +287,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       }
 
       auditLog("ai_parse_booking", { keyId: auth.keyId, channel, model: aiModelUsed, remaining: quota.remaining });
-      trackMetric(env, { event: "ai_parse_booking", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || channel });
+      trackMetric(env, { event: "ai_parse_booking", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.userId || auth.keyId || "master", extra: aiModelUsed || channel });
       return json({
         success: true,
         provider: "workers-ai",
@@ -331,7 +331,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
         return json({ error: "AI 請求頻率過高，請稍後再試 (429)" }, 429, { "Retry-After": "60" });
       }
 
-      const parsedExtract = await readJsonBodyWithLimit(request, 128 * 1024);
+      const parsedExtract = await readJsonBodyWithLimit(request, 1024 * 1024);
       if (!parsedExtract.ok) {
         return json({ error: parsedExtract.error }, parsedExtract.status);
       }
@@ -489,7 +489,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
           // ⭐3 多圖截圖 Vision 萃取：主模型 Gemma 4 單次多圖；若失敗且有多張，自動逐張降級後合併
           try {
             ({ resp: aiResp, model: aiModelUsed } = await runWorkersAiWithFallback(env, {
-              kind: "vision",
+              kind: "multimodal",
               skipCache: true,
               payload: {
                 messages: [
@@ -519,7 +519,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
             const mergedPlaces = [];
             for (const singleImg of validImages) {
               const singleRes = await runWorkersAiWithFallback(env, {
-                kind: "vision",
+                kind: "multimodal",
                 skipCache: true,
                 payload: {
                   messages: [
@@ -633,9 +633,9 @@ export async function handleAiRoutes({ request, env, url, json }) {
       const includeDocs = body.includeDocs === true;
       const safeHistory = sanitizeAiChatHistory(body.history);
 
-      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
-        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.keyId || "master", extra: quota.scope });
+        trackMetric(env, { event: "ai_quota_exceeded", route: url.pathname, method: "POST", status: 429, subjectId: auth.userId || auth.keyId || "master", extra: quota.scope });
         return json({ error: `今日 Workers AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)，請改用 BYOK`, quota }, 429);
       }
 
@@ -734,7 +734,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       const proposals = Array.isArray(parsed?.proposals) ? parsed.proposals : [];
 
       auditLog("ai_chat", { keyId: auth.keyId, channel, model: aiModelUsed, viaGateway, proposalCount: proposals.length, d1Facts: serverFacts.hasFacts, transitousVerified: effectiveTransitousVerified, remaining: quota.remaining });
-      trackMetric(env, { event: "ai_chat", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.keyId || "master", extra: aiModelUsed || "" });
+      trackMetric(env, { event: "ai_chat", route: url.pathname, method: "POST", status: 200, latencyMs: Date.now() - aiStart, subjectId: auth.userId || auth.keyId || "master", extra: aiModelUsed || "" });
       return json({
         success: true,
         provider: "workers-ai",
@@ -781,7 +781,7 @@ export async function handleAiRoutes({ request, env, url, json }) {
       if (!query || query.length > 2000) {
         return json({ error: "query 不可為空且上限為 2000 字元" }, 400);
       }
-      const quota = await consumeAiDailyQuota(env, auth.keyId || "master", auth.role === "admin");
+      const quota = await consumeAiDailyQuota(env, auth.userId || auth.keyId || "master", auth.role === "admin");
       if (!quota.allowed) {
         return json({ error: `今日 AI 免費保護額度已達上限 (${quota.used}/${quota.limit} 次)`, quota }, 429);
       }

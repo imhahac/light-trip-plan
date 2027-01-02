@@ -104,7 +104,7 @@ export default function CostManager() {
     const { resolvedTheme } = useTheme();
     const isDark = resolvedTheme === 'dark';
     const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
-    const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip } = useTrek();
+    const { activeTrip, trips = [], reservations = [], dataVersion = 0, updateTrip, isSharedView = false } = useTrek();
     const { activeTab, activeMemberFilter } = useUIContext();
     const [expenseMemberFilter, setExpenseMemberFilter] = useState(ALL_MEMBERS_VALUE);
 
@@ -736,6 +736,8 @@ export default function CostManager() {
         setFormPaymentMethod('cash');
         setIsAddModalOpen(false);
         await loadCustomExpenses();
+        } catch (err) {
+            toast.error(err?.message || '儲存支出失敗');
         } finally {
             setIsSubmittingExpense(false);
         }
@@ -866,11 +868,16 @@ export default function CostManager() {
             message: `確定要將當前${scopeLabel}所有未結清支出標記為已結清並寫入結算日誌嗎？`,
         });
         if (ok) {
-            const unsettled = customExpenses
+            const customUnsettled = customExpenses
                 .filter((exp) => !exp.settled && (!activeTrip?.id || scope === 'trip' || exp.tripId === activeTrip.id))
                 .map((exp) => ({ ...exp, settled: true }));
-            if (unsettled.length > 0) {
-                await expenseRepo.saveBatch(unsettled);
+            const customIds = new Set(customExpenses.map((e) => e.id));
+            const systemUnsettled = unifiedExpenses
+                .filter((exp) => exp && !exp.settled && exp.isSystem && !customIds.has(exp.id) && (!activeTrip?.id || scope === 'trip' || exp.tripId === activeTrip.id))
+                .map((exp) => ({ ...exp, settled: true, tripId: exp.tripId || activeTrip?.id || 'default' }));
+            const toSave = [...customUnsettled, ...systemUnsettled];
+            if (toSave.length > 0) {
+                await expenseRepo.saveBatch(toSave);
             }
             if (activeTrip?.id && settleTransactions.length > 0) {
                 await settlementLogRepo.save({
@@ -879,7 +886,7 @@ export default function CostManager() {
                     settledAt: Date.now(),
                     currency: baseCurrency,
                     transactions: settleTransactions,
-                    settledCount: unsettled.length,
+                    settledCount: toSave.length,
                 });
                 await loadSettlementLogs();
             }
@@ -1945,6 +1952,7 @@ export default function CostManager() {
                 settlementLogs={settlementLogs}
                 baseCurrency={baseCurrency}
                 onSettleAll={handleSettleAll}
+                readOnly={isSharedView}
             />
             {ConfirmDialogElement}
         </div>

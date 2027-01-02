@@ -278,8 +278,11 @@ export default {
               if (payload?.expense || (Array.isArray(payload?.expenses) && payload.expenses.length > 0)) {
                 dispatchChannelWebhooks(env, ctx, ch, "expense.added", { revision: res.nextRevision, summary: `MCP 於 ${ch} 新增支出` });
               }
-              if (Array.isArray(payload?.trip?.meetingPoints) && payload.trip.meetingPoints.length > 0) {
+              if (res.meetingPointAdded) {
                 dispatchChannelWebhooks(env, ctx, ch, "meeting_point.shared", { revision: res.nextRevision, summary: `MCP 於 ${ch} 分享集合點` });
+              }
+              if (payload?.todo?.bookingOpensAt || (Array.isArray(payload?.todos) && payload.todos.some((td) => td?.bookingOpensAt))) {
+                dispatchChannelWebhooks(env, ctx, ch, "booking.countdown", { revision: res.nextRevision, summary: `MCP 於 ${ch} 新增搶票倒數提醒` });
               }
               return { revision: res.nextRevision, summary: summarizeIngestPayload(res.mergedPayload || {}) };
             }

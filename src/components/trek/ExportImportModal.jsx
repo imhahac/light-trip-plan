@@ -53,6 +53,7 @@ import {
     buildIngestCurlExamples,
     buildCategorizedCurlExamples,
 } from '../../services/api/ingestApiService';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
 import { generateTripIcs, downloadIcsFile } from '../../services/export/icsExportService';
 import { generateTripGpx, downloadGpxFile } from '../../services/export/gpxExportService';
 import { shiftTripDates, calculateDayDifference } from '../../services/trips/tripShiftService';
@@ -390,6 +391,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
 
         try {
             const targetDayIndex = selectedTargetDay;
+            const targetDate = tripDays[targetDayIndex]?.date || '';
             const existingPlaces = await placeItemRepo.getByTrip(activeTrip.id).catch(() => []);
             const dayPlacesCount = existingPlaces.filter((p) => (p.dayIndex ?? 0) === targetDayIndex).length;
 
@@ -397,6 +399,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                 id: `place_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
                 dayIndex: targetDayIndex,
+                ...(targetDate ? { sourceDate: targetDate } : {}),
                 name: p.name,
                 lat: p.lat,
                 lng: p.lng,
@@ -577,15 +580,16 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const handleForcePullFromApi = async () => {
         const saved = saveApiSyncConfig(apiConfig);
         setApiConfig(saved);
-        if (!saved.apiToken) {
-            toast.error('請先填寫 API Secret Token');
+        const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: saved.endpointUrl });
+        if (!authCtx.hasAuth) {
+            toast.error('請先登入團隊帳號或填寫 API Secret Token');
             return;
         }
         setIsSyncingApi(true);
         try {
             const res = await pullFromIngestApi({
-                endpointUrl: saved.endpointUrl,
-                apiToken: saved.apiToken,
+                endpointUrl: authCtx.endpointUrl || saved.endpointUrl,
+                apiToken: saved.apiToken || authCtx.apiToken,
                 channel: saved.channel,
                 sinceRevision: -1, // 強制完整拉取
             });
@@ -625,8 +629,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
     const handlePushCurrentToApi = async () => {
         const saved = saveApiSyncConfig(apiConfig);
         setApiConfig(saved);
-        if (!saved.apiToken) {
-            toast.error('請先填寫 API Secret Token');
+        const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: saved.endpointUrl });
+        if (!authCtx.hasAuth) {
+            toast.error('請先登入團隊帳號或填寫 API Secret Token');
             return;
         }
         setIsSyncingApi(true);
@@ -663,8 +668,8 @@ export default function ExportImportModal({ isOpen, onClose }) {
             });
 
             const res = await pushToIngestApi({
-                endpointUrl: saved.endpointUrl,
-                apiToken: saved.apiToken,
+                endpointUrl: authCtx.endpointUrl || saved.endpointUrl,
+                apiToken: saved.apiToken || authCtx.apiToken,
                 channel: saved.channel,
                 payload,
                 mode: 'replace',
@@ -1446,7 +1451,7 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                     <div className="border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/40 rounded-2xl p-4 text-center relative cursor-pointer transition">
                                         <input
                                             type="file"
-                                            accept=".gpx,.kml,.kmz"
+                                            accept=".gpx,.kml,.kmz,.csv"
                                             onChange={handleFileUpload}
                                             className="absolute inset-0 opacity-0 cursor-pointer w-full h-full"
                                         />
@@ -1508,7 +1513,9 @@ export default function ExportImportModal({ isOpen, onClose }) {
                                                     <div className="truncate flex-1">
                                                         <span className="font-bold text-slate-800">{p.name}</span>
                                                         <span className="text-[10px] text-slate-400 font-mono ml-2">
-                                                            ({p.lat.toFixed(4)}, {p.lng.toFixed(4)})
+                                                            {Number.isFinite(p.lat) && Number.isFinite(p.lng)
+                                                                ? `(${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})`
+                                                                : t('exportModal.noCoords', '(無座標)')}
                                                         </span>
                                                     </div>
                                                     <span className="text-[10px] px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 uppercase font-mono">

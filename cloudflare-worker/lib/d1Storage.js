@@ -61,6 +61,22 @@ async function d1ReadChannel(env, channel) {
   };
 }
 
+function hasNewlyAddedMeetingPoint(prevTrip, nextTrip) {
+  const nextList = Array.isArray(nextTrip?.meetingPoints) ? nextTrip.meetingPoints : [];
+  if (nextList.length === 0) return false;
+  const prevList = Array.isArray(prevTrip?.meetingPoints) ? prevTrip.meetingPoints : [];
+  const keyOf = (m) => {
+    if (!m || typeof m !== "object") return "";
+    if (m.id != null && String(m.id).trim() !== "") return `id:${String(m.id).trim()}`;
+    return `geo:${String(m.name || "").trim()}:${m.lat ?? ""}:${m.lng ?? ""}`;
+  };
+  const prevKeys = new Set(prevList.map(keyOf).filter(Boolean));
+  return nextList.some((m) => {
+    const k = keyOf(m);
+    return Boolean(k) && !prevKeys.has(k);
+  });
+}
+
 async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotencyKey, snapshotId, updatedAt, baseRevision = null, actor = "ingest", ownerId = null }) {
   if (idempotencyKey) {
     const idemRow = await env.TRIPS_DB.prepare(
@@ -143,12 +159,15 @@ async function d1WriteChannel(env, { channel, normalizedInput, mode, idempotency
     ).bind(channel, idempotencyKey, nextRevision, JSON.stringify(responseObj), Date.now()).run();
   }
 
+  const meetingPointAdded = hasNewlyAddedMeetingPoint(currentPayload?.trip, mergedPayload?.trip);
+
   return {
     conflict: false,
     deduplicated: false,
     mergedPayload,
     nextRevision,
     appliedOps,
+    meetingPointAdded,
     responseObj,
   };
 }
@@ -1200,6 +1219,16 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
     else casItems.push(item);
   }
 
+  let meetingPointAdded = false;
+  const tripMpOps = normalized.filter(
+    (it) =>
+      it.op === "upsert" &&
+      (it.type === "trips" || it.type === "trip") &&
+      Array.isArray(it.data?.meetingPoints) &&
+      it.data.meetingPoints.length > 0
+  );
+  const snapshots = new Map();
+
   const revPreviewRow = await env.TRIPS_DB.prepare(
     "SELECT revision FROM trips WHERE id = ?"
   ).bind(channel).first();
@@ -1207,7 +1236,6 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
 
   if (casItems.length > 0) {
     // 1. CR-P1-6：以批次 SQL IN (...) 取代逐筆 SELECT，徹底消除 N+1 Subrequest 爆炸
-    const snapshots = new Map();
     const casKeys = casItems.map((it) => `${it.type}:${it.id}`);
     for (let i = 0; i < casKeys.length; i += 60) {
       const chunk = casKeys.slice(i, i + 60);
@@ -1336,6 +1364,26 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
     }
   }
 
+  if (tripMpOps.length > 0) {
+    for (const opItem of tripMpOps) {
+      let prevTripData = null;
+      const snap = snapshots.get(`${opItem.type}:${opItem.id}`);
+      if (snap?.data_json) {
+        prevTripData = parseJsonSafe(snap.data_json, null);
+      } else {
+        const existingRow = await env.TRIPS_DB.prepare(
+          "SELECT data_json FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?"
+        ).bind(channel, opItem.type, opItem.id).first();
+        if (existingRow?.data_json) {
+          prevTripData = parseJsonSafe(existingRow.data_json, null);
+        }
+      }
+      if (hasNewlyAddedMeetingPoint(prevTripData, opItem.data)) {
+        meetingPointAdded = true;
+      }
+    }
+  }
+
   // 原子遞增 trips.revision（若包含 trips upsert 且具 title 則同步更新 trips.title）
   const tripMetaOp = normalized.find((it) => it.op === "upsert" && (it.type === "trips" || it.type === "trip") && typeof it.data?.title === "string" && it.data.title.trim());
   const nextTitle = tripMetaOp ? String(tripMetaOp.data.title).trim().slice(0, 120) : null;
@@ -1444,6 +1492,7 @@ async function d1ApplyTripOps(env, channel, rawOps, actor = "master", { ownerId 
     revision: nextRevision,
     appliedCount: appliedOps.length,
     ops: appliedOps,
+    meetingPointAdded,
     updatedAt: nowIso,
   };
 }

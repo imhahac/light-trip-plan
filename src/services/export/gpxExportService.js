@@ -5,6 +5,8 @@
  * 可直接匯入 Garmin 手持設備、OsmAnd、Google Earth、CoMaps 或專業戶外導航 App。
  */
 
+import { isCancelledItem } from '@shared';
+
 function escapeXml(unsafe = '') {
     if (!unsafe) return '';
     return unsafe
@@ -31,6 +33,7 @@ export function generateTripGpx(trip, dayPlans = []) {
     dayPlans.forEach((plan, pIdx) => {
         const places = plan.places || [];
         places.forEach((place, plIdx) => {
+            if (isCancelledItem(place)) return;
             const hasLat = place.lat !== null && place.lat !== undefined && place.lat !== '';
             const hasLng = place.lng !== null && place.lng !== undefined && place.lng !== '';
             if (!hasLat || !hasLng) return;

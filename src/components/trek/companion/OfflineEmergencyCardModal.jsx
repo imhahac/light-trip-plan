@@ -70,8 +70,8 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                         <select
                             value={countryCode}
                             onChange={(e) => setCountryCode(e.target.value)}
-                            aria-label="選擇目的地國家"
-                            className="text-xs font-bold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2 py-1"
+                            aria-label={t('sos.countrySelectAria', '選擇目的地國家')}
+                            className="text-xs font-bold rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 px-2 py-1"
                         >
                             {Object.entries(COUNTRY_EMERGENCY_PRESETS).map(([code, item]) => (
                                 <option key={code} value={code}>
@@ -106,8 +106,8 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                 <form onSubmit={handleSave} className="space-y-2.5 pt-3 border-t border-slate-200 dark:border-slate-800">
                     <div className="flex items-center justify-between">
                         <span className="text-xs font-extrabold text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
-                            <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                            個人旅平險與醫療備忘（僅存本機）
+                            <Lock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+                            {t('sos.vaultTitle', '個人旅平險與醫療備忘（僅存本機）')}
                         </span>
                     </div>
 
@@ -165,7 +165,8 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                             {sanitizeTelHref(vault.emergencyContactPhone) && (
                                 <a
                                     href={sanitizeTelHref(vault.emergencyContactPhone)}
-                                    className="touch-target px-2.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
+                                    aria-label={t('sos.callContactAria', '撥打緊急聯絡人電話')}
+                                    className="touch-target px-2.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold inline-flex items-center gap-1 shrink-0"
                                 >
                                     <PhoneCall className="w-3.5 h-3.5" />
                                 </a>
@@ -204,7 +205,7 @@ export default function OfflineEmergencyCardModal({ isOpen, onClose, activeTrip 
                         className="w-full min-h-[44px] py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-extrabold inline-flex items-center justify-center gap-1.5 transition"
                     >
                         <Save className="w-4 h-4" />
-                        <span>儲存離線緊急小卡</span>
+                        <span>{t('sos.saveVaultBtn', '儲存離線緊急小卡')}</span>
                     </button>
                 </form>
             </div>

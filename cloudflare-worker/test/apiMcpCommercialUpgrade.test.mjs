@@ -104,7 +104,7 @@ describe("API & MCP Commercial Upgrade (v0.5.1)", () => {
     expect(spec.openapi).toBe("3.1.0");
     expect(spec.components?.schemas?.ApiError).toBeTruthy();
     expect(spec.components?.schemas?.HealthStatus).toBeTruthy();
-    expect(spec.paths?.["/mcp"]?.post?.summary).toContain("21 Tools");
+    expect(spec.paths?.["/mcp"]?.post?.summary).toContain("34 Tools");
 
     const spec304 = await worker.fetch(new Request("https://api.test/api/v1/openapi.json", {
       headers: { "If-None-Match": specEtag },

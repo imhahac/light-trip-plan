@@ -406,7 +406,7 @@ export async function upsertTripMember({ channel, email, role = 'editor', endpoi
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
     const safeChannel = encodeURIComponent(String(channel || 'default').trim());
-    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/trips/${safeChannel}/members`, {
         method: 'POST',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken, includeJson: true }),
@@ -414,7 +414,7 @@ export async function upsertTripMember({ channel, email, role = 'editor', endpoi
             email: String(email || '').trim().toLowerCase(),
             role,
         }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `設定成員權限失敗 (HTTP ${res.status})`);
     return data.member;
@@ -424,12 +424,12 @@ export async function removeTripMember({ channel, email, endpointUrl = '', admin
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
     const safeChannel = encodeURIComponent(String(channel || 'default').trim());
-    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/members`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/trips/${safeChannel}/members`, {
         method: 'DELETE',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken, includeJson: true }),
         body: JSON.stringify({ email: String(email || '').trim().toLowerCase() }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `移除成員失敗 (HTTP ${res.status})`);
     return data;
@@ -461,7 +461,7 @@ export async function createTripInviteLink({
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
     const safeChannel = encodeURIComponent(String(channel || 'default').trim());
-    const res = await fetch(`${base}/api/v1/trips/${safeChannel}/invite-link`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/trips/${safeChannel}/invite-link`, {
         method: 'POST',
         credentials: 'include',
         headers: buildAuthHeaders({ adminToken, includeJson: true }),
@@ -470,7 +470,7 @@ export async function createTripInviteLink({
             maxUses: Number(maxUses) || 10,
             expiresInDays: Number(expiresInDays) || 7,
         }),
-    });
+    }, { endpointUrl: base, isManualApiToken: Boolean(adminToken) });
     const data = await parseJsonSafe(res);
     if (!res.ok) throw new Error(data.error || `建立協作邀請連結失敗 (HTTP ${res.status})`);
     return data.invite;
@@ -482,12 +482,12 @@ export async function createTripInviteLink({
 export async function acceptTripInvite({ inviteCode, endpointUrl = '' }) {
     const base = resolveTeamApiBaseUrl(endpointUrl);
     if (!base) throw new Error('尚未設定 Worker API 端點網址');
-    const res = await fetch(`${base}/api/v1/invites/accept`, {
+    const res = await fetchWithTeamAuthRetry(`${base}/api/v1/invites/accept`, {
         method: 'POST',
         credentials: 'include',
         headers: buildAuthHeaders({ includeJson: true }),
         body: JSON.stringify({ inviteCode: String(inviteCode || '').trim() }),
-    });
+    }, { endpointUrl: base });
     const data = await parseJsonSafe(res);
     if (!res.ok) {
         const err = new Error(data.error || `加入行程失敗 (HTTP ${res.status})`);

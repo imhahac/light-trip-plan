@@ -813,7 +813,7 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
         await env.TRIPS_DB.prepare(
           "DELETE FROM ws_tickets WHERE channel = ? AND (key_id = ? OR key_id = ?)"
         ).bind(channel, targetUser.id, `viewer:1:${targetUser.id}`).run().catch(() => {});
-        await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id);
+        await notifyTripRoomMemberRevoked(env, ctx, channel, targetUser.id, { mode: "role_changed" });
         auditLog("trip_member_downgraded", { channel, targetUserId: targetUser.id, from: prevMember.role, to: role });
       }
       return json({ success: true, channel, member: { userId: targetUser.id, email: targetUser.email, role } });
@@ -977,6 +977,17 @@ export async function handleAuthAndTripsRoutes({ request, env, ctx, url, corsHea
       });
       await notifyTripRoomOps(env, ctx, channel, applyRes.revision, applyRes.ops, actor);
       dispatchChannelWebhooks(env, ctx, channel, "trip.updated", { revision: applyRes.revision, summary: `頻道 ${channel} 已套用 ${applyRes.appliedCount} 筆變更` });
+      if (Array.isArray(applyRes.ops)) {
+        if (applyRes.ops.some((op) => op?.op === "upsert" && op?.type === "expenses")) {
+          dispatchChannelWebhooks(env, ctx, channel, "expense.added", { revision: applyRes.revision, summary: `頻道 ${channel} 新增支出紀錄` });
+        }
+        if (applyRes.meetingPointAdded) {
+          dispatchChannelWebhooks(env, ctx, channel, "meeting_point.shared", { revision: applyRes.revision, summary: `頻道 ${channel} 分享新集合點` });
+        }
+        if (applyRes.ops.some((op) => op?.op === "upsert" && op?.type === "todos" && op?.data?.bookingOpensAt)) {
+          dispatchChannelWebhooks(env, ctx, channel, "booking.countdown", { revision: applyRes.revision, summary: `頻道 ${channel} 新增搶票倒數提醒` });
+        }
+      }
       return json({ success: true, ...applyRes });
     }
 

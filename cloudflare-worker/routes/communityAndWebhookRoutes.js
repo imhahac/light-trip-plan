@@ -16,9 +16,12 @@ import {
 } from "../lib/sharedUtils.js";
 import {
   validateWebhookUrl,
+  validateLineTarget,
+  parseLineTargetUrl,
   signWebhookPayload,
   formatWebhookPayload,
 } from "../lib/webhookService.js";
+import { sendLinePushMessage } from "../lib/notifyAndDurable.js";
 
 const EMAIL_RE = /[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi;
 const PNR_RE = /\b(?:PNR|CONF(?:IRMATION)?|REF|確認碼|訂位代號|予約番号)[:：\s#]*[A-Z0-9]{5,12}\b/gi;
@@ -111,8 +114,23 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
         clauses.push("days <= ?");
         binds.push(maxDays);
       }
+      let callerAuth = null;
+      const hasCallerCred = Boolean(
+        request.headers.get("Authorization") ||
+        (request.headers.get("Cookie") || "").includes("ltp_session=")
+      );
+      if (hasCallerCred) {
+        try {
+          const maybe = await authenticateApiRequest(request, env);
+          if (maybe?.ok) callerAuth = maybe;
+        } catch {
+          callerAuth = null;
+        }
+      }
+      const callerActor = callerAuth ? String(callerAuth.userId || callerAuth.keyId || "") : "";
+
       const stmt = env.TRIPS_DB.prepare(
-        `SELECT id, title, destination, region, season, days, tags_json, payload_json, clone_count, created_at FROM public_templates WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT 60`
+        `SELECT id, title, destination, region, season, days, tags_json, payload_json, author_user_id, clone_count, created_at FROM public_templates WHERE ${clauses.join(" AND ")} ORDER BY created_at DESC LIMIT 60`
       );
       const { results = [] } = binds.length > 0 ? await stmt.bind(...binds).all() : await stmt.all();
 
@@ -122,6 +140,11 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
           let payload = null;
           try { tags = JSON.parse(row.tags_json || "[]"); } catch { tags = []; }
           try { payload = JSON.parse(row.payload_json || "null"); } catch { payload = null; }
+          const canDelete = Boolean(
+            callerAuth &&
+            (callerAuth.role === "admin" ||
+              (callerActor && row.author_user_id && row.author_user_id === callerActor))
+          );
           return {
             id: row.id,
             title: row.title,
@@ -134,6 +157,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
             cloneCount: Number(row.clone_count) || 0,
             createdAt: row.created_at,
             isCommunity: true,
+            canDelete,
           };
         })
         .filter((tpl) => {
@@ -204,6 +228,21 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     return json({ success: true, id, template: { id, title, destination: sanitized.trip.destination, region, season, days: sanitized.days.length, tags, createdAt: now, isCommunity: true, payload: sanitized } }, 201);
   }
 
+  const tplCloneMatch = url.pathname.match(/^\/api\/v1\/templates\/([A-Za-z0-9_-]{4,80})\/clone$/);
+  if (tplCloneMatch && request.method === "POST") {
+    if (!env.TRIPS_DB) return json({ error: "D1 database (TRIPS_DB) is not configured" }, 503);
+    const rl = await checkNativeRateLimit(env, "API_RATE_LIMITER", `tpl_clone:${getClientIp(request)}`);
+    if (!rl.allowed) {
+      return json({ error: "Too many clone requests (429)" }, 429, { "Retry-After": "60" });
+    }
+    const tplId = tplCloneMatch[1];
+    const updated = await env.TRIPS_DB.prepare(
+      "UPDATE public_templates SET clone_count = COALESCE(clone_count, 0) + 1 WHERE id = ? AND status = 'active' RETURNING clone_count"
+    ).bind(tplId).first();
+    if (!updated) return json({ error: "Template not found" }, 404);
+    return json({ success: true, id: tplId, cloneCount: Number(updated.clone_count) || 1 });
+  }
+
   const tplDelMatch = url.pathname.match(/^\/api\/v1\/templates\/([A-Za-z0-9_-]{4,80})$/);
   if (tplDelMatch && request.method === "DELETE") {
     const auth = await authenticateApiRequest(request, env);
@@ -247,11 +286,13 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
         const webhooks = results.map((r) => {
           let events = [];
           try { events = JSON.parse(r.events_json || "[]"); } catch { events = []; }
+          const parsedLine = r.provider === "line" ? parseLineTargetUrl(r.url) : null;
           return {
             id: r.id,
             channel: r.channel,
             provider: r.provider,
             url: r.url,
+            lineTarget: parsedLine ? (parsedLine.isDefault ? "default" : parsedLine.targetTo) : null,
             hasSecret: Boolean(r.secret),
             events: Array.isArray(events) ? events : [],
             enabled: Boolean(r.enabled),
@@ -260,9 +301,19 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
             lastStatus: r.last_status,
           };
         });
-        return json({ channel, webhooks });
+        return json({
+          channel,
+          lineConfigured: Boolean(env.LINE_CHANNEL_ACCESS_TOKEN),
+          lineDefaultUserConfigured: Boolean(env.LINE_USER_ID),
+          webhooks,
+        });
       } catch {
-        return json({ channel, webhooks: [] });
+        return json({
+          channel,
+          lineConfigured: Boolean(env.LINE_CHANNEL_ACCESS_TOKEN),
+          lineDefaultUserConfigured: Boolean(env.LINE_USER_ID),
+          webhooks: [],
+        });
       }
     }
 
@@ -275,10 +326,36 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       return json({ error: parsed.status === 413 ? "Payload too large (413)" : "Invalid JSON" }, parsed.status);
     }
     const body = parsed.data || {};
-    const urlCheck = validateWebhookUrl(body.url);
-    if (!urlCheck.ok) {
-      return json({ error: `Invalid or blocked webhook URL (${urlCheck.reason})` }, 400);
+    const provider = ["discord", "line", "json"].includes(String(body.provider || "").toLowerCase())
+      ? String(body.provider).toLowerCase()
+      : "json";
+
+    let storedUrl = "";
+    let storedSecret = "";
+    let lineTargetOut = null;
+
+    if (provider === "line") {
+      if (!env.LINE_CHANNEL_ACCESS_TOKEN) {
+        return json({ error: "LINE Messaging API (LINE_CHANNEL_ACCESS_TOKEN) 尚未設定" }, 503);
+      }
+      const targetCheck = validateLineTarget(body.lineTarget ?? body.url ?? "default");
+      if (!targetCheck.ok) {
+        return json({ error: `Invalid LINE target ID (${targetCheck.reason})` }, 400);
+      }
+      if (targetCheck.targetTo === null && !env.LINE_USER_ID) {
+        return json({ error: "尚未設定預設 LINE_USER_ID，請填入 LINE 群組 ID (C...) 或個人 ID (U...)" }, 400);
+      }
+      storedUrl = targetCheck.storedUrl;
+      lineTargetOut = targetCheck.displayLabel;
+    } else {
+      const urlCheck = validateWebhookUrl(body.url);
+      if (!urlCheck.ok) {
+        return json({ error: `Invalid or blocked webhook URL (${urlCheck.reason})` }, 400);
+      }
+      storedUrl = urlCheck.url;
+      storedSecret = String(body.secret || "").trim().slice(0, 128);
     }
+
     const existingCountRow = await env.TRIPS_DB.prepare(
       "SELECT COUNT(*) AS cnt FROM trip_webhooks WHERE channel = ?"
     ).bind(channel).first();
@@ -286,13 +363,9 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       return json({ error: "Maximum 3 webhooks allowed per channel (409)" }, 409);
     }
 
-    const provider = ["discord", "line", "json"].includes(String(body.provider || "").toLowerCase())
-      ? String(body.provider).toLowerCase()
-      : "json";
     const events = Array.isArray(body.events)
       ? body.events.filter((e) => ALLOWED_EVENTS.has(String(e)))
       : ["trip.updated"];
-    const secret = String(body.secret || "").trim().slice(0, 128);
     const id = `wh_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     const now = Date.now();
 
@@ -302,8 +375,8 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       id,
       channel,
       provider,
-      urlCheck.url,
-      secret,
+      storedUrl,
+      storedSecret,
       JSON.stringify(events.length > 0 ? events : ["trip.updated"]),
       String(auth.userId || auth.keyId || ""),
       now
@@ -315,8 +388,9 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
         id,
         channel,
         provider,
-        url: urlCheck.url,
-        hasSecret: Boolean(secret),
+        url: storedUrl,
+        lineTarget: lineTargetOut,
+        hasSecret: Boolean(storedSecret),
         events: events.length > 0 ? events : ["trip.updated"],
         enabled: true,
         createdAt: now,
@@ -351,6 +425,29 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     }
     const row = await env.TRIPS_DB.prepare("SELECT * FROM trip_webhooks WHERE channel = ? AND id = ?").bind(channel, hookId).first();
     if (!row) return json({ error: "Webhook not found" }, 404);
+
+    const parsedLine = row.provider === "line" ? parseLineTargetUrl(row.url) : null;
+    if (parsedLine) {
+      let status = 502;
+      let ok = false;
+      try {
+        const lineRes = await sendLinePushMessage(
+          env,
+          `[Light Trip Plan] 測試推播 — 頻道「${channel}」已成功整合 LINE 官方帳號推播！`,
+          parsedLine.targetTo
+        );
+        status = lineRes?.skipped ? 503 : (lineRes?.status || 502);
+        ok = Boolean(lineRes?.ok);
+      } catch {
+        status = 502;
+        ok = false;
+      }
+      await env.TRIPS_DB.prepare(
+        "UPDATE trip_webhooks SET last_triggered_at = ?, last_status = ? WHERE channel = ? AND id = ?"
+      ).bind(Date.now(), status, channel, hookId).run();
+      return json({ ok, status, id: hookId, provider: "line" });
+    }
+
     const urlCheck = validateWebhookUrl(row.url);
     if (!urlCheck.ok) return json({ error: "Stored webhook URL rejected by SSRF guard" }, 400);
 
@@ -370,8 +467,9 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
     let status = 0;
     let ok = false;
     let blockedRedirect = false;
+    let resp = null;
     try {
-      const resp = await fetch(urlCheck.url, {
+      resp = await fetch(urlCheck.url, {
         method: "POST",
         headers,
         body: payloadStr,
@@ -390,6 +488,7 @@ export async function handleCommunityAndWebhookRoutes({ request, env, url, json 
       ok = false;
     } finally {
       clearTimeout(timer);
+      await resp?.body?.cancel?.().catch(() => {});
     }
 
     await env.TRIPS_DB.prepare(

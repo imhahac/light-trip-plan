@@ -194,7 +194,7 @@ export default function JourneyView() {
                         const r2Res = await uploadMediaToR2({
                             endpointUrl: authCtx.endpointUrl,
                             apiToken: authCtx.apiToken,
-                            channel: authCtx.cfg?.channel || 'default',
+                            channel: studioTrip?.syncChannel || authCtx.cfg?.channel || 'default',
                             file,
                         });
                         if (r2Res?.id) {

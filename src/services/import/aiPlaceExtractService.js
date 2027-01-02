@@ -6,7 +6,7 @@
  */
 
 import { getStoredApiSyncConfig } from '../api/ingestApiService';
-import { getStoredTeamJwt, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
+import { getStoredTeamJwt, resolveSyncAuthContext, resolveTeamApiBaseUrl } from '../auth/teamAuthService';
 import { searchPlaces } from '../places/placeSearchService';
 import { parseValidCoordPair } from '../../utils/geoUtils';
 
@@ -135,4 +135,72 @@ export async function geocodeExtractedPlaces(rawPlaces = [], { signal, onProgres
     }
 
     return results;
+}
+
+/**
+ * 呼叫 Worker POST /api/v1/ai/parse-itinerary 以 Workers AI 解析多日文字行程，
+ * 並正規化為與 parseMultiDayTextItinerary 相同的 { days, totalPlaces, provider, remainingToday } 結構。
+ */
+export async function parseItineraryWithAI({ text = '', signal } = {}) {
+    const trimmed = String(text || '').trim();
+    if (trimmed.length < 10) {
+        throw new Error('請提供至少 10 個字的多日行程內容');
+    }
+    const authCtx = resolveSyncAuthContext();
+    const baseUrl = resolveTeamApiBaseUrl(authCtx?.endpointUrl || '');
+    if (!baseUrl) {
+        throw new Error('尚未設定雲端 Worker API 端點，請先登入團隊帳號或改用離線智慧拆日');
+    }
+
+    const endpoint = new URL('/api/v1/ai/parse-itinerary', baseUrl);
+    const headers = { 'Content-Type': 'application/json' };
+    if (authCtx?.apiToken) {
+        headers.Authorization = `Bearer ${authCtx.apiToken}`;
+    }
+
+    const res = await fetch(endpoint.toString(), {
+        method: 'POST',
+        headers,
+        credentials: 'include',
+        body: JSON.stringify({ text: trimmed }),
+        signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+        if (res.status === 401) {
+            throw new Error('請先登入團隊帳號或設定同步金鑰，或改用「一鍵離線拆日」');
+        }
+        throw new Error(data?.error || `AI 多日行程解析失敗 (HTTP ${res.status})`);
+    }
+
+    const rawDays = Array.isArray(data.days) ? data.days : [];
+    const stamp = Date.now();
+    const days = rawDays.map((d, dIdx) => {
+        const dayIndex = typeof d?.dayIndex === 'number' && Number.isFinite(d.dayIndex) && d.dayIndex >= 0
+            ? Math.floor(d.dayIndex)
+            : dIdx;
+        const places = (Array.isArray(d?.places) ? d.places : [])
+            .filter((p) => p && String(p.name || '').trim())
+            .map((p, pIdx) => ({
+                id: `ai_itin_${stamp}_${dayIndex}_${pIdx}`,
+                name: String(p.name).trim(),
+                time: typeof p.time === 'string' ? p.time.trim() : '',
+                durationMin: Number(p.durationMin) > 0 ? Math.round(Number(p.durationMin)) : 60,
+                address: typeof p.address === 'string' ? p.address.trim() : '',
+                notes: typeof p.notes === 'string' ? p.notes.trim() : '',
+            }));
+        return {
+            dayIndex,
+            theme: typeof d?.theme === 'string' ? d.theme.trim() : '',
+            places,
+        };
+    }).filter((d) => d.places.length > 0);
+
+    const totalPlaces = days.reduce((sum, d) => sum + d.places.length, 0);
+    return {
+        days,
+        totalPlaces,
+        provider: data.provider || 'workers-ai',
+        remainingToday: data.remainingToday,
+    };
 }

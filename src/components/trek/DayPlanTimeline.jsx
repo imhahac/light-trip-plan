@@ -13,6 +13,7 @@ import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { Sparkles, MapPin } from 'lucide-react';
 import { toast } from 'sonner';
 import { useTrek } from '../../contexts/TrekContext';
+import { DECIMAL_CURRENCIES, isCancelledItem } from '@shared';
 import { useUIContext } from '../../contexts/UIContext';
 import {
     ALL_MEMBERS_VALUE,
@@ -458,6 +459,8 @@ export default function DayPlanTimeline({
         try {
             const baseCurrency = activeTrip.baseCurrency || 'TWD';
             const frozen = await freezeExchangeRate(parsed.amount, parsed.currency, baseCurrency);
+            const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
+            const scaledBase = Math.round((Number(frozen.baseAmount ?? parsed.amount) || 0) * scale) / scale;
             const expense = {
                 id: `exp_transit_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                 tripId: activeTrip.id,
@@ -467,13 +470,13 @@ export default function DayPlanTimeline({
                 rateToTripBase: frozen.rateToTripBase || 1,
                 rateSource: frozen.rateSource,
                 baseCurrency,
-                baseAmount: frozen.baseAmount ?? parsed.amount,
+                baseAmount: scaledBase,
                 frozenAt: frozen.frozenAt,
                 category: 'transport',
                 date: tripDays[selectedDayIndex]?.date || activeTrip.startDate || new Date().toISOString().slice(0, 10),
                 paidBy: '我',
                 participants: ['我'],
-                shares: { '我': frozen.baseAmount ?? parsed.amount },
+                shares: { '我': scaledBase },
                 settled: false,
                 notes: `${itinerary.durationMin}分 · 轉乘${itinerary.transfers}次（Google 轉乘估算）`,
                 createdAt: Date.now(),
@@ -748,7 +751,7 @@ export default function DayPlanTimeline({
         const allNewPlaces = [];
 
         activeReservations.forEach((res, idx) => {
-            if (!res || res.type === 'flight' || res.type === 'hotel' || res.type === 'accommodation') return;
+            if (!res || isCancelledItem(res) || res.type === 'flight' || res.type === 'hotel' || res.type === 'accommodation') return;
             const eventDate = res.activityDetails?.date?.slice(0, 10) || res.startDate?.slice(0, 10);
             if (!eventDate || !dateToDayIdx.has(eventDate)) return;
             const dayIdx = dateToDayIdx.get(eventDate);
@@ -1091,8 +1094,9 @@ export default function DayPlanTimeline({
     };
 
     const handleAddPlace = async (result) => {
-        if (!activeTrip?.id || !result?.name) return;
+        if (isSharedView || !activeTrip?.id || !result?.name) return;
         const targetDay = Number(addPlaceTargetDayIndex);
+        const targetDate = tripDays[targetDay]?.date || '';
         const coords = parseValidCoordPair(result.lat, result.lng);
         const resolvedTime = String(result.time || result.startTime || '').trim();
 
@@ -1100,6 +1104,7 @@ export default function DayPlanTimeline({
             id: `place_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
             tripId: activeTrip.id,
             dayIndex: targetDay,
+            ...(targetDate ? { sourceDate: targetDate } : {}),
             name: result.name,
             lat: coords ? coords.lat : null,
             lng: coords ? coords.lng : null,

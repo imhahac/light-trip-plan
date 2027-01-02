@@ -9,6 +9,7 @@
 
 import React, { useState, useEffect, useCallback, Suspense } from 'react';
 import { getGoogleMapsPlaceUrl } from '../../services/map/navigationLinks';
+import { DECIMAL_CURRENCIES } from '@shared';
 import { lazyWithRetry } from '../../utils/lazyWithRetry';
 import { getFlightTrackingLinks, isFlightToday } from '../../utils/flightStatusHelper';
 const SmartPassFullScreenModal = lazyWithRetry(() => import('./SmartPassFullScreenModal').then((m) => ({ default: m.SmartPassFullScreenModal })));
@@ -78,7 +79,8 @@ const INITIAL_RESERVATION_FORM = {
 export default function ReservationManager({ unifiedReservations = null }) {
     const { t, lang } = useI18n();
     const { confirm: requestConfirm, ConfirmDialogElement } = useConfirmDialog();
-    const { activeTrip, reservations, refreshTrips } = useTrek();
+    const { activeTrip, reservations, refreshTrips, isSharedView } = useTrek();
+    const [isSubmittingRes, setIsSubmittingRes] = useState(false);
     const { setActiveTab } = useUIContext();
     const [selectedCategory, setSelectedCategory] = useLocalStorage(STORAGE_KEYS.RESERVATION_CATEGORY, 'all');
     const [isUploading, setIsUploading] = useState(false);
@@ -217,6 +219,8 @@ export default function ReservationManager({ unifiedReservations = null }) {
             hotel: 'lodging',
             restaurant: 'food',
         };
+        const scale = DECIMAL_CURRENCIES.has(baseCurrency) ? 100 : 1;
+        const scaledBase = Math.round((Number(frozen.baseAmount ?? numericCost) || 0) * scale) / scale;
         await expenseRepo.save({
             id: `res_${resObj.id}`,
             tripId: activeTrip.id,
@@ -227,10 +231,10 @@ export default function ReservationManager({ unifiedReservations = null }) {
             currency: resObj.currency || baseCurrency,
             rateToTripBase: frozen.rateToTripBase || 1,
             baseCurrency,
-            baseAmount: frozen.baseAmount ?? numericCost,
+            baseAmount: scaledBase,
             paidBy: '我',
             participants: ['我'],
-            shares: { '我': frozen.baseAmount ?? numericCost },
+            shares: { '我': scaledBase },
             settled: true,
             date: (resObj.flightDetails?.departureTime || resObj.accommodationDetails?.checkInDate || new Date().toISOString()).slice(0, 10),
             createdAt: Date.now(),
@@ -239,28 +243,34 @@ export default function ReservationManager({ unifiedReservations = null }) {
 
     const handleConfirmReviewImport = async (e) => {
         e.preventDefault();
-        if (!reviewDraft) return;
-        const finalRes = {
-            ...reviewDraft,
-            cost: Number(reviewDraft.cost) || 0,
-            createdAt: Date.now(),
-            updatedAt: Date.now(),
-        };
-        await reservationRepo.save(finalRes);
-        if (createLinkedCost && finalRes.cost > 0) {
-            await createLinkedExpenseForReservation(finalRes);
+        if (isSharedView || !reviewDraft || isSubmittingRes) return;
+        setIsSubmittingRes(true);
+        try {
+            const finalRes = {
+                ...reviewDraft,
+                cost: Number(reviewDraft.cost) || 0,
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+            };
+            await reservationRepo.save(finalRes);
+            if (createLinkedCost && finalRes.cost > 0) {
+                await createLinkedExpenseForReservation(finalRes);
+            }
+            await refreshTrips(activeTrip.id);
+            toast.success(
+                createLinkedCost && finalRes.cost > 0
+                    ? `✨ 已匯入預訂「${finalRes.title}」並同步建立連動費用`
+                    : `✨ 已匯入預訂「${finalRes.title}」`
+            );
+            setReviewDraft(null);
+        } finally {
+            setIsSubmittingRes(false);
         }
-        await refreshTrips(activeTrip.id);
-        toast.success(
-            createLinkedCost && finalRes.cost > 0
-                ? `✨ 已匯入預訂「${finalRes.title}」並同步建立連動費用`
-                : `✨ 已匯入預訂「${finalRes.title}」`
-        );
-        setReviewDraft(null);
     };
 
     // ── 刪除預訂（軟刪除至回收桶，可還原） ─────────────────────────────────
     const handleDeleteReservation = async (res) => {
+        if (isSharedView) return;
         if (res.source) {
             toast.info(`此項目由「${res.sourceLabel}」自動關聯，請於上方『票券憑證』工作台進行管理或修改。`);
             return;
@@ -286,6 +296,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
     };
 
     const handleRestoreTrash = async (trashEntry) => {
+        if (isSharedView) return;
         if (trashEntry?.originalItem) {
             await reservationRepo.save(trashEntry.originalItem);
         }
@@ -296,6 +307,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
     };
 
     const handlePurgeTrash = async (trashId) => {
+        if (isSharedView) return;
         await fileTrashRepo.delete(trashId);
         await loadTrash();
         toast.info('已永久清除');
@@ -304,6 +316,9 @@ export default function ReservationManager({ unifiedReservations = null }) {
     // ── 手動新增預訂提交 ──────────────────────────────────────────────────
     const handleFormSubmit = async (e) => {
         e.preventDefault();
+        if (isSharedView || isSubmittingRes) return;
+        setIsSubmittingRes(true);
+        try {
         const id = `res_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
 
         let flightDetails = null;
@@ -353,11 +368,15 @@ export default function ReservationManager({ unifiedReservations = null }) {
         toast.success(`已新增預訂：${newRes.title}`);
         setFormData(INITIAL_RESERVATION_FORM);
         setIsAddModalOpen(false);
+        } finally {
+            setIsSubmittingRes(false);
+        }
     };
 
     return (
         <div className="space-y-4 pb-24 md:pb-4">
             {/* 1. 拖曳/上傳票券自動辨識橫幅 */}
+            {!isSharedView && (
             <div className="relative border-2 border-dashed border-indigo-200 hover:border-indigo-400 bg-indigo-50/50 hover:bg-indigo-50/80 rounded-2xl p-3.5 sm:p-6 text-center transition-all cursor-pointer">
                 <input
                     type="file"
@@ -378,6 +397,7 @@ export default function ReservationManager({ unifiedReservations = null }) {
                     </p>
                 </div>
             </div>
+            )}
 
             {/* 2. 16 種分類篩選標籤 */}
             <div className="flex items-center justify-between gap-3 flex-wrap">
@@ -608,19 +628,23 @@ export default function ReservationManager({ unifiedReservations = null }) {
                                         <button
                                             type="button"
                                             onClick={() => setActiveTab('costs')}
-                                            className="px-2.5 py-1 text-xs font-bold text-indigo-700 hover:text-indigo-800 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 rounded-lg transition flex items-center gap-1 shadow-sm shrink-0"
+                                            className="px-2.5 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-800 dark:hover:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200/80 dark:border-indigo-800 rounded-lg transition flex items-center gap-1 shadow-sm shrink-0"
                                             title={t('reservations.splitCostHint')}
                                         >
                                             <span>👥 {t('reservations.splitCostBtn')}</span>
                                         </button>
                                     )}
-                                    <button
-                                        onClick={() => handleDeleteReservation(res)}
-                                        className="p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-                                        title={res.source ? '查看全域關聯提示' : '刪除預訂'}
-                                    >
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
+                                    {!isSharedView && (
+                                        <button
+                                            type="button"
+                                            onClick={() => handleDeleteReservation(res)}
+                                            aria-label={res.source ? t('reservations.viewGlobalLinkAria', '查看全域關聯提示') : t('reservations.deleteAria', '刪除預訂')}
+                                            className="p-1.5 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/50 rounded-lg transition"
+                                            title={res.source ? t('reservations.viewGlobalLinkAria', '查看全域關聯提示') : t('reservations.deleteAria', '刪除預訂')}
+                                        >
+                                            <Trash2 className="w-4 h-4" />
+                                        </button>
+                                    )}
                                 </div>
                             </div>
                         );
@@ -1048,11 +1072,11 @@ export default function ReservationManager({ unifiedReservations = null }) {
                         isOpen={isDropzoneOpen}
                         onClose={() => setIsDropzoneOpen(false)}
                         onParsedDraft={(draft) => {
-                            setFormData((prev) => ({
-                                ...prev,
+                            setFormData({
+                                ...INITIAL_RESERVATION_FORM,
                                 ...draft,
                                 cost: draft.cost ? String(draft.cost) : '',
-                            }));
+                            });
                             setIsAddModalOpen(true);
                             toast.success('已帶入確認信解析結果，請確認後儲存');
                         }}

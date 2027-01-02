@@ -7,6 +7,7 @@ import { CONFIG } from '../constants/config';
 import { logger } from '../utils/logger';
 import { getSafeDateFromISO, parseLocalDate, getTimeFromISO } from '../utils/dateHelpers';
 import { STORAGE_KEYS } from '../constants/storageKeys';
+import { resolveSyncAuthContext } from './auth/teamAuthService';
 
 /**
  * SECURITY NOTE: 
@@ -72,8 +73,9 @@ const tryAviationStack = async (flightNo, flightDate) => {
             _url.searchParams.set('api', 'aviationstack');
             _url.searchParams.set('flight', flightNo);
             const targetUrl = _url.toString();
-            
-            const res = await fetch(targetUrl);
+            const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: proxyUrl });
+            const headers = authCtx.apiToken ? { Authorization: `Bearer ${authCtx.apiToken}` } : {};
+            const res = await fetch(targetUrl, { headers, credentials: 'include' });
             if (res.ok) {
                 data = await res.json();
                 sourceLabel = 'AviationStack (Proxy)';
@@ -132,7 +134,9 @@ const tryAirLabs = async (flightNo) => {
             _url.searchParams.set('flight', flightNo);
             const targetUrl = _url.toString();
 
-            const res = await fetch(targetUrl);
+            const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: proxyUrl });
+            const headers = authCtx.apiToken ? { Authorization: `Bearer ${authCtx.apiToken}` } : {};
+            const res = await fetch(targetUrl, { headers, credentials: 'include' });
             if (res.ok) {
                 data = await res.json();
                 sourceLabel = 'AirLabs (Proxy)';

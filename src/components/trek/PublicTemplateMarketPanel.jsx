@@ -44,7 +44,12 @@ export default function PublicTemplateMarketPanel({
             if (region !== 'all') qs.set('region', region);
             if (season !== 'all') qs.set('season', season);
             if (query.trim()) qs.set('q', query.trim());
-            const resp = await fetch(`${base}/api/v1/templates?${qs.toString()}`);
+            const headers = {};
+            if (authCtx.apiToken) headers.Authorization = `Bearer ${authCtx.apiToken}`;
+            const resp = await fetch(`${base}/api/v1/templates?${qs.toString()}`, {
+                headers,
+                credentials: 'include',
+            });
             if (!resp.ok) return;
             const data = await resp.json();
             if (Array.isArray(data?.templates)) {
@@ -55,7 +60,35 @@ export default function PublicTemplateMarketPanel({
         } finally {
             setIsLoadingCommunity(false);
         }
-    }, [authCtx.endpointUrl, region, season, query]);
+    }, [authCtx.endpointUrl, authCtx.apiToken, region, season, query]);
+
+    const handleCloneCommunity = async (tpl) => {
+        onApplyTemplateJson?.(tpl.payload);
+        if (!authCtx.endpointUrl || isEffectivelyOffline() || !tpl?.id) return;
+        setCommunityTemplates((prev) =>
+            prev.map((item) =>
+                item.id === tpl.id ? { ...item, cloneCount: (Number(item.cloneCount) || 0) + 1 } : item
+            )
+        );
+        try {
+            const base = authCtx.endpointUrl.replace(/\/+$/, '');
+            const resp = await fetch(`${base}/api/v1/templates/${encodeURIComponent(tpl.id)}/clone`, {
+                method: 'POST',
+            });
+            if (resp.ok) {
+                const data = await resp.json().catch(() => null);
+                if (typeof data?.cloneCount === 'number') {
+                    setCommunityTemplates((prev) =>
+                        prev.map((item) =>
+                            item.id === tpl.id ? { ...item, cloneCount: data.cloneCount } : item
+                        )
+                    );
+                }
+            }
+        } catch {
+            // 套用本身已完成，計數遞增失敗不阻斷匯入體驗
+        }
+    };
 
     useEffect(() => {
         loadCommunity();
@@ -303,18 +336,23 @@ export default function PublicTemplateMarketPanel({
                                     <div className="font-black text-slate-900 dark:text-slate-100">{tpl.title}</div>
                                     <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
                                         {tpl.destination || tpl.region} · {tpl.days} {t('templatesMarket.daysUnit', '天')}
+                                        {Number(tpl.cloneCount) > 0 && (
+                                            <span className="ml-1.5 text-indigo-600 dark:text-indigo-300 font-semibold">
+                                                · {t('templatesMarket.cloneCountLabel', { count: tpl.cloneCount })}
+                                            </span>
+                                        )}
                                     </div>
                                 </div>
                                 <div className="flex items-center justify-between gap-2">
                                     <button
                                         type="button"
-                                        onClick={() => onApplyTemplateJson?.(tpl.payload)}
+                                        onClick={() => handleCloneCommunity(tpl)}
                                         className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white font-bold inline-flex items-center gap-1"
                                     >
                                         <Download className="w-3 h-3" />
                                         <span>{t('templatesMarket.cloneBtn', '套用匯入')}</span>
                                     </button>
-                                    {authCtx.hasAuth && (
+                                    {tpl.canDelete === true && (
                                         <button
                                             type="button"
                                             onClick={() => {
@@ -348,7 +386,7 @@ export default function PublicTemplateMarketPanel({
                             <div className="space-y-1">
                                 <div className="font-bold text-slate-900 dark:text-slate-100">{tpl.title}</div>
                                 <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                                    {tpl.destination} · {tpl.days} 天
+                                    {tpl.destination} · {tpl.days} {t('templatesMarket.daysUnit', '天')}
                                 </div>
                                 <div className="flex flex-wrap gap-1 pt-0.5">
                                     {tpl.tags.map((tag) => (

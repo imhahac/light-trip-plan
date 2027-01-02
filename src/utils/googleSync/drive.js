@@ -64,7 +64,7 @@ export const syncToDrive = async (tickets, tripLabels, hotels = [], accessToken,
 
         if (method === 'POST' && res.ok) {
             const uploadedData = await res.json();
-            await fetch(`https://www.googleapis.com/drive/v3/files/${uploadedData.id}`, {
+            const renameRes = await fetch(`https://www.googleapis.com/drive/v3/files/${uploadedData.id}`, {
                 method: 'PATCH',
                 headers: { 
                     Authorization: `Bearer ${accessToken}`,
@@ -72,6 +72,10 @@ export const syncToDrive = async (tickets, tripLabels, hotels = [], accessToken,
                 },
                 body: JSON.stringify({ name: 'reverse-tickets.json' })
             });
+            if (!renameRes.ok) {
+                if (renameRes.status === 401) return { success: false, expired: true };
+                throw new Error(`重新命名檔案失敗: [${renameRes.status}] ${await renameRes.text()}`);
+            }
             return { success: true, fileId: uploadedData.id };
         } else if (res.ok) {
             const resData = await res.json();

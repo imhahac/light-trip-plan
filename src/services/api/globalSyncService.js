@@ -95,23 +95,29 @@ export async function pushGlobalDataToCloud(mode = 'merge') {
         if (ops.length === 0) return { success: true, appliedCount: 0, isolated: true };
         const headers = { 'Content-Type': 'application/json' };
         if (target.token) headers.Authorization = `Bearer ${target.token}`;
-        const res = await fetchWithTeamAuthRetry(
-            `${target.endpointUrl}/api/v1/user/global`,
-            {
-                method: 'PATCH',
-                credentials: 'include',
-                headers,
-                body: JSON.stringify({ ops }),
-            },
-            { endpointUrl: target.endpointUrl }
-        );
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || `個人全域資料同步失敗 (HTTP ${res.status})`);
-        if (pendingTombstones.length > 0) {
-            const flushedKeys = new Set(pendingTombstones.map((t) => `${t.type}:${t.id}`));
-            writeGlobalTombstones(readGlobalTombstones().filter((t) => !flushedKeys.has(`${t.type}:${t.id}`)));
+        let totalApplied = 0;
+        const CHUNK_SIZE = 80;
+        for (let i = 0; i < ops.length; i += CHUNK_SIZE) {
+            const chunk = ops.slice(i, i + CHUNK_SIZE);
+            const res = await fetchWithTeamAuthRetry(
+                `${target.endpointUrl}/api/v1/user/global`,
+                {
+                    method: 'PATCH',
+                    credentials: 'include',
+                    headers,
+                    body: JSON.stringify({ ops: chunk }),
+                },
+                { endpointUrl: target.endpointUrl }
+            );
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `個人全域資料同步失敗 (HTTP ${res.status})`);
+            totalApplied += Number(data?.appliedCount || chunk.length);
+            const flushedKeys = new Set(chunk.filter((o) => o.op === 'delete').map((o) => `${o.type}:${o.id}`));
+            if (flushedKeys.size > 0) {
+                writeGlobalTombstones(readGlobalTombstones().filter((t) => !flushedKeys.has(`${t.type}:${t.id}`)));
+            }
         }
-        return { ...data, isolated: true };
+        return { success: true, appliedCount: totalApplied, isolated: true };
     }
 
     const pushRes = await pushToIngestApi({

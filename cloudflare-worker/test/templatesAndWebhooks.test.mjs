@@ -1,15 +1,25 @@
 // @vitest-environment node
 import { describe, it, expect } from "vitest";
 import { handleCommunityAndWebhookRoutes } from "../routes/communityAndWebhookRoutes.js";
-import { dispatchChannelWebhooks, validateWebhookUrl } from "../lib/webhookService.js";
+import {
+  dispatchChannelWebhooks,
+  validateWebhookUrl,
+  validateLineTarget,
+  parseLineTargetUrl,
+  signWebhookPayload,
+  formatWebhookPayload,
+} from "../lib/webhookService.js";
+import { d1WriteChannel, d1ApplyTripOps } from "../lib/d1Storage.js";
 
 function createMockD1() {
   const templates = [];
   const webhooks = [];
+  const subKeys = [];
 
   return {
     _templates: templates,
     _webhooks: webhooks,
+    _subKeys: subKeys,
     prepare(sql) {
       let args = [];
       const stmt = {
@@ -27,8 +37,17 @@ function createMockD1() {
           return { results: [] };
         },
         async first() {
+          if (sql.includes("FROM sub_keys WHERE token_hash = ?")) {
+            return subKeys.find((k) => k.token_hash === args[0] && k.revoked === 0) || null;
+          }
           if (sql.includes("COUNT(*) AS cnt FROM trip_webhooks")) {
             return { cnt: webhooks.filter((r) => r.channel === args[0]).length };
+          }
+          if (sql.includes("UPDATE public_templates SET clone_count")) {
+            const row = templates.find((r) => r.id === args[0] && r.status === "active");
+            if (!row) return null;
+            row.clone_count = (Number(row.clone_count) || 0) + 1;
+            return { clone_count: row.clone_count };
           }
           if (sql.includes("FROM public_templates WHERE id = ?")) {
             return templates.find((r) => r.id === args[0]) || null;
@@ -50,7 +69,11 @@ function createMockD1() {
             webhooks.push({ id, channel, provider, url, secret, events_json, enabled: 1, created_by, created_at, last_triggered_at: null, last_status: null });
           } else if (sql.includes("DELETE FROM trip_webhooks")) {
             const idx = webhooks.findIndex((r) => r.channel === args[0] && r.id === args[1]);
-            if (idx >= 0) webhooks.splice(idx, 1);
+            if (idx >= 0) {
+              webhooks.splice(idx, 1);
+              return { success: true, meta: { changes: 1 } };
+            }
+            return { success: true, meta: { changes: 0 } };
           } else if (sql.includes("UPDATE trip_webhooks SET last_triggered_at")) {
             const row = webhooks.find((r) => r.channel === args[2] && r.id === args[3]);
             if (row) {
@@ -130,6 +153,37 @@ describe("F19 Public Templates & F21 Webhooks Worker Routes", () => {
     });
     const listData = await listed.json();
     expect(listData.count).toBe(1);
+    // Anonymous caller must NOT get canDelete:true
+    expect(listData.templates[0].canDelete).toBe(false);
+    expect(listData.templates[0].author_user_id).toBeUndefined();
+
+    // Authenticated owner/admin DOES get canDelete:true
+    const listedAuth = await (await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/templates", {
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/templates"),
+      json,
+    })).json();
+    expect(listedAuth.templates[0].canDelete).toBe(true);
+
+    // Clone endpoint increments clone_count
+    const clone1 = await handleCommunityAndWebhookRoutes({
+      request: new Request(`https://api.test/api/v1/templates/${createdData.id}/clone`, { method: "POST" }),
+      env,
+      url: new URL(`https://api.test/api/v1/templates/${createdData.id}/clone`),
+      json,
+    });
+    expect(clone1.status).toBe(200);
+    expect(await clone1.json()).toMatchObject({ success: true, id: createdData.id, cloneCount: 1 });
+    const clone2 = await handleCommunityAndWebhookRoutes({
+      request: new Request(`https://api.test/api/v1/templates/${createdData.id}/clone`, { method: "POST" }),
+      env,
+      url: new URL(`https://api.test/api/v1/templates/${createdData.id}/clone`),
+      json,
+    });
+    expect(await clone2.json()).toMatchObject({ cloneCount: 2 });
 
     // DELETE removes from active list
     const del = await handleCommunityAndWebhookRoutes({
@@ -242,5 +296,395 @@ describe("F19 Public Templates & F21 Webhooks Worker Routes", () => {
     expect(validateWebhookUrl("https://224.0.0.1/hook").ok).toBe(false);
     expect(validateWebhookUrl("https://hooks.example.com:8443/hook").ok).toBe(false);
     expect(validateWebhookUrl("https://hooks.example.com/hook").ok).toBe(true);
+  });
+
+  it("verifies /test (2xx HMAC + 302 block + 404), DELETE (200 + 404), non-admin 403 RBAC, and all 5 events", async () => {
+    const db = createMockD1();
+    const env = { TRIPS_DB: db, API_SECRET_TOKEN: "master-tok" };
+    const subKeyHash = await (async () => {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("sub-rw-tok"));
+      return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+    })();
+    db._subKeys.push({
+      id: "k_rw",
+      token_hash: subKeyHash,
+      token_preview: "sub-...tok",
+      label: "RW Subkey",
+      permissions_json: JSON.stringify(["read", "write", "delete"]),
+      allowed_channels_json: JSON.stringify(["tokyo-2026"]),
+      created_at: new Date().toISOString(),
+      expires_at: null,
+      revoked: 0,
+    });
+
+    // 1. Create a webhook subscribing to all 5 events
+    const createRes = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer master-tok" },
+        body: JSON.stringify({
+          provider: "json",
+          url: "https://hooks.example.com/ltp",
+          secret: "top-secret-key",
+          events: ["trip.updated", "expense.added", "meeting_point.shared", "booking.countdown", "flight.alert"],
+        }),
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    });
+    expect(createRes.status).toBe(201);
+    const { webhook } = await createRes.json();
+
+    // 2. Non-admin subkey gets 403 on GET, POST, DELETE, and POST .../test
+    for (const [method, path] of [
+      ["GET", "/api/v1/trips/tokyo-2026/webhooks"],
+      ["POST", "/api/v1/trips/tokyo-2026/webhooks"],
+      ["DELETE", `/api/v1/trips/tokyo-2026/webhooks/${webhook.id}`],
+      ["POST", `/api/v1/trips/tokyo-2026/webhooks/${webhook.id}/test`],
+    ]) {
+      const denyRes = await handleCommunityAndWebhookRoutes({
+        request: new Request(`https://api.test${path}`, {
+          method,
+          headers: { Authorization: "Bearer sub-rw-tok", "Content-Type": "application/json" },
+          ...(method === "POST" ? { body: JSON.stringify({ url: "https://hooks.example.com/x" }) } : {}),
+        }),
+        env,
+        url: new URL(`https://api.test${path}`),
+        json,
+      });
+      expect(denyRes.status).toBe(403);
+    }
+
+    // 3. POST .../test returns ok:true on 204 with verifiable HMAC signature
+    const origFetch = globalThis.fetch;
+    try {
+      let seenBody = "";
+      let seenSig = "";
+      let seenRedirect = "";
+      globalThis.fetch = async (_url, init) => {
+        seenBody = init.body;
+        seenSig = init.headers["X-LTP-Signature-256"];
+        seenRedirect = init.redirect;
+        return new Response(null, { status: 204 });
+      };
+      const testOk = await handleCommunityAndWebhookRoutes({
+        request: new Request(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}/test`, {
+          method: "POST",
+          headers: { Authorization: "Bearer master-tok" },
+        }),
+        env,
+        url: new URL(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}/test`),
+        json,
+      });
+      const testOkBody = await testOk.json();
+      expect(testOk.status).toBe(200);
+      expect(testOkBody).toMatchObject({ ok: true, status: 204, id: webhook.id });
+      expect(seenRedirect).toBe("manual");
+      expect(seenSig).toBe(await signWebhookPayload("top-secret-key", seenBody));
+
+      // 4. POST .../test blocks 302 redirects and marks blockedRedirect:true
+      globalThis.fetch = async () => new Response(null, { status: 302, headers: { Location: "http://127.0.0.1/internal" } });
+      const testRedir = await handleCommunityAndWebhookRoutes({
+        request: new Request(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}/test`, {
+          method: "POST",
+          headers: { Authorization: "Bearer master-tok" },
+        }),
+        env,
+        url: new URL(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}/test`),
+        json,
+      });
+      expect(await testRedir.json()).toMatchObject({ ok: false, status: 302, blockedRedirect: true });
+
+      // 5. All 5 events dispatch properly and formatWebhookPayload outputs valid shapes
+      const seenEvents = [];
+      globalThis.fetch = async (_url, init) => {
+        seenEvents.push(JSON.parse(init.body).event);
+        return new Response("ok", { status: 200 });
+      };
+      for (const ev of ["trip.updated", "expense.added", "meeting_point.shared", "booking.countdown", "flight.alert"]) {
+        const res = await dispatchChannelWebhooks(env, null, "tokyo-2026", ev, { summary: `Event ${ev}` });
+        expect(res.dispatched).toBe(1);
+      }
+      expect(seenEvents).toEqual(["trip.updated", "expense.added", "meeting_point.shared", "booking.countdown", "flight.alert"]);
+      expect(formatWebhookPayload("discord", "flight.alert", { summary: "JL96" })).toEqual({ content: "**[Light Trip Plan]** JL96" });
+      expect(formatWebhookPayload("line", "flight.alert", { summary: "JL96" })).toEqual({ messages: [{ type: "text", text: "[Light Trip Plan] JL96" }] });
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // 6. Unknown hookId returns 404 on test and delete; DELETE removes existing (200) then 404
+    const test404 = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks/wh_missing/test", {
+        method: "POST",
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks/wh_missing/test"),
+      json,
+    });
+    expect(test404.status).toBe(404);
+
+    const delOk = await handleCommunityAndWebhookRoutes({
+      request: new Request(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}`, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      url: new URL(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}`),
+      json,
+    });
+    expect(delOk.status).toBe(200);
+
+    const del404 = await handleCommunityAndWebhookRoutes({
+      request: new Request(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}`, {
+        method: "DELETE",
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      url: new URL(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${webhook.id}`),
+      json,
+    });
+    expect(del404.status).toBe(404);
+  });
+
+  it("sets meetingPointAdded only when a new meeting point is introduced (d1WriteChannel & d1ApplyTripOps)", async () => {
+    const trips = new Map();
+    const items = new Map();
+    const mockDb = {
+      prepare(sql) {
+        let args = [];
+        const stmt = {
+          bind(...vals) { args = vals; return stmt; },
+          async first() {
+            if (sql.includes("FROM trips WHERE id = ?")) return trips.get(args[0]) || null;
+            if (sql.includes("FROM trip_items WHERE trip_id = ? AND item_type = ? AND item_id = ?")) {
+              return items.get(`${args[0]}:${args[1]}:${args[2]}`) || null;
+            }
+            if (sql.includes("UPDATE trips SET revision = revision + 1")) {
+              const id = args[args.length - 1];
+              const row = trips.get(id) || { id, revision: 0, title: "" };
+              row.revision += 1;
+              trips.set(id, row);
+              return { revision: row.revision };
+            }
+            return null;
+          },
+          async all() {
+            if (sql.includes("FROM trip_items WHERE trip_id = ?") && !sql.includes("IN (")) {
+              const prefix = `${args[0]}:`;
+              return { results: [...items.entries()].filter(([k]) => k.startsWith(prefix)).map(([, v]) => v) };
+            }
+            return { results: [] };
+          },
+          async run() {
+            if (sql.includes("INSERT OR IGNORE INTO trips")) {
+              if (!trips.has(args[0])) trips.set(args[0], { id: args[0], revision: 0, title: args[1] || "" });
+            } else if (sql.includes("UPDATE trips SET revision = ?")) {
+              const id = args[args.length - 2];
+              const expected = args[args.length - 1];
+              const row = trips.get(id);
+              if (row && row.revision === expected) {
+                row.revision = args[0];
+                return { success: true, meta: { changes: 1 } };
+              }
+              return { success: true, meta: { changes: 0 } };
+            } else if (sql.includes("INSERT INTO trip_items")) {
+              if (sql.includes("VALUES (?, ?, ?, 1, ?, ?, 0, ?, ?)") || sql.includes("SELECT ?, ?, ?, 1, ?, ?, 0, ?, ?")) {
+                const [trip_id, item_type, item_id, trip_revision, data_json] = args;
+                items.set(`${trip_id}:${item_type}:${item_id}`, {
+                  trip_id, item_type, item_id, version: 1, trip_revision, data_json, deleted: 0,
+                });
+              } else {
+                const [trip_id, item_type, item_id, version, trip_revision, data_json] = args;
+                items.set(`${trip_id}:${item_type}:${item_id}`, {
+                  trip_id, item_type, item_id, version: Number(version) || 1, trip_revision, data_json, deleted: 0,
+                });
+              }
+            }
+            return { success: true, meta: { changes: 1 } };
+          },
+        };
+        return stmt;
+      },
+      async batch(stmts) {
+        const out = [];
+        for (const s of stmts) out.push(await s.run());
+        return out;
+      },
+    };
+    const env = { TRIPS_DB: mockDb };
+
+    // 1. First write adds mp_1 -> meetingPointAdded: true
+    const w1 = await d1WriteChannel(env, {
+      channel: "mp-test",
+      normalizedInput: { trip: { id: "t1", title: "Tokyo", meetingPoints: [{ id: "mp_1", name: "Shibuya", lat: 35.659, lng: 139.7 }] } },
+      mode: "merge",
+      updatedAt: "2027-01-01T00:00:00Z",
+    });
+    expect(w1.meetingPointAdded).toBe(true);
+
+    // 2. Unrelated title edit keeping same mp_1 -> meetingPointAdded: false
+    const w2 = await d1WriteChannel(env, {
+      channel: "mp-test",
+      normalizedInput: { trip: { id: "t1", title: "Tokyo Renamed", meetingPoints: [{ id: "mp_1", name: "Shibuya", lat: 35.659, lng: 139.7 }] } },
+      mode: "merge",
+      updatedAt: "2027-01-01T00:01:00Z",
+    });
+    expect(w2.meetingPointAdded).toBe(false);
+
+    // 3. d1ApplyTripOps with same mp_1 -> meetingPointAdded: false
+    const opSame = await d1ApplyTripOps(env, "mp-test", [{
+      op: "upsert",
+      type: "trips",
+      id: "default",
+      data: { id: "t1", title: "Tokyo Again", meetingPoints: [{ id: "mp_1", name: "Shibuya", lat: 35.659, lng: 139.7 }] },
+    }], "tester");
+    expect(opSame.ok).toBe(true);
+    expect(opSame.meetingPointAdded).toBe(false);
+
+    // 4. d1ApplyTripOps adding mp_2 -> meetingPointAdded: true
+    const opNew = await d1ApplyTripOps(env, "mp-test", [{
+      op: "upsert",
+      type: "trips",
+      id: "default",
+      data: {
+        id: "t1",
+        title: "Tokyo Again",
+        meetingPoints: [
+          { id: "mp_1", name: "Shibuya", lat: 35.659, lng: 139.7 },
+          { id: "mp_2", name: "Ueno", lat: 35.714, lng: 139.777 },
+        ],
+      },
+    }], "tester");
+    expect(opNew.ok).toBe(true);
+    expect(opNew.meetingPointAdded).toBe(true);
+  });
+
+  it("unifies LINE webhooks via Messaging API (default + group ID, 503/400 guards, test ping, skipDefaultLine dedup)", async () => {
+    const db = createMockD1();
+    const groupId = "C0123456789abcdef0123456789abcdef";
+
+    // validateLineTarget / parseLineTargetUrl unit checks
+    expect(validateLineTarget("default")).toMatchObject({ ok: true, storedUrl: "line://default", targetTo: null });
+    expect(validateLineTarget(groupId)).toMatchObject({ ok: true, storedUrl: `line://${groupId}`, targetTo: groupId });
+    expect(validateLineTarget("bad-id").ok).toBe(false);
+    expect(parseLineTargetUrl("https://example.com/relay")).toBeNull();
+
+    // 503 when LINE_CHANNEL_ACCESS_TOKEN missing
+    const noTokRes = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer master-tok" },
+        body: JSON.stringify({ provider: "line", lineTarget: "default", events: ["flight.alert"] }),
+      }),
+      env: { TRIPS_DB: db, API_SECRET_TOKEN: "master-tok" },
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    });
+    expect(noTokRes.status).toBe(503);
+
+    const env = {
+      TRIPS_DB: db,
+      API_SECRET_TOKEN: "master-tok",
+      LINE_CHANNEL_ACCESS_TOKEN: "line-access-tok",
+      LINE_USER_ID: "Uaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    };
+
+    // 400 on malformed LINE target ID
+    const badIdRes = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer master-tok" },
+        body: JSON.stringify({ provider: "line", lineTarget: "invalid-123", events: ["trip.updated"] }),
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    });
+    expect(badIdRes.status).toBe(400);
+
+    // Create default LINE target & group LINE target
+    const defRes = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer master-tok" },
+        body: JSON.stringify({ provider: "line", lineTarget: "default", events: ["flight.alert", "trip.updated"] }),
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    });
+    expect(defRes.status).toBe(201);
+    const { webhook: defHook } = await defRes.json();
+    expect(defHook).toMatchObject({ provider: "line", url: "line://default", lineTarget: "default", hasSecret: false });
+
+    const grpRes = await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer master-tok" },
+        body: JSON.stringify({ provider: "line", lineTarget: groupId, events: ["flight.alert", "expense.added"] }),
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    });
+    expect(grpRes.status).toBe(201);
+    const { webhook: grpHook } = await grpRes.json();
+    expect(grpHook).toMatchObject({ provider: "line", url: `line://${groupId}`, lineTarget: groupId });
+
+    // GET reports lineConfigured & lineDefaultUserConfigured
+    const listBody = await (await handleCommunityAndWebhookRoutes({
+      request: new Request("https://api.test/api/v1/trips/tokyo-2026/webhooks", {
+        headers: { Authorization: "Bearer master-tok" },
+      }),
+      env,
+      url: new URL("https://api.test/api/v1/trips/tokyo-2026/webhooks"),
+      json,
+    })).json();
+    expect(listBody.lineConfigured).toBe(true);
+    expect(listBody.lineDefaultUserConfigured).toBe(true);
+
+    // POST .../test & dispatchChannelWebhooks({ skipDefaultLine: true })
+    const origFetch = globalThis.fetch;
+    try {
+      const sent = [];
+      globalThis.fetch = async (url, init) => {
+        sent.push({ url, auth: init.headers.Authorization, body: JSON.parse(init.body) });
+        return new Response("{}", { status: 200 });
+      };
+
+      const testGrp = await handleCommunityAndWebhookRoutes({
+        request: new Request(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${grpHook.id}/test`, {
+          method: "POST",
+          headers: { Authorization: "Bearer master-tok" },
+        }),
+        env,
+        url: new URL(`https://api.test/api/v1/trips/tokyo-2026/webhooks/${grpHook.id}/test`),
+        json,
+      });
+      expect(await testGrp.json()).toMatchObject({ ok: true, status: 200, provider: "line" });
+      expect(sent[0]).toMatchObject({
+        url: "https://api.line.me/v2/bot/message/push",
+        auth: "Bearer line-access-tok",
+        body: { to: groupId },
+      });
+
+      // skipDefaultLine: true skips line://default while still sending to line://<groupId>
+      sent.length = 0;
+      const dispatchRes = await dispatchChannelWebhooks(
+        env,
+        null,
+        "tokyo-2026",
+        "flight.alert",
+        { summary: "JL96 登機提醒" },
+        { skipDefaultLine: true }
+      );
+      expect(dispatchRes.dispatched).toBe(1);
+      expect(sent).toHaveLength(1);
+      expect(sent[0].body.to).toBe(groupId);
+    } finally {
+      globalThis.fetch = origFetch;
+    }
   });
 });

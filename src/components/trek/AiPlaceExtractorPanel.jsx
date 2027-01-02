@@ -8,9 +8,11 @@
 import React, { useState, useRef } from 'react';
 import { Sparkles, Link2, FileText, Loader2, MapPin, Bookmark, Calendar, X, Check, Image as ImageIcon } from 'lucide-react';
 import { toast } from 'sonner';
-import { extractPlacesWithAI, geocodeExtractedPlaces } from '../../services/import/aiPlaceExtractService';
+import { extractPlacesWithAI, geocodeExtractedPlaces, parseItineraryWithAI } from '../../services/import/aiPlaceExtractService';
 import { compressPlacePhoto } from '../../utils/imageSafety';
 import { parseMultiDayTextItinerary } from '../../utils/textItineraryParser';
+import { resolveSyncAuthContext } from '../../services/auth/teamAuthService';
+import { isEffectivelyOffline } from '../../services/sync/offlineModeService';
 import { useI18n } from '../../i18n';
 
 export default function AiPlaceExtractorPanel({
@@ -24,6 +26,7 @@ export default function AiPlaceExtractorPanel({
     const [inputMode, setInputMode] = useState('text'); // 'text' | 'url' | 'images' | 'multiDay'
     const [multiDayText, setMultiDayText] = useState('');
     const [multiDayPreview, setMultiDayPreview] = useState(null);
+    const [isParsingAiMultiDay, setIsParsingAiMultiDay] = useState(false);
     const [articleText, setArticleText] = useState('');
     const [articleUrl, setArticleUrl] = useState('');
     const [screenshotImages, setScreenshotImages] = useState([]); // Array<string> compressed Data URLs (max 3)
@@ -242,6 +245,45 @@ export default function AiPlaceExtractorPanel({
                         >
                             <Sparkles className="w-3.5 h-3.5" />
                             <span>{t('aiExtract.multiDayParseBtn', '一鍵離線拆日')}</span>
+                        </button>
+                        <button
+                            type="button"
+                            disabled={isParsingAiMultiDay}
+                            onClick={async () => {
+                                if (isParsingAiMultiDay) return;
+                                if (isEffectivelyOffline()) {
+                                    toast.info(t('aiExtract.multiDayAiOffline', '目前為離線模式，請使用「一鍵離線拆日」'));
+                                    return;
+                                }
+                                const authCtx = resolveSyncAuthContext();
+                                if (!authCtx?.endpointUrl || !authCtx?.hasAuth) {
+                                    toast.info(t('aiExtract.multiDayAiAuthRequired', '請先登入團隊帳號或設定同步端點，或直接使用「一鍵離線拆日」'));
+                                    return;
+                                }
+                                if (multiDayText.trim().length < 10) {
+                                    toast.info(t('aiExtract.multiDayEmpty', '未偵測到有效行程條目，請確認每行有 Day 1 或時間格式'));
+                                    return;
+                                }
+                                setIsParsingAiMultiDay(true);
+                                try {
+                                    const res = await parseItineraryWithAI({ text: multiDayText });
+                                    if (res.totalPlaces === 0) {
+                                        toast.info(t('aiExtract.multiDayEmpty', '未偵測到有效行程條目，請確認每行有 Day 1 或時間格式'));
+                                        setMultiDayPreview(null);
+                                        return;
+                                    }
+                                    setMultiDayPreview(res);
+                                    toast.success(t('aiExtract.multiDayParsedToast', { days: res.days.length, stops: res.totalPlaces }));
+                                } catch (err) {
+                                    toast.warning(err?.message || t('aiExtract.multiDayAiFallback', 'AI 拆日失敗，可改用「一鍵離線拆日」'));
+                                } finally {
+                                    setIsParsingAiMultiDay(false);
+                                }
+                            }}
+                            className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition inline-flex items-center gap-1 disabled:opacity-50"
+                        >
+                            {isParsingAiMultiDay ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Sparkles className="w-3.5 h-3.5" />}
+                            <span>{t('aiExtract.multiDayAiParseBtn', 'AI 雲端智慧拆日')}</span>
                         </button>
                         {multiDayPreview && multiDayPreview.totalPlaces > 0 && onImportToDay && (
                             <>

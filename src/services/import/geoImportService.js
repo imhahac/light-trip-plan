@@ -7,6 +7,8 @@
  * 4. Google Maps & Naver Maps 分享連結與經緯度智慧解析
  */
 
+import { resolveSyncAuthContext } from '../auth/teamAuthService';
+
 /**
  * 解析 GPX XML 字串為景點清單
  * @param {string} gpxText
@@ -328,7 +330,9 @@ export async function resolveGoogleMapsShortUrl(shortUrl) {
     if (proxyBase) {
         try {
             const workerUrl = `${proxyBase.replace(/\/+$/, '')}?api=unshorten&url=${encodeURIComponent(shortUrl)}`;
-            const res = await fetch(workerUrl, { signal: AbortSignal.timeout(4000) });
+            const authCtx = resolveSyncAuthContext({ explicitEndpointUrl: proxyBase });
+            const headers = authCtx.apiToken ? { Authorization: `Bearer ${authCtx.apiToken}` } : {};
+            const res = await fetch(workerUrl, { signal: AbortSignal.timeout(4000), headers, credentials: 'include' });
             if (res.ok) {
                 const data = await res.json();
                 if (data && data.resolvedUrl) {

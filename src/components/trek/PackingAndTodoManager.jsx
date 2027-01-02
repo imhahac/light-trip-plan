@@ -432,6 +432,11 @@ export default function PackingAndTodoManager() {
                 }
             }
 
+            if (!r2MediaId && !gdriveId) {
+                toast.error('上傳失敗：請先綁定 R2 雲端頻道或登入 Google Drive');
+                return;
+            }
+
             const targetTripId = activeTrip?.id || (trips[0]?.id || 'default');
             const newFile = {
                 id: `file_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,

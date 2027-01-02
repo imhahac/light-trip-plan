@@ -42,7 +42,7 @@ export default function DayTransitPanel({
                         </span>
                     )}
                 </div>
-                <button type="button" onClick={onClose} className="text-sky-500 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-200 font-bold text-sm leading-none">&times;</button>
+                <button type="button" onClick={onClose} aria-label={t('common.close', '關閉')} className="text-sky-500 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-200 font-bold text-sm leading-none">&times;</button>
             </div>
 
             <div className="space-y-2">

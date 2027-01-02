@@ -235,37 +235,39 @@ export default function TripBrochureModal({
 
     const brochureContent = (
         <div className="fixed inset-0 z-[80] overflow-y-auto bg-slate-900/70 backdrop-blur-sm flex justify-center p-2 sm:p-6 print:p-0 print:bg-white print:static">
-            <div {...dialogProps} aria-label="A4 旅遊手冊排版" className="force-light bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
+            <div {...dialogProps} aria-label={t('brochure.title', 'A4 旅遊手冊排版')} className="force-light bg-white rounded-3xl shadow-2xl max-w-4xl w-full overflow-hidden flex flex-col my-auto border border-gray-200 print:border-none print:shadow-none print:w-full print:max-w-none">
                 
                 {/* 頂部操作列 (列印時隱藏) */}
                 <div className="p-4 bg-slate-900 text-white space-y-2.5 no-print sticky top-0 z-10 shadow-md">
                     <div className="flex items-center justify-between">
                         <div className="flex items-center gap-2">
                             <span className="text-sm font-bold bg-indigo-500/20 text-indigo-300 px-2.5 py-1 rounded-lg border border-indigo-500/30">
-                                A4 旅遊手冊排版
+                                {t('brochure.title', 'A4 旅遊手冊排版')}
                             </span>
-                            <span className="text-xs text-slate-400 hidden sm:inline">可直接列印或另存為向量 PDF</span>
+                            <span className="text-xs text-slate-400 hidden sm:inline">{t('brochure.subtitle', '可直接列印或另存為向量 PDF')}</span>
                         </div>
 
                         <div className="flex items-center gap-2">
                             <button
+                                type="button"
                                 onClick={handleCopyMarkdown}
                                 className="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl text-xs font-semibold flex items-center gap-1.5 transition"
                             >
                                 <Copy className="w-3.5 h-3.5" />
-                                <span>複製 Markdown</span>
+                                <span>{t('brochure.copyMarkdown', '複製 Markdown')}</span>
                             </button>
                             <button
+                                type="button"
                                 onClick={handlePrint}
                                 className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 shadow-sm transition"
                             >
                                 <Printer className="w-3.5 h-3.5" />
-                                <span>列印 / 匯存 PDF</span>
+                                <span>{t('brochure.printPdf', '列印 / 匯存 PDF')}</span>
                             </button>
                             <button
                                 type="button"
                                 onClick={onClose}
-                                aria-label="關閉旅遊手冊視窗"
+                                aria-label={t('brochure.closeAria', '關閉旅遊手冊視窗')}
                                 className="p-1.5 text-slate-400 hover:text-white rounded-lg transition ml-2"
                             >
                                 <X className="w-5 h-5" />

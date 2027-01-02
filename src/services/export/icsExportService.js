@@ -194,7 +194,8 @@ export function generateTripIcs(trip, dayPlans = [], reservations = [], todos = 
 
     // 3. 匯出待辦截止日（全天 DTEND 為排他次日）
     todos.forEach((todo, idx) => {
-        if (!todo.dueDate) return;
+        if (!todo || !todo.dueDate || todo.completed || todo.isDone || todo.done) return;
+        if (memberFilter && todo.assignee && String(todo.assignee).trim() !== String(memberFilter).trim()) return;
         const uid = `todo_${todo.id || idx}@trek.app`;
         lines.push('BEGIN:VEVENT');
         lines.push(`UID:${uid}`);
