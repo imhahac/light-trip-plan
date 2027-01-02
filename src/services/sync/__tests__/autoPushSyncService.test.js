@@ -344,4 +344,48 @@ describe('autoPushSyncService (F-04 & F-05 regressions)', () => {
         expect(mockEnqueueOfflineWrite).toHaveBeenCalledTimes(1);
         expect(mockEnqueueOfflineWrite.mock.calls[0][0].payload.places[0].id).toBe('p_dirty');
     });
+
+    it('prevents infinite 409 loop: never downgrades itemVersions, stamps _remoteVersion on 409, and honors treklite:remote-versions-synced', async () => {
+        const conflictErr = new Error('conflict');
+        conflictErr.status = 409;
+        conflictErr.conflict = {
+            type: 'places',
+            id: 'place_loop',
+            expectedVersion: 2,
+            currentVersion: 9,
+            currentData: { id: 'place_loop', tripId: 'trip_1', name: 'Cloud v9' },
+        };
+        mockPatchTripOps.mockRejectedValueOnce(conflictErr);
+        const onConflict = vi.fn();
+
+        const ctrl = createAutoPushController({ tripId: 'trip_1', channel: 'tokyo-2026', onConflict });
+
+        // 1. Trigger 409 conflict -> remote.data carries _remoteVersion: 9 & itemVersions updated to 9
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'place_loop', op: 'put', data: { id: 'place_loop', tripId: 'trip_1', name: 'Local v2', _remoteVersion: 2 } },
+        }));
+        await ctrl.flushNow();
+
+        expect(onConflict).toHaveBeenCalledTimes(1);
+        expect(onConflict.mock.calls[0][0].remote.data.places[0]._remoteVersion).toBe(9);
+
+        // 2. Subsequent edit with stale React state (_remoteVersion: 2) must send baseVersion: 9 (never downgrade)
+        mockPatchTripOps.mockResolvedValueOnce({ revision: 10, ops: [{ op: 'upsert', type: 'places', id: 'place_loop', version: 10 }] });
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'place_loop', op: 'put', data: { id: 'place_loop', tripId: 'trip_1', name: 'Local Retry', _remoteVersion: 2 } },
+        }));
+        await ctrl.flushNow();
+        expect(mockPatchTripOps.mock.calls[1][0].ops[0].baseVersion).toBe(9);
+
+        // 3. After keep-mine / full import clears versions, next mutation without _remoteVersion sends NO stale baseVersion
+        window.dispatchEvent(new CustomEvent('treklite:remote-versions-synced', { detail: { clearAll: true } }));
+        mockPatchTripOps.mockResolvedValueOnce({ revision: 11, ops: [{ op: 'upsert', type: 'places', id: 'place_loop', version: 11 }] });
+        window.dispatchEvent(new CustomEvent('treklite:local-mutation', {
+            detail: { storeName: STORES.PLACE_ITEMS, id: 'place_loop', op: 'put', data: { id: 'place_loop', tripId: 'trip_1', name: 'Local Fresh' } },
+        }));
+        await ctrl.flushNow();
+        expect(mockPatchTripOps.mock.calls[2][0].ops[0].baseVersion).toBeUndefined();
+
+        ctrl.stop();
+    });
 });

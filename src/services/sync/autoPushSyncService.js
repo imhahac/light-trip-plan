@@ -175,6 +175,13 @@ export function createAutoPushController({
             if (!stopped) {
                 if (err?.status === 409) {
                     // F-04：單筆 CAS 409 衝突 → 寫入 Outbox 並強制開啟 ConflictResolutionModal
+                    const remoteVer = Number(err.conflict?.currentVersion) || 0;
+                    const remoteItemData = err.conflict?.currentData && typeof err.conflict.currentData === 'object'
+                        ? { ...err.conflict.currentData, ...(remoteVer > 0 ? { _remoteVersion: remoteVer } : {}) }
+                        : null;
+                    if (err.conflict?.type && err.conflict?.id && remoteVer > 0) {
+                        itemVersions.set(`${err.conflict.type}:${err.conflict.id}`, remoteVer);
+                    }
                     const outboxEntry = await enqueueOfflineWrite({
                         channel: syncAuth.channel,
                         mode: 'merge',
@@ -186,9 +193,9 @@ export function createAutoPushController({
                     const conflictPayload = {
                         item: outboxEntry,
                         remote: {
-                            revision: Number(err.conflict?.currentVersion) || 0,
-                            data: err.conflict?.currentData && err.conflict?.type
-                                ? { [err.conflict.type]: [err.conflict.currentData] }
+                            revision: remoteVer,
+                            data: remoteItemData && err.conflict?.type
+                                ? { [err.conflict.type]: [remoteItemData] }
                                 : {},
                             updatedAt: new Date().toISOString(),
                         },
@@ -252,9 +259,11 @@ export function createAutoPushController({
         if (!syncAuth.canSync) return;
 
         const key = `${opType}:${detail.id}`;
-        const knownVersion = Number.isInteger(detail?.data?._remoteVersion)
-            ? detail.data._remoteVersion
-            : (itemVersions.has(key) ? itemVersions.get(key) : null);
+        const dataVer = Number.isInteger(detail?.data?._remoteVersion) ? detail.data._remoteVersion : null;
+        const memVer = itemVersions.has(key) ? itemVersions.get(key) : null;
+        const knownVersion = dataVer !== null && memVer !== null
+            ? Math.max(dataVer, memVer)
+            : (dataVer !== null ? dataVer : memVer);
 
         pendingOps.set(key, {
             op: detail.op === 'delete' ? 'delete' : 'upsert',
@@ -268,8 +277,27 @@ export function createAutoPushController({
         flushTimer = setTimeout(flush, DEBOUNCE_MS);
     };
 
+    const onRemoteVersionsSynced = (event) => {
+        const detail = event?.detail;
+        if (!detail || typeof detail !== 'object') return;
+        if (detail.clearAll) {
+            itemVersions.clear();
+        }
+        if (Array.isArray(detail.clearKeys)) {
+            for (const k of detail.clearKeys) {
+                if (typeof k === 'string') itemVersions.delete(k);
+            }
+        }
+        if (detail.versions && typeof detail.versions === 'object') {
+            for (const [k, v] of Object.entries(detail.versions)) {
+                if (Number.isInteger(v)) itemVersions.set(k, v);
+            }
+        }
+    };
+
     if (typeof window !== 'undefined') {
         window.addEventListener('treklite:local-mutation', onLocalMutation);
+        window.addEventListener('treklite:remote-versions-synced', onRemoteVersionsSynced);
     }
 
     /**
@@ -442,6 +470,7 @@ export function createAutoPushController({
             if (flushTimer) clearTimeout(flushTimer);
             if (typeof window !== 'undefined') {
                 window.removeEventListener('treklite:local-mutation', onLocalMutation);
+                window.removeEventListener('treklite:remote-versions-synced', onRemoteVersionsSynced);
             }
             // FE-P0-3：若在 800ms debounce 期間切換旅程或卸載，先將未送出變更寫入 syncOutbox，防止靜默遺失
             if (pendingOps.size > 0 && boundChannel) {

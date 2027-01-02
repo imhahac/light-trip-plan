@@ -618,7 +618,8 @@ async function assembleChannelPayloadFromTripItems(env, channel) {
 
     if (r.item_type === "trips") {
       tripItemId = r.item_id || "default";
-      payload.trip = { ...(payload.trip || {}), ...parsed };
+      const rowVersion = Number(r.version) || 1;
+      payload.trip = { ...(payload.trip || {}), ...parsed, _remoteVersion: rowVersion };
       hasTripObj = true;
       continue;
     }
@@ -642,7 +643,8 @@ async function assembleChannelPayloadFromTripItems(env, channel) {
       continue;
     }
     if (Array.isArray(payload[chKey])) {
-      payload[chKey].push(parsed);
+      const rowVersion = Number(r.version) || 1;
+      payload[chKey].push({ ...parsed, _remoteVersion: rowVersion });
     }
   }
 

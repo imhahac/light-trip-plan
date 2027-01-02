@@ -754,6 +754,8 @@ export default function TrekHeader() {
                     },
                 }));
                 await refreshTrips?.(importRes.targetTripId || activeTrip?.id);
+            } else if (choice === 'keep-mine') {
+                await refreshTrips?.(activeTrip?.id);
             }
             await refreshOutboxCount();
             refreshKvMeta();

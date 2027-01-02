@@ -3,7 +3,7 @@
  * Offline-First Write Queue (Outbox) with X-Idempotency-Key replay & Keep-Mine / Keep-Theirs conflict detection.
  */
 
-import { syncOutboxRepo } from '../db';
+import { syncOutboxRepo, getDB, STORES, withRemoteSyncGuard } from '../db';
 import { pullFromIngestApi, setLastSyncedRevision } from '../api/ingestApiService';
 import { fetchWithTeamAuthRetry, getStoredTeamJwt, resolveSyncAuthContext } from '../auth/teamAuthService';
 import { isEffectivelyOffline } from './offlineModeService';
@@ -214,15 +214,63 @@ export async function flushOfflineOutbox({ endpointUrl, apiToken = '', forceKeep
  * - 'keep-theirs': discard local outbox item and return remote.data for caller to import
  */
 export async function resolveOutboxConflict({ choice, conflict, endpointUrl, apiToken }) {
-    const { item, remote } = conflict;
+    const { item, remote, rawConflict } = conflict;
     if (choice === 'keep-mine') {
         const res = await pushOutboxItemWithIdempotency({ endpointUrl, apiToken, item });
         await syncOutboxRepo.delete(item.id);
+        // 清除本機 IndexedDB 與記憶體內舊的 _remoteVersion，防止下次編輯攜帶過期 baseVersion 陷入 409 無限迴圈
+        const payload = item?.payload && typeof item.payload === 'object' ? item.payload : {};
+        const keyToStore = {
+            places: STORES.PLACE_ITEMS,
+            days: STORES.DAY_PLANS,
+            dayPlans: STORES.DAY_PLANS,
+            expenses: STORES.EXPENSES,
+            todos: STORES.TODOS,
+            packingItems: STORES.PACKING_ITEMS,
+            packing: STORES.PACKING_ITEMS,
+            reservations: STORES.RESERVATIONS,
+            journalEntries: STORES.JOURNAL_ENTRIES,
+            journals: STORES.JOURNAL_ENTRIES,
+            collabItems: STORES.COLLAB_ITEMS,
+            settlementLogs: STORES.SETTLEMENT_LOGS,
+        };
+        try {
+            await withRemoteSyncGuard(async () => {
+                const db = await getDB();
+                for (const [k, storeName] of Object.entries(keyToStore)) {
+                    const list = Array.isArray(payload[k]) ? payload[k] : [];
+                    for (const entry of list) {
+                        if (!entry?.id) continue;
+                        const existing = await db.get(storeName, entry.id).catch(() => null);
+                        if (existing && '_remoteVersion' in existing) {
+                            const cleaned = { ...existing };
+                            delete cleaned._remoteVersion;
+                            await db.put(storeName, cleaned);
+                        }
+                    }
+                }
+            });
+        } catch {
+            // ignore IDB cleanup failures in non-browser/mocked environments
+        }
+        if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('treklite:remote-versions-synced', { detail: { clearAll: true } }));
+        }
         return { resolved: 'keep-mine', result: res };
     }
     await syncOutboxRepo.delete(item.id);
     if (Number.isFinite(Number(remote?.revision))) {
         setLastSyncedRevision(item.channel || 'default', Number(remote.revision));
+    }
+    if (typeof window !== 'undefined') {
+        const remoteVer = Number(rawConflict?.currentVersion);
+        if (rawConflict?.type && rawConflict?.id && Number.isInteger(remoteVer) && remoteVer > 0) {
+            window.dispatchEvent(new CustomEvent('treklite:remote-versions-synced', {
+                detail: { versions: { [`${rawConflict.type}:${rawConflict.id}`]: remoteVer } },
+            }));
+        } else {
+            window.dispatchEvent(new CustomEvent('treklite:remote-versions-synced', { detail: { clearAll: true } }));
+        }
     }
     return { resolved: 'keep-theirs', remoteData: remote?.data || null };
 }

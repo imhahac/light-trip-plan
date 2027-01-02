@@ -716,6 +716,7 @@ export async function executeUnifiedJsonImport({
                 rating: incoming.rating || existing.rating || 0,
                 isLocked: incoming.isLocked !== undefined ? Boolean(incoming.isLocked) : Boolean(existing.isLocked),
                 orderIndex: existing.orderIndex,
+                ...(Number.isInteger(incoming._remoteVersion) ? { _remoteVersion: incoming._remoteVersion } : {}),
             };
         };
 
@@ -986,6 +987,10 @@ export async function executeUnifiedJsonImport({
         });
     }
 
+    if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('treklite:remote-versions-synced', { detail: { clearAll: true } }));
+    }
+
     return {
         targetTripId,
         summary,
@@ -1099,8 +1104,10 @@ export function buildFullJsonExport({
             });
             (places || []).forEach((p) => {
                 if (!p?.id || byId.has(String(p.id))) return;
+                const cleanPlace = { ...p };
+                delete cleanPlace._remoteVersion;
                 byId.set(String(p.id), {
-                    ...p,
+                    ...cleanPlace,
                     ...(p.googleRating !== null && p.googleRating !== undefined && p.googleRating !== '' && Number.isFinite(Number(p.googleRating)) ? { googleRating: Number(p.googleRating) } : {}),
                     ...(p.googleRatingCount !== null && p.googleRatingCount !== undefined && p.googleRatingCount !== '' && Number.isFinite(Number(p.googleRatingCount)) ? { googleRatingCount: Number(p.googleRatingCount) } : {}),
                     ...(Array.isArray(p.comments) && p.comments.length > 0 ? { comments: p.comments } : {}),
